@@ -162,6 +162,7 @@ jobs:
         run: |
           # своё окно установщика: проходит все экраны само и кладёт снимки; первый печатаем сюда, чтобы увидеть глазами
           $shots = "$env:APPDATA\LOVI"
+          New-Item -ItemType Directory -Force $shots | Out-Null
           $half = Start-Process release/LOVI-Setup.exe -ArgumentList '/HALFTEST=1' -PassThru
           if (-not $half.WaitForExit(180000)) { $half.Kill(); throw 'installer window timeout' }
           Get-ChildItem "$shots\half-*.png" | ForEach-Object { "$($_.Name) $($_.Length)" }
