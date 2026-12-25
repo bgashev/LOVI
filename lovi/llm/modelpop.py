@@ -800,7 +800,7 @@ class ModelPop(QWidget):
         p.drawImage(QRectF(x, y, 48, 48), badge("ai_spark"))
         p.setPen(QColor(T["fg"]))
         p.setFont(heading(17))
-        p.drawText(QRectF(x + 58, y + 1, box.width() - 90, 24), Qt.AlignVCenter, "Какой ум поставить?")
+        p.drawText(QRectF(x + 58, y + 1, box.width() - 90, 24), Qt.AlignVCenter, "Какую модель поставить?")
         p.setPen(QColor(T["mu"]))
         p.setFont(font(13, False))
         p.drawText(QRectF(x + 58, y + 24, box.width() - 90, 20), Qt.AlignVCenter, self.about())
