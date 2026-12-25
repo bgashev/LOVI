@@ -39,11 +39,21 @@ class Flat(QAbstractButton):
         self.setFocusPolicy(Qt.TabFocus)
         self.setFixedHeight(high)
         self.setAttribute(Qt.WA_Hover)
-        from PySide6.QtGui import QFontMetricsF
-        wide = QFontMetricsF(face(13, 700)).horizontalAdvance(words)
-        self.setFixedWidth(round(wide + (50 if icon else 34)) if words else high)
+        self.setFixedWidth(self.needs(words) if words else high)
         if slot:
             self.clicked.connect(lambda _=False: slot())
+
+    def needs(self, words):
+        """Какая ширина нужна этим словам."""
+        from PySide6.QtGui import QFontMetricsF
+        return round(QFontMetricsF(face(13, 700)).horizontalAdvance(words) + (50 if self.icon_name else 34))
+
+    def setText(self, words):
+        """Новые слова: кнопка меняет ширину вслед за ними, если ширину ей не задали отдельно."""
+        own = bool(self.text()) and self.width() == self.minimumWidth() == self.maximumWidth() == self.needs(self.text())
+        super().setText(words)
+        if own and words:
+            self.setFixedWidth(self.needs(words))
 
     def paintEvent(self, _):
         p = QPainter(self)

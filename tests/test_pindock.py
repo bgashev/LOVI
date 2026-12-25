@@ -63,6 +63,20 @@ class Pinned(unittest.TestCase):
         QTest.mouseRelease(item, Qt.LeftButton, pos=item.mapFrom(self.box, to))
         self.spin(.8)
 
+    def test_title_follows_layout(self):
+        """Пока инструмент для брошенного файла просыпается, заголовок подборки не ложится на вкладки."""
+        self.box.enter("other")
+        self.assertEqual(self.box.sight, "inside")
+        self.box.waiting = ["a.pdf"]                                 # файл уже ждёт, раскладка ещё прежняя
+        self.assertEqual(self.box.sight, "inside")
+        self.box.offer = ["qr", "viewpdf"]
+        self.box.arrange()
+        self.assertEqual(self.box.sight, "offer")
+        self.assertFalse(any(c.isVisible() for c in self.box.crumbs))
+        self.box.waiting = []
+        self.box.arrange()
+        self.assertEqual(self.box.sight, "inside")
+
     def test_pin_opens_nothing_and_is_remembered(self):
         self.assertFalse(self.dock.isVisible())                      # на главном пустой док не мешает
         self.box.enter("other")

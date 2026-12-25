@@ -3739,6 +3739,7 @@ class Toolbox(QWidget):
         self.ghost = None
         self.sleepy = None      # заставка, пока инструмент просыпается
         self.pages, self.page = {}, None
+        self.sight = "root"  # что сейчас разложено: разделы, инструменты раздела или подборка. Заголовок рисуем только по раскладке
         self.waiting = []  # файлы брошены на витрину: ждём, какой инструмент выбрать
         self.message = ""
         self.setAccessibleName("Инструменты")
@@ -4195,7 +4196,7 @@ class Toolbox(QWidget):
                     self.say("Дождись, пока закончу")
                 return
         self.pin_mode(False)
-        keys = [t[0] for t in TOOLS if any(suits(t[0], p) for p in paths)]
+        keys = [t[0] for t in TOOLS if t[0] not in SOON and any(suits(t[0], p) for p in paths)]
         if not keys:
             self.say("Эти файлы мне не подходят: нужны фото, видео, звук или PDF")
             return
@@ -4322,6 +4323,7 @@ class Toolbox(QWidget):
         showcase = not self.page and self.picking is None
         root = showcase and not (self.group or self.waiting or self.query())
         inside = showcase and bool(self.group) and not (self.waiting or self.query())
+        self.sight = "root" if root else "inside" if inside else "offer"
         self.up.setVisible(showcase and bool(self.group or self.waiting))
         self.up.setGeometry()
         if self.picking is not None and not self.page:
@@ -4406,13 +4408,13 @@ class Toolbox(QWidget):
                 p.drawRoundedRect(QRectF(left + (i % 3) * (wide + 16), 150 + (i // 3) * 134,
                                          wide, 118), 28, 28)
             return
-        if self.group and not (self.waiting or self.query()):
+        if self.sight == "inside":
             if self.message:
                 p.setFont(font(13, False))
                 p.setPen(QColor(T["ac"]))
                 p.drawText(QRectF(0, 112, self.width(), 22), Qt.AlignCenter, self.message)
             return
-        root = not (self.waiting or self.query())
+        root = self.sight == "root"
         top = self.root_top() + 6 if root else 72
         title = ("Что сделаем?" if root else "Что сделать с файлом?" if self.waiting
                  else "Нашлось" if self.found() else "Спросим LOVI AI")

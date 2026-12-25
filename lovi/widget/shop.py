@@ -684,7 +684,7 @@ class Shop(QWidget):
         squeezed = good and not self.found["ad"] and (self.fit_now()[4] < .995 or self.part is not None)
         self.piece.setVisible(bool(squeezed))
         self.piece.setText("Уместить" if self.part is not None else "Показать часть")
-        self.go.setText("Обновить" if self.edits else "На рабочий стол")
+        self.go.setText("Обновить на столе" if self.edits else "На рабочий стол")
         self.fix.setVisible(bool(good and self.part is None and self.verdict()[2]))
         x, y = round(self.right.right()) - 18, self.height() - 60
         for item in (self.go, self.piece, self.fix):

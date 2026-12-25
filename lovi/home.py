@@ -248,6 +248,7 @@ class Lively(QAbstractButton):
         super().__init__(parent)
         self.key, self.name = key, name
         self.glow = 0.0
+        self.keyed = False   # дошли клавишей Tab; фокус, который раздаёт сама система, не считается
         self.home = None
         self.veiled = False   # плитку сейчас рисует «Свет» (lightpass.py)
         self.setCursor(Qt.PointingHandCursor)
@@ -272,15 +273,24 @@ class Lively(QAbstractButton):
         self.lean(1)
 
     def leaveEvent(self, event):
-        self.lean(1 if self.hasFocus() else 0)
+        self.lean(1 if self.keyed else 0)
 
     def focusInEvent(self, event):
-        self.lean(1)
+        self.keyed = event.reason() in (Qt.TabFocusReason, Qt.BacktabFocusReason, Qt.ShortcutFocusReason)
+        if self.keyed:
+            self.lean(1)
         super().focusInEvent(event)
 
     def focusOutEvent(self, event):
-        self.lean(0)
+        self.keyed = False
+        self.lean(1 if self.underMouse() and self.isActiveWindow() else 0)
         super().focusOutEvent(event)
+
+    def hideEvent(self, event):
+        """Окно спрятали вместе с мышью над плиткой: подсветку не уносим с собой."""
+        self.ease.stop()
+        self.glow, self.keyed = 0.0, False
+        super().hideEvent(event)
 
     def canvas(self):
         p = QPainter(self)
@@ -500,7 +510,7 @@ class Ask(QWidget):
     READY = "Вставь ссылку, брось файл или напиши, что сделать"
     OFFER = "LOVI AI ещё не скачан · найди инструмент по названию"
 
-    FIND = "Найти инструмент, вставить ссылку или бросить файл"
+    FIND = "Найти инструмент или вставить ссылку"
 
     def set_mode(self, mode, size=""):
         """ready — всё как обычно; offer — предложить скачать; loading — идёт загрузка;

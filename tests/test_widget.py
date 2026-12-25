@@ -403,9 +403,11 @@ class Own(unittest.TestCase):
         tile = next(iter(d.tiles.values()))
         d.edit(tile)
         shop = one.shop
+        one.grab()                                                     # раскладка без показа на экране
         self.assertEqual(one.where, "own")
         spin(15, lambda: shop.found is not None)
         self.assertEqual(shop.verdict()[0], "Данные выдуманы")
+        self.assertEqual((shop.go.text(), shop.go.width()), ("Обновить на столе", shop.go.needs("Обновить на столе")))   # слова влезли
         if os.environ.get("SHOT"):
             spin(.8)
             one.grab().save(os.environ["SHOT"] + "fake.png")
