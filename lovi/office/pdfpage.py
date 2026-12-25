@@ -527,7 +527,7 @@ class PdfPage(FullPage):
 
     def status(self):
         if not self.path:
-            return "Брось сюда PDF или нажми «Открыть»"
+            return "Брось сюда PDF"
         name = os.path.basename(self.path)
         if self.edits and self.edits.changed:
             return f"{name} · есть несохранённые правки"

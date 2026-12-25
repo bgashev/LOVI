@@ -22,7 +22,7 @@ from ..toolbox import TOP as HEAD
 from ..toolbox import Page
 from ..toolparts import field_rect, heading, painter, read_stamp, stamp
 from ..trimparts import Chip, SaveButton, number
-from ..voiceparts import Empty, Icons, Segments, capsule, flat, header
+from ..voiceparts import Empty, Icons, Marked, Segments, capsule, flat, header
 from ..widgets import T
 from . import model
 from .board import Board
@@ -111,7 +111,7 @@ class SoundLab(Page):
         self.undo = Chip("undo", "Отменить (Ctrl+Z)", self.step_back)
         self.redo = Chip("redo", "Вернуть (Ctrl+Y)", self.step_forward)
         self.past_cap = capsule(self, self.undo, self.redo)
-        self.tabs = Segments((("tape", "Лента"), ("duo", "Голос и музыка")), "tape", 132, 40, True)
+        self.tabs = Marked((("tape", "Лента", "scissors"), ("duo", "Голос и музыка", "mic")), "tape", 146, 40)
         self.tabs.setParent(self)
         self.tabs.changed.connect(self.switch)
         self.board = Board(self)

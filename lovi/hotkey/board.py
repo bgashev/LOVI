@@ -254,7 +254,8 @@ class Board(QWidget):
             for x in range(int(field.width() // 22) + 1):
                 p.drawEllipse(QPointF(11 + x * 22, 11 + y * 22 - shift), 1.1, 1.1)
         if self.one is None:
-            return
+            from ..voiceparts import nothing
+            return nothing(p, field, "art:threads", "Собери первую нить", "Возьми готовый сценарий слева, создай свой", "или опиши словами внизу: соберу за тебя")
         count, age = self.count(), now - self.changed_at
         shown = lambda n: 1.0 if reduced_motion() else max(0.0, min(1.0, (age - n * .05) / .32))
         for n in range(1, count):

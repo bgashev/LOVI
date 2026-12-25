@@ -13,7 +13,8 @@ from ..toolparts import paint_field, painter
 from ..touchpad.page import Switch
 from ..widgets import T, label
 from .archive import weight
-from .sheet import Group, pill
+from .archive_parts import Go
+from .sheet import Group
 from .stage import Fader
 from .torrent_list import spell
 
@@ -314,7 +315,7 @@ class Empty(QWidget):
 
     def __init__(self, browse, magnet):
         super().__init__()
-        self.keys = Group(pill("Открыть .torrent", browse, "go"), pill("Magnet", magnet))
+        self.keys = Group(Go("file", "Открыть .torrent", browse), Go("magnet", "Magnet", magnet, main=False))
         self.keys.setParent(self)
 
     def resizeEvent(self, _):
@@ -322,5 +323,5 @@ class Empty(QWidget):
         self.keys.move((self.width() - self.keys.width()) // 2, self.height() // 2 + 50)
 
     def paintEvent(self, _):
-        paint_field(painter(self), self, "cut:layers", "Брось сюда .torrent",
+        paint_field(painter(self), self, "cut:magnet", "Брось сюда .torrent",
                     "или вставь magnet-ссылку: Ctrl+V", lift=30)

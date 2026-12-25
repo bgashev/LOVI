@@ -247,5 +247,33 @@ class Own(unittest.TestCase):
         one.shutdown()
 
 
+
+class Tabs(unittest.TestCase):
+    """Вкладки: значки на месте, ничего не наезжает, смена тает и убирает за собой."""
+
+    def test_nothing_overlaps_and_melt_is_gone(self):
+        host = Host()
+        box = QWidget(host)
+        box.host, box.back = host, lambda: None
+        host.resize(*page.WidgetPage.least)
+        one = page.WidgetPage(box)
+        box.resize(host.size())
+        one.resize(host.size())
+        host.show()
+        one.show()
+        for where in ("own", "pet", "ready", "own"):
+            one.tabs.select(where)
+            spin(.6)
+            one.arrange()
+            self.assertEqual(one.where, where)
+            self.assertIsNone(one.melting)
+            seen = [w for w in (one.tabs, one.looks, one.styles, one.tone) if w.isVisible()]
+            for n, a in enumerate(seen):
+                self.assertTrue(one.rect().contains(a.geometry()), where)
+                for b in seen[n + 1:]:
+                    self.assertFalse(a.geometry().intersects(b.geometry()), where)
+        one.desk.shutdown()
+
+
 if __name__ == "__main__":
     unittest.main()

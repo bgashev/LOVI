@@ -528,7 +528,7 @@ class Page(QWidget):
             from .voiceparts import header
             room = hub_room(self)
             limit = self.head_width() if room is None else min(room, self.head_width())
-            header(p, self.title, p.fontMetrics().elidedText(self.status(), Qt.ElideMiddle,
+            header(p, self.title, p.fontMetrics().elidedText(self.status(), Qt.ElideRight,
                                                              int(limit)), TOP, SIDE, room)
             return
         p.setPen(QColor(T["fg"]))
@@ -537,7 +537,7 @@ class Page(QWidget):
         p.setPen(QColor(T["mu"]))
         wide = self.head_width()
         p.drawText(QRectF(SIDE + 44, TOP + 32, wide, 20), Qt.AlignLeft | Qt.AlignVCenter,
-                   p.fontMetrics().elidedText(self.status(), Qt.ElideMiddle, int(wide)))
+                   p.fontMetrics().elidedText(self.status(), Qt.ElideRight, int(wide)))
 
 
 # --- PDF ----------------------------------------------------------------------

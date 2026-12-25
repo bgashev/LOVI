@@ -153,7 +153,7 @@ class Viewer(ViewerWindow):
         self.sources, self.last_move, self.auto = [], 0.0, False
         self.queue = []  # ждут «Распаковать здесь»
         self.pulled = []  # временные папки с тем, что вытаскивали мышью
-        self.mode = ModeSwitch((("inside", "Внутри архива"), ("pack", "Запаковать")), marks=False,
+        self.mode = ModeSwitch((("inside", "Внутри архива"), ("pack", "Запаковать")), marks={"inside": "folder", "pack": "box"},
                                name="Что делать").fit(36)
         self.mode.changed.connect(self.switch_mode)
         top = QHBoxLayout()

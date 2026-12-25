@@ -629,10 +629,10 @@ class WidgetPage(FullPage):
         self.styles.setVisible(ready)
         self.styles.move(SIDE, TOP + 56)
         self.looks.setVisible(self.where != "pet")
-        self.looks.move(w - SIDE - self.looks.width() - (6 if ready else 0), TOP + (56 if ready else 1))
+        self.looks.move(w - SIDE - self.looks.width() - 6 if ready else SIDE, TOP + 56)
         self.tone.move(w - SIDE - self.tone.width() - 6, TOP + 1)
-        self.tone.setVisible(ready)
-        top = TOP + (108 if ready else 58)
+        self.tone.setVisible(self.where != "pet")
+        top = TOP + 108
         self.area.setGeometry(SIDE, top, w - 2 * SIDE + 8, h - top - 62)
         self.gallery.setFixedWidth(w - 2 * SIDE - 6)
         self.shown.setGeometry(SIDE + 6, h - 50, 150, 34)
@@ -683,6 +683,8 @@ class WidgetPage(FullPage):
         self.desk.pet_set(on=on) if self.where == "pet" else self.desk.turn(on)
 
     def turn(self, where):
+        if where != self.where:
+            voiceparts.melt(self, TOP + 50)
         self.where, self.note = where, ""
         if where == "own" and self.shop is None:
             self.shop = Shop(self)

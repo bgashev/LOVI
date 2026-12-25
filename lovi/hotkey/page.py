@@ -37,7 +37,7 @@ class HotKeyPage(FullPage):
         self.shorts = Shorts(self.service, self)
         self.store = Store(self.board)
         self.together = share.wake(self.service)
-        self.tabs = voiceparts.Segments((("threads", "Нити"), ("keyboard", "Клавиатура"), ("shorts", "Сокращения")), "threads", 112, 38, True)
+        self.tabs = voiceparts.Marked((("threads", "Нити", "threads"), ("keyboard", "Клавиатура", "key"), ("shorts", "Сокращения", "short")), "threads", 124)
         self.tabs.setParent(self)
         self.tabs.changed.connect(self.turn)
         self.guard = Flip("Чинить раскладку", self.service.guarding, self.service.watch_layout)
@@ -122,8 +122,6 @@ class HotKeyPage(FullPage):
             p.setBrush(QColor(T["card"]))
             p.drawRoundedRect(self.field, 25, 25)
             art.sign(p, "ai", QRectF(self.field.left() + 17, self.field.center().y() - 10, 20, 20), T["ac"])
-        if self.now is None and self.where == "threads" and self.board.isHidden():
-            pass
 
     def status(self):
         if self.note:
@@ -131,7 +129,7 @@ class HotKeyPage(FullPage):
         on = sum(one["on"] for one in self.service.all)
         if self.where == "shorts":
             return "Пишешь коротко, вставляется целиком" if self.service.live_short() else "Клавиатуру сейчас никто не слушает"
-        return f"Включено сценариев: {on}. Работают, даже когда окно закрыто" if on else "Одно нажатие, и компьютер делает всё сам"
+        return f"Включено сценариев: {on}" if on else "Одно нажатие, цепочка дел"
 
     def refresh(self):
         super().refresh()
@@ -188,6 +186,8 @@ class HotKeyPage(FullPage):
         self.sync()
 
     def turn(self, where):
+        if where != self.where:
+            voiceparts.melt(self, TOP + 50)
         self.where = where
         self.store.hide()
         self.sync()

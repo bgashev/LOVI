@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QWidget
 
 from . import photo, toolbox
 from .toolbox import ORIGIN, SWITCH_CELL, SWITCH_COUNT, TOP, Work
-from .voiceparts import Segments
+from .voiceparts import Marked
 
 assert SWITCH_COUNT == 3
 MODES = (("photo", "Редактор"), ("upscale", "Увеличить"), ("cutout", "Убрать фон"))
@@ -31,7 +31,7 @@ class PhotoHub(QWidget):
         self.carrier.finished.connect(self.carried)
         self.bound = ""                      # куда переносим
         self.aside, self.gone_, self.sliding = False, 0.0, None   # колонка настроек спрятана во всех режимах сразу (photoframe)
-        self.seg = Segments(MODES, self.mode, SWITCH_CELL, 40, True)
+        self.seg = Marked([(key, word, mark) for (key, word), mark in zip(MODES, ("gear", "wand", "person"))], self.mode, SWITCH_CELL, 40)
         self.seg.setParent(self)
         for item in (self.seg, *self.seg.buttons):   # без коралловой рамки фокуса вокруг режима
             item.setFocusPolicy(Qt.NoFocus)

@@ -174,7 +174,8 @@ def glass_switch(p, rect, t, enabled=True, focus=False):
     if not enabled:
         p.setOpacity(.42)
     p.setPen(QPen(QColor(T["fg"]), 1.5) if focus else Qt.NoPen)
-    p.setBrush(clip.blend(voiceparts.fill().name(), T["ac"], min(max(t, 0.0), 1.0)))
+    ground = clip.blend(voiceparts.fill().name(), T["fg"], .1 if QColor(T["bg"]).lightness() > 128 else .06)      # выключенный виден и вне карточки
+    p.setBrush(clip.blend(ground, T["ac"], min(max(t, 0.0), 1.0)))
     p.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
     size = rect.height() - 6        # ручка от высоты подложки: на низком тумблере она вылезала за край
     knob = QRectF(rect.x() + 3 + (rect.width() - size - 6) * t, rect.y() + 3, size, size)

@@ -19,7 +19,7 @@ from . import inject, server
 from .parts import SWITCH_TEXT, Caption, Plate
 
 IDLE = 45 * 60  # без дела дольше — выключаемся сами
-SLIDERS = (("speed", "Скорость курсора", 5, 35), ("scroll", "Скорость прокрутки", 3, 30))
+SLIDERS = (("speed", "Скорость курсора", 5, 35), ("scroll", "Прокрутка", 3, 30))
 SWITCHES = (("accel", "Ускорение при резком движении"), ("natural", "Естественная прокрутка"),
             ("pinch", "Масштаб щипком"), ("three", "Жесты тремя и четырьмя пальцами"),
             ("haptic", "Вибрация (только Android)"))

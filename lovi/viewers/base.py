@@ -45,7 +45,7 @@ ICONS.update({
 
 class ViewerWindow(QWidget):
     kind = ""
-    hint = "Брось сюда файл или нажми «Открыть»"
+    hint = "Брось сюда файл"
     least = (720, 500)
     usual = (1060, 720)
     floating = False      # шапки нет: название и капли плавают поверх и уходят вместе с капсулой

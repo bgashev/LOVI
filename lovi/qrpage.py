@@ -76,7 +76,7 @@ input[type=text],textarea{background:var(--fill);border-color:transparent;border
 .reveal{animation:rv .42s cubic-bezier(.2,.9,.25,1)}.gone{position:absolute;pointer-events:none;animation:gn .22s ease forwards}@keyframes rv{from{opacity:0;transform:scale(.93)}}@keyframes gn{to{opacity:0;transform:scale(1.04)}}@media(prefers-reduced-motion:reduce){.reveal,.gone{animation-duration:.01s}}
 #cards,.cards button{border-radius:16px}#drop{background:var(--fill);border-radius:20px}
 
-.exp .main{white-space:nowrap;min-width:140px;padding:0 16px}
+.exp .main{white-space:nowrap;min-width:140px;padding:0 16px;display:inline-flex;align-items:center;justify-content:center;gap:8px}.exp .main svg{width:18px;height:18px;flex:none}
 .types{grid-template-columns:repeat(5,38px);gap:8px 10px}.types button{width:38px;height:38px}
 .foot{display:flex;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:99px;padding:3px;flex:none}
 .foot button{background:none;border-radius:99px;height:30px;padding:0 13px;display:flex;align-items:center;gap:8px;font-size:12px;color:var(--mu)}.foot button:hover{background:var(--fill)}

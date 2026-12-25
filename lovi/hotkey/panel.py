@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QAbstractButton, QFileDialog, QFrame, QLabel, QLin
 from ..dictate import keys
 from ..prefs.kit import glass_switch
 from ..studio import drop_menu, face, menu, text
-from ..voiceparts import Segments, cool
+from ..voiceparts import Marked, cool
 from ..widgets import T, animate
 from . import art, ready, steps as nodes, system
 from .board import blend
@@ -284,7 +284,7 @@ class Panel(QWidget):
         cloud = together is not None and together.on and not one["local"]
         if together is not None:
             self.label("Где хранить")
-            where = Segments((("here", "Только здесь"), ("cloud", "В облаке")), "cloud" if cloud else "here", 118, 38, True)
+            where = Marked((("here", "Только здесь", "pc"), ("cloud", "В облаке", "cloud")), "cloud" if cloud else "here", 126)
             where.setToolTip("Только здесь: сценарий не уходит с этого компьютера.\nВ облаке: появится на всех твоих компьютерах, где включено «На всех компьютерах».")
             where.changed.connect(lambda key: QTimer.singleShot(0, self, lambda: self.act.emit(key)))
             self.put(where, 6)
@@ -606,6 +606,21 @@ class Shelf(QWidget):
                 art.sign(p, "plus", QRectF(box.right() - 32, box.center().y() - 9, 18, 18), T["ac"] if lit else T["mu"])
 
 
+SHELVES = {"text": "text", "look": "bold", "sign": "quote", "list": "count", "ai": "ai", "window": "wins", "sound": "vol", "power": "pc", "file": "dir", "run": "app", "flow": "fork", "lovi": "bolt"}
+
+
+class Glass(QWidget):
+    """Лупа внутри поля поиска."""
+
+    def __init__(self, field):
+        super().__init__(field)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setGeometry(14, 10, 18, 18)
+
+    def paintEvent(self, _):
+        art.sign(QPainter(self), "find", QRectF(self.rect()), T["mu"])
+
+
 class Store(QWidget):
     """Витрина шагов: поиск и разделы. Открывается поверх полотна."""
     chosen = Signal(str)
@@ -615,6 +630,7 @@ class Store(QWidget):
         self.group, self.over = "text", None
         self.search = QLineEdit(self)
         self.search.setPlaceholderText("Найти действие")
+        self.glass = Glass(self.search)
         self.search.textChanged.connect(lambda _: self.fill())
         self.inner = Cells(self)
         self.area = scroller(self.inner, self)
@@ -622,7 +638,7 @@ class Store(QWidget):
         self.hide()
 
     def open(self):
-        self.search.setStyleSheet(f"background: {cool().name()}; color: {T['fg']}; border: 0; border-radius: 19px; padding: 0 16px; font-size: 13px;")
+        self.search.setStyleSheet(f"background: {cool().name()}; color: {T['fg']}; border: 0; border-radius: 19px; padding: 0 16px 0 40px; font-size: 13px;")
         self.search.clear()
         self.setGeometry(self.parentWidget().rect())
         self.arrange()
@@ -677,7 +693,9 @@ class Store(QWidget):
                 p.setPen(Qt.NoPen)
                 p.setBrush(tinted(T["ac"], .16) if on else tinted(T["fg"], .05))
                 p.drawRoundedRect(box, 17, 17)
-            text(p, box.adjusted(16, 0, -8, 0), name, 13, T["fg"] if on else T["mu"], 700, align=LEFT)
+            ink = T["fg"] if on else T["mu"]
+            art.sign(p, SHELVES.get(key, "bolt"), QRectF(box.left() + 13, box.center().y() - 9, 18, 18), T["ac"] if on else ink)
+            text(p, box.adjusted(41, 0, -8, 0), name, 13, ink, 700, align=LEFT)
 
 
 class Cells(QWidget):

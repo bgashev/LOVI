@@ -36,8 +36,8 @@ def back(t):
 def pill(p, box, radius, alpha=1.0):
     """Подложка плашки: тень, матовая заливка, светлая кромка."""
     p.setPen(Qt.NoPen)
-    for grow, dark in ((14, 5), (9, 9), (5, 14), (2, 20)):
-        p.setBrush(QColor(0, 0, 0, round(dark * alpha)))
+    for grow in range(16, 0, -1):              # много тонких слоёв: край тени не читается ступенькой
+        p.setBrush(QColor(0, 0, 0, round((1 + (16 - grow) / 5) * alpha)))
         p.drawRoundedRect(box.adjusted(-grow, -grow + 5, grow, grow + 5), radius + grow, radius + grow)
     p.setBrush(tinted(T["card"], .97 * alpha))
     p.setPen(QPen(tinted(T["fg"], .13 * alpha), 1.3))
@@ -196,7 +196,7 @@ class Question(QWidget):
 
     def __init__(self, question, choice=False, seconds=0):
         super().__init__(None, FLAGS)
-        from ..llm.lens import Capsule
+        from .panel import Flat
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_DeleteOnClose)
         self.question, self.choice, self.left, self.told = question, choice, seconds, False
@@ -210,8 +210,8 @@ class Question(QWidget):
         column.addWidget(self.line)
         row = QHBoxLayout()
         row.addStretch()
-        row.addWidget(Capsule("Отмена" if not choice else "Нет", lambda: self.tell(None), "", "", 38))
-        self.yes = Capsule("Дальше" if not choice else "Да", lambda: self.tell(True if choice else self.line.text().strip() or None), "ink", "", 38)
+        row.addWidget(Flat("Отмена" if not choice else "Нет", "x", slot=lambda: self.tell(None)))
+        self.yes = Flat("Дальше" if not choice else "Да", "ok", True, lambda: self.tell(True if choice else self.line.text().strip() or None))
         row.addWidget(self.yes)
         column.addLayout(row)
         self.resize(400 + 2 * PAD, (128 if choice else 186) + 2 * PAD)

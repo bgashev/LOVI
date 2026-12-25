@@ -240,6 +240,7 @@ class Viewer(ViewerWindow):
         self.pages.setCurrentIndex(0 if self.service.items or self.rows.rows or self.offered else 1)
         self.lay_haze()
         self.own_cap.setVisible(bool(self.service.items))
+        self.all_cap.setVisible(bool(self.service.items))       # пустому списку скорость ни к чему
         ready = next((i.key for i in self.service.items
                       if i.held and i.has_info and i.key not in self.asked), "")
         if ready and not self.asking and self.dust is None:

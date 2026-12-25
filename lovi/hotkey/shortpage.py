@@ -103,14 +103,15 @@ class Rows(QWidget):
 class Chip(QAbstractButton):
     """Вставка в текст одним нажатием."""
 
-    def __init__(self, words, slot):
+    def __init__(self, words, mark, slot):
         super().__init__()
+        self.mark = mark
         self.setText(words)
         self.setAccessibleName(words)
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.NoFocus)
         self.setAttribute(Qt.WA_Hover)
-        self.setFixedSize(round(QFontMetricsF(face(12, 600)).horizontalAdvance(words)) + 26, 30)
+        self.setFixedSize(round(QFontMetricsF(face(12, 600)).horizontalAdvance(words)) + 40, 30)
         self.clicked.connect(lambda _=False: slot())
 
     def paintEvent(self, _):
@@ -119,7 +120,8 @@ class Chip(QAbstractButton):
         p.setPen(Qt.NoPen)
         p.setBrush(blend(cool(), T["ac"], .22 if self.underMouse() else 0))
         p.drawRoundedRect(QRectF(self.rect()), 15, 15)
-        text(p, self.rect(), self.text(), 12, T["fg"], 600)
+        art.sign(p, self.mark, QRectF(10, 7, 16, 16), T["fg"], 2)
+        text(p, QRectF(30, 0, self.width() - 38, self.height()), self.text(), 12, T["fg"], 600, align=LEFT)
 
 
 class Shorts(QWidget):
@@ -136,7 +138,7 @@ class Shorts(QWidget):
         self.key.setMaxLength(24)
         self.note.setMaxLength(60)
         self.body.setFrameShape(QFrame.NoFrame)
-        self.chips = [Chip(name, lambda part=part: self.insert(part)) for name, part in PARTS]
+        self.chips = [Chip(name, mark, lambda part=part: self.insert(part)) for (name, part), mark in zip(PARTS, ("day", "clock", "paste", "ask", "caret"))]
         self.drop = Flat("Удалить", "bin", slot=self.remove)
         self.why = QLabel()
         self.why.setWordWrap(True)
@@ -275,11 +277,8 @@ class Shorts(QWidget):
         p.setBrush(QColor(T["card"]))
         p.drawRoundedRect(box, 26, 26)
         if self.one is None:
-            at = box.center()
-            text(p, QRectF(box.left(), at.y() - 40, box.width(), 30), "Пиши коротко, получай целиком", 20, T["fg"], 800, True)
-            text(p, QRectF(box.left(), at.y() - 6, box.width(), 22), "«=адрес» в любой программе превратится в полный адрес", 13, T["mu"], 500)
-            text(p, QRectF(box.left(), at.y() + 16, box.width(), 22), "Возьми заготовку слева или создай своё", 13, T["mu"], 500)
-            return
+            from ..voiceparts import nothing
+            return nothing(p, box, "art:short", "Пиши коротко, получай целиком", "«=адрес» в любой программе превратится в полный адрес", "Возьми заготовку слева или создай своё")
         left, top = box.left() + 24, box.top() + 20
         text(p, QRectF(left, top, 200, 16), "Сокращение", 11, T["mu"], 600, align=LEFT)
         text(p, QRectF(left + 222, top, 200, 16), "Что это", 11, T["mu"], 600, align=LEFT)

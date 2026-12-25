@@ -12,7 +12,7 @@ from ..hotkey.board import blend
 from ..hotkey.panel import LEFT, Flat, Keys, Panel, scroller
 from ..omr.tempoask import Slide
 from ..screenrec import system
-from ..showcase import GlassSegmented
+from .. import voiceparts
 from ..studio import TOP, FullPage, drop_menu, text
 from ..toolparts import painter
 from ..voiceparts import cool, header, place_header
@@ -25,6 +25,7 @@ from .watch import Watcher
 SIDE, INFO, HIGH, GAP = 22, 356, 62, 4
 PLACE = ("pic", "По картинке"), ("xy", "По точке")
 MISS = ("wait", "Ждать"), ("skip", "Пропустить"), ("stop", "Стоп")
+MARKS = {"pic": "image", "xy": "aim", "wait": "clock", "skip": "next", "stop": "stop", "down": "down", "up": "up"}
 _shots = {}
 
 
@@ -306,7 +307,7 @@ class Side(Panel):
         self.area.verticalScrollBar().setValue(0)
 
     def segments(self, options, value, slot):
-        item = GlassSegmented(list(options), value, (INFO - 42) // len(options), 40)
+        item = voiceparts.Marked([(key, word, MARKS[key]) for key, word in options], value, (INFO - 42) // len(options), 40)
         item.changed.connect(slot)
         return self.put(item, 6)
 
@@ -560,7 +561,7 @@ class Menu(QWidget):
         p.setOpacity(self.t)
         p.translate(0, 14 * (1 - self.t))
         p.setPen(Qt.NoPen)
-        for grow, alpha in ((16, 5), (10, 8), (4, 12)):
+        for grow, alpha in ((n, 1 + (16 - n) // 5) for n in range(16, 0, -1)):
             p.setBrush(QColor(0, 0, 0, alpha))
             p.drawRoundedRect(self.card.adjusted(-grow, -grow + 6, grow, grow + 6), 26 + grow, 26 + grow)
         p.setBrush(QColor(T["card"]))
@@ -653,12 +654,7 @@ class ClickerPage(FullPage):
         p.setBrush(QColor(T["card"]))
         p.drawRoundedRect(self.frame, 26, 26)
         if not self.one["steps"]:
-            c = self.frame.center()
-            p.setBrush(cool())
-            p.drawEllipse(QPointF(c.x(), c.y() - 44), 36, 36)
-            art.sign(p, "aim", QRectF(c.x() - 16, c.y() - 60, 32, 32), T["fg"])
-            text(p, QRectF(self.frame.left(), c.y() + 8, self.frame.width(), 28), "Покажи один раз, дальше он сам", 19, T["fg"], 800, True)
-            text(p, QRectF(self.frame.left(), c.y() + 40, self.frame.width(), 20), "Нажми «Записать» и сделай всё как обычно", 13, T["mu"], 500)
+            voiceparts.nothing(p, self.frame, "art:aim", "Покажи один раз, дальше он сам", "Нажми «Записать» и сделай всё как обычно")
 
     def status(self):
         if self.note:

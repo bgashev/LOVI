@@ -595,7 +595,7 @@ STEPS = {s.key: s for s in (
           ("how", "Сценарий", "choice", "wait", (("wait", "Ждёт её конца"), ("leave", "Идёт дальше"))),
           ("limit", "Ждать не больше, минут", "number", 10), ("folder", "В какой папке", "folder", ""))),
     Step("keys", "flow", "key", "Нажать клавиши", "за тебя", keys, (("combo", "Сочетания, по строке", "lines", "ctrl+s"),)),
-    Step("wait", "flow", "clock", "Подождать", "секунды", wait, (("seconds", "Секунд", "seconds", 1),)),
+    Step("wait", "flow", "clock", "Подождать", "пауза между делами", wait, (("seconds", "Секунд", "seconds", 1),)),
     Step("waitapp", "flow", "clock", "Дождаться программу", "откроется, закроется", wait_app, (("what", "Когда", "choice", "open", (("open", "Откроется"), ("close", "Закроется"))), APP)),
     Step("afterlovi", "flow", "clock", "Дождаться LOVI", "пока всё доделает", after_lovi),
     Step("ask", "flow", "ask", "Спросить", "имя, число, текст", ask, (("question", "Вопрос", "text", "Как назвать?"),)),
