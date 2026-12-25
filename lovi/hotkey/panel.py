@@ -375,6 +375,8 @@ class Panel(QWidget):
         if any(f[2] in ("text", "lines") for f in kind.fields) and step["do"] not in ("command", "swap", "keys", "if"):
             self.label("Можно вставлять: {дата}, {время}, {имя}, {ответ}, {текст}, {буфер}" + (", {номер}" if step["do"] == "rename" else ""))
         if step["do"] == "command":
+            sign = "%{}%" if step.get("shell") == "cmd" else "$env:{}" if os.name == "nt" else "${}"
+            self.label(f"Окно не появляется. Вывод идёт в следующий шаг как текст. Текст сценария лежит в {sign.format('LOVI_TEXT')}, файл в {sign.format('LOVI_FILE')}.")
             self.label("Команда выполняется с твоими правами. Вставляй только то, что понимаешь.", tone=T["bad"])
 
     def path_field(self, place, name, folder):

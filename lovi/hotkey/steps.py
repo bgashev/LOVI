@@ -422,13 +422,22 @@ def site(ctx, args):
 
 
 def command(ctx, args):
+    """Команда в консоли, которой не видно. Текст и файлы сценария команда берёт из LOVI_TEXT и LOVI_FILE: в саму строку
+    их не вставляем, иначе скопированный кем-то текст мог бы стать командой."""
     line = args.get("line", "").strip()
     if not line:
         raise Trouble("команда пустая")
-    code, out = system.powershell(line, 120) if system.WINDOWS else system.quiet(["sh", "-c", line], 120)
+    folder = os.path.expanduser(args.get("folder", "").strip()) or os.path.expanduser("~")
+    if not os.path.isdir(folder):
+        raise Trouble("папки для команды нет")
+    extra = {"LOVI_TEXT": ctx.text or "", "LOVI_FILE": (ctx.files or [""])[0], "LOVI_FILES": "\n".join(map(str, ctx.files or []))}
+    if args.get("how") == "leave":              # сценарий идёт дальше, команда живёт сама
+        return system.console(line, args.get("shell", "powershell"), folder, extra)
+    code, out, bad = system.console(line, args.get("shell", "powershell"), folder, extra, 60 * max(1.0, float(args.get("limit") or 10)))
     ctx.text = out or ctx.text
     if code:
-        raise Trouble("команда закончилась ошибкой")
+        why = next((row.strip() for row in (bad or out).splitlines() if row.strip()), "")
+        raise Trouble("команда закончилась ошибкой" + (f": {why[:120]}" if why else f" (код {code})"))
 
 
 # --- ход ---
@@ -581,7 +590,10 @@ STEPS = {s.key: s for s in (
     Step("reveal", "file", "dir", "Открыть папку", "файл выделен", reveal, (("folder", "Папка", "folder", ""),)),
     Step("app", "run", "app", "Открыть программу", "или показать её окно", open_app, (APP, ("with_file", "Открыть в ней файл сценария", "toggle", False))),
     Step("site", "run", "globe", "Открыть сайты", "сразу несколько", site, (("url", "Адреса, по строке", "lines", ""),)),
-    Step("command", "run", "code", "Команда", "PowerShell", command, (("line", "Команда", "lines", ""),)),
+    Step("command", "run", "code", "Команда", "консоль, без окна", command,
+         (("line", "Команда", "lines", ""), ("shell", "Чем выполнить", "choice", "powershell", (("powershell", "PowerShell"), ("cmd", "CMD"))),
+          ("how", "Сценарий", "choice", "wait", (("wait", "Ждёт её конца"), ("leave", "Идёт дальше"))),
+          ("limit", "Ждать не больше, минут", "number", 10), ("folder", "В какой папке", "folder", ""))),
     Step("keys", "flow", "key", "Нажать клавиши", "за тебя", keys, (("combo", "Сочетания, по строке", "lines", "ctrl+s"),)),
     Step("wait", "flow", "clock", "Подождать", "секунды", wait, (("seconds", "Секунд", "seconds", 1),)),
     Step("waitapp", "flow", "clock", "Дождаться программу", "откроется, закроется", wait_app, (("what", "Когда", "choice", "open", (("open", "Откроется"), ("close", "Закроется"))), APP)),

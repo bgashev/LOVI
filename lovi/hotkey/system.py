@@ -3,8 +3,10 @@
 import ctypes
 import os
 import shutil
+import signal
 import subprocess
 import sys
+import tempfile
 import time
 
 WINDOWS, MAC = sys.platform == "win32", sys.platform == "darwin"
@@ -29,6 +31,57 @@ def quiet(command, timeout=30):
     except subprocess.TimeoutExpired:
         raise Trouble("система не ответила вовремя") from None
     return made.returncode, made.stdout.decode("utf-8", "replace").strip()
+
+
+def spoken(data):
+    """Вывод консоли словами: одни программы пишут в UTF-8, другие в старой русской кодировке."""
+    for code in ("utf-8", "cp866"):
+        try:
+            return data.decode(code).strip()
+        except UnicodeDecodeError:
+            continue
+    return data.decode("utf-8", "replace").strip()
+
+
+def console(line, shell, folder, extra, limit=None):
+    """Своя команда человека без чёрного окна. С limit — ждём и отдаём (код, вывод, ошибки), без него отпускаем жить самой."""
+    env, note = {**os.environ, **extra}, None
+    if not WINDOWS:
+        call = ["sh", "-c", line]
+    elif shell == "cmd":                        # строки подряд, как в .bat: файл сотрётся сам, когда команда закончит
+        handle, note = tempfile.mkstemp(suffix=".cmd", prefix="lovi-")
+        with os.fdopen(handle, "w", encoding="utf-8", newline="\r\n") as out:
+            out.write("@echo off\nchcp 65001 >nul\n" + line + ('\n(goto) 2>nul & del "%~f0"\n' if limit is None else "\n"))
+        call = ["cmd", "/d", "/c", note]
+    else:
+        call = ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
+                "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $OutputEncoding=[Text.Encoding]::UTF8\n" + line
+                + "\nif ($LASTEXITCODE) { exit $LASTEXITCODE }"]
+    try:
+        if limit is None:
+            subprocess.Popen(call, cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             creationflags=HIDDEN, start_new_session=not WINDOWS)
+            return None
+        run = subprocess.Popen(call, cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                               creationflags=HIDDEN, start_new_session=not WINDOWS)
+        try:
+            out, bad = run.communicate(timeout=limit)
+        except subprocess.TimeoutExpired:
+            if WINDOWS:                         # вместе с тем, что команда успела запустить
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(run.pid)], capture_output=True, creationflags=HIDDEN)
+            else:
+                os.killpg(run.pid, signal.SIGKILL)
+            run.communicate()
+            raise Trouble("команда не закончилась вовремя, остановил") from None
+        return run.returncode, spoken(out), spoken(bad)
+    except FileNotFoundError:
+        raise Trouble("в системе нет нужной команды") from None
+    finally:
+        if note and limit is not None:
+            try:
+                os.remove(note)
+            except OSError:
+                pass
 
 
 def script(text):
