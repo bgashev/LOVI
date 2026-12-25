@@ -1,6 +1,6 @@
 """Страница QR-генератора. Значки: Lucide (ISC), Tabler (MIT), Simple Icons (CC0)."""
 
-PAGE = r"""<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LOVI QR</title>
+PAGE = r"""<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>QR</title>
 <style>/*HEAD*/
 
 
@@ -84,13 +84,18 @@ input[type=text],textarea{background:var(--fill);border-color:transparent;border
 #bar i{width:14px;height:14px;border-radius:50%;background:conic-gradient(var(--hue) calc(var(--p)*1%),var(--c2) 0);-webkit-mask:radial-gradient(circle,#0000 3.8px,#000 4.4px);transition:--p .6s}
 #bar b{color:var(--tx);font-weight:600}
 @property --p{syntax:'<number>';inherits:true;initial-value:0}
+.src{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;flex:none}.src button{height:86px;border-radius:18px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:9px;font-weight:600;font-size:12px}.src svg{width:24px;height:24px;color:var(--ac)}
+.hit{background:var(--fill);border-radius:20px;padding:14px 16px;display:flex;flex-direction:column;gap:10px;flex:none;animation:up .25s}.hit .hd b{font-size:15px}.hit p{word-break:break-all;user-select:text;line-height:1.45}.hit p span{color:var(--mu);font-size:11.5px;display:block}
+.acts{display:flex;gap:6px;flex-wrap:wrap}.acts button{height:36px;border-radius:99px;padding:0 14px;display:flex;align-items:center;gap:8px;background:var(--card);font-weight:600;font-size:12px}.acts button.ac{background:var(--ac);color:var(--on)}.acts svg{width:16px;height:16px}
+.none{margin:auto;text-align:center;color:var(--mu);display:flex;flex-direction:column;align-items:center;gap:12px;max-width:280px;line-height:1.5}.none svg{width:40px;height:40px}
 </style>
+<style id="theme">/*THEME*/</style>
 <div id="win"><div class="top"><div class="seg" id="modes"></div></div><div id="body"></div></div><div id="toast"></div>
 <script id="libs">/*LIBS*/</script>
 <script>
 const $=s=>document.querySelector(s),E=(t,c,h)=>{const e=document.createElement(t);if(c)e.className=c;if(h!=null)e.innerHTML=h;return e};
 qrcode.stringToBytes=qrcode.stringToBytesFuncs['UTF-8'];
-let app=null;if(window.qt)new QWebChannel(qt.webChannelTransport,c=>app=c.objects.app);
+let app=null;const bridge=new Promise(ok=>window.qt?new QWebChannel(qt.webChannelTransport,c=>ok(app=c.objects.app)):ok(null));
 const V=n=>getComputedStyle(document.documentElement).getPropertyValue('--'+n).trim();
 let toastT;function toast(t){const e=$('#toast');e.textContent=t;e.className='on';clearTimeout(toastT);toastT=setTimeout(()=>e.className='',2600)}
 const X=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -131,10 +136,13 @@ if(k=='horz')return P(x,y+u*.1,u,u*.8,[r(0,-1)?0:u*.4,r(0,1)?0:u*.4,r(0,1)?0:u*.
 if(k=='liquid'){const t=r(-1,0),b=r(1,0),l=r(0,-1),g=r(0,1),h=u*.5;return P(x,y,u,u,[t||l?0:h,t||g?0:h,b||g?0:h,b||l?0:h])}
 if(k=='diamond')return shape('diamond',x,y,u);if(k=='mosaic')return P(x+u*.08,y+u*.08,u*.84,u*.84,u*.12);return P(x,y,u+.5,u+.5,0)}
 /* один SVG: предпросмотр, экспорт и проверка берут одно и то же */
-function build(text,o=S){const q=qrcode(0,o.ec);q.addData(text);q.make();const n=q.getModuleCount(),u=1000/(n+o.m*2),z=o.m*u;
+const kept=(size,make)=>{const m=new Map;return(k,...a)=>{let v=m.get(k);if(v===undefined){v=make(...a);m.set(k,v);if(m.size>size)m.delete(m.keys().next().value)}return v}};
+const matrix=kept(40,(text,ec)=>{const q=qrcode(0,ec);q.addData(text);q.make();const n=q.getModuleCount(),dark=new Uint8Array(n*n);for(let r=0;r<n;r++)for(let c=0;c<n;c++)dark[r*n+c]=q.isDark(r,c);return{n,dark}});
+const dotsOf=kept(60,make=>make());
+function build(text,o=S){const q=matrix(o.ec+text,text,o.ec),n=q.n,u=1000/(n+o.m*2),z=o.m*u;
 const eye=(r,c)=>(r<7&&c<7)||(r<7&&c>=n-7)||(r>=n-7&&c<7),has=o.logo||o.ltext,hole=has?n*o.lsize/200+.4:0,free=(r,c)=>hole&&Math.abs(r+.5-n/2)<hole&&Math.abs(c+.5-n/2)<hole;
-const on=(r,c)=>r>=0&&c>=0&&r<n&&c<n&&q.isDark(r,c)&&!eye(r,c)&&!free(r,c);
-let d='';for(let r=0;r<n;r++)for(let c=0;c<n;c++)if(on(r,c))d+=module_(o.dot,z+c*u,z+r*u,u,(a,b)=>on(r+a,c+b),o.dsize);
+const on=(r,c)=>r>=0&&c>=0&&r<n&&c<n&&q.dark[r*n+c]&&!eye(r,c)&&!free(r,c);
+const d=dotsOf([o.ec,o.dot,o.m,hole,text].join('|'),()=>{const p=[];for(let r=0;r<n;r++)for(let c=0;c<n;c++)if(on(r,c))p.push(module_(o.dot,z+c*u,z+r*u,u,(a,b)=>on(r+a,c+b),o.dsize).replace(/\d+\.\d{3,}/g,v=>(+v).toFixed(2)));return p.join('')});
 let rings='',pups='';for(const[r,c]of[[0,0],[0,n-7],[n-7,0]]){const x=z+c*u,y=z+r*u;rings+=shape(o.ring,x,y,7*u)+shape(o.ring,x+u,y+u,5*u);pups+=shape(o.pupil,x+2*u,y+2*u,3*u)}
 const a=o.angle*Math.PI/180,dx=Math.cos(a)*500,dy=Math.sin(a)*500,st=`<stop stop-color="${o.c1}"/><stop offset="1" stop-color="${o.c2}"/>`;
 const def=o.fill=='linear'?`<linearGradient id="g" gradientUnits="userSpaceOnUse" x1="${500-dx}" y1="${500-dy}" x2="${500+dx}" y2="${500+dy}">${st}</linearGradient>`:o.fill=='radial'?`<radialGradient id="g" gradientUnits="userSpaceOnUse" cx="500" cy="500" r="620">${st}</radialGradient>`:'';
@@ -163,7 +171,7 @@ now=m.id;if(!m.src)return;jobs.push({...m,res:[]});if(jobs.length==1)step()}}
 const waits={};let scans=0;
 const mind=new Worker(URL.createObjectURL(new Blob(['var window=self;'+$('#libs').textContent+';self.jsQR=self.jsQR||window.jsQR;('+brain+')()'],{type:'text/javascript'})));
 mind.onmessage=({data:m})=>{const k=m.scan?'s'+m.scan:m.id,f=waits[k];delete waits[k];f&&f(m.scan?m.text:m.res)};
-async function check(b,text,id){const c=await raster(b,800);if(id!=run)return null;const src=await createImageBitmap(c);return new Promise(ok=>{waits[id]=ok;mind.postMessage({id,src,tests:TESTS,text,W:b.W,H:b.H},[src])})}
+async function check(b,text,id){const c=await raster(b,800);if(id!=run)return null;if(app)return new Promise(ok=>{waits[id]=ok;app.check(id,c.toDataURL('image/png'),text)});const src=await createImageBitmap(c);return new Promise(ok=>{waits[id]=ok;mind.postMessage({id,src,tests:TESTS,text,W:b.W,H:b.H},[src])})}
 async function scan(c){const src=await createImageBitmap(c),id=++scans;return new Promise(ok=>{waits['s'+id]=ok;mind.postMessage({scan:id,src},[src])})}
 let pop=null,timer,run=0,dragging=false,last={n:29,res:[],warn:[]};
 const score=()=>{const ok=last.res.filter(r=>r[1]).length,n=last.res.length||1,pen=last.warn.reduce((a,w)=>a+(w=='слабый контраст'?25:w=='фон носителя неизвестен'?5:10),0);return Math.max(0,Math.round(ok/n*100-pen))};
@@ -179,7 +187,7 @@ let seen='',frame=0;
 const TOO='Слишком много данных для одного кода. Сократи текст';
 /* то, что пойдёт в файл; null — кода нет, причину показываем */
 function ready(){if(blank()){toast('Сначала заполни «'+T[S.type][2][0]+'»');return null}try{return build(data())}catch(e){toast(TOO);return null}}
-function update(){if(!frame)frame=requestAnimationFrame(()=>{frame=0;paint()})}
+function update(){remember();if(!frame)frame=requestAnimationFrame(()=>{frame=0;paint()})}
 function paint(){const paper=$('#paper');if(!paper)return;const id=++run;clearTimeout(timer);for(const k in waits)if(k[0]!='s')delete waits[k];mind.postMessage({id});
 const none=t=>{paper.className='';paper.innerHTML='';paper.append(E('div','mu',t));seen='';last.res=[];last.none=true;chips()};
 if(blank())return none('Заполни «'+T[S.type][2][0]+'», и код появится здесь');
@@ -189,6 +197,11 @@ paper.className=(S.transp?'tr ':'')+(!S.transp&&'none plate'.includes(S.frame)?'
 if(look!=seen&&!dragging){sheet.classList.add('reveal');if(old&&old.classList.contains('sheet')){old.className='sheet gone';paper.replaceChildren(old,sheet);old.addEventListener('animationend',()=>old.remove(),{once:true})}else paper.replaceChildren(sheet)}else paper.replaceChildren(sheet);
 seen=look;last.n=b.n;timer=setTimeout(async()=>{let res;try{res=await check(b,text,id)}catch(e){return}if(!res||id!=run||!$('#bar'))return;const w=[],cs=[S.c1,S.ring_c,S.pup_c];if(S.fill!='solid')cs.push(S.c2);
 if(Math.min(...cs.map(contrast))<3.5)w.push('слабый контраст');if((S.logo||S.ltext)&&S.lsize>26)w.push('крупный логотип');if((S.logo||S.ltext)&&'LM'.includes(S.ec))w.push('для логотипа мала коррекция');if(S.m<2)w.push('узкие поля');if(S.transp)w.push('фон носителя неизвестен');last={n:b.n,res,warn:w};chips()},260)}
+const settle=(id,res)=>{const f=waits[id];delete waits[id];f&&f(JSON.parse(res))};
+/* всё, что набрано, переживает закрытие окна, смену темы и сбой страницы */
+let memo;const remember=()=>{clearTimeout(memo);memo=setTimeout(()=>{if(app){const o={...S,bt:undefined,vals:{...S.vals}};if(o.vals[2])o.vals[2]=[o.vals[2][0],''];if((o.logo||'').length>2e6)o.logo=null;app.remember(JSON.stringify(o))}},700)};
+const recall=t=>{try{const o=JSON.parse(t||'{}');for(const k in o)if(k in S&&(S[k]===null||o[k]===null||typeof o[k]==typeof S[k]))S[k]=o[k];if(!T[S.type])S.type=0}catch(e){}};
+function setTheme(css){$('#theme').textContent=css;meter()}
 const h=(p,t)=>p.append(E('h4','',t));
 function seg(p,list,get,set){const d=E('div','seg');list.forEach(([v,l])=>{const b=E('button',get()===v?'on':'',l);b.onclick=()=>{set(v);[...d.children].forEach(c=>c.className='');b.className='on';update()};d.append(b)});p.append(d);return d}
 function tiles(p,key,list,icon,cols){const d=E('div','g g'+cols);list.forEach(([v,l])=>{const b=E('button','tile'+(S[key]===v?' on':''),icon(v)+`<span>${l}</span>`);b.onclick=()=>{S[key]=v;[...d.children].forEach(c=>c.classList.remove('on'));b.classList.add('on');update()};d.append(b)});p.append(d)}
@@ -209,11 +222,12 @@ const I={qr:ic('<path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM20 1
 shape:ic('<circle cx="7.5" cy="7.5" r="3.5"/><path d="M14 4h6v6h-6zM4 14h6v6H4z"/><path d="M17 13l4 7h-8z"/>'),
 color:ic('<path d="M12 3c3 4 7 7 7 11a7 7 0 0 1-14 0c0-4 4-7 7-11z"/>'),logo:ic('<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-9 9"/>'),
 frame:ic('<path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M8 8h8v8H8z"/>'),
-stack:ic('<path d="M12 3l9 5-9 5-9-5zM3 13l9 5 9-5"/>'),scan:ic('<path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M4 12h16"/>')};
+stack:ic('<path d="M12 3l9 5-9 5-9-5zM3 13l9 5 9-5"/>'),down:ic('<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>'),clip:ic('<path d="M9 4h6v3H9zM9 5H6v16h12V5h-3"/>'),copy:ic('<path d="M8 8h11v12H8zM5 16V4h11"/>'),open:ic('<path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/>'),
+scan:ic('<path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M4 12h16"/>')};
 const head=(g,t,s)=>E('div','hd',`<div class="bd"><i>${g}</i></div><div><b>${t}</b><span>${s}</span></div>`);
 const RISK={dot:['star','spark','xcross','tri','quad'],pupil:['spark','plus','xcross','pinch','spin','dots9','vbars','hbars','shards']};
 function right(box){box.innerHTML='';const G=[I.shape,I.color,I.logo,I.frame],N=['Форма','Цвет','Логотип','Рамка'],top=E('div','seg tabs');box.append(head(G[S.tab],N[S.tab],['точки и глаза','заливка и фон','картинка в центре','подпись и поля'][S.tab]));top.style.alignSelf='center';N.forEach((t,i)=>{const b=E('button',S.tab==i?'on':'',G[i]);b.title=t;b.onclick=()=>{S.tab=i;right(box)};top.append(b)});box.append(top);
-h(box,'Готовые стили');const g=E('div','g g6');PR.forEach(([name,v])=>{const mini=build('LOVI',{...S,...v,logo:null,ltext:'',frame:'none',transp:false,ec:'L',m:1,corner:60}),b=E('button','pre',mini.svg.replace(/id="g"/g,`id="g${name}"`).replace(/url\(#g\)/g,`url(#g${name})`));b.title=name;b.onclick=()=>{Object.assign(S,v,{transp:false});right(box);update()};g.append(b)});box.append(g);
+h(box,'Готовые стили');const g=E('div','g g6');PR.forEach(([name,v])=>{const mini=PR.mini?.[name]??((PR.mini??={})[name]=build('LOVI',{...S,...v,logo:null,ltext:'',frame:'none',transp:false,ec:'L',m:1,corner:60})),b=E('button','pre',mini.svg.replace(/id="g"/g,`id="g${name}"`).replace(/url\(#g\)/g,`url(#g${name})`));b.title=name;b.onclick=()=>{Object.assign(S,v,{transp:false});right(box);update()};g.append(b)});box.append(g);
 if(S.tab==0){const XS=[['heart','Сердце'],['star','Звезда'],['spark','Искра'],['plus','Плюс'],['clover','Клевер'],['petals','Лепестки'],['xcross','Крест'],['pinch','Подушка'],['hex','Шестигранник'],['oct','Восьмигранник'],['gear','Солнце'],['drops','Капелька'],['cut','Срез'],['spin','Вихрь']];
 const ic=(p,key,list,fn)=>{tiles(p,key,list,fn,6);const g=p.lastChild;g.classList.add('mini');[...g.children].forEach((b,i)=>{b.title=list[i][1];b.querySelector('span').remove();if(RISK[key]?.includes(list[i][0])){b.classList.add('risk');b.title+=' · капризная, проверяй'}})};h(box,'Точки');ic(box,'dot',[['square','Квадрат'],['soft','Мягкие'],['circle','Круги'],['liquid','Капли'],['vert','Столбики'],['horz','Строки'],['diamond','Ромбы'],['mosaic','Мозаика'],...XS,['tri','Треугольник'],['quad','Четвёрки']],k=>FX[k]?ico(fx(k,3,3,18),1):dotIcon(k));
 const E5=[['square','Прямая'],['soft','Мягкая'],['circle','Круг'],['leaf','Лист'],['drop','Капля'],['notch','Выемка']];h(box,'Рамка глаза');ic(box,'ring',E5,k=>ico(FX[k]?fx(k,2,2,20)+fx(k,6,6,12):shape(k,2,2,20)+shape(k,6,6,12)));
@@ -226,23 +240,33 @@ input(box,'Или короткий текст / эмодзи',S.ltext,v=>{S.ltex
 if(S.tab==3){h(box,'Вид рамки');const fi={none:'M5 5h14v14H5Z',bottom:'M5 2h14v14H5ZM6 19h12v3H6Z',top:'M6 2h12v3H6ZM5 8h14v14H5Z',plate:'M3 1h18v22H3ZM6 4v12h12V4ZM7 19v2h10v-2Z',bubble:'M5 1h14v14H5ZM12 16l3 3h4v4H5v-4h4Z',corners:'M2 2h7v2H4v5H2ZM15 2h7v7h-2V4h-5ZM2 15h2v5h5v2H2ZM20 15h2v7h-7v-2h5ZM7 7h10v10H7Z'};
 tiles(box,'frame',[['none','Без'],['bottom','Снизу'],['top','Сверху'],['plate','Плашка'],['bubble','Облачко'],['corners','Уголки']],k=>ico(fi[k]),'3');input(box,'Подпись',S.cap,v=>{S.cap=v;update()});const a=E('div','g');swatch(a,'fc','Цвет рамки и подписи');box.append(a);range(box,'corner',0,160,'Скругление углов');range(box,'m',1,5,'Поля вокруг кода')}}
 const saveSvg=(n,s)=>app&&app.save('svg',n,s,0,0);
-function render(){const body=$('#body');body.innerHTML='';pop=null;[...$('#modes').children].forEach((b,i)=>b.className=i==S.mode?'on':'');
+function render(){if(app)remember();const body=$('#body');body.innerHTML='';pop=null;[...$('#modes').children].forEach((b,i)=>b.className=i==S.mode?'on':'');
 if(S.mode==0){seen='';const L=E('div','box'),M=E('div'),R=E('div','box');M.id='mid';
 const name=E('span','mu'),g=E('div','types'),form=E('div','g');name.style.textAlign='center';
 const fields=()=>{form.innerHTML='';name.textContent=T[S.type][1];vals().forEach((v,i)=>input(form,T[S.type][2][i],v,n=>{vals()[i]=n;update()},S.type==1?4:0))};
 T.forEach((t,i)=>{const b=E('button',i==S.type?'on':'',TI[i]);b.title=t[1];b.onclick=()=>{S.type=i;[...g.children].forEach(c=>c.className='');b.className='on';fields();update()};g.append(b)});fields();L.append(head(I.qr,'Что зашить','тип и содержимое'),g,name,form);
 M.innerHTML='<div id="stage"><div id="paper"></div></div><div id="pop"></div><div class="foot"><button id="bar" title="Подробности проверки"></button><hr><button id="cSz" title="Размер для печати"></button></div>';const ex=E('div','exp');
-const svg=E('button','main','Скачать SVG');svg.onclick=()=>{const b=ready();b&&saveSvg('lovi-qr.svg',b.svg)};const png=E('button','','PNG');png.onclick=async()=>{const b=ready();if(!b||png.disabled)return;png.disabled=true;png.textContent='…';try{const c=await raster(b,S.png),f=await new Promise(ok=>c.toBlob(ok)),u=await new Promise(ok=>{const r=new FileReader;r.onload=()=>ok(r.result);r.readAsDataURL(f)});app&&app.save('png','lovi-qr.png',u,0,0)}catch(e){toast('PNG не получился')}png.disabled=false;png.textContent='PNG'};const pdf=E('button','','PDF');pdf.onclick=()=>{const b=ready();b&&app&&app.save('pdf','lovi-qr.pdf',b.svg,b.W,b.H)};ex.append(svg,png,pdf);const sz=E('div','pxs');sz.title='Размер PNG, пикселей';seg(sz,[[1024,'1024'],[2048,'2048'],[4096,'4096']],()=>S.png,v=>S.png=v);ex.append(sz);M.append(ex);body.append(L,M,R);right(R);
+const svg=E('button','main',I.down+'Скачать SVG');svg.onclick=()=>{const b=ready();b&&saveSvg('lovi-qr.svg',b.svg)};const png=E('button','','PNG');png.onclick=async()=>{const b=ready();if(!b||png.disabled)return;png.disabled=true;png.textContent='…';try{const c=await raster(b,S.png),f=await new Promise(ok=>c.toBlob(ok)),u=await new Promise(ok=>{const r=new FileReader;r.onload=()=>ok(r.result);r.readAsDataURL(f)});app&&app.save('png','lovi-qr.png',u,0,0)}catch(e){toast('PNG не получился')}png.disabled=false;png.textContent='PNG'};const pdf=E('button','','PDF');pdf.onclick=()=>{const b=ready();b&&app&&app.save('pdf','lovi-qr.pdf',b.svg,b.W,b.H)};ex.append(svg,png,pdf);const sz=E('div','pxs');sz.title='Размер PNG, пикселей';seg(sz,[[1024,'1024'],[2048,'2048'],[4096,'4096']],()=>S.png,v=>S.png=v);ex.append(sz);M.append(ex);body.append(L,M,R);right(R);
 $('#bar').onclick=()=>{pop=pop=='chk'?null:'chk';chips()};$('#cSz').onclick=()=>{pop=pop=='sz'?null:'sz';chips()};update();chips()}
 else{const w=E('div','wide'),L=E('div','box'),R=E('div','box');w.append(L,R);body.append(w);
-if(S.mode==1){h(L,'По строке на код: имя;содержимое');const ta=input(L,'',S.batch,v=>{S.batch=v;clearTimeout(S.bt);S.bt=setTimeout(go,350)},14),c=E('div','cards'),all=E('button','btn ac','Сохранить все в папку');
+if(S.mode==1){L.append(head(I.stack,'Много кодов сразу','по строке на код: имя;содержимое'));const ta=input(L,'',S.batch,v=>{S.batch=v;clearTimeout(S.bt);S.bt=setTimeout(go,350)},14),c=E('div','cards'),all=E('button','btn ac','Сохранить все в папку');
 const rows=()=>S.batch.split('\n').map(l=>l.trim()).filter(Boolean).map((l,k)=>{const i=l.indexOf(';');return[i<0?'qr-'+(k+1):l.slice(0,i)||'qr-'+(k+1),i<0?l:l.slice(i+1)]});
 const make=(t,k)=>{try{return build(t).svg.replace(/id="g"/g,`id="g${k}"`).replace(/url\(#g\)/g,`url(#g${k})`)}catch(e){return null}};
-function go(){c.innerHTML='';rows().slice(0,24).forEach(([n,t],k)=>{const s=make(t,k);if(!s)return;const b=E('button','',s+X(n));b.onclick=()=>saveSvg(n+'.svg',s);c.append(b)});all.textContent=`Сохранить все в папку (${rows().length})`}
-all.onclick=()=>{const list=rows().map(([n,t],k)=>[n,make(t,k)]).filter(a=>a[1]);if(app&&list.length)app.batch(JSON.stringify(list))};
+const breathe=()=>new Promise(ok=>setTimeout(ok));let turn=0;
+async function go(){const my=++turn;remember();c.innerHTML='';let k=0;for(const[n,t]of rows().slice(0,24)){const s=make(t,k++);if(s){const b=E('button','',s+X(n));b.onclick=()=>saveSvg(n+'.svg',s);c.append(b)}if(k%6==0){await breathe();if(my!=turn)return}}all.textContent=`Сохранить все в папку (${rows().length})`}
+all.onclick=async()=>{if(all.disabled||!app)return;all.disabled=true;const src=rows(),list=[];let bad=0;for(let k=0;k<src.length;k++){const s=make(src[k][1],k);s?list.push([src[k][0],s]):bad++;if(k%15==14){all.textContent=`Готовлю ${k+1} из ${src.length}`;await breathe()}}all.disabled=false;all.textContent=`Сохранить все в папку (${src.length})`;if(bad)toast(`Не поместились в код: ${bad}`);if(list.length)app.batch(JSON.stringify(list))};
 L.append(all,E('div','mu','Стиль берётся из «Создать». Клик по коду сохранит один SVG, кнопка — все сразу. Показаны первые 24.'));R.append(c);go()}
-else{h(L,'Картинка с кодом');const dz=E('div','','Брось сюда или нажми');dz.id='drop';const fi=E('input');fi.type='file';fi.accept='image/*';fi.hidden=true;L.append(dz,fi);h(R,'Что внутри');const res=E('div','mu','Здесь появится содержимое');res.style.wordBreak='break-all';R.append(res);
-let turn=0;const read=f=>{if(!f)return;const my=++turn;res.textContent='Читаю…';const im=new Image;im.onload=()=>{const k=Math.min(1,1400/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=im.width*k;c.height=im.height*k;const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(im,0,0,c.width,c.height);URL.revokeObjectURL(im.src);scan(c).then(t=>{if(my==turn)res.textContent=t==null?'Код не найден':t||'Код пустой'})};im.onerror=()=>{if(my==turn)res.textContent='Это не картинка, открыть не вышло'};im.src=URL.createObjectURL(f)};dz.onclick=()=>fi.click();dz.ondragover=e=>e.preventDefault();dz.ondrop=e=>{e.preventDefault();read(e.dataTransfer.files[0])};fi.onchange=()=>{read(fi.files[0]);fi.value=''}}}}
-['Создать','Пачка','Сканер'].forEach((t,i)=>{const b=E('button','',[I.qr,I.stack,I.scan][i]+t);b.onclick=()=>{S.mode=i;render()};$('#modes').append(b)});render();
+else{L.append(head(I.scan,'Откуда прочитать','экран, файл или буфер'));const src=E('div','src'),fi=E('input');fi.type='file';fi.accept='image/*';fi.hidden=true;
+[['С экрана',I.frame,()=>app&&app.capture()],['Из файла',I.logo,()=>fi.click()],['Из буфера',I.clip,()=>app&&app.paste()]].forEach(([n,g,f])=>{const b=E('button','',g+n);b.onclick=f;src.append(b)});
+const dz=E('div','','<div class="none">'+I.logo+'Или брось картинку сюда</div>');dz.id='drop';L.append(src,dz,fi,E('div','mu','С экрана: код найдётся сам. Если их несколько, нажми на нужный.'));shown=R;results(null);
+const read=f=>{if(!f)return;if(!f.type.startsWith('image/')&&!/\.(png|jpe?g|webp|bmp|gif|heic|tiff?)$/i.test(f.name))return results([],'Это не картинка');results(null,'Читаю');const r=new FileReader;r.onload=()=>{if(app)return app.scan(r.result);const im=new Image;im.onload=()=>{const k=Math.min(1,1400/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=im.width*k;c.height=im.height*k;c.getContext('2d').drawImage(im,0,0,c.width,c.height);scan(c).then(t=>results(t==null?[]:[{kind:'Текст',rows:[['',t]],raw:t,url:''}]))};im.src=r.result};r.readAsDataURL(f)};
+dz.onclick=()=>fi.click();dz.ondragover=e=>e.preventDefault();dz.ondrop=e=>{e.preventDefault();read(e.dataTransfer.files[0])};fi.onchange=()=>{read(fi.files[0]);fi.value=''}}}}
+/* найденное: понятными строками, а не сырой начинкой */
+let shown=null;function results(list,note){if(!shown||!shown.isConnected&&S.mode!=2)return;shown.innerHTML='';if(!list||!list.length)return shown.append(E('div','none',I.qr+(note||(list?'QR-кода тут не нашёл. Попробуй крупнее или чётче':'Здесь появится, что зашито в коде'))));
+shown.append(head(I.qr,list.length>1?'Нашёл кодов: '+list.length:'Что внутри','прочитано на этом компьютере'));for(const o of list){const e=E('div','hit');e.append(E('div','hd','<b>'+X(o.kind)+'</b>'));for(const[a,b]of o.rows)e.append(E('p','',(a?'<span>'+X(a)+'</span>':'')+X(b)));const acts=E('div','acts'),add=(n,g,f,c)=>{const b=E('button',c||'',g+n);b.onclick=f;acts.append(b)};
+if(o.url)add('Открыть',I.open,()=>app&&app.open(o.url),'ac');add('Скопировать',I.copy,()=>{app&&app.copy(o.raw);toast('Скопировано')});add('Сделать свой',I.qr,()=>{S.type=/^https?:/i.test(o.raw)?0:1;S.vals[S.type]=[o.raw];S.mode=0;render()});e.append(acts);shown.append(e)}}
+function scanned(list,note){if(S.mode!=2){S.mode=2;render()}results(list,note)}
+['Создать','Пачка','Прочитать'].forEach((t,i)=>{const b=E('button','',[I.qr,I.stack,I.scan][i]+t);b.onclick=()=>{S.mode=i;remember();render()};$('#modes').append(b)});
+bridge.then(a=>{if(!a)return render();a.checked.connect(settle);a.recall(t=>{recall(t);render()})});
 </script></html>
 """

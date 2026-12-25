@@ -118,13 +118,15 @@ def vcard(text):
 def parse(question):
     """Настройки для make_qr или None, если это не просьба сделать код."""
     asked = re.match(r"\s*(?:а\s+)?(?:(?:сделай|создай|сгенерируй|нарисуй|нужен|хочу|дай)\w*\s+)?(?:мне\s+)?"
-                     r"(?:(?:красив\w+|фирменн\w+|строг\w+|креативн\w+)\s+)?"
+                     r"(?P<look>(?:[а-яё-]+(?:ый|ий|ой|ые|ие|ую)\s+){0,2})"
                      r"(?:qr|кьюар|куар)[- ]?(?:код\w*)?", question, re.I)
     if not asked:
         return None
     style = next((key for stem, key in (("строг", "strict"), ("фирменн", "brand"), ("креатив", "creative"))
                   if re.search(stem, URL.sub(" ", asked[0]), re.I)), "")
-    rest = question[asked.end():]
+    # «сделай красный круглый qr на …»: описание перед словом «qr» разбираем вместе с остальным
+    said = re.sub(r"(красив|фирменн|строг|креативн|нов)\w*\s*", "", asked["look"], flags=re.I)
+    rest = " " + said + question[asked.end():]
     found, rest = looks(rest)
     if style:
         found["style"] = style
