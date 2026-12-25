@@ -45,7 +45,7 @@ class Thread(QWidget):
 class HotKeyCard(kit.Card):
     def __init__(self, made, page, fresh):
         one = ready.tidy(made["one"]) if made.get("one") else None
-        super().__init__("star", one["name"] if one else "LOVI HotKey", "Готов, осталось включить" if one else "Продумываю сценарий")
+        super().__init__("auto", one["name"] if one else "LOVI HotKey", "Готов, осталось включить" if one else "Продумываю сценарий")
         self.made, self.page, self.thread = made, page, None
         self.service = service.shared(page.box.host)
         self.on = lens.Capsule("Включить", self.take, "ink", "check", 34)

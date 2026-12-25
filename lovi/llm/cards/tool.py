@@ -57,7 +57,7 @@ class ToolCard(kit.Card):
     def __init__(self, made, page, fresh):
         tool = toolbook.key_of(made.get("tool", ""))
         note, wishes, _ = toolbook.BOOK.get(tool, ("", (), ""))
-        super().__init__("star", skills.PLACES.get(tool, "Инструмент"), "Открыто" if made.get("opened") else note)
+        super().__init__("auto", skills.PLACES.get(tool, "Инструмент"), "Открыто" if made.get("opened") else note)
         self.made, self.page, self.tool = made, page, tool
         self.head.removeWidget(self.tile)
         self.tile.hide()
