@@ -33,11 +33,17 @@ class Slot:
         self.y = None
         self.spot = None                  # стоит не в ряду, а в своей точке (QPoint)
         self.slim = False                 # сжат до значка
+        self.quiet = False                # уступил место сообщению и сейчас вернётся
         self.x, self.w, self.g = None, 0.0, 0.0       # где стоит, какой ширины, какой отступ справа
         self.tx, self.tw, self.tg = 0.0, 0.0, 0.0     # и куда едет
         self.fade = QGraphicsOpacityEffect(widget)
         self.fade.setEnabled(False)
         widget.setGraphicsEffect(self.fade)
+
+    @property
+    def aim(self):
+        """Куда на самом деле идёт видимость."""
+        return 0.0 if self.quiet else self.goal
 
     def width(self, slim=False):
         name = "slim" if slim and hasattr(self.widget, "slim") else "natural"
@@ -97,7 +103,7 @@ class HeadRow(QObject):
     def settle(self):
         """Всё, что ещё в пути, сразу на место."""
         for slot in self.slots.values():
-            slot.at = slot.goal
+            slot.at = slot.aim
         self.solve()
         self.snap()
         self.timer.stop()
@@ -115,7 +121,7 @@ class HeadRow(QObject):
         """Нужно ли элементу место. Тающему место оставляем, пока он виден."""
         if slot.spot is not None or self.only is not None and slot.widget not in self.only:
             return False
-        return slot.goal > 0 or slot.at > .45
+        return slot.aim > 0 or slot.at > .45
 
     def needs(self):
         return sum(slot.width(slot.slim) + slot.gap for slot in self.row() if self.here(slot))
@@ -129,7 +135,7 @@ class HeadRow(QObject):
         middle = self.window.width() / 2
         was = {slot.widget: slot.slim for slot in row}
         for slot in row:
-            slot.slim = False
+            slot.slim = slot.quiet = False
 
         def spare(width):
             """Сколько места между рядом и переключателем такой ширины, когда он стоит по центру."""
@@ -146,9 +152,17 @@ class HeadRow(QObject):
             if spare(now) >= (SPARE if was.get(widget) else 0):
                 break
             slot.slim = True
+        if getattr(centre, "speaking", False):   # сообщению тесно и так: пара плашек молчит, пока оно на экране
+            for widget in self.squeeze:
+                if self.anchor - self.needs() - AIR - now - (left + 8) >= 0:
+                    break
+                if widget in self.slots:
+                    self.slots[widget].quiet = True
+            if self.centre_slim:
+                now = max(small, min(wide, self.anchor - self.needs() - AIR - left - 8))   # словам всё, что осталось
         if spare(now) < 0:                       # совсем тесно: уходящие не доигрывают, место нужно живым
             for slot in row:
-                if slot.goal == 0:
+                if slot.aim == 0:
                     slot.at = 0.0
         edge = float(self.anchor)
         for slot in row:
@@ -184,9 +198,9 @@ class HeadRow(QObject):
 
     def far(self):
         """Кому-то ещё ехать?"""
-        if any(slot.at != slot.goal or abs(slot.x - slot.tx) + abs(slot.w - slot.tw) > .3 for slot in self.row()):
+        if any(slot.at != slot.aim or abs(slot.x - slot.tx) + abs(slot.w - slot.tw) > .3 for slot in self.row()):
             return True
-        if any(slot.at != slot.goal for slot in self.slots.values()):
+        if any(slot.at != slot.aim for slot in self.slots.values()):
             return True
         return self.centre is not None and not self.centre.isHidden() and abs(self.cx - self.tcx) + abs(self.cw - self.tcw) > .3
 
@@ -213,7 +227,7 @@ class HeadRow(QObject):
             self.cx, self.cw = self.tcx, self.tcw
         if not self.window.isVisible() or reduced_motion():      # некому смотреть: сразу на место
             for slot in self.slots.values():
-                slot.at = slot.goal
+                slot.at = slot.aim
             self.solve()
             self.snap()
         elif self.far() and not self.timer.isActive():
@@ -227,9 +241,9 @@ class HeadRow(QObject):
         step, self.last = min(now - self.last, .05), now
         turn = False
         for slot in self.slots.values():
-            if slot.at != slot.goal:
+            if slot.at != slot.aim:
                 move, before = step / SECONDS, slot.at
-                slot.at = min(slot.goal, slot.at + move) if slot.goal > slot.at else max(slot.goal, slot.at - move)
+                slot.at = min(slot.aim, slot.at + move) if slot.aim > slot.at else max(slot.aim, slot.at - move)
                 turn = turn or before > .45 >= slot.at
         if turn:                             # растаял: пора смыкаться
             self.solve()
@@ -275,7 +289,7 @@ class HeadRow(QObject):
         if slot.gap is not None and slot.spot is None and slot.tw > 1:     # пока щёлка узкая, показывать нечего
             room = max(0.0, min(1.0, (slot.w / slot.tw - .55) / .4))
         shade = max(0.0, (ease(slot.at) - .3) / .7) * room * (0.0 if cover else 1.0)
-        alive = (slot.at > 0 or slot.goal > 0) and not (cover and slot.w < 2)
+        alive = (slot.at > 0 or slot.aim > 0) and not (cover and slot.w < 2)
         if alive == slot.widget.isHidden():
             slot.widget.setVisible(alive)
         slot.fade.setEnabled(shade < 1.0)  # целиком видимое рисуется как обычно

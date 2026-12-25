@@ -1,7 +1,7 @@
-"""«Живая рамка»: этим компьютером управляют с другого. Край окна загорается, сверху язычок с устройством,
-а место, где что-то поменялось, подсвечено. Окно спрятано, значит об этом скажет плашка в углу экрана."""
-from PySide6.QtCore import QEasingCurve, QPoint, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QFontMetricsF, QGuiApplication, QPainterPath, QPen
+"""«Свет»: этим компьютером управляют с другого. Сверху зажигается тонкая полоска света, на месте переключателя
+проступают слова, по краю окна мягкое свечение. Окно спрятано, значит об этом скажет плашка в углу экрана."""
+from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QTimer
+from PySide6.QtGui import QColor, QFontMetricsF, QGuiApplication, QLinearGradient, QPen, QRadialGradient
 from PySide6.QtWidgets import QWidget
 
 from ..hotkey import art
@@ -14,7 +14,7 @@ from . import catalog
 from .service import word
 
 STAY = 2400          # мс: столько рамка горит после последнего действия
-HIGH = 46            # язычок закрывает переключатель целиком: из-под него ничего не торчит
+LONGEST, SHORTEST = 270, 150        # длиннее строка режется многоточием, а короче этого не сжимается
 LEFT = Qt.AlignLeft | Qt.AlignVCenter
 
 
@@ -41,14 +41,43 @@ def told(service, key, value):
             "mute": ("выключил звук" if service.muted else "вернул звук", "vol", ""), "drop": ("отменил дело", "x", "jobs"), "update": ("обновляюсь", "again", "update")}.get(key)
 
 
+class Words:
+    """«☾ MacBook выключусь через 1 ч». Тесно — вместо слова «MacBook» его значок в конце."""
+
+    def __init__(self, who, line, icon):
+        self.who, self.line, self.icon = who, line, icon
+        size = QFontMetricsF(face(13, 700))
+        self.line_wide = min(float(LONGEST), size.horizontalAdvance(line) + 2)
+        self.who_wide = size.horizontalAdvance(who) + 2
+
+    def wide(self, short):
+        return 8 + 16 + 8 + (min(self.line_wide, SHORTEST) if short else self.line_wide) + 8 + (16 if short else self.who_wide) + 8
+
+    def paint(self, p, box):
+        short = box.width() < self.wide(False) - 2
+        rest = self.wide(short) - (min(self.line_wide, SHORTEST) if short else self.line_wide)
+        line = min(self.line_wide, max(SHORTEST, box.width() - rest))
+        x = box.center().x() - (rest + line) / 2 + 8
+        y, middle = box.center().y(), box.center().y() - 8
+        art.sign(p, self.icon, QRectF(x, middle, 16, 16), T["ac"], 2.2)
+        x += 24
+        if not short:
+            text(p, QRectF(x, y - 11, self.who_wide, 22), self.who, 13, T["mu"], 700, align=LEFT)
+            x += self.who_wide + 8
+        text(p, QRectF(x, y - 11, line, 22), self.line, 13, T["fg"], 700, align=LEFT, elide=True)
+        if short:
+            art.sign(p, "laptop" if self.who in ("MacBook", "Ноутбук") else "pc", QRectF(x + line + 8, middle, 16, 16), T["mu"])
+
+
 class Edge(QWidget):
-    """Рамка поверх окна программы. Мышь её не видит, работать не мешает."""
+    """Свет поверх окна программы. Мышь его не видит, работать не мешает. Слова говорит переключатель в шапке:
+    место им отводит она сама, поэтому соседи расступаются, а не накрываются."""
 
     def __init__(self, host):
         super().__init__(host)
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
-        self.host, self.t, self.drop, self.ring = host, 0.0, 0.0, 0.0
-        self.line, self.icon, self.target, self.anims = "", "bolt", None, {}
+        self.host, self.t, self.beam = host, 0.0, 0.0
+        self.line, self.words, self.anims, self.mouth = "", None, {}, None
         self.rest = QTimer(self)
         self.rest.setSingleShot(True)
         self.rest.setInterval(STAY)
@@ -57,26 +86,32 @@ class Edge(QWidget):
         self.hide()
 
     # --- показать ---
-    def tell(self, who, line, icon, target=None):
-        self.line, self.icon = f"{who}: {line}", icon
+    def tell(self, who, line, icon):
+        self.line = f"{who}: {line}"
         host = self.host
         if not host.isVisible() or host.isMinimized():
             self.corner = self.corner or Corner()
             return self.corner.tell(who, line, icon)
-        self.target = target if target is not None and target.isVisible() else None
+        self.words = Words(who, line, icon)
+        switch = getattr(host, "switch", None)
+        self.mouth = switch if switch is not None and switch.isVisible() else None
         self.setGeometry(host.rect())
         self.show()
         self.raise_()
+        if hasattr(host, "raise_chrome"):            # свет ложится под кнопки шапки, а не на них
+            host.raise_chrome()
         self.setAccessibleName(self.line)
-        self.go("t", 1.0, 260)
-        self.go("drop", 1.0, 360)
-        self.ring = 0.0
-        self.go("ring", 1.0, 1100, QEasingCurve.OutCubic)
+        if self.mouth is not None:
+            self.mouth.say(self.words)
+        self.beam = self.beam if self.t > .5 else 0.0
+        self.go("t", 1.0, 420)
+        self.go("beam", 1.0, 760)
         self.rest.start()
 
     def leave(self):
-        self.go("drop", 0.0, 260, QEasingCurve.InCubic)
-        self.go("t", 0.0, 420, QEasingCurve.InOutCubic, self.hide)
+        if self.mouth is not None:
+            self.mouth.say(None)
+        self.go("t", 0.0, 520, QEasingCurve.InOutCubic, self.hide)
 
     def go(self, name, to, ms, curve=QEasingCurve.OutCubic, done=None):
         halt(self.anims.get(name))
@@ -84,65 +119,49 @@ class Edge(QWidget):
 
     # --- вид ---
     def paintEvent(self, _):
-        if self.size() != self.host.size():          # окно растянули, пока рамка горит
+        if self.size() != self.host.size():          # окно растянули, пока свет горит
             self.setGeometry(self.host.rect())
         p = painter(self)
-        box, radius, ink = QRectF(self.rect()), WINDOW["radius"], QColor(T["ac"])
-        for n in range(14):                          # свечение внутрь: чем дальше от края, тем слабее
-            glow = QColor(ink)
-            glow.setAlphaF(.17 * (1 - n / 14) ** 2 * self.t)
-            p.setPen(QPen(glow, 3))
-            by = 2.5 + n * 2.6
+        box, radius = QRectF(self.rect()), WINDOW["radius"]
+        p.setBrush(Qt.NoBrush)
+        for n in range(16):                          # свечение внутрь: чем дальше от края, тем слабее
+            glow = QColor(T["ac"])
+            glow.setAlphaF(.075 * (1 - n / 16) ** 2 * self.t)
+            p.setPen(QPen(glow, 3.4))
+            by = 1.7 + n * 2.9
             p.drawRoundedRect(box.adjusted(by, by, -by, -by), max(0, radius - by), max(0, radius - by))
-        ink.setAlphaF(self.t)
-        p.setPen(QPen(ink, 3))
-        p.drawRoundedRect(box.adjusted(1.5, 1.5, -1.5, -1.5), max(0, radius - 1.5), max(0, radius - 1.5))
-        if self.target is not None and self.ring < 1:
-            place = QRectF(self.target.rect()).translated(self.target.mapTo(self.host, QPoint(0, 0)))
-            by = 3 + 9 * self.ring
-            ring = QColor(T["ac"])
-            ring.setAlphaF((1 - self.ring) * self.t)
-            p.setPen(QPen(ring, 2.5))
-            place = place.adjusted(-by, -by, by, by)
-            p.drawRoundedRect(place, min(place.height() / 2, 24), min(place.height() / 2, 24))
-        self.tongue(p, box)
+        rim = QColor(T["ac"])
+        rim.setAlphaF(.42 * self.t)
+        p.setPen(QPen(rim, 1.5))
+        p.drawRoundedRect(box.adjusted(.75, .75, -.75, -.75), radius, radius)
+        middle = self.mouth.geometry().center().x() if self.mouth is not None and self.mouth.isVisible() else box.center().x()
+        self.light(p, float(middle), min(560.0, box.width() * .8))
+        if self.mouth is None and self.words is not None:
+            p.setOpacity(self.t)
+            self.words.paint(p, QRectF(box.center().x() - 260, 12, 520, 30))
 
-    middle, least = 0.0, 0.0
-
-    def between(self, box, need):
-        """Язычок встаёт точно на место переключателя и дальше соседей по шапке не вылезает."""
-        self.middle, self.least = box.center().x(), 0.0
-        head, dock = getattr(self.host, "head", None), getattr(self.host, "taskdock", None)
-        if head is None or dock is None or head.cx is None:
-            return box.left() + 40, box.right() - 40
-        shown = not head.centre.isHidden()
-        if shown:
-            self.middle, self.least = head.cx + head.cw / 2, head.cw + 16
-        strip, rail = dock.strip, dock.rail()
-        low = rail.geometry().right() if rail else strip.geometry().right() if strip.isVisible() else dock.left() - 11
-        row = [slot.x for slot in head.row() if slot.spot is None and slot.x is not None and slot.w > 1]
-        high = min([*row, self.host.drops.x()])
-        low, high = (min(low + 6, head.cx - 6), max(high - 6, head.cx + head.cw + 6)) if shown else (low + 6, high - 6)
-        if high - low < need:                        # тесно: закрываем собой весь ряд до кнопок окна, а не режем слова
-            high = self.host.drops.x() - 4
-            self.least = high - low
-        return low, high
-
-    def tongue(self, p, box):
-        item = face(13, 700)
-        need = QFontMetricsF(item).horizontalAdvance(self.line) + 62
-        low, high = self.between(box, need)
-        wide = min(high - low, max(need, self.least))
-        top = -HIGH * (1 - self.drop)
-        plate = QRectF(min(max(self.middle - wide / 2, low), high - wide), top, wide, HIGH)
-        path = QPainterPath()
-        path.addRoundedRect(plate.adjusted(0, -20, 0, 0), 17, 17)
+    def light(self, p, middle, wide):
+        """Полоска у верхнего края разгорается от середины, под ней мягкий конус."""
+        p.setPen(Qt.NoPen)
         p.save()
-        p.setClipRect(box)
-        p.fillPath(path, QColor(T["ac"]))
-        art.sign(p, self.icon, QRectF(plate.left() + 18, plate.center().y() - 9, 18, 18), "#FFFFFF")
-        text(p, plate.adjusted(44, 0, -14, 0), self.line, 13, "#FFFFFF", 700, align=LEFT, elide=True)
+        p.translate(middle, 0)
+        p.scale(wide / 2, 76)
+        cone = QRadialGradient(QPointF(0, 0), 1.0)
+        for at, alpha in ((0, .30), (.45, .10), (1, 0)):
+            colour = QColor(T["ac"])
+            colour.setAlphaF(alpha * self.t)
+            cone.setColorAt(at, colour)
+        p.setBrush(cone)
+        p.drawEllipse(QPointF(0, 0), 1.0, 1.0)
         p.restore()
+        half = wide * .43 * self.beam
+        line = QLinearGradient(middle - half, 0, middle + half, 0)
+        for at, alpha in ((0, 0), (.28, 1), (.72, 1), (1, 0)):
+            colour = QColor(T["ac"])
+            colour.setAlphaF(alpha * self.t)
+            line.setColorAt(at, colour)
+        p.setBrush(line)
+        p.drawRect(QRectF(middle - half, 0, half * 2, 2.2))
 
 
 class Corner(Over):

@@ -1,4 +1,4 @@
-"""«Живая рамка»: действия с другого устройства видны на экране, а имя хозяина не пишем."""
+"""«Свет»: действия с другого устройства видны на экране, а имя хозяина не пишем."""
 import os
 import tempfile
 import time
@@ -7,7 +7,7 @@ import unittest
 home = tempfile.mkdtemp()
 os.environ.update(QT_QPA_PLATFORM="offscreen", HOME=home, XDG_DATA_HOME=home, APPDATA=home, LOVI_ACCOUNT="0")
 from PySide6.QtCore import QObject, Signal
-from PySide6.QtWidgets import QApplication, QPushButton, QWidget
+from PySide6.QtWidgets import QApplication, QWidget
 
 app = QApplication.instance() or QApplication([])
 from lovi.devices import catalog, edge, service
@@ -79,12 +79,10 @@ class Look(unittest.TestCase):
     def test_lights_and_goes_out(self):
         host = QWidget()
         host.resize(900, 600)
-        button = QPushButton("x", host)
-        button.setGeometry(700, 10, 60, 36)
         host.show()
         frame = edge.Edge(host)
         frame.rest.setInterval(900)
-        frame.tell("MacBook", "выключусь через 1 ч", "moon", button)
+        frame.tell("MacBook", "выключусь через 1 ч", "moon")
         spin(.7)
         self.assertEqual((frame.line, frame.t, frame.size()), ("MacBook: выключусь через 1 ч", 1.0, host.size()))
         host.resize(1000, 640)

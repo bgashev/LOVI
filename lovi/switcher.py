@@ -9,7 +9,7 @@ from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
 from .parts import font
-from .widgets import T, groove, thumb
+from .widgets import T, animate, groove, thumb
 
 AI, TOOLS = 0, 1
 NAMES = ("LOVI AI", "Инструменты")
@@ -51,6 +51,7 @@ class Switcher(QWidget):
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.TabFocus)
         self.setAccessibleName("LOVI AI и инструменты")
+        self.said, self.talk, self.talking = None, 0.0, None      # слова с другого устройства и насколько они видны
         self.moving = self.animation(lambda v: self.put("slide", v))
         self.place()
 
@@ -90,7 +91,34 @@ class Switcher(QWidget):
         return [wide + (ICON - wide) * self.fold
                 for wide in (metrics.horizontalAdvance(name) + AIR for name in NAMES)]
 
+    # --- сообщение на месте переключателя ---
+    speaking = False
+
+    def say(self, message):
+        """Уступить место словам (None — вернуться). Кнопки тают, шапка раздвигается, проступают слова; назад наоборот."""
+        if message is not None:
+            self.said = message
+            self.turn(True)
+        if self.talking is not None:
+            self.talking.stop()
+        self.talking = animate(self, float(self.talk), 0.0 if message is None else 1.0, 420, self.fade, QEasingCurve.InOutQuad, lambda: setattr(self, "talking", None))
+
+    def fade(self, value):
+        self.talk = value
+        if self.speaking and value < .5 and self.talking is not None and self.talking.endValue() == 0:
+            self.turn(False)
+        self.update()
+
+    def turn(self, on):
+        self.speaking = on
+        head = getattr(self.parentWidget(), "head", None)
+        if head is not None:
+            head.arrange()
+
     def width_when(self, folded):
+        return self.said.wide(folded) if self.speaking else self.tabs_when(folded)
+
+    def tabs_when(self, folded):
         metrics = QFontMetricsF(font(11))
         return PAD * 2 + sum(ICON if folded else metrics.horizontalAdvance(name) + AIR for name in NAMES)
 
@@ -99,8 +127,9 @@ class Switcher(QWidget):
 
     def lay(self, x, width):
         """Место и ширину даёт шапка (headrow); насколько свёрнут, видно по самой ширине."""
-        full, small = self.width_when(False), self.width_when(True)
-        self.fold = max(0.0, min(1.0, (full - width) / (full - small)))
+        full, small = self.tabs_when(False), self.tabs_when(True)
+        if not self.speaking:
+            self.fold = max(0.0, min(1.0, (full - width) / (full - small)))
         spot = QRect(round(x), 12, round(x + width) - round(x), HIGH)
         if spot != self.geometry():
             self.setFixedSize(spot.size())
@@ -129,7 +158,7 @@ class Switcher(QWidget):
         pass   # не тащим окно за переключатель
 
     def mouseReleaseEvent(self, event):
-        if event.button() == Qt.LeftButton and self.rect().contains(event.position().toPoint()):
+        if not self.speaking and event.button() == Qt.LeftButton and self.rect().contains(event.position().toPoint()):
             self.picked.emit(self.index(event.position()))
 
     def keyPressEvent(self, event):
@@ -143,16 +172,29 @@ class Switcher(QWidget):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
         night = QColor(T["bg"]).lightness() < 128
+        if self.talk > 0 and self.said is not None:
+            heard = max(0.0, self.talk * 2 - 1)
+            if heard:
+                p.setOpacity(heard)
+                self.said.paint(p, QRectF(self.rect()).translated(0, 5 * (1 - heard)))
+            if self.talk >= .5:
+                return p.end()
+        clear, back = 1 - min(1.0, self.talk * 2), QRectF(self.rect())
+        if self.talk > 0:                           # кнопки тают на своём месте, пока вокруг расступаются
+            wide = sum(self.widths()) + PAD * 2
+            back = QRectF((self.width() - wide) / 2, 0, wide, self.height())
+            p.setOpacity(clear)
         if night:                                   # чёрная плашка, как у кнопок слева; выбранный раздел тёмно-серый
             p.setPen(Qt.NoPen)
             p.setBrush(QColor("#000000"))
-            p.drawRoundedRect(QRectF(self.rect()), 12, 12)
+            p.drawRoundedRect(back, 12, 12)
         else:
-            groove(p, QRectF(self.rect()), 12)
+            groove(p, back, 12)
         if self.hasFocus():
             p.setPen(QPen(QColor(T["ac"]), 1))
             p.setBrush(Qt.NoBrush)
             p.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 12, 12)
+        p.translate(back.left(), 0)
         first, second = self.box(0), self.box(1)
         k = self.slide
         pill = QRectF(first.x() + (second.x() - first.x()) * k, first.y(),
@@ -169,12 +211,12 @@ class Switcher(QWidget):
             near = 1.0 - min(1.0, abs(k - i))
             colour = QColor(T["fg" if near > .5 or self.over == i else "mu"])
             if words > 0:
-                p.setOpacity(words)
+                p.setOpacity(words * clear)
                 p.setPen(colour)
                 p.setFont(font(11))
                 p.drawText(here, Qt.AlignCenter, name)
             if words < 1:   # свёрнут: вместо подписей значки
-                p.setOpacity(1 - words)
+                p.setOpacity((1 - words) * clear)
                 (spark if i == AI else tiles)(p, here.center(), 6.0, colour)
-            p.setOpacity(1)
+            p.setOpacity(clear)
         p.end()

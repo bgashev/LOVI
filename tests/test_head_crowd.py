@@ -51,6 +51,14 @@ def put(window, shown, count):
     window.raise_chrome()
 
 
+def calm(window):
+    """Доиграть всё, что ещё едет."""
+    window.head.settle()
+    for _ in range(3):
+        window.taskdock.strip.step(1.0)
+        window.taskdock.adapt()
+
+
 def boxes(window):
     """Всё, что видно в верхней строке: имя → место."""
     head, found = window.head, {}
@@ -165,6 +173,45 @@ class Crowd(unittest.TestCase):
                         break
                     time.sleep(.004)
         print(f"\nкадров: {frames}")
+        self.assertFalse(bad, "\n" + "\n".join(bad[:25]))
+
+    def test_message_from_afar_pushes_nobody_over(self):
+        """«Свет»: слова занимают место переключателя, соседи расступаются и возвращаются как были."""
+        from lovi.devices.edge import Edge
+        window, bad, frames = self.window, [], 0
+        light = Edge(window)
+        light.rest.setInterval(600)
+        with mock.patch.object(headrow, "reduced_motion", lambda: False), mock.patch.object(taskdock, "reduced_motion", lambda: False):
+            for screen in ("tools", "talk", "loader"):
+                window.resize(1100, 740)
+                self.go(screen)
+                for wide in (720, 900, 1100):
+                    window.setMinimumSize(720, 620)
+                    window.resize(wide, 700)
+                    app.processEvents()
+                    for some, count in (((), 0), (("update", "moon", "strip"), 12)):
+                        for line in ("выключусь через 1 ч", "запустил «Рабочее место и музыка для вечера»"):
+                            put(window, (*some, *(("catcher", "login") if screen == "loader" else ())), count)
+                            calm(window)
+                            before = {n: b.getRect() for n, b in boxes(window).items()}
+                            light.tell("MacBook", line, "moon")
+                            end, said = time.monotonic() + 1.5, False
+                            while time.monotonic() < end:
+                                app.processEvents()
+                                frames += 1
+                                said = said or window.switch.speaking and window.switch.talk == 1 and window.switch.width() >= light.words.wide(True) - 1
+                                why = crash(window, 0)
+                                if why:
+                                    bad.append(f"{screen} {window.width()} {count} {line[:9]}: {why}")
+                                    break
+                                time.sleep(.004)
+                            if not said:
+                                bad.append(f"{screen} {window.width()} {count}: слова не поместились")
+                            calm(window)
+                            after = {n: b.getRect() for n, b in boxes(window).items()}
+                            if not why and (set(after) != set(before) or window.switch.speaking or window.switch.talk):
+                                bad.append(f"{screen} {window.width()} {count}: не вернулось {set(before) ^ set(after)}")
+        print(f"\nкадров с сообщением: {frames}")
         self.assertFalse(bad, "\n" + "\n".join(bad[:25]))
 
 

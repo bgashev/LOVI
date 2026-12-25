@@ -483,6 +483,7 @@ class Window(QWidget):
         self.island.edit.connect(self.edit_pins)
         self.island.reordered.connect(lambda keys: self.tools.reorder_pins(keys))
         self.tools.moved.connect(self.mark_island)
+        self.tools.moved.connect(lambda: self.taskdock.kept.look() if hasattr(self, "taskdock") else None)   # не ждём опроса: и мельком открытое видно
         self.tools.moved.connect(self.sync_page)
         self.theme_drop = None
         self.taskdock = TaskDock(self, store=Drafts())
@@ -3629,12 +3630,11 @@ class Window(QWidget):
             self.devices.touched.connect(self.show_touch)
 
     def show_touch(self, who, line, icon, where):
-        """Программой управляют с другого устройства: «Живая рамка» вокруг окна."""
+        """Программой управляют с другого устройства: сверху зажигается «Свет», на месте переключателя слова."""
         from .devices.edge import Edge
         if getattr(self, "live_edge", None) is None:
             self.live_edge = Edge(self)
-        spot = {"jobs": lambda: self.taskdock.button, "off": lambda: self.after.moon, "update": lambda: self.update_line}.get(where)
-        QTimer.singleShot(60, self, lambda: self.live_edge.tell(who, line, icon, spot() if spot else None))    # значок в шапке успеет появиться
+        self.live_edge.tell(who, line, icon)
 
     def sync_strip(self):
         self.head.want(self.strip, bool(self.strip.items()))
