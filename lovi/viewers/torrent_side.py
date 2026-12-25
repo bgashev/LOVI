@@ -428,9 +428,9 @@ class Undo(QWidget):
         p = painter(self)
         box = QRectF(6, 2, self.width() - 12, self.HIGH - 8)
         p.setPen(Qt.NoPen)
-        for grow, alpha in ((9, 10), (5, 18), (2, 26)):
-            p.setBrush(QColor(0, 0, 0, alpha))
-            p.drawRoundedRect(box.adjusted(-grow, -grow + 4, grow, grow + 4).intersected(QRectF(self.rect())), 22, 22)
+        for grow in range(6, -7, -1):       # много тонких слоёв: тень без ступенек
+            p.setBrush(QColor(0, 0, 0, 5))
+            p.drawRoundedRect(box.adjusted(-grow, -grow + 6, grow, grow + 6), 22 + grow, 22 + grow)
         p.setBrush(QColor(T["card"]))
         p.setPen(QPen(clear(T["fg"], .14), 1.4))
         p.drawRoundedRect(box, 22, 22)

@@ -136,7 +136,7 @@ class Rows(QWidget):
                 if not self.isVisible() or reduced_motion():
                     del self.rows[key]
         self.chosen &= set(keys)
-        self.setMinimumHeight(max(1, len(items) * ROW))
+        self.setMinimumHeight(max(1, len(items) * ROW + 84))      # запас: последняя строка поднимается над кнопками
         self.wake()
 
     # --- движение ---

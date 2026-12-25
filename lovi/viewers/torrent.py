@@ -4,7 +4,7 @@ import threading
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtGui import QColor, QKeySequence, QLinearGradient, QPainter, QShortcut
 from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QHBoxLayout,
                                QLineEdit, QMenu, QPlainTextEdit, QScrollArea,
                                QStackedWidget, QVBoxLayout, QWidget)
@@ -26,6 +26,47 @@ from .torrent_parts import Empty, Limits, Speed
 from .torrent_side import Offer, Side, Undo, when
 
 SORTS = (("queue", "По очереди"), ("name", "По имени"), ("share", "Почти готовые"), ("size", "Большие"), ("added", "Новые"))
+
+
+class Haze(QWidget):
+    """Лента уходит под кнопки и тает в фоне окна, а не обрывается ровной кромкой."""
+    HIGH = 128
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+
+    def paintEvent(self, _):
+        veil, colour = QLinearGradient(0, 0, 0, self.height()), QColor(T["bg"])
+        for n in range(11):                 # плавный разгон: ни начала, ни конца у дымки не видно
+            t = n / 10
+            k = min(1.0, t / .86)
+            colour.setAlphaF(k * k * (3 - 2 * k))
+            veil.setColorAt(t, colour)
+        QPainter(self).fillRect(self.rect(), veil)
+
+
+class Dock(QWidget):
+    """Кнопки внизу висят над лентой. Ширина ровно по кнопкам: рядом с ними строки нажимаются."""
+
+    def __init__(self, parent, *caps):
+        super().__init__(parent)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(0)
+        for cap in caps:
+            row.addWidget(cap)
+
+    def event(self, event):
+        done = super().event(event)
+        if event.type() == QEvent.LayoutRequest:
+            self.fit()
+        return done
+
+    def fit(self):
+        home = self.parentWidget()
+        self.adjustSize()
+        self.move((home.width() - self.width()) // 2, home.height() - self.height() - 6)
 
 
 class Viewer(ViewerWindow):
@@ -136,7 +177,10 @@ class Viewer(ViewerWindow):
         self.details.files.opened.connect(lambda path: self.item() and self.open_path(os.path.join(self.item().folder, path)))
         self.details.facts.pressed.connect(self.fact)
         self.watching = {}                  # что готовим к просмотру: (ключ, номер файла) → путь
-        line.addWidget(self.details)
+        beside = QVBoxLayout()
+        beside.setContentsMargins(0, 0, 0, 80)      # подробности кончаются над кнопками
+        beside.addWidget(self.details)
+        line.addLayout(beside)
         self.pages.addWidget(main)
         self.pages.addWidget(self.empty)
         holder = QVBoxLayout()
@@ -153,14 +197,9 @@ class Viewer(ViewerWindow):
         self.all_cap.add(self.speed_key)
         if self.host is not None and getattr(self.host, "after", None) is not None:
             self.all_cap.add(self.host.after.dock(self))  # «что сделать после загрузки»
-        dock = QHBoxLayout()
-        dock.setContentsMargins(0, 0, 0, 4)
-        dock.setSpacing(0)
-        dock.addStretch()
-        dock.addWidget(self.own_cap)
-        dock.addWidget(self.all_cap)
-        dock.addStretch()
-        self.root.addLayout(dock)
+        self.haze = Haze(self)
+        self.dock = Dock(self, self.own_cap, self.all_cap)
+        self.scroll.viewport().installEventFilter(self)
         self.toast = Undo(self, self.service)
         self.popup = Limits(self, self.service.engine, self.service.save_folder, self.choose_folder)
         for item in (*self.header.findChildren(Key), *self.findChildren(Key)):
@@ -199,6 +238,7 @@ class Viewer(ViewerWindow):
         self.service.refresh()
         self.rows.set(self.listed())
         self.pages.setCurrentIndex(0 if self.service.items or self.rows.rows or self.offered else 1)
+        self.lay_haze()
         self.own_cap.setVisible(bool(self.service.items))
         ready = next((i.key for i in self.service.items
                       if i.held and i.has_info and i.key not in self.asked), "")
@@ -257,11 +297,25 @@ class Viewer(ViewerWindow):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        if getattr(self, "dock", None):
+            self.dock.fit()
+            self.lay_haze()
         if getattr(self, "details", None):
             self.details.fit(372 if self.width() >= 1100 else 330)
             self.popup.hide()
             if self.toast.isVisible():
                 self.toast.fit()
+
+    def lay_haze(self):
+        view = self.scroll.viewport()
+        spot = view.mapTo(self, QPoint(0, 0))
+        self.haze.setGeometry(spot.x() - 4, self.height() - Haze.HIGH, view.width() + 8, Haze.HIGH)
+        self.haze.setVisible(self.pages.currentIndex() == 0 and bool(self.rows.items))
+
+    def eventFilter(self, watched, event):
+        if watched is self.scroll.viewport() and event.type() == QEvent.Resize:   # выехали подробности: лента уже
+            self.lay_haze()
+        return super().eventFilter(watched, event)
 
     def pick(self, key):
         item = self.item(key)
@@ -474,6 +528,7 @@ class Viewer(ViewerWindow):
         if good:
             self.offered = text
             self.pages.setCurrentIndex(0)
+            self.lay_haze()
             self.offer.open(True, params.name or "Magnet-ссылка")
         elif self.offered:
             self.offered = ""
@@ -622,7 +677,7 @@ class Viewer(ViewerWindow):
         number = next((n for n, i in enumerate(self.rows.items) if i.key == key), None)
         if number is None or self.rows.coming != key or not self.isVisible():
             return self.arrived()
-        self.scroll.ensureVisible(0, number * ROW + ROW // 2, 0, ROW // 2)
+        self.scroll.ensureVisible(0, number * ROW + ROW // 2, 0, ROW // 2 + 70)
         row = self.rows.rows[key]
         row.y, row.seen = row.goal, 1.0
         box = QRect(6, number * ROW + 3, self.rows.width() - 12, ROW - 10)
