@@ -173,7 +173,8 @@ def ago(when, now):
 
 
 class TaskButton(QAbstractButton):
-    """Капсула в шапке: кольцо общего хода и число дел."""
+    """Капсула в шапке: кольцо общего хода и число дел. В тесноте одно кольцо."""
+    natural, slim = 58, 34
 
     def __init__(self, dock):
         super().__init__(dock.host)
@@ -215,6 +216,7 @@ class TaskButton(QAbstractButton):
         count = len(running) or len(rows) or len(self.dock.unfinished())
         p.setPen(QColor(T["fg"]))
         p.setFont(font(12))
+        p.setOpacity(max(0.0, min(1.0, (self.width() - 44) / 14)))
         p.drawText(QRectF(30, 0, 22, 34), Qt.AlignCenter, str(count))
 
 

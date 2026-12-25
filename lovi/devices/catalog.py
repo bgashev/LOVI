@@ -23,12 +23,16 @@ GIVE = {g.key: g for g in (
     Give("buf", "clip", "В буфер", "Текст, он окажется в буфере там"),
     Give("msg", "ask", "Записка", "Текст появится на экране"))}
 LINKED = ("vid", "snd", "min", "txt")
-ACTS = ("set", "after", "off", "stop", "sleep", "lock", "mute", "drop")     # питание и звук: только тому, кто на связи
+ACTS = ("set", "after", "off", "stop", "sleep", "lock", "mute", "drop", "update")     # питание и звук: только тому, кто на связи
 LINK = re.compile(r"https?://[^\s<>\"']+", re.I)
 
 
 class Wrong(Exception):
     """Поручение не собрать; текст показываем человеку."""
+
+
+class Locked(Wrong):
+    """Нужен PIN."""
 
 
 def site(text):
@@ -92,6 +96,8 @@ def guess(text):
         minutes = (30 if "полчаса" in low else 60) if not long_ else int(long_[1]) * (1 if long_[2] == "мин" else 60)
         if 1 <= minutes <= 720:
             return "act", "set", minutes, "Через " + span(minutes)
+    if re.search(r"обнови", low):
+        return "act", "update", None, "Обновить LOVI"
     if re.search(r"\bспать|усни|усып", low):
         return "act", "sleep", None, "Усыпить"
     if re.search(r"заблокир|на замок", low):
@@ -121,6 +127,7 @@ def magnet(path):
         raise Wrong("это не торрент-файл")
     if params.ti.priv():
         raise Wrong("Закрытый трекер: по magnet такая раздача не скачается. Передай сам файл через LOVI Drop")
+    params.name = params.ti.name()
     line = engine.lt.make_magnet_uri(params)
     if len(line) > LIMIT:            # десятки трекеров: хватит первых
         head, *trackers = line.split("&tr=")

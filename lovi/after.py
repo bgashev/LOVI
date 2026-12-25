@@ -158,8 +158,17 @@ class Moon(QAbstractButton):
             self.wide = v
             self.fit()
 
+        head = getattr(self.parentWidget(), "head", None)
+        if head is not None and self in head.slots:      # в шапке ширину ведёт она
+            self.wide = self.target()
+            return head.arrange()
         self.anim = animate(self, float(self.wide), self.target(), 380, step,
                             QEasingCurve.OutBack)
+
+    slim = HIGH
+
+    def natural(self):
+        return self.target()
 
     def place(self, point, side):
         """side: 'left' — point это левый край и середина, 'right' — правый край."""
@@ -576,9 +585,8 @@ class After(QObject):
             if tasks is not None and not tasks.isHidden():
                 edge = min(edge, tasks.x())
             return QPoint(edge - 8, y), "right"
-        head = getattr(window, "head", None)
-        if head is not None:  # ряд шапки сам знает свой край, даже пока всё в пути
-            return QPoint(min(window.drops.x(), head.left()) - 8, 27), "right"
+        if getattr(window, "head", None) is not None:   # место в ряду шапки даёт сама шапка
+            return QPoint(0, 27), "row"
         near = [window.drops, getattr(getattr(window, "taskdock", None), "button", None)]   # кружок «Задач»
         edge = min(w.x() for w in near if w is not None and not w.isHidden())
         return QPoint(edge - 8, 27), "right"
@@ -596,12 +604,17 @@ class After(QObject):
                 self.moon.hide()
             self.menu.hide()
             return
-        self.moon.compact = self.moon.target() > spot[0].x()
-        self.moon.place(*spot)
         if head is not None:
+            slot = head.slots[self.moon]
+            own = None if spot[1] == "row" else spot[0] - QPoint(round(self.moon.target()), self.moon.height() // 2)
+            if own != slot.spot:
+                slot.spot = own
+                head.arrange()
             if not head.wanted(self.moon):
                 head.want(self.moon, True)
-        elif not self.moon.isVisible():
+        else:
+            self.moon.compact = self.moon.target() > spot[0].x()
+            self.moon.place(*spot)
             self.moon.show()
         if not self.menu.isVisible():
             self.moon.raise_()

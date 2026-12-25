@@ -48,17 +48,29 @@ class UpdateLine(QWidget):
         wide = QFontMetricsF(font(12)).horizontalAdvance(self.text) + (32 if self._dot() else 14) + 14
         return round(wide) + (22 if self.mode in ACTIONS else 0)
 
+    slim = HIGH
+
+    def natural(self):
+        return self.full_width()
+
     def fit(self):
-        self.setFixedWidth(HIGH if self.tight else self.full_width())
-        self.cross = QRectF(self.width() - 27, 4, 22, 22) if self.mode in ACTIONS and not self.tight else QRectF()
+        """Ширину даёт шапка (headrow): в тесноте вместо подписи кружок со стрелкой."""
+        head = getattr(self.parentWidget(), "head", None)
+        if head is not None and self in head.slots:
+            head.arrange()
+        else:
+            self.setFixedWidth(self.full_width())
+        self.tune()
+
+    def tune(self):
+        self.tight = self.width() < HIGH + 14
+        self.cross = QRectF(self.width() - 27, 4, 22, 22) if self.mode in ACTIONS and self.width() > self.full_width() - 6 else QRectF()
         self.setToolTip(" · ".join(x for x in (self.text, self.note) if x) if self.tight else
                         self.note or ("Скачать обновление" if self.mode == "offer" else ""))
         self.update()
 
-    def squeeze(self, on):
-        if on != self.tight:
-            self.tight = on
-            self.fit()
+    def resizeEvent(self, _):
+        self.tune()
 
     def _dot(self):
         return self.mode == "offer"
@@ -114,7 +126,10 @@ class UpdateLine(QWidget):
         p.setPen(QPen(edge, 1.2))
         p.setBrush(Qt.NoBrush)
         p.drawPath(shape)
-        if self.tight:
+        told = max(0.0, min(1.0, (self.width() - HIGH) / max(1, self.full_width() - HIGH)))   # подпись ↔ стрелка
+        shown = p.opacity()
+        if told < .5:
+            p.setOpacity(shown * (1 - told * 2))
             ink = QColor(T["on" if full else "bad" if self.mode == "error" else "fg"])
             p.setPen(QPen(ink, 1.8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
             c = QPointF(self.width() / 2, HIGH / 2)
@@ -122,6 +137,8 @@ class UpdateLine(QWidget):
             p.drawPolyline([c + QPointF(-4, .5), c + QPointF(0, 4.5), c + QPointF(4, .5)])
             p.drawLine(c + QPointF(-5, 8), c + QPointF(5, 8))
             return
+        p.setOpacity(shown * (told * 2 - 1))
+        p.setClipPath(shape)
         x = 14.0
         if self._dot():
             p.setPen(Qt.NoPen)
@@ -130,7 +147,7 @@ class UpdateLine(QWidget):
             x = 28.0
         p.setFont(font(12))
         p.setPen(QColor(T["on" if full else "bad" if self.mode == "error" else "fg"]))
-        p.drawText(QRectF(x, 0, self.width() - x, HIGH), Qt.AlignLeft | Qt.AlignVCenter, self.text)
+        p.drawText(QRectF(x, 0, self.full_width(), HIGH), Qt.AlignLeft | Qt.AlignVCenter, self.text)
         if not self.cross.isNull():
             c = self.cross.center()
             color = QColor(T["on" if full else "fg" if self.over == "cross" else "mu"])

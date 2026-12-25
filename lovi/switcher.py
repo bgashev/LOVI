@@ -4,7 +4,7 @@
 чтобы не спорить с названием и кнопками инструмента; вышли — подписи возвращаются."""
 import math
 
-from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QVariantAnimation, Signal
+from PySide6.QtCore import QEasingCurve, QPointF, QRect, QRectF, Qt, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
@@ -43,8 +43,6 @@ def tiles(p, at, size, colour):
 
 class Switcher(QWidget):
     picked = Signal(int)
-    aside = 0           # совсем узкое окно: чуть посторониться влево от соседей
-
     def __init__(self, parent):
         super().__init__(parent)
         self.current, self.folded = AI, False
@@ -54,7 +52,6 @@ class Switcher(QWidget):
         self.setFocusPolicy(Qt.TabFocus)
         self.setAccessibleName("LOVI AI и инструменты")
         self.moving = self.animation(lambda v: self.put("slide", v))
-        self.folding = self.animation(lambda v: self.put("fold", v))
         self.place()
 
     def animation(self, step):
@@ -66,8 +63,6 @@ class Switcher(QWidget):
 
     def put(self, name, value):
         setattr(self, name, value)
-        if name == "fold":
-            self.place()
         self.update()
 
     def go(self, animation, start, end):
@@ -85,9 +80,8 @@ class Switcher(QWidget):
             self.go(self.moving, self.slide, current)
         if folded != self.folded:
             self.folded = folded
-            self.go(self.folding, self.fold, 1.0 if folded else 0.0)
         for i, name in enumerate(NAMES):
-            if folded and i == self.over:
+            if self.fold > .5 and i == self.over:
                 self.setToolTip(name)
 
     def widths(self):
@@ -101,10 +95,17 @@ class Switcher(QWidget):
         return PAD * 2 + sum(ICON if folded else metrics.horizontalAdvance(name) + AIR for name in NAMES)
 
     def place(self):
-        width = round(sum(self.widths()) + PAD * 2)
-        self.setFixedSize(width, HIGH)
-        if self.parentWidget():
-            self.move((self.parentWidget().width() - width) // 2 - self.aside, 12)
+        self.setFixedSize(round(self.width_when(self.folded)), HIGH)
+
+    def lay(self, x, width):
+        """Место и ширину даёт шапка (headrow); насколько свёрнут, видно по самой ширине."""
+        full, small = self.width_when(False), self.width_when(True)
+        self.fold = max(0.0, min(1.0, (full - width) / (full - small)))
+        spot = QRect(round(x), 12, round(x + width) - round(x), HIGH)
+        if spot != self.geometry():
+            self.setFixedSize(spot.size())
+            self.move(spot.topLeft())
+            self.update()
 
     def box(self, i):
         wide = self.widths()
@@ -117,7 +118,7 @@ class Switcher(QWidget):
         over = self.index(event.position())
         if over != self.over:
             self.over = over
-            self.setToolTip(NAMES[over] if self.folded else "")
+            self.setToolTip(NAMES[over] if self.fold > .5 else "")
             self.update()
 
     def leaveEvent(self, _):

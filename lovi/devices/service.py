@@ -1,8 +1,11 @@
-"""Служба «Моих устройств»: кто есть, что делает, поручения туда и оттуда.
+"""Служба «Удалённого управления»: кто есть, что делает, поручения туда и оттуда.
 
-Сервер почти не нужен: один запрос при запуске и раз в полчаса, соединение только если компьютеров больше
-одного, проценты идут лишь пока на экран смотрят. Соседи по домашней сети говорят напрямую."""
+Сервер почти не нужен. С одним компьютером это запрос при запуске и раз в 12 часов. С несколькими соединение
+держит только тот, кем разрешили управлять, и тот, у кого открыт экран. Проценты каждый дорисовывает сам, по
+сети идут лишь поправки, когда расчёт разошёлся с делом. Соседи по домашней сети говорят напрямую."""
+import hashlib
 import http.client
+import json
 import os
 import secrets
 import socket
@@ -14,16 +17,23 @@ from collections import deque
 from PySide6.QtCore import QObject, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 
-from .. import nearby
+from .. import __version__, nearby, store
 from ..account import api, later, session
 from . import catalog
 from .wire import Line, Seal
 
-ROUND = 30 * 60_000        # как часто отмечаемся
-LOST = 5 * 60_000          # если соединения нет: проверяем поручения
-WATCH = 45.0               # столько рассказываем о себе после последнего взгляда
-NEAR, FAR = 3.0, 15.0      # поправки: по домашней сети и через сервер
+HOUR = 3600_000
+ALONE, HOPING, SEVERAL = 12 * HOUR, HOUR, 2 * HOUR      # как часто отмечаемся: один; один, но ждёт гостей; несколько
+LOST = 15 * 60_000         # соединения нет, а нами могут управлять: проверяем поручения
+WATCH = 200.0              # столько рассказываем о себе после последнего взгляда
+RENEW = 150_000            # смотрящий напоминает о себе
+NEAR, FAR = 3.0, 6.0       # чаще этого поправок не шлём
+SILENCE = 60.0             # а реже — тоже: смотрящий должен знать, что мы живы
+DRIFT = .03                # на столько расчёт смотрящего может ошибаться
+LINGER = 20_000            # экран закрыли: соединение ещё чуть живёт, вдруг вернутся
 PATIENCE = 7_000           # ждём ответа на поручение
+KEEP = 8                   # строк истории
+ASKS = {"0": 0, "15": 15 * 60, "x": 0}     # когда спрашивать PIN снова
 RECENT = 60 * 24 * 3600    # давно забытые компьютеры соединения не стоят
 
 
@@ -70,6 +80,12 @@ class Device:
         self.jobs, self.plans = [], []
         self.bye, self.after, self.mute = 0.0, False, False
         self.mac, self.heard = "", 0.0
+        self.version, self.fresh = "", ""       # что стоит и что вышло
+        self.stage, self.stage_share = "", 0.0  # обновление: load, wait, install или пусто
+        self.back_by = 0.0                      # перезапускается и вот-вот вернётся
+        self.finished = []
+        self.past = []                          # сделанное: {id, k, f, at, ok, why}
+        self.mail_on = False                    # по записи в базе он включён
 
     def hear(self, said):
         """Рассказ компьютера о себе."""
@@ -81,14 +97,37 @@ class Device:
         self.after, self.mute, self.control = bool(said.get("after")), bool(said.get("mute")), bool(said.get("ctl"))
         if isinstance(said.get("hk"), list):
             self.plans = [(str(a)[:40], str(b)[:40]) for a, b in said["hk"][:6]]
+        self.finished = [str(k)[:40] for k in said.get("fin", [])[:8]]
+        self.version, self.back_by = str(said.get("ver") or "")[:16], 0.0
+        stage, share, fresh = (said.get("up") or ["", 0, ""])[:3]
+        self.stage, self.stage_share, self.fresh = str(stage)[:8], max(0.0, min(1.0, float(share or 0))), str(fresh or "")[:16]
+        if isinstance(said.get("past"), list):
+            self.past = [row for row in map(old, said["past"][:KEEP]) if row]
         if said.get("mac"):
             self.mac = str(said["mac"])[:12]
+
+    def returning(self):
+        """Ушёл перезапуститься после обновления."""
+        return time.monotonic() < self.back_by
 
     def share(self):
         return sum(j.share() for j in self.jobs) / len(self.jobs) if self.jobs else 0.0
 
     def left(self):
         return max(0.0, self.bye - time.monotonic()) if self.bye else 0.0
+
+
+def old(row):
+    """Строка истории из сети: только то, что умеем показать."""
+    try:
+        return {"id": str(row["id"])[:40], "k": str(row["k"])[:12], "f": str(row["f"])[:80], "at": float(row["at"]), "ok": bool(row["ok"]), "why": str(row.get("why") or "")[:120]}
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None
+
+
+def tag(key):
+    """Короткое имя дела, одинаковое и после перезапуска."""
+    return hashlib.md5(repr(key).encode()).hexdigest()[:16]
 
 
 class Task:
@@ -122,20 +161,26 @@ class Service(QObject):
         self.asked.connect(self.take)
         self.answered.connect(lambda act: act())
         self.waiting, self.done_ids = {}, deque(self.host.settings.get("devices_done") or [], maxlen=80)
-        self.watched, self.watched_near, self.last_said, self.last_sign = 0.0, False, 0.0, None
+        self.watched, self.watched_near, self.last_said, self.last_sign, self.last_jobs = 0.0, False, 0.0, None, {}
+        self.glanced = 0.0
         self.view = ""               # на кого смотрим сейчас
         self.after = False
         self.muted = False
-        self.runs, self.owners, self.firsts, self.steps = {}, {}, {}, {}
+        self.runs, self.owners, self.firsts, self.steps, self.flows = {}, {}, {}, {}, {}
         self.round = QTimer(self)
         self.round.timeout.connect(self.hello)
         self.pulse = QTimer(self)
         self.pulse.setInterval(1000)
         self.pulse.timeout.connect(self.tick)
         self.look = QTimer(self)
-        self.look.setInterval(30_000)
+        self.look.setInterval(RENEW)
         self.look.timeout.connect(self.peek)
         self.over = False
+        self.renew, self.renewing = "", False     # кто попросил обновить; уже ставим
+        self.known, self.finished = {}, deque(maxlen=6)
+        self.gate, self.key, self.key_at = "", "", 0.0       # след ключа с сервера; сам ключ даёт только верный PIN
+        self.asked_at = -1e9
+        self.past, self.torrents = self.recall()
 
     # --- кто я --------------------------------------------------------------------
     @property
@@ -151,13 +196,18 @@ class Service(QObject):
 
     @property
     def control(self):
-        return bool(self.host.settings.get("device_control", False))
+        """Можно ли управлять этим компьютером: PIN задан и человек за ним не против."""
+        return bool(self.gate) and self.allowed
+
+    @property
+    def allowed(self):
+        return bool(self.host.settings.get("device_control", True))
 
     def allow(self, on):
         """Разрешить управлять этим компьютером. Включает только человек, сидящий за ним."""
         self.host.set_option("device_control", bool(on))
+        self.tell()                     # пока соединение ещё есть
         self.hello()
-        self.tell()
 
     def rename(self, name):
         name = " ".join(name.split())[:40]
@@ -176,7 +226,7 @@ class Service(QObject):
     def wake(self):
         if not self.over:
             self.pulse.start()
-            self.round.start(ROUND)
+            self.round.start(ALONE)
             self.hello()
 
     def hello(self):
@@ -185,7 +235,7 @@ class Service(QObject):
                 self.forget_all()
             return
         self.busy = True
-        said = {"p_id": self.ident, "p_name": self.name(), "p_kind": self.kind(), "p_os": nearby.system(), "p_control": self.control}
+        said = {"p_id": self.ident, "p_name": self.name(), "p_kind": self.kind(), "p_os": nearby.system(), "p_control": self.allowed}
         later.run(self, lambda: api.call("POST", "/rest/v1/rpc/lovi_hello", said, session.token()), self.met)
 
     def kind(self):
@@ -195,11 +245,17 @@ class Service(QObject):
 
     def met(self, answer, error):
         self.busy = False
+        self.asked_at = time.monotonic()
         if error or not isinstance(answer, dict) or not answer.get("secret"):
             return
         if self.seal is None or self.seal.secret != answer["secret"]:
             self.seal = Seal(answer["secret"])
             self.seal.secret = answer["secret"]
+        gate = str(answer.get("gate") or "")
+        if gate != self.gate:
+            self.gate = gate
+            if self.key and self.print_of(self.key) != gate:
+                self.key = ""                       # PIN сменили на другом компьютере
         fresh, macs = {}, self.host.settings.get("devices_mac") or {}
         for row in answer.get("devices") or []:
             d = self.devices.get(row["id"]) or Device(row["id"])
@@ -207,7 +263,8 @@ class Service(QObject):
             d.mac = d.mac or macs.get(d.id, "")
             if not d.on:
                 d.control, d.seen = bool(row["control"]), time.time() - float(row["ago"] or 0)
-            d.on = d.on or d.me
+            d.mail_on = not row.get("off") and float(row["ago"] or 0) < SEVERAL / 1000 + 900
+            d.on = d.me or d.on or d.mail_on and not d.sleep
             fresh[d.id] = d
         self.devices = fresh
         for errand in answer.get("errands") or []:
@@ -217,23 +274,143 @@ class Service(QObject):
         self.connect_line()
         self.changed.emit()
 
+    def far(self):
+        """Есть ли с кем говорить через сервер: не давно забытый и не сосед по комнате."""
+        return any(time.time() - d.seen < RECENT and not self.near(d.id) for d in self.others())
+
     def connect_line(self):
-        """Соединение нужно, только если есть с кем говорить и он не сидит в той же комнате."""
-        far = [d for d in self.others() if time.time() - d.seen < RECENT and not self.near(d.id)]
-        if far and self.seal:
+        """Соединение нужно тому, кем разрешили управлять, и тому, кто сейчас смотрит на других."""
+        looking = bool(self.view and self.view != self.ident) or time.monotonic() - self.glanced < LINGER / 1000
+        if self.seal and self.gate and (self.control or looking) and self.far():
             self.line.open(self.seal.room)
-        elif self.line.wanted and not self.view:
+        elif self.line.wanted:
             self.line.close()
+        self.pace()
+
+    def pace(self):
+        """Как часто беспокоить сервер."""
+        want = (SEVERAL if self.line.live or not self.control else LOST) if self.far() else HOPING if self.control else ALONE
+        if self.others() and want == HOPING:       # остальные рядом, по домашней сети
+            want = SEVERAL
+        if self.round.interval() != want:
+            self.round.start(want)
 
     def lined(self, up):
-        self.round.start(ROUND if up or not self.others() else LOST)
         if up:
-            self.say({"t": "who"})
+            self.say({"t": "hi"})
+            if self.view and self.view != self.ident:
+                self.peek()
+            elif time.monotonic() - self.glanced < LINGER / 1000:
+                self.say({"t": "who"})
         else:
             for d in self.others():
-                if not self.near(d.id):
-                    d.on = False
+                if d.on and not self.near(d.id):
+                    d.on = d.mail_on and self.asked_at > time.monotonic() - 60
             self.changed.emit()
+        self.pace()
+
+    def focus(self):
+        """Человек вернулся в окно LOVI: без PIN соединения нет, поэтому тихо переспросить, кто в сети."""
+        if not self.gate and self.others() and time.monotonic() - self.asked_at > 600:
+            self.hello()
+
+    # --- PIN ----------------------------------------------------------------------------
+    @staticmethod
+    def print_of(key):
+        return hashlib.sha256(key.encode()).hexdigest()
+
+    def unlocked(self):
+        """Введён ли PIN и не пора ли спросить снова."""
+        limit = ASKS.get(str(self.host.settings.get("remote_ask", "15")), 900)
+        if self.key and limit and time.monotonic() - self.key_at > limit:
+            self.key = ""
+        return bool(self.key) and self.print_of(self.key) == self.gate
+
+    def pin_open(self, code, told):
+        """Проверяет сервер. told(верно ли, строка человеку)."""
+        def done(answer, error):
+            if error:
+                return told(False, str(error))
+            if answer.get("ok"):
+                self.key, self.key_at = answer["key"], time.monotonic()
+                self.gate = self.print_of(self.key)
+                self.connect_line()
+                self.changed.emit()
+                return told(True, "")
+            from .pin import pause
+            told(False, pause(answer["wait"]) if answer.get("wait") else "PIN ещё не создан" if answer.get("none") else f"Не тот PIN. Осталось попыток: {answer.get('left', 0)}")
+        later.run(self, lambda: api.call("POST", "/rest/v1/rpc/lovi_pin_open", {"p_pin": code}, session.token()), done)
+
+    def pin_set(self, password, code, told):
+        """Новый PIN: сервер примет его только со свежим входом по паролю."""
+        email = (session.who() or {}).get("email") or ""
+
+        def work():
+            token = api.login(email, password)["access_token"]
+            try:
+                return api.call("POST", "/rest/v1/rpc/lovi_pin_set", {"p_pin": code}, token)
+            finally:
+                try:
+                    api.logout(token)           # это был вход на минуту, основной не трогаем
+                except api.Failure:
+                    pass
+
+        def done(answer, error):
+            if error:
+                return told(False, "Пароль не подходит" if error.code == "invalid_credentials" else str(error))
+            self.key, self.key_at = answer["key"], time.monotonic()
+            self.gate = self.print_of(self.key)
+            self.hello()
+            self.changed.emit()
+            told(True, "")
+        later.run(self, work, done)
+
+    # --- история ---------------------------------------------------------------------------
+    def recall(self):
+        try:
+            saved = json.loads((store.data_dir() / "remote.json").read_text("utf-8"))
+            return [row for row in map(old, saved.get("past", [])) if row][:KEEP], {str(k): str(v) for k, v in dict(saved.get("torrents") or {}).items()}
+        except (OSError, ValueError, TypeError, AttributeError):
+            return [], {}
+
+    def record(self, ident, kind, name, good=True, why=""):
+        """Порученное сделано: запомнить здесь и сказать тому, кто просил."""
+        row = {"id": ident, "k": kind, "f": name[:80], "at": round(time.time()), "ok": good, "why": why[:120]}
+        self.past = [row] + [p for p in self.past if p["id"] != ident][:KEEP - 1]
+        self.store_past()
+        self.say({"t": "done", "row": row})
+
+    def store_past(self):
+        try:
+            (store.data_dir() / "remote.json").write_text(json.dumps({"past": self.past, "torrents": self.torrents}, ensure_ascii=False), "utf-8")
+        except OSError:
+            pass
+
+    def fresh_past(self, d):
+        """Готовое, которое человек ещё не убрал с глаз."""
+        seen = self.host.settings.get("remote_seen") or []
+        return [row for row in d.past if row["id"] not in seen and time.time() - row["at"] < 2 * 86400]
+
+    def dismiss(self, idents):
+        self.host.set_option("remote_seen", [*(self.host.settings.get("remote_seen") or []), *idents][-60:])
+
+    def torrents_done(self):
+        engine = getattr(self.host, "torrents", None)
+        if not self.torrents or engine is None:
+            return
+        for item in engine.items:
+            if item.key in self.torrents and (item.finished or item.error):
+                self.torrents.pop(item.key)
+                self.record(tag(("torrent", item.key)), "tor", item.name, not item.error, "торрент остановился с ошибкой" if item.error else "")
+
+    def glance(self):
+        """Навели на полоску: узнать, кто сейчас на связи. Не чаще раза в минуту."""
+        if time.monotonic() - self.glanced < 60 or not self.others():
+            return
+        self.glanced = time.monotonic()
+        self.connect_line()
+        self.say({"t": "who"})
+        QTimer.singleShot(LINGER + 500, self, self.connect_line)
 
     def forget_all(self):
         if self.devices:
@@ -307,10 +484,15 @@ class Service(QObject):
             return
         kind, d = said.get("t"), self.devices.get(said.get("from"))
         if d is None:
-            if kind in ("who", "state", "watch"):
+            if kind in ("hi", "who", "state", "watch"):
                 self.hello()                      # новый компьютер: перечитаем список
             return
-        if kind in ("who", "watch"):
+        if kind == "hi":
+            d.on, d.sleep, d.heard, d.back_by = True, False, time.monotonic(), 0.0
+            self.changed.emit()
+        elif kind == "rest":
+            self.watched = 0.0
+        elif kind in ("who", "watch"):
             if kind == "watch":
                 self.watched, self.watched_near = time.monotonic() + WATCH, bool(near)
             d.on, d.sleep, d.heard = True, False, time.monotonic()
@@ -326,7 +508,15 @@ class Service(QObject):
             self.changed.emit()
         elif kind == "bye":
             d.on, d.sleep, d.jobs, d.bye, d.seen = False, bool(said.get("sleep")), [], 0.0, time.time()
+            d.back_by = time.monotonic() + 120 if said.get("again") else 0.0
             self.changed.emit()
+        elif kind == "done":
+            row = old(said.get("row"))
+            if row:
+                d.past = [row] + [p for p in d.past if p["id"] != row["id"]][:KEEP - 1]
+                self.changed.emit()
+                if self.view != d.id:
+                    self.herald(d, row)
         elif kind == "do":
             good, line = self.obey(said)
             self.say({"t": "got", "id": said.get("id"), "ok": good, "line": line}, to=d.id)
@@ -338,6 +528,12 @@ class Service(QObject):
         elif kind == "knock" and self.control:
             knock(str(said.get("mac", ""))[:12])
 
+    def herald(self, d, row):
+        """Экран того компьютера закрыт: сказать из трея."""
+        tray = getattr(self.host, "tray", None)
+        if tray:
+            tray.icon.showMessage(f"{d.name}: {'готово' if row['ok'] else 'не вышло'}", row["f"] + (f"\n{row['why']}" if row["why"] else ""), tray.icon.icon(), 6000)
+
     # --- что рассказываем о себе -----------------------------------------------------
     def tasks(self):
         """Дела этого компьютера: [ключ, вид, название, доля, секунд осталось]."""
@@ -345,12 +541,19 @@ class Service(QObject):
         now, found = time.monotonic(), []
         for job, _ in taskdock.collect(self.host):
             kind = {"loader": "vid", "viewtorrent": "tor"}.get(job.icon, "job")
-            found.append([str(abs(hash(job.key)))[:16], kind, job.name, max(0.0, min(1.0, float(job.share or 0))), job.cancel])
+            self.known[tag(job.key)] = job.outcome
+            found.append([tag(job.key), kind, job.name, max(0.0, min(1.0, float(job.share or 0))), job.cancel])
         hotkey = getattr(self.host, "hotkey", None)
         for name, context in list(getattr(hotkey, "running", {}).items()):
             kind, title = self.runs.get(name, ("hk", context.plan.get("name") or "Сценарий"))
             step, share = self.steps.get(name, (0, 0.0))
             found.append([name[:40], kind, title, min(1.0, (step + share) / max(1, len(context.plan["steps"]))), lambda name=name: hotkey.halt(name)])
+        now_keys = {row[0] for row in found}
+        for key, outcome in list(self.known.items()):       # что закончилось с прошлого раза и чем
+            if key not in now_keys:
+                del self.known[key]
+                if outcome and outcome() == "done":
+                    self.finished.append(key)
         rows = []
         for key, kind, title, share, cancel in found[:12]:
             at, base = self.firsts.setdefault(key, (now, share))
@@ -363,27 +566,40 @@ class Service(QObject):
         from ..timer import engine as timer
         clock = timer._shared
         going = clock is not None and clock.running and not clock.waiting and clock.act == "off"
-        said = {"t": "state", "jobs": [r[:5] for r in self.tasks()], "bye": round(clock.left()) if going else 0, "after": self.after, "mute": self.muted, "ctl": self.control}
+        host = self.host
+        fresh = (getattr(host, "release", None) or {}).get("version", "")
+        stage = "install" if self.renewing else "load" if fresh and host.stage == "load" else "wait" if fresh and self.renew else ""
+        said = {"t": "state", "ver": __version__, "up": [stage, round(getattr(host, "update_share", 0.0), 2) if stage == "load" else 0, fresh], "fin": list(self.finished), "jobs": [r[:5] for r in self.tasks()], "bye": round(clock.left()) if going else 0, "after": self.after, "mute": self.muted, "ctl": self.control}
         if full:
             hotkey = getattr(self.host, "hotkey", None)
             said["hk"] = [[one["id"], one["name"]] for one in (hotkey.all if hotkey else [])[:6]] if self.control else []
-            said["mac"] = hardware()
+            said["mac"], said["past"] = hardware(), self.past
         return said
 
     def tell(self, to=None, full=False):
         if self.seal is None or not self.others():
             return
         said = self.state(full)
-        self.last_said, self.last_sign = time.monotonic(), self.sign(said)
+        self.remember(said)
         self.say(said, to)
 
+    def remember(self, said):
+        self.last_said, self.last_sign = time.monotonic(), self.sign(said)
+        self.last_jobs = {j[0]: Task(*j, self.last_said) for j in said["jobs"]}
+
+    def drifted(self, said):
+        """Разошёлся ли с делом расчёт того, кто смотрит. Считаем так же, как он."""
+        return any(j[0] in self.last_jobs and abs(self.last_jobs[j[0]].share() - j[3]) > DRIFT for j in said["jobs"]) or bool(said["up"][0])
     @staticmethod
     def sign(said):
         """Что считать переменой: состав дел и отбой, но не проценты."""
-        return [j[0] for j in said["jobs"]], bool(said["bye"]), said["after"], said["mute"], said["ctl"]
+        return [j[0] for j in said["jobs"]], bool(said["bye"]), said["after"], said["mute"], said["ctl"], said["up"][0], said["up"][2]
 
     def tick(self):
         now = time.monotonic()
+        self.torrents_done()
+        if self.renew:
+            self.push_update()
         if self.after and not self.tasks():
             self.after = False
             self.power_off(1)
@@ -396,9 +612,9 @@ class Service(QObject):
         if now > self.watched or not self.others():
             return
         said = self.state()
-        pace = NEAR if self.watched_near else FAR
-        if now - self.last_said >= pace or (self.sign(said) != self.last_sign and now - self.last_said > 1.5):
-            self.last_said, self.last_sign = now, self.sign(said)
+        quiet = now - self.last_said
+        if quiet > SILENCE or quiet > 1.5 and self.sign(said) != self.last_sign or quiet > (NEAR if self.watched_near else FAR) and self.drifted(said):
+            self.remember(said)
             self.say(said)
 
     beats = 0
@@ -410,13 +626,19 @@ class Service(QObject):
     # --- смотрим на другой компьютер ---------------------------------------------------
     def watch(self, ident):
         """Открыли экран компьютера; пустая строка — закрыли."""
-        self.view = ident
+        before, self.view = self.view, ident
+        if not ident and str(self.host.settings.get("remote_ask", "15")) == "0":
+            self.key = ""                           # «каждый раз»: ушёл с экрана, и снова под замком
+        if before and before not in (ident, self.ident):
+            self.say({"t": "rest"}, to=before)
         if ident and ident != self.ident:
             self.connect_line()
-            self.peek()
+            if self.line.live or self.near(ident):
+                self.peek()
             self.look.start()
         else:
             self.look.stop()
+            QTimer.singleShot(LINGER, self, self.connect_line)
 
     def peek(self):
         d = self.devices.get(self.view)
@@ -437,11 +659,14 @@ class Service(QObject):
         d = self.devices.get(ident)
         if d is None or d.me:
             raise catalog.Wrong("выбери другой компьютер")
+        if not self.unlocked():
+            raise catalog.Locked("сначала PIN")
         if not d.control:
-            raise catalog.Wrong(f"Разреши управление на «{d.name}»: там открой «Мои устройства» и включи его")
+            raise catalog.Wrong(f"«{d.name}» только показывает себя. Управление включается на нём самом, в настройках LOVI ID")
+        self.key_at = time.monotonic()
         if key in catalog.GIVE:
             value = catalog.check(key, str(value or ""))
-        errand = {"t": "do", "id": secrets.token_hex(10), "do": key, "with": value}
+        errand = {"t": "do", "id": secrets.token_hex(10), "do": key, "with": value, "key": self.key}
         if key in catalog.ACTS:
             if not d.on or not self.say(errand, to=ident):
                 raise catalog.Wrong(f"«{d.name}» сейчас не на связи")
@@ -489,6 +714,8 @@ class Service(QObject):
         here = self.name()
         if not self.control:
             return False, f"На «{here}» управление выключено"
+        if self.print_of(str(said.get("key", ""))) != self.gate:
+            return False, "PIN сменили, введи новый"
         if not ident or ident in self.done_ids:
             return True, ""
         self.done_ids.append(ident)
@@ -507,12 +734,15 @@ class Service(QObject):
             value = catalog.check(key, str(value or ""))
             if key == "web":
                 QDesktopServices.openUrl(QUrl(value))
+                self.record(ident, key, catalog.title(key, value))
                 return f"Открыл на «{here}»"
             if key == "buf":
                 QGuiApplication.clipboard().setText(value)
+                self.record(ident, key, " ".join(value.split()))
                 return f"Лежит в буфере на «{here}»"
             if key == "msg":
                 self.note(value)
+                self.record(ident, key, " ".join(value.split()))
                 return f"Записка на экране «{here}»"
             if key == "tor":
                 return self.torrent(value)
@@ -525,6 +755,17 @@ class Service(QObject):
             if not hotkey.go(one):
                 raise catalog.Wrong("этот сценарий уже идёт")
             return f"«{one['name']}» пошёл"
+        if key == "update":
+            from .. import appupdate
+            if not appupdate.enabled():
+                raise catalog.Wrong("обновляется только установленная программа")
+            self.renew, self.renew_since = owner or "", time.monotonic()
+            if not self.renew:
+                self.renew = self.ident
+            if not self.host.release:
+                self.host.check_release()
+            self.push_update()
+            return ""
         if key == "set":
             self.power_off(max(1, min(720, int(value))))
             return f"«{here}» выключится через {catalog.span(max(1, min(720, int(value))))}"
@@ -561,6 +802,24 @@ class Service(QObject):
             raise catalog.Wrong("это дело уже закончилось")
         raise catalog.Wrong("эта версия LOVI такого ещё не умеет")
 
+    def push_update(self):
+        """Ведёт обновление, о котором попросили издалека: скачать, дождаться конца дел, поставить."""
+        host, owner = self.host, self.renew
+        if not host.release:
+            if time.monotonic() - self.renew_since > 40:
+                self.renew = ""
+                self.say({"t": "got", "id": "", "ok": False, "line": f"На «{self.name()}» и так свежая версия"}, to=owner)
+        elif host.stage == "error" and time.monotonic() - self.renew_since > 3:
+            self.renew, self.renewing = "", False
+            self.say({"t": "got", "id": "", "ok": False, "line": f"«{self.name()}» не смог обновиться"}, to=owner)
+        elif host.stage in ("offer", "error"):
+            self.renew_since = time.monotonic()
+            host.update_action()
+        elif host.stage == "ready" and not self.tasks() and not self.renewing:
+            self.renewing = True
+            self.tell()
+            QTimer.singleShot(1200, self, host.install_update)       # пусть последняя строка уйдёт
+
     def power_off(self, minutes):
         """Через таймер LOVI: за минуту он сам поднимет окно с кнопкой «Отменить»."""
         from ..timer import engine as timer
@@ -585,15 +844,18 @@ class Service(QObject):
         steps = [dict(step) for step in catalog.GIVE[key].steps]
         self.runs[name], self.owners[name] = (key, catalog.title(key, link)), owner
         hotkey.go({"id": name, "name": catalog.GIVE[key].title, "steps": steps, "on": False, "when": {"kind": "keys", "combo": ""}}, text=link)
+        self.flows[name] = hotkey.running.get(name)
         return ""
 
     def ran(self, name, line, good):
-        if self.runs.pop(name, None) is None:
-            return
-        self.steps.pop(name, None)
-        if not good:
-            self.say({"t": "got", "id": "", "ok": False, "line": f"«{self.name()}»: {line}"}, to=self.owners.get(name))
+        run, flow = self.runs.pop(name, None), self.flows.pop(name, None)
         self.owners.pop(name, None)
+        self.steps.pop(name, None)
+        if run is None:
+            return
+        good = good and line != "Остановлено"
+        made = [os.path.basename(p) for p in getattr(flow, "files", None) or []]
+        self.record(name[:40], run[0], made[-1] if good and made else run[1], good, "" if good else line)
 
     def torrent(self, link):
         from ..torrent import engine
@@ -601,7 +863,8 @@ class Service(QObject):
         if torrents is None:
             raise catalog.Wrong("торренты там не работают")
         try:
-            torrents.engine.add(engine.parse(link), torrents.save_folder())
+            self.torrents[torrents.engine.add(engine.parse(link), torrents.save_folder())] = catalog.title("tor", link)
+            self.store_past()
         except ValueError as problem:
             raise catalog.Wrong(str(problem)) from None
         torrents.refresh()
@@ -615,8 +878,17 @@ class Service(QObject):
     def shutdown(self):
         if self.over:
             return
-        self.say({"t": "bye"})
+        self.say({"t": "bye", **({"again": True} if self.renewing else {})})
         self.over = True
+        if self.others() and session.signed_in():       # одна строка: этот компьютер выключается
+            def gone():
+                try:
+                    api.call("POST", "/rest/v1/rpc/lovi_bye", {"p_id": self.ident}, session.token())
+                except api.Failure:
+                    pass
+            last = threading.Thread(target=gone, daemon=True)
+            last.start()
+            last.join(1.5)
         for timer in (self.round, self.pulse, self.look):
             timer.stop()
         if self.line.socket is not None:

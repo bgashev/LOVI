@@ -498,7 +498,7 @@ class Window(QWidget):
         self.radar.phone.connect(self.to_phone)
         self.strip = Strip(self)            # мои компьютеры; пока второго нет, полоски не видно
         self.strip.picked.connect(self.open_devices)
-        self.strip.resized.connect(self.place_drops)
+        self.strip.resized.connect(lambda: self.head.arrange() if hasattr(self, "head") else None)
         self.devices = self.devices_page = None
         self.spot = dropspot.Spot(self)
         self.late_done = False
@@ -689,7 +689,6 @@ class Window(QWidget):
         self.converter.setGeometry(self.rect())
         self.compressor.setGeometry(self.rect())
         self.tools.setGeometry(self.rect())
-        self.switch.place()
         self.gear_btn.move(16, 10)
         self.caption.move(60, 15)
         self.phone_page.setGeometry(self.rect())
@@ -1062,49 +1061,29 @@ class Window(QWidget):
         # для брошенного файла); сворачиваемся только внутри самого инструмента
         inside = self.section != TOOLS or (page is not None and not chat)
         self.switch_inside = inside
-        self.switch.set(switcher.AI if chat else switcher.TOOLS, inside or self.head_tight)
+        self.switch.set(switcher.AI if chat else switcher.TOOLS, inside)
         self.switch.setVisible(self.state == "home" and not self.peek and self.gate is None)
-        self.switch.place()
+        self.head.arrange()
         self.switch.raise_()
         self.home_back.setVisible(self.section != TOOLS and self.state == "home"
                                   and not self.peek and self.gate is None and not self.intro)
         self.home_back.raise_()
 
-    head_tight = switch_inside = False
+    switch_inside = False
 
     def head_moved(self):
-        self.after.place()
-        self.fit_head()
+        if self.after.menu.isVisible():
+            self.after.menu.hide() if not self.head.wanted(self.after.moon) else None
 
-    def fit_head(self):
-        """Соседи справа не должны доезжать до переключателя: сначала он сворачивается в значки,
-        потом уведомление об обновлении становится кружком. Считаем по местам, куда все едут, а не
-        по тем, где они сейчас, — иначе шапка дёргалась бы туда-сюда."""
-        if not hasattr(self, "switch") or not hasattr(self, "head") or self.switch.isHidden():
-            return
-        line, moon = self.update_line, self.after.moon
-        taken = 0.0
-        for widget, slot in self.head.slots.items():
-            if slot.goal and slot.gap is not None and slot.spot is None and widget is not line:
-                taken += widget.width() + slot.gap
-        if self.head.slots[moon].goal:
-            taken += moon.width() + 8
-        told, middle = self.head.slots[line].goal > 0, self.width() / 2
-        room = self.head.anchor - taken - 14 - middle           # от середины окна до первого соседа
-        wide = line.full_width() + 8 if told else 0
-        tight = room - wide < self.switch.width_when(False) / 2
-        was = line.width()
-        line.squeeze(told and room - wide < self.switch.width_when(True) / 2)
-        aside = max(0, round(self.switch.width_when(True) / 2 - (room - (line.width() + 8 if told else 0)))) if tight else 0
-        if aside != self.switch.aside:
-            self.switch.aside = aside
-            self.switch.place()
-        if tight != self.head_tight:
-            self.head_tight = tight
-            self.switch.set(self.switch.current, self.switch_inside or tight)
-        if line.width() != was:
-            self.head.slots[line].span = float(line.width())    # соседи смыкаются сразу, места и так мало
-            self.head.arrange()
+
+    def head_left(self):
+        """Докуда шапка занята слева: название программы, а в чате ещё капсула с историей."""
+        taken = self.caption.geometry().right() + 1 if self.head.wanted(self.caption) else 0
+        page = self.tools.page if self.section == TOOLS else None
+        rail = getattr(page, "rail", None) if page is not None and page.key == "llm" else None
+        if rail is not None and rail.isVisible():
+            taken = max(taken, rail.mapTo(self, QPoint(rail.width(), 0)).x())
+        return taken + 6 if taken else 0
 
     def switch_tab(self, tab):
         self.set_section(TOOLS)
@@ -1122,8 +1101,12 @@ class Window(QWidget):
             self.head.slots.pop(widget, None)
             self.head.add(widget, gap)
             self.head.slots[widget].y = 10 if widget in (self.phone_btn, self.strip, self.catcher, self.taskdock.button) else 12
-        for widget in (self.gear_btn, self.caption, self.after.moon):
+        self.head.add(self.after.moon, 8)
+        self.head.slots[self.after.moon].y = 27 - self.after.moon.height() // 2
+        for widget in (self.gear_btn, self.caption):
             self.head.add(widget)
+        self.head.squeeze = [self.update_line, self.after.moon, self.login_pill, self.strip, self.taskdock.button]
+        self.head.middle(self.switch, self.head_left)
         for widget in (self.gear_btn, self.caption, self.phone_btn):
             self.head.want(widget, True)
 
@@ -3604,7 +3587,7 @@ class Window(QWidget):
         QTimer.singleShot(800, self.spot.refresh)
         QTimer.singleShot(1200, self.wake_devices)
 
-    # --- мои устройства -------------------------------------------------------
+    # --- удалённое управление -------------------------------------------------------
     def wake_devices(self):
         from .devices import service as devices
         devices.wake(self)
@@ -3630,10 +3613,12 @@ class Window(QWidget):
         self.wake_devices()
         if not self.devices or ident not in self.devices.devices:
             return self.notice("Список устройств ещё не загрузился")
+        if not self.devices.gate:               # PIN ещё нет: рассказать, зачем он
+            return self.meet_device(self.devices.devices[ident])
         if self.devices_page is None:
             from .devices.page import DevicesPage
             self.devices_page = DevicesPage(self, self.devices)
-            self.devices_page.turned.connect(self.strip.show_current)
+            self.devices_page.turned.connect(self.devices_turned)
             self.devices_page.closed.connect(self.raise_chrome)
         self.skip_intro()
         self.close_drawer()
@@ -3643,6 +3628,29 @@ class Window(QWidget):
         self.radar.tuck()
         self.devices_page.open(ident)
         self.raise_chrome()
+
+    def meet_device(self, device):
+        from .devices.pin import Nearby
+        if device.me:
+            return self.make_pin()
+        spot = self.strip.geometry().bottomRight()
+        self.nearby = Nearby(self, device, QPointF(spot))
+        self.nearby.make.connect(lambda: self.make_pin(device.id))
+
+    def make_pin(self, then=""):
+        """Задать или сменить PIN. then — чей экран открыть после."""
+        from .devices.pin import PinCard
+        self.wake_devices()
+        if not self.devices:
+            return
+        self.pin_card = PinCard(self, self.devices, "set")
+        self.pin_card.passed.connect(lambda: (self.sync_strip(), self.open_devices(then) if then else None))
+
+    def devices_turned(self, ident):
+        """Открыт экран компьютера: в шапке остаются только полоска и телефон."""
+        self.strip.show_current(ident)
+        self.head.only = {self.strip, self.phone_btn} if ident else None
+        self.head.arrange()
 
     def open_my_devices(self):
         self.wake_devices()
@@ -3872,6 +3880,8 @@ class Window(QWidget):
             for widget in self.findChildren(QWidget):
                 widget.update()
             self.update()
+        if event.type() == event.Type.ActivationChange and self.isActiveWindow() and getattr(self, "devices", None):
+            self.devices.focus()
         super().changeEvent(event)
 
     def mouseMoveEvent(self, event):
@@ -3941,6 +3951,8 @@ class Window(QWidget):
         self.id_page.left.connect(self.account_left)
         self.id_page.open_devices.connect(self.open_my_devices)
         self.id_page.devices_now = self.devices_line
+        self.id_page.remote = lambda: self.devices
+        self.id_page.make_pin.connect(lambda: self.make_pin())
         self.id_page.leaving = lambda: self.devices and self.devices.left()
         self.id_page.open_models.connect(lambda: sheet.show_page(sheet.keys.index("AI Модели")))
         self.id_page.models_size = lambda: self.models_page.status() if hasattr(self, "models_page") else ""
@@ -4559,6 +4571,7 @@ class Window(QWidget):
     def show_update(self, detail="", progress=0.0):
         """Одно состояние обновления сразу в строке на главном и в настройках."""
         version = self.release["version"]
+        self.update_share = progress        # видно и с других моих компьютеров
         line, note = {
             "offer": (f"Новая {version}", ""),
             "load": (f"Качаю {progress * 100:.0f}%", detail),
