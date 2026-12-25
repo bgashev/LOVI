@@ -149,6 +149,7 @@ class Service(QObject):
     changed = Signal()
     told = Signal(str)               # строка человеку
     answered = Signal(object)        # из сетевого потока
+    touched = Signal(str, str, str, str)      # управляют этим: устройство, что сделали, значок, где видно
     asked = Signal(object, object)   # пришло по домашней сети: (сообщение, адрес)
 
     def __init__(self, host, line=None):
@@ -730,11 +731,23 @@ class Service(QObject):
         self.done_ids.append(ident)
         self.host.set_option("devices_done", list(self.done_ids))
         try:
-            return True, self.do(ident, key, value, said.get("from")) or ""
+            line = self.do(ident, key, value, said.get("from")) or ""
+            self.show_touch(key, value, said.get("from"))
+            return True, line
         except catalog.Wrong as problem:
             return False, f"«{here}»: {problem}"
         except Exception as problem:
             return False, f"«{here}»: не вышло, {str(problem)[:80] or type(problem).__name__}"
+
+    def show_touch(self, key, value, owner):
+        """Человеку за этим компьютером видно, что с ним делают издалека."""
+        from . import edge
+        try:
+            seen = edge.told(self, key, value)
+        except Exception:
+            return                          # показать не вышло: само поручение уже выполнено
+        if seen:
+            self.touched.emit(edge.device(self, owner), *seen)
 
     def do(self, ident, key, value, owner=None):
         from ..timer import engine as timer

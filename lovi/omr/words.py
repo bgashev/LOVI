@@ -19,7 +19,7 @@ rinf. risoluto rit. ritard. ritardando ritenuto rubato scherzando scherzo sempli
 stacc. staccato stretto string. stringendo subito tempo ten. tenuto tranquillo tre troppo tutta una vivace vivacissimo vivo voce volante
 langsam lebhaft mässig schnell geschwind bewegt ruhig gehend gehende bewegung belebt munter drängend innig rasch etwas sehr nicht zart
 feierlich zeitmass lent lentement douloureux animé animant modéré vif très expressif simplement retenu mouvement cédez allegramente mosso
-gran espressione slowly moderately
+gran espressione slowly moderately riten. leise lauter anwachsend abnehmend stark stärker betont breit fliessend frei gesungen langsamer schneller zurückhaltend plus vite pressez
 подвижно скоро медленно умеренно певуче выразительно быстро спокойно оживлённо протяжно замедляя ускоряя""".split()
 SMALL = {"a", "e", "et", "de", "en", "und", "mit", "zu", "il", "in", "la", "le", "al", "di", "piu", "più", "un"}
 TWINS = {"rif": "rit.", "rlt": "rit.", "nit": "rit.", "dirn": "dim.", "dlm": "dim.", "rail": "rall.", "raii": "rall.", "ternpo": "tempo"}   # курсив t = f, m = rn
@@ -48,8 +48,15 @@ def term(word):
     return None
 
 
+HANDS = re.compile(r"\W*([LRMlrm])\W{0,2}([HDSGhdsg])\W*$")
+
+
 def direction(text):
     """Указание, собранное из словаря, или None. «росо rif.» → «poco rit.»"""
+    hand = HANDS.match(text.translate(str.maketrans("НМ", "HM")))
+    if hand and "".join(hand.groups()).upper() in ("LH", "RH", "MS", "MD", "MG"):      # какой рукой играть
+        two = "".join(hand.groups())
+        return ".".join(two.upper() if two[1:] in "Hh" else two.lower()) + "."
     words = [w for w in text.split() if plain(w)]
     if not words or len(words) > LONG:
         return None
@@ -128,6 +135,44 @@ def found(image):
     return [(tuple(v / k for v in b), big.crop(tuple(int(v) for v in b))) for row in engine.spots(big, session) for b in row], k
 
 
+def shared(a, b):
+    """Какая доля меньшей рамки лежит на большей."""
+    w, h = min(a[2], b[2]) - max(a[0], b[0]), min(a[3], b[3]) - max(a[1], b[1])
+    least = min((a[2] - a[0]) * (a[3] - a[1]), (b[2] - b[0]) * (b[3] - b[1]))
+    return max(0, w) * max(0, h) / max(1, least)
+
+
+def latin(word):
+    """Умляуты английский словарь видит как «ii»: «Fiir» — это «Für». Римские цифры не трогаем."""
+    return re.sub(r"(?<=[A-Za-z])ii(?=[a-z])|\bii(?=[a-z]{2})", "ü", word) if re.search(r"[a-z]", word) else word
+
+
+class Reader:
+    """Строка каждым языком отдельно, побеждает уверенный: вместе они мешают «Ву» и «By»."""
+
+    def __init__(self, langs):
+        self.langs, self.apis = langs, []
+
+    def __enter__(self):
+        self.apis = [reader([k]) for k in self.langs]
+        return self
+
+    def __exit__(self, *_):
+        for one in self.apis:
+            one.End()
+
+    def line(self, crop):
+        from ..screentext import engine
+        plate, best = engine.plate(crop), ("", -1)
+        for lang, api in zip(self.langs, self.apis):
+            api.SetImage(plate)
+            text = " ".join(api.GetUTF8Text().split())
+            sure = api.MeanTextConf()
+            if sure > best[1]:
+                best = latin(text) if lang == "eng" else text, sure
+        return best
+
+
 def reader(langs):
     import tesserocr
 
@@ -163,13 +208,36 @@ def lead(L, y):
 
 
 def sung_staves(L):
-    """Станы голоса: один над роялем. {стан: (верх, низ) полосы для текста}"""
+    """Станы, под которыми может стоять текст песни: {стан: (верх, низ) полосы}. У рояля между руками пишут указания,
+    а не слова, поэтому нижняя пара станов большой системы не в счёт. Был ли там текст, решает songs()."""
     out = {}
-    for sy in L.systems:
-        if len(sy.staves) == 3:
-            top, below = L.staves[sy.staves[0]], L.staves[sy.staves[1]]
-            out[sy.staves[0]] = (top.y1 + .6 * top.sp, below.y0 - .3 * below.sp)
+    for n, sy in enumerate(L.systems):
+        size = len(sy.staves)
+        for place, k in enumerate(sy.staves):
+            if size >= 3 and place >= size - 2:
+                continue
+            here = L.staves[k]
+            below = L.staves[sy.staves[place + 1]].y0 if place + 1 < size else \
+                min([L.staves[s.staves[0]].y0 for s in L.systems[n + 1:n + 2]] + [here.y1 + 9 * here.sp])
+            out[k] = (here.y1 + .6 * here.sp, below - .3 * here.sp)
     return out
+
+
+def songs(L, lines):
+    """Какие места в системе поют: под ними на листе много слов, которых нет среди указаний, и есть слоги через дефис."""
+    order = {k: (len(sy.staves), place) for sy in L.systems for place, k in enumerate(sy.staves)}
+    words = {}
+    for staff, rows in lines.items():
+        words.setdefault(order[staff], []).extend(t for _, _, tokens in rows for t, *_ in tokens)
+    out = set()
+    for key, said in words.items():
+        own = [w for w in said if sum(c.isalpha() for c in w) >= 1 and plain(w) not in KEYS]
+        letters = sum(len(plain(w)) for w in own)
+        split = sum(1 for w in said if re.search(r"\w[-—–]+|^[-—–_]+$", w))
+        sure = key[0] >= 3                      # над роялем стоит голос: хватит и пары слов
+        if letters >= (12 if sure else 30) and (sure or split >= 2 or letters >= 60) and letters > .55 * sum(len(plain(w)) for w in said):
+            out.add(key)
+    return {staff: rows for staff, rows in lines.items() if order[staff] in out}
 
 
 def read(image, rd):
@@ -182,7 +250,7 @@ def read(image, rd):
     L = rd.layout
     first, last = min(st.y0 for st in L.staves), max(st.y1 for st in L.staves)
     boxes, _ = found(image)
-    bands, texts, lines = sung_staves(L), [], {}
+    bands, texts, lines, maybe = sung_staves(L), [], {}, []
     with reader(langs) as api:
         for box, crop in boxes:
             middle, sp = (box[1] + box[3]) / 2, L.sp
@@ -191,6 +259,8 @@ def read(image, rd):
             if any(st.y0 + .5 * st.sp < middle < st.y1 - .5 * st.sp for st in L.staves):
                 continue                                            # на самом стане слов не пишут
             tokens, sure = pieces(api, crop, box)
+            if not tokens:
+                continue
             line = " ".join(t for t, *_ in tokens)
             said = direction(line) if sure >= 35 else None
             top = lead(L, middle)
@@ -200,17 +270,36 @@ def read(image, rd):
                 texts.append({"text": said or "", "role": "tempo", "bpm": speed, "beat": True,
                               "xyxy": (tokens[0][1], box[1], tokens[-1][2], box[3])})
                 continue
-            home = next((k for k, (a, b) in bands.items() if a <= middle <= b), None)
-            if said and home is not None and any(plain(t) not in KEYS and plain(t) not in SMALL for t, *_ in tokens):
-                said = None                                         # под голосом «Sing» — это слово песни, а не «string.»
             if any(box[2] < st.x0 + 1.5 * st.sp for st in L.staves if st.y0 - 8 * sp < middle < st.y1 + 8 * sp):
                 continue                                            # имя инструмента слева от системы
-            if said:
-                x0 = tokens[0][1]
-                texts.append({"text": said, "role": "tempo" if middle < first else "dir", "bpm": pace_of(said) if top is not None else None, "xyxy": (x0, box[1], tokens[-1][2], box[3])})
-            elif home is not None and sure >= 45:
+            home = next((k for k, (a, b) in bands.items() if a <= middle <= b), None)
+            note = said and {"text": said, "role": "tempo" if middle < first else "dir", "bpm": pace_of(said) if top is not None else None,
+                             "xyxy": (tokens[0][1], box[1], tokens[-1][2], box[3])}
+            strange = any(plain(t) not in KEYS and plain(t) not in SMALL for t, *_ in tokens)
+            if home is not None and sure >= 45 and not re.match(r"\W*\(", line) and (not said or strange):
                 lines.setdefault(home, []).append((box, crop, tokens))
-    return texts, lyrics(rd, lines, langs, signs)
+                maybe.append((home, note, sure))                    # под голосом «Sing» — это слово песни, а не «string.»
+            elif note:
+                texts.append(note)
+    kept = songs(L, lines)
+    texts += [note for home, note, _ in maybe if note and home not in kept]
+    return texts, lyrics(rd, kept, langs, signs)
+
+
+def verse(rows, sp):
+    """Строка первого куплета: верхняя из тех, где букв много. Отдельное слово над ней — это указание."""
+    rows = sorted(rows, key=lambda one: (one[0][1] + one[0][3]) / 2)
+    levels = []
+    for one in rows:
+        y, letters = (one[0][1] + one[0][3]) / 2, sum(len(plain(t)) for t, *_ in one[2])
+        if levels and y - levels[-1][0] < 1.5 * sp:
+            levels[-1][1] += letters
+            levels[-1][2].append(one)
+            levels[-1][0] = sum((o[0][1] + o[0][3]) / 2 for o in levels[-1][2]) / len(levels[-1][2])
+        else:
+            levels.append([y, letters, [one]])
+    most = max(one[1] for one in levels)
+    return next(one[2] for one in levels if one[1] >= .5 * most)
 
 
 def lyrics(rd, lines, langs, signs):
@@ -224,13 +313,10 @@ def lyrics(rd, lines, langs, signs):
     with reader([own if own in langs else langs[0]]) as api:         # один язык на весь текст: без «XO» вместо «хо»
         for staff, rows in lines.items():
             sp = L.staves[staff].sp
-            rows.sort(key=lambda one: (one[0][1] + one[0][3]) / 2)
-            level = (rows[0][0][1] + rows[0][0][3]) / 2              # первый куплет
             tokens = []
-            for box, crop, _ in rows:
-                if abs((box[1] + box[3]) / 2 - level) < 1.6 * sp:
-                    got, sure = pieces(api, crop, box)
-                    tokens += got if sure >= 40 else []
+            for box, crop, first in verse(rows, sp):
+                got, sure = pieces(api, crop, box)
+                tokens += [(latin(t), x0, x1) for t, x0, x1 in (got if sure >= 40 else first)]
             notes = {}
             for s in L.syms:
                 if s.staff == staff and signs.real(rd, s) and signs.cls(rd, s).startswith("note") and rd.tok[s.i]["grace"]["v"] == "none":

@@ -821,7 +821,13 @@ def _attach(rd: Reading, built: list, plans: list, texts: list, place: list, mas
         # bar and page numbers are not directions; a word is mostly letters
         if t.get("bpm"):                            # LOVI: темп слышен, а не только написан
             tops = [(L.staves[sy.staves[0]].y0 - t["xyxy"][3], sy.staves[0]) for sy in L.systems if L.staves[sy.staves[0]].y0 > t["xyxy"][1]]
-            evs = notes_on.get(min(tops)[1]) if tops else None
+            top = min(tops)[1] if tops else None
+            evs = notes_on.get(top) if tops else None
+            if tops:                                # верхний голос молчит: время берём у того, кто под надписью играет
+                far = lambda e: abs(sym[e.si].cx - t["xyxy"][0])
+                rest = [e for sy in L.systems if top in sy.staves for k in sy.staves for e in notes_on.get(k, [])]
+                if rest and (not evs or min(map(far, rest)) < min(map(far, evs)) - 3 * L.staves[top].sp):
+                    evs = rest
             if evs:
                 e = min(evs, key=lambda e: abs(sym[e.si].cx - t["xyxy"][0]))
                 e.pre.append(("tempo", (word, int(t["bpm"]), bool(t.get("beat"))), False))

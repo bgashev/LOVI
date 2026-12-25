@@ -3630,6 +3630,15 @@ class Window(QWidget):
         if self.devices and self.strip.service is None:
             self.strip.attach(self.devices)
             self.devices.changed.connect(self.sync_strip)
+            self.devices.touched.connect(self.show_touch)
+
+    def show_touch(self, who, line, icon, where):
+        """Программой управляют с другого устройства: «Живая рамка» вокруг окна."""
+        from .devices.edge import Edge
+        if getattr(self, "live_edge", None) is None:
+            self.live_edge = Edge(self)
+        spot = {"jobs": lambda: self.taskdock.button, "off": lambda: self.after.moon, "update": lambda: self.update_line}.get(where)
+        QTimer.singleShot(60, self, lambda: self.live_edge.tell(who, line, icon, spot() if spot else None))    # значок в шапке успеет появиться
 
     def sync_strip(self):
         self.head.want(self.strip, bool(self.strip.items()))
