@@ -10,7 +10,7 @@ from .model import DRUMS, KIT
 # гласная «а»: полосы, в которых голос звенит (частота, ширина, сила)
 VOWEL = {"high": ((850, 110, 1.0), (1250, 130, .55), (2900, 220, .32), (3900, 260, .16)),
          "low": ((660, 90, 1.0), (1080, 110, .6), (2550, 200, .3), (3300, 250, .14))}
-PAN = {"voice": 0, "soprano": -.35, "alto": -.12, "tenor": .12, "bassvoice": .35, "flute": -.2, "guitar": .25, "bassguitar": 0, "drums": 0}
+PAN = {"voice": 0, "voice2": .2, "man": 0, "man2": .2, "soprano": -.35, "alto": -.12, "tenor": .12, "bassvoice": .35, "flute": -.2, "guitar": .25, "bassguitar": 0, "drums": 0}
 
 
 def _noise(n, seed):
@@ -31,10 +31,10 @@ def _swell(n, attack, release, seconds):
 
 
 def _sung(key, midi, seconds, loud):
-    kind = VOWEL["low" if key in ("tenor", "bassvoice") else "high"]
+    kind = VOWEL["low" if key in ("tenor", "bassvoice", "man", "man2") else "high"]
     n = int((seconds + .18) * RATE)
     t, base, out = np.arange(n) / RATE, 440 * 2 ** ((midi - 69) / 12), np.zeros(n)
-    crowd = 1 if key == "voice" else 3                         # партия хора — несколько человек
+    crowd = 1 if key in ("voice", "voice2", "man", "man2") else 3                         # партия хора — несколько человек
     for man in range(crowd):
         rng = np.random.default_rng(midi * 7 + man)
         wave = np.clip((t - .25) / .4, 0, 1) * .006 * np.sin(2 * np.pi * (5.3 + man * .23) * t + rng.uniform(0, 6))

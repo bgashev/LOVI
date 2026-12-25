@@ -107,11 +107,12 @@ CLEFS = {"G": 30, "F": 18, "C3": 24, "C4": 22, "P": 30}   # ступень на 
 STRINGS = {"violin1": ("G", "Скрипка I", "Скр. I"), "violin2": ("G", "Скрипка II", "Скр. II"), "viola": ("C3", "Альт", "Альт"),
            "cello": ("F", "Виолончель", "Влч."), "bass": ("F", "Контрабас", "Кб.")}
 # все партии сверху вниз: ключ, название, сокращение. Голос тенора, гитара и бас-гитара звучат октавой ниже записи
-PARTS = {"voice": ("G", "Голос", "Голос"), "soprano": ("G", "Сопрано", "С."), "alto": ("G", "Альты", "А."),
+PARTS = {"voice": ("G", "Голос", "Голос"), "voice2": ("G", "Голос II", "Г. II"), "man": ("G", "Мужской голос", "Голос"), "man2": ("G", "Мужской голос II", "Г. II"),
+         "soprano": ("G", "Сопрано", "С."), "alto": ("G", "Альты", "А."),
          "tenor": ("G", "Тенор", "Т."), "bassvoice": ("F", "Басы", "Б."), "flute": ("G", "Флейта", "Фл."),
          "guitar": ("G", "Гитара", "Гит."), "bassguitar": ("F", "Бас-гитара", "Бас"), "drums": ("P", "Ударные", "Уд."), **STRINGS}
-LOWER = {"bass", "tenor", "guitar", "bassguitar"}
-SUNG = ("voice", "soprano", "alto", "tenor", "bassvoice")
+LOWER = {"man", "man2", "bass", "tenor", "guitar", "bassguitar"}
+SUNG = ("voice", "voice2", "man", "man2", "soprano", "alto", "tenor", "bassvoice")
 TUNING = {"guitar": (64, 59, 55, 50, 45, 40), "bassguitar": (43, 38, 33, 28)}       # струны от первой
 TAB = 100                    # стан с табами: номер стана инструмента + TAB. Только рисуется, нот на нём нет
 # ударные пишутся ступенями: ступень → (номер в General MIDI, крестиком ли)
@@ -186,6 +187,12 @@ class Score:
     def sung(self):
         """Стан, под которым пишутся слова: голос, а без него — верхний."""
         return next((s for s in self.staves if self.kind(s) in SUNG), self.staves[0])
+
+    def words(self, staff=None):
+        """Слова под станом: {время: слог}. У двух голосов слова у каждого свои; слог без хозяина — под верхним голосом."""
+        main = self.sung
+        staff = main if staff is None else staff
+        return {m.t: m for m in self.marks if m.kind == "lyric" and (m.staff if self.kind(m.staff) in SUNG else main) == staff}
 
     def part(self, staff):
         """Струнная партия на этом стане или None."""

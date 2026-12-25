@@ -1078,7 +1078,7 @@ class NotesPage(FullPage):
             return self.write_mark("bpm", 0, str(self.score.bpm))
         old = next((m for m in self.score.marks if m.name == name), None)
         if old and kind != "dynam":
-            self.write_mark(kind, old.t, edit.sung_line(self.score, old.t) if kind == "lyric" else old.text, old.staff)
+            self.write_mark(kind, old.t, edit.sung_line(self.score, old.t, old.staff if old.staff in self.score.staves else None) if kind == "lyric" else old.text, old.staff)
 
     def write_mark(self, kind, t, line="", staff=0):
         """Строка прямо над нужным местом листа."""
@@ -1116,7 +1116,7 @@ class NotesPage(FullPage):
 
         if kind == "lyric":
             left = []
-            self.do(lambda: left.append(edit.sing(self.score, t, line)))
+            self.do(lambda: left.append(edit.sing(self.score, t, line, staff or None)))
             return self.say(f"Нот не хватило: слогов осталось {left[0]}") if left and left[0] else None
 
         def go():

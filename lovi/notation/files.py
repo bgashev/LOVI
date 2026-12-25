@@ -7,14 +7,14 @@ import numpy as np
 
 from .. import toolwork
 from . import derive, edit, paper, voices
-from .model import DRUMS, DYNAMS, JUMPS, PARTS, STRINGS, VOICES, Q, WHOLE, Event, Mark, Pitch, Score, Span, Tuplet, at_place
+from .model import DRUMS, DYNAMS, JUMPS, PARTS, STRINGS, SUNG, VOICES, Q, WHOLE, Event, Mark, Pitch, Score, Span, Tuplet, at_place
 from .mei import SHAPES
 from .sound import RATE, Clock, bowed, gain, notes, pedal_moves, swelled
 
 TYPES = {WHOLE: "whole", WHOLE // 2: "half", Q: "quarter", Q // 2: "eighth", Q // 4: "16th", Q // 8: "32nd", Q // 16: "64th"}
 ARTIC = {"stacc": "staccato", "ten": "tenuto", "acc": "accent", "marc": "strong-accent"}
 ORNAMENT = {"trill": "trill-mark", "mord": "mordent", "prall": "inverted-mordent", "turn": "turn"}
-PROGRAM = {"violin1": 40, "violin2": 40, "viola": 41, "cello": 42, "bass": 43, "voice": 53, "soprano": 52, "alto": 52, "tenor": 52,
+PROGRAM = {"violin1": 40, "violin2": 40, "viola": 41, "cello": 42, "bass": 43, "voice": 53, "voice2": 53, "man": 53, "man2": 53, "soprano": 52, "alto": 52, "tenor": 52,
            "bassvoice": 52, "flute": 73, "guitar": 24, "bassguitar": 33, "drums": 0}
 
 
@@ -437,8 +437,7 @@ def _written(pitches, score, staff):
 
 def _note(node, score, bar, starts, items, n, item, staff, voice, slurs, lasts):
     x = item.tuplet
-    said = item.event and item.part == 0 and staff == score.sung and voice == 0 and {
-        m.t: m.text for m in score.marks if m.kind == "lyric"}
+    said = item.event and item.part == 0 and voice == 0 and {t: m.text for t, m in score.words(staff).items()}
     length = item.d * x.den // x.num if x else item.d
     event = item.event
     if item.whole:
@@ -524,7 +523,7 @@ def _note(node, score, bar, starts, items, n, item, staff, voice, slurs, lasts):
         if len(marks):
             own.append(marks)
         if said and k == 0 and event.t in said:
-            before = [m.text for m in score.marks if m.kind == "lyric" and m.t < event.t][-1:]
+            before = [said[t] for t in sorted(said) if t < event.t][-1:]
             text, joined = said[event.t], bool(before and before[0].endswith("-"))
             box = _sub(own, "lyric", number=1)
             _sub(box, "syllabic", ("middle" if joined else "begin") if text.endswith("-") else "end" if joined else "single")
@@ -575,11 +574,13 @@ def from_musicxml(path, lost=None):
     double = next((p for p in parts if p.findtext("measure/attributes/staves") == "2"), None)
     band, rest = [], []
     for p in parts:
-        key = None if p is double else _part_name(names.get(p.get("id"), ""), [k for k, _ in band], p)
-        if key:
-            band.append((key, p))
-        elif p is not double:
-            rest.append(p)
+        if p is double:
+            continue
+        taken = [k for k, _ in band]
+        key = _part_name(names.get(p.get("id"), ""), taken, p)
+        if key is None and double is not None:                 # рядом с роялем безымянный стан: по нему поют или играют, терять нельзя
+            key = _guess(p, taken)
+        band.append((key, p)) if key else rest.append(p)
     band.sort(key=lambda one: list(PARTS).index(one[0]))
     out.parts = [(key, 1) for key, _ in band]
     main = [(double, None)] if double is not None else [(p, n) for n, p in enumerate(rest[:2])]
@@ -624,6 +625,22 @@ def _short(root):
     return size if 0 < size < full else 0
 
 
+def _low(part):
+    """Скрипичный ключ с восьмёркой внизу: поёт мужчина."""
+    return part.findtext("measure/attributes/clef/clef-octave-change") == "-1"
+
+
+def _guess(part, taken):
+    """Чем может быть партия без понятного имени: есть слова — голос, нет — струнная по ключу."""
+    if part.find("measure/note/unpitched") is not None:
+        ways = ("drums",)
+    elif part.find("measure/note/lyric") is not None or _low(part):
+        ways = ("man", "man2") if _low(part) else ("bassvoice",) if part.findtext("measure/attributes/clef/sign") == "F" else ("voice", "voice2", "soprano", "alto")
+    else:
+        ways = {"C": ("viola",), "F": ("cello", "bass")}.get(part.findtext("measure/attributes/clef/sign"), ("violin1", "violin2", "flute"))
+    return next((k for k in ways if k not in taken), None)
+
+
 def _part_name(name, taken, part=None):
     """Имя партии из файла → ключ партии или None."""
     line = name.lower()
@@ -641,7 +658,7 @@ def _part_name(name, taken, part=None):
     elif has("tenor", "тенор") and not has("sax"):
         key = "tenor"
     elif has("voice", "vocal", "голос", "вокал", "solo"):
-        key = "voice"
+        key = next((k for k in (("man", "man2") if part is not None and _low(part) else ("voice", "voice2")) if k not in taken), "voice")
     elif has("альты", "alto ", "choir alto") and not has("sax", "clef"):
         key = "alto"
     elif has("басы", "bass voice", "baritone"):
@@ -839,7 +856,7 @@ def _put(out, node, t, d, staff, voice, chord, waiting, slurs):
     event = Event(out.fresh(), t, d, staff, voice, (pitch,), 0.0, tuple(dict.fromkeys(arts)), tuple(waiting.pop("grace", ())))
     out.events.append(event)
     word = node.find("lyric")
-    if word is not None and staff == out.sung and voice == 0 and (word.findtext("text") or "").strip():
+    if word is not None and (staff == out.sung or out.kind(staff) in SUNG) and voice == 0 and (word.findtext("text") or "").strip():
         out.marks.append(Mark(t, "lyric", word.findtext("text").strip()[:23] + ("-" if word.findtext("syllabic") in ("begin", "middle") else ""), staff))
     for s in marks.findall("slur") if marks is not None else ():
         name = (staff, s.get("number", "1"))
