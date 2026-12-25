@@ -322,8 +322,13 @@ class Own(unittest.TestCase):
 
     def test_task(self):
         words = ask.words("погода", "T", "black", False)
-        for part in ("погода", "670×160", "634×124", "без библиотек", "белая плашка".split()[0], "КАК РАБОТАТЬ"):
+        for part in ("погода", "670×160", "634×124", "no libraries", "solid white", "CONCEPT FIRST", "MOTION", "BEFORE YOU ANSWER"):
             self.assertIn(part, words)
+        fit = (330, 160)
+        for made in (words, ask.remake("<b>1</b>", "M", fit), ask.tweak("<b>1</b>", "живее", "M"), ask.real("<b>1</b>", "погода", "M"), "Ты опытный дизайнер интерфейсов…"):
+            self.assertTrue(ask.ours(made))                              # своё задание за ответ не примем, и старое тоже
+        self.assertIn("живее", ask.tweak("<b>1</b>", "живее", "M"))
+        self.assertFalse(ask.ours("<!DOCTYPE html><html></html>"))
 
     WEATHER = ("<!DOCTYPE html><html><head><title>Погода</title><style>html,body{margin:0;width:100%;height:100vh;overflow:hidden;color:#fff;font:600 30px sans-serif}</style></head>"
                "<body><div id=t>нет данных</div><script>async function go(){const k=await lovi.load();try{const d=await lovi.get('https://api.open-meteo.com/v1/forecast?latitude=51');"
@@ -412,7 +417,7 @@ class Own(unittest.TestCase):
             spin(.8)
             one.grab().save(os.environ["SHOT"] + "fake.png")
         shop.copy_fix()
-        self.assertIn("Возьми настоящие", QApplication.clipboard().text())
+        self.assertIn("Rebuild this widget on real data", QApplication.clipboard().text())
         shop.code.setPlainText(self.WEATHER)
         spin(1)
         spin(15, lambda: shop.found is not None)
