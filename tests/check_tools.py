@@ -46,7 +46,7 @@ def fits():
 
 # на главном экране пять папок: капсулы снизу нет
 root = tools.shown()
-assert len(tools.tiles) == 4 and root == [*tools.tiles], root
+assert len(tools.tiles) == 4 and root == [*tools.tiles, tools.mine.folder], root
 assert not w.island.isVisible()
 fits()
 for tile in tools.tiles:

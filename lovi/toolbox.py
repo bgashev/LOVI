@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QFileDialog, QFrame, QGridLayout, QHBoxLayout, QL
 
 from .dropline import DropLine
 from .lightpass import LightPass, shots
+from . import mine as minebox
 from .widgets import corner, reduced_motion
 from .rail import HomeBack, NoNav
 from . import warmup
@@ -3744,6 +3745,10 @@ class Toolbox(QWidget):
                 continue
             card = Row(key, name, note, self, soon=key in SOON)
             card.clicked.connect(lambda _=False, key=key: self.press_card(key))
+            card.pin_asked.connect(lambda card=card: self.mine.toggle(card))
+            card.carried.connect(lambda at, card=card: self.mine.carry(card, at))
+            card.let_go.connect(lambda at, card=card: self.mine.drop(card, at))
+            card.menu_asked.connect(lambda at, card=card: self.mine.menu(card, at))
             self.cards.append(card)
         self.tiles = []  # пять папок; инструменты открываются внутри них
         for key, name, _note, _icon, inside in CATEGORIES:
@@ -3751,13 +3756,14 @@ class Toolbox(QWidget):
             tile.clicked.connect(lambda _=False, key=key: self.enter(key))
             self.tiles.append(tile)
         self.crumbs = []
-        for key, name, *_ in CATEGORIES:
+        for key, name, *_ in (*CATEGORIES, (minebox.KEY, minebox.NAME)):
             crumb = QPushButton(name, self)
             crumb.key = key
             crumb.setCursor(Qt.PointingHandCursor)
             crumb.setFocusPolicy(Qt.TabFocus)
             crumb.clicked.connect(lambda _=False, key=key: self.enter(key))
             self.crumbs.append(crumb)
+        self.mine = minebox.Mine(self)
         self.drop_line = DropLine(self)
         self.light = LightPass(self)
         self.group = None  # открытая категория
@@ -3883,14 +3889,15 @@ class Toolbox(QWidget):
             return
         sideways = bool(was) and self.isVisible() and not (self.page or self.waiting or self.query() or reduced_motion())
         self.light.finish()
+        self.mine.halt()
         if key == "audio" and os.environ.get("QT_QPA_PLATFORM") != "offscreen":
             from .notation import warm
             warm.start()        # заглянули к звуку — нотный движок просыпается заранее
         old = shots(self.shown()) if sideways else []
         self.group = key
         self.arrange()
-        if old:      # соседняя категория: плитки стоят, по ним проходит свет
-            names = [c[0] for c in CATEGORIES]
+        if old and self.shown():      # соседняя категория: плитки стоят, по ним проходит свет
+            names = [*(c[0] for c in CATEGORIES), minebox.KEY]
             self.light.run(old, self.shown(), 1 if names.index(key) > names.index(was) else -1)
         else:
             self.rise()
@@ -3915,10 +3922,12 @@ class Toolbox(QWidget):
         by_key = {card.key: card for card in self.cards}
         if self.waiting:
             return [by_key[k] for k in self.offer]
+        if self.group == minebox.KEY:
+            return [by_key[k] for k in self.mine.names()]
         if self.group:
             inside = next(c[4] for c in CATEGORIES if c[0] == self.group)
             return [by_key[k] for k in inside]
-        return list(self.tiles)
+        return [*self.tiles, self.mine.folder]
 
     def press_card(self, key):
         if key in SOON:   # «В разработке»: карточка неактивна, нажатие ничего не запускает
@@ -4057,7 +4066,7 @@ class Toolbox(QWidget):
         files = [p for p in self.waiting if suits(key, p)]
         self.waiting = []
         self.page = page
-        if self.group and key not in next(c[4] for c in CATEGORIES if c[0] == self.group):
+        if self.group and self.group != minebox.KEY and key not in next(c[4] for c in CATEGORIES if c[0] == self.group):
             self.group = None
         self.arrange()
         page.setGeometry(self.rect())
@@ -4291,7 +4300,7 @@ class Toolbox(QWidget):
     def arrange(self):
         self.light.finish()   # раскладка меняется: недосмотренный «Свет» уступает
         items = self.shown()
-        for card in (*self.cards, *self.tiles):
+        for card in (*self.cards, *self.tiles, self.mine.folder):
             card.setVisible(card in items)
         showcase = not self.page and self.picking is None
         root = showcase and not (self.group or self.waiting or self.query())
@@ -4325,11 +4334,15 @@ class Toolbox(QWidget):
             return
         if root:
             gap = 20 if wide >= 780 else 10
-            each = min(126, (wide - 2 * SIDE - gap * (len(items) - 1)) // len(items))
-            left = (wide - each * len(items) - gap * (len(items) - 1)) // 2
-            for i, card in enumerate(items):
+            folders = self.tiles
+            each = min(126, (wide - 2 * SIDE - gap * (len(folders) - 1)) // len(folders))
+            left = (wide - each * len(folders) - gap * (len(folders) - 1)) // 2
+            for i, card in enumerate(folders):
                 card.setGeometry(left + i * (each + gap), top + 86, each, 170)
                 card.home = card.pos()
+            small = self.mine.folder
+            small.setGeometry((wide - minebox.WIDE) // 2, top + 86 + 170 + 4, minebox.WIDE, minebox.HIGH)
+            small.home = small.pos()
             return
         across = min(3, len(items))
         each = min((wide - 2 * SIDE - 10 * (across - 1)) // across, 262)
@@ -4342,10 +4355,11 @@ class Toolbox(QWidget):
 
     def root_top(self):
         """Верх блока «заголовок — папки», по центру между шапкой и полем поиска."""
-        return TOP + max(0, (self.height() - TOP - 96 - 256) // 2)
+        return TOP + max(0, (self.height() - TOP - 96 - 256 - minebox.HIGH) // 2)
 
     def hideEvent(self, event):
         self.land()
+        self.mine.halt()
         self.pin_mode(False)
         super().hideEvent(event)
 
@@ -4383,6 +4397,14 @@ class Toolbox(QWidget):
                 p.setFont(font(13, False))
                 p.setPen(QColor(T["ac"]))
                 p.drawText(QRectF(0, 112, self.width(), 22), Qt.AlignCenter, self.message)
+            if self.group == minebox.KEY and not self.mine.names():
+                p.setFont(heading(20))
+                p.setPen(QColor(T["fg"]))
+                middle = (150 + self.ask.y()) / 2
+                p.drawText(QRectF(0, middle - 34, self.width(), 30), Qt.AlignCenter, "Здесь пока пусто")
+                p.setFont(font(13, False))
+                p.setPen(QColor(T["mu"]))
+                p.drawText(QRectF(0, middle, self.width(), 22), Qt.AlignCenter, minebox.HINT)
             return
         root = not (self.waiting or self.query())
         top = self.root_top() + 6 if root else 72

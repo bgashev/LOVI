@@ -3,12 +3,13 @@ import math
 import re
 import time
 
-from PySide6.QtCore import QByteArray, QEasingCurve, QEvent, QPointF, QRectF, Qt, QTimer, QVariantAnimation
+from PySide6.QtCore import QByteArray, QEasingCurve, QEvent, QPointF, QRectF, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPalette, QPen, QRadialGradient
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QLineEdit, QWidget
 
 from .accent import shades
+from .hotkey import art
 from .parts import font
 from .widgets import T
 from . import tips
@@ -110,8 +111,21 @@ def things(dark, paper, hole):
     }
 
 
-def folder_thing(key, dark):
+def mine_thing(inside, dark):
+    """Из папки «Моё» выглядывают сами закреплённые инструменты; пустая показывает булавку."""
+    K, Q = shades()[:2]
+    if not inside:
+        return _line("M42 8h16l-3 14 9 9H36l9-9zM50 31v20", Q, 4.5)
+    body = things(dark, "#e9e4db" if dark_theme() else "#ece6dc", T["card"])
+    places = {1: ((26, 2, 0),), 2: ((4, 5, -8), (50, 5, 8)), 3: ((-6, 8, -10), (58, 8, 10), (26, -1, 0))}[len(inside)]
+    order = inside if len(inside) < 3 else (inside[0], inside[2], inside[1])
+    return "".join(f'<g transform="translate({x} {y}) rotate({turn} 24 24)">{body[key]}</g>' for key, (x, y, turn) in zip(order, places))
+
+
+def folder_thing(key, dark, inside=()):
     """То, что выглядывает из папки (поле 100×66)."""
+    if key == "mine":
+        return mine_thing(inside, dark)
     K, Q = shades()[:2]
     W = "#fffdf9"
     return {
@@ -170,7 +184,7 @@ _folders = {}
 FOLDER_ROOM = (10, 32, 146, 150)   # поля картинки вокруг папки 126×108: слева, сверху, ширина, высота
 
 
-def glass_folder(key, lift):
+def glass_folder(key, lift, inside=()):
     """Папка по эталону: предмет выглядывает, за матовым стеклом светится шар акцента.
 
     Тот же рисунок, что у стеклянной папки Загрузчика (loader.folder). Координаты папки 126×108,
@@ -180,7 +194,7 @@ def glass_folder(key, lift):
     step = round(max(-.2, min(lift, 1.4)) * 40)   # мелкий шаг: подъём без рывков
     tone = shades()[0]
     dark = dark_theme()
-    cache = (key, step, dark, T["bg"], T["soft"], T["mu"], tone)
+    cache = (key, inside, step, dark, T["bg"], T["soft"], T["mu"], tone)
     if cache in _folders:
         return _folders[cache]
     left, top, wide, high = FOLDER_ROOM
@@ -204,7 +218,7 @@ def glass_folder(key, lift):
     p.drawRect(QRectF(0, 16, 14, 18))  # левая грань без стыка ушка с корпусом
     p.setBrush(QColor(tone))
     p.drawEllipse(QRectF(82, 52, 32, 32))   # шар почти целиком за стеклом: светится сквозь него
-    renderer(folder_thing(key, obj_colour()), "100 66").render(p, QRectF(13, 12 - 24 * step / 40, 100, 66))
+    renderer(folder_thing(key, obj_colour(), inside), "100 66").render(p, QRectF(13, 12 - 24 * step / 40, 100, 66))
     p.end()
 
     front = QRectF(0, 56, 126, 52)
@@ -313,12 +327,19 @@ class Row(Lively):
     """Инструмент строкой: предмет слева, название и пояснение справа."""
 
     SOON = "В разработке"
+    pin_asked = Signal()              # нажали булавку
+    carried = Signal(QPointF)         # карточку тянут: место мыши в окне витрины
+    let_go = Signal(QPointF)
+    menu_asked = Signal(object)       # правая кнопка: место на экране
 
     def __init__(self, key, name, note, parent, soon=False):
         super().__init__(key, name, parent)
         self.note = note
         self.soon = soon   # инструмент в разработке: карточка неактивна, вместо пояснения капсула
         self.setToolTip(f"{name}: {self.SOON.lower()}" if soon else note)
+        self.pinned = self.pin_hot = False
+        self.pressed_at, self.pulling = None, False
+        self.setMouseTracking(True)
         tips.own(self)   # капсула сразу, без системного прямоугольника
         if soon:
             self.setCursor(Qt.ArrowCursor)
@@ -331,11 +352,61 @@ class Row(Lively):
     def mousePressEvent(self, event):
         if self.soon:
             return event.accept()
+        if event.button() == Qt.LeftButton:
+            self.pressed_at, self.pulling = event.position(), False
+            if self.pin_rect().contains(event.position()):
+                self.pin_hot = True
+                return event.accept()
         super().mousePressEvent(event)
+
+    def pin_rect(self):
+        return QRectF(self.width() - 42, self.height() / 2 - 17, 34, 34)
+
+    def set_pinned(self, on):
+        if on != self.pinned:
+            self.pinned = on
+            self.update()
+
+    def mouseMoveEvent(self, event):
+        at = event.position()
+        if self.soon:
+            return
+        if self.pressed_at is not None and event.buttons() & Qt.LeftButton:
+            if not self.pulling and (at - self.pressed_at).manhattanLength() > 10:
+                self.pulling, self.pin_hot = True, False
+                self.setDown(False)
+            if self.pulling:
+                self.carried.emit(QPointF(self.mapToParent(at)))
+            return
+        hot = self.pin_rect().contains(at)
+        if hot != self.pin_hot:
+            self.pin_hot = hot
+            self.setToolTip(("Убрать из «Моё»" if self.pinned else "Закрепить в «Моё»") if hot else self.note)
+            self.update()
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event):
+        self.pin_hot = False
+        super().leaveEvent(event)
+
+    def contextMenuEvent(self, event):
+        if not self.soon:
+            self.menu_asked.emit(event.globalPos())
 
     def mouseReleaseEvent(self, event):
         if self.soon:
             return event.accept()
+        start, pulling, self.pressed_at, self.pulling = self.pressed_at, self.pulling, None, False
+        if event.button() == Qt.LeftButton and start is not None:
+            if pulling:
+                self.setDown(False)
+                self.lean(0)
+                self.let_go.emit(QPointF(self.mapToParent(event.position())))
+                return event.accept()
+            if self.pin_rect().contains(start):
+                if self.pin_rect().contains(event.position()):
+                    self.pin_asked.emit()
+                return event.accept()
         super().mouseReleaseEvent(event)
 
     def keyPressEvent(self, event):
@@ -362,6 +433,17 @@ class Row(Lively):
         room = self.width() - 66
         if self.soon:
             return self.paint_soon(p, room)
+        shown = 1.0 if self.pinned else max(0.0, min(1.0, k))
+        if shown > .02:                      # булавка: у закреплённых горит всегда, у остальных под мышкой
+            box = self.pin_rect()
+            if self.pin_hot:
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(T["soft"]))
+                p.drawEllipse(box)
+            p.setOpacity(shown)
+            art.sign(p, "pin", art.around(QRectF(box.center().x(), box.center().y(), 0, 0), 9), T["ac" if self.pinned else "fg" if self.pin_hot else "mu"], 2.1)
+            p.setOpacity(1.0)
+            room -= 34
         for text, size, colour, top, bold in ((self.name, 13, "fg", -19, True),
                                               (self.note, 11, "mu", 1, False)):
             p.setFont(font(size, bold))
