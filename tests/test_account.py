@@ -110,28 +110,60 @@ class CodeTyping(unittest.TestCase):
         self.assertEqual(boxes.code, "654321")
 
 
-class GateSteps(unittest.TestCase):
-    """Вход по одному вопросу: шаг не пускает дальше с ошибкой."""
+class Clipboard(unittest.TestCase):
+    """Из буфера берём именно код, а не первые попавшиеся цифры."""
 
-    def test_steps_and_consent(self):
+    def test_find(self):
+        from lovi.account.codeboxes import find
+        for text, code in (("482915", "482915"), ("код: 482 915", "482915"), ("482-915", "482915"),
+                           ("LOVI 2026: код 482915, действует 60 минут", "482915"),
+                           ("4 8 2 9 1 5", "482915"), ("просто текст", ""), ("12345678", "123456")):
+            self.assertEqual(find(text), code, text)
+
+
+class GateSteps(unittest.TestCase):
+    """Окно входа: форма не пускает дальше с ошибкой, имя сразу появляется в приветствии."""
+
+    def setUp(self):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         from PySide6.QtWidgets import QApplication, QWidget
         from lovi.account.gate import PassGate
-        app = QApplication.instance() or QApplication([])
-        host = QWidget()
-        host.resize(936, 640)
-        gate = PassGate(host, "reg")
-        self.assertEqual(gate.problem(), "Напиши, как тебя зовут.")
-        gate.values.update(name="Влад", email="a@b.kz")
-        gate.submit()
-        app.processEvents()
-        gate.submit()
-        app.processEvents()
-        self.assertEqual(list(gate.fields), ["pass"])
-        gate.values["pass"] = "12345678"
-        self.assertIn("оферту", gate.problem())
-        gate.agreed = True
+        self.app = QApplication.instance() or QApplication([])
+        self.host = QWidget()
+        self.host.resize(936, 640)
+        self.gate = PassGate(self.host, "reg")
+        self.gate.setGeometry(self.host.rect())
+
+    def test_steps_and_consent(self):
+        gate = self.gate
+        self.assertEqual(gate.problem(), "Напиши имя")
+        gate.fields["name"].setText("Влад")
+        gate.fields["email"].setText("не почта")
+        self.assertEqual(gate.problem(), "Проверь почту")
+        gate.fields["email"].setText("a@b.kz")
+        gate.fields["pass"].setText("123")
+        self.assertIn("короче", gate.problem())
+        gate.fields["pass"].setText("12345678")
+        self.assertIn("условия", gate.problem())
+        gate.agree.setChecked(True)
         self.assertEqual(gate.problem(), "")
+
+    def test_greeting(self):
+        gate = self.gate
+        self.host.show()
+        self.assertEqual(gate.title.text, "Привет! Это LOVI Studio")
+        gate.fields["name"].setText("Влад")
+        self.assertEqual(gate.title.text, "Привет, Влад!")
+        gate.fields["name"].setText("Константин-Александр Рахманинов")
+        self.assertTrue(gate.title.text.endswith("…!"))
+        gate.fields["name"].clear()
+        self.assertEqual(gate.title.text, "Привет! Это LOVI Studio")
+        gate.switch("login")
+        self.assertEqual(gate.title.text, "С возвращением")
+        self.assertNotIn("name", gate.asked())
+        gate.switch("reg")
+        gate.fields["name"].setText("Аня")
+        self.assertEqual(gate.title.text, "Привет, Аня!")
 
 
 if __name__ == "__main__":
