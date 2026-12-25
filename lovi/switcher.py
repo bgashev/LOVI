@@ -142,7 +142,13 @@ class Switcher(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
-        groove(p, QRectF(self.rect()), 12)
+        night = QColor(T["bg"]).lightness() < 128
+        if night:                                   # чёрная плашка, как у кнопок слева; выбранный раздел тёмно-серый
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor("#000000"))
+            p.drawRoundedRect(QRectF(self.rect()), 12, 12)
+        else:
+            groove(p, QRectF(self.rect()), 12)
         if self.hasFocus():
             p.setPen(QPen(QColor(T["ac"]), 1))
             p.setBrush(Qt.NoBrush)
@@ -151,7 +157,12 @@ class Switcher(QWidget):
         k = self.slide
         pill = QRectF(first.x() + (second.x() - first.x()) * k, first.y(),
                       first.width() + (second.width() - first.width()) * k, first.height())
-        thumb(p, pill, 9)
+        if night:
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor("#2D2C2B"))
+            p.drawRoundedRect(pill, 9, 9)
+        else:
+            thumb(p, pill, 9)
         words = max(0.0, 1.0 - self.fold * 1.8)   # подписи гаснут раньше, чем сойдутся значки
         for i, name in enumerate(NAMES):
             here = self.box(i)
