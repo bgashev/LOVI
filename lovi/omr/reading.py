@@ -69,7 +69,69 @@ def recognise(image, progress=lambda *_: None, cancelled=lambda: False):
         raise toolwork.Cancelled()
     progress(.97, "Записываю")
     xml = write.write(rd, texts, image=image, lyrics=lyrics)
-    return {"xml": xml, "bars": bars(rd), "head": heading(image, rd), "fixes": rd.fixes}
+    return {"xml": xml, "bars": bars(rd), "head": heading(image, rd), "fixes": rd.fixes, "numbers": numbers(image, rd)}
+
+
+def numbers(image, rd):
+    """Номера тактов, напечатанные в начале строк: [(который такт листа, номер)]. По ним видно, что страницу пропустили."""
+    out = []
+    try:
+        from ..screentext import engine
+        from . import words
+        if engine.missing(["eng"]):
+            return out
+        api = words.reader(["eng"])
+        try:
+            api.SetVariable("tessedit_char_whitelist", "0123456789")
+            at = 0
+            for n, system in enumerate(rd.layout.systems):
+                st = rd.layout.staves[system.staves[0]]
+                sp = st.sp
+                crop = image.crop((max(0, int(st.x0 - 4 * sp)), max(0, int(st.y0 - 4.6 * sp)), int(st.x0 + 4.5 * sp), int(st.y0 - .15 * sp))).convert("RGB")
+                figure = lone(crop, sp) if at else None
+                best = ("", 55)
+                for mode in (7, 8) if figure is not None else ():           # мелкие цифры читатель берёт то так, то этак
+                    api.SetPageSegMode(mode)
+                    for plate in (engine.plate(figure), figure.resize((figure.width * 3, figure.height * 3))):
+                        api.SetImage(plate)
+                        text = "".join(api.GetUTF8Text().split())
+                        if text.isdigit() and api.MeanTextConf() > best[1]:
+                            best = text, api.MeanTextConf()
+                if best[0] and 1 < int(best[0]) < 2000:
+                    out.append((at, int(best[0])))
+                at += 1 + max((max(c) for c in system.columns if c), default=-1)
+        finally:
+            api.End()
+    except Exception:
+        pass            # без номеров просто не сверим
+    return out
+
+
+def lone(crop, sp):
+    """Отдельная группа цифр: вырезаем только её, без верхушки ключа, лиги и скобки. None — ничего похожего."""
+    from PIL import Image
+    from scipy import ndimage
+    data = np.asarray(crop.convert("L"), np.float32)
+    dark = data < np.percentile(data, 90) - .4 * max(40, np.percentile(data, 90) - data.min())
+    marks, _ = ndimage.label(dark, np.ones((3, 3)))
+    fit = []
+    for box in ndimage.find_objects(marks):
+        y, x = box
+        high, wide = y.stop - y.start, x.stop - x.start
+        if .7 * sp < high < 2.2 * sp and .15 * sp < wide < 1.7 * sp and y.start > 0 and y.stop < data.shape[0] and x.start > 0 and x.stop < data.shape[1]:
+            fit.append((x.start, y.start, x.stop, y.stop))
+    if not fit:
+        return None
+    fit.sort()
+    row = [fit[0]]
+    for one in fit[1:]:
+        if one[0] - row[-1][2] < .6 * sp and abs(one[3] - row[-1][3]) < .3 * sp:
+            row.append(one)
+    x0, y0, x1, y1 = min(r[0] for r in row), min(r[1] for r in row), max(r[2] for r in row), max(r[3] for r in row)
+    edge = int(.5 * sp)
+    out = Image.new("RGB", (x1 - x0 + 2 * edge, y1 - y0 + 2 * edge), (255, 255, 255))
+    out.paste(crop.crop((x0, y0, x1, y1)), (edge, edge))
+    return out
 
 
 def sure(r):

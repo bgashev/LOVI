@@ -222,7 +222,12 @@ def ruled(mask, grey, sp, staves):
         high = np.ptp(np.nonzero(own.any(axis=1))[0]) + 1
         if wide < 2.5 * sp or high > .5 * sp + .035 * wide or own.sum() / wide > .42 * sp:
             continue
-        left, right = (float(np.nonzero(own[:, part].any(axis=1))[0].mean()) + rows_.start for part in (slice(0, int(sp)), slice(-int(sp), None)))
+        at = [float(np.nonzero(own[:, part].any(axis=1))[0].mean()) + rows_.start
+              for part in (slice(0, int(sp)), slice(wide // 2 - int(sp) // 2, wide // 2 + int(sp) // 2 + 1), slice(-int(sp), None))
+              if own[:, part].any()]
+        if len(at) < 3 or abs(at[1] - (at[0] + at[2]) / 2) > .1 * sp + .002 * wide:       # выгнута: это лига, а не черта
+            continue
+        left, right = at[0], at[2]
         if any(st.y0 - .4 * sp < y < st.y1 + .4 * sp and st.x0 < cols.stop and cols.start < st.x1 for st in staves for y in (left, right)):
             continue
         runs.append([cols.start, cols.stop, left, right])

@@ -197,6 +197,11 @@ class Desk(QWidget):
             self.picked = session.pages[lost[0] - 1]
             which = f"Страница {lost[0]} не прочиталась" if len(lost) == 1 else f"Не прочитались страницы {', '.join(map(str, lost))}"
             return self.sorry(f"{which}. Повтори её или нажми ещё раз, соберу без неё")
+        gone = session.holes
+        if gone and self.warned != gone:                # номера на листах не сходятся: похоже, страницу не сняли
+            self.warned = gone
+            page, first, last = gone[0]
+            return self.sorry(f"Перед страницей {page} не хватает тактов {first}–{last}. Досними их или нажми ещё раз, соберу так")
         try:
             score, places = session.gather()
         except Exception as problem:

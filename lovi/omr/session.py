@@ -166,6 +166,22 @@ def straight(image, quad=None):
     return paper.level(paper.upright(flat))
 
 
+def holes(pages):
+    """pages — [{bars, numbers: [(такт листа, напечатанный номер)]}]."""
+    out, done, base = [], 0, None           # base: насколько печатный счёт впереди нашего
+    for n, page in enumerate(pages, 1):
+        marks = [(done + bar, int(number)) for bar, number in page.get("numbers", ())]
+        lags = [number - at for at, number in marks]
+        # номерам верим, когда хотя бы два на странице говорят одно: один прочитанный наугад ничего не значит
+        lag = next((v for v in lags if sum(abs(v - o) <= 1 for o in lags) >= 2), None)
+        if lag is not None:
+            if base is not None and lag - base > 2:
+                out.append((n, done + base, done + lag - 1))
+            base = lag
+        done += len(page["bars"])
+    return out
+
+
 class Session(QObject):
     framed = Signal()               # пришёл разобранный кадр
     changed = Signal()              # подключение, страницы, ход чтения
@@ -188,6 +204,7 @@ class Session(QObject):
         self.photos, self.jobs = queue.Queue(), queue.Queue()
         self.closed = threading.Event()
         self.by_hand = False
+        self.shakes = 0             # сколько раз подряд снимок смазался
         self.own, self.given = False, None      # телефон ищет лист и снимает сам; его контур к снимку
         self.resting = False        # на телефоне нажали «Готово»: камера погашена, связь ещё держим
         self.waiting = 0.0          # снимок заказан и ещё не пришёл
@@ -345,6 +362,11 @@ class Session(QObject):
         if len(paper.staves(paper.grey(page.flat, 1800))) < 3:
             self.watcher.rearm()
             return self.tell({"t": "again", "hint": "music"})
+        if paper.shaken(page.flat) and self.shakes < 2 and not self.resting:       # дважды просим повторить, дальше верим человеку
+            self.shakes += 1
+            self.watcher.rearm()
+            return self.tell({"t": "again", "hint": "shake"})
+        self.shakes = 0
         again = next((p for p in self.pages if paper.alike(p.face, page.face) > paper.SAME), None)
         by_hand, self.by_hand = self.by_hand, False
         if again is not None and not by_hand:
@@ -494,6 +516,12 @@ class Session(QObject):
     def lost(self):
         """Номера страниц, которые не прочитались: без них партитура будет с дырой."""
         return [n + 1 for n, p in enumerate(self.pages) if not p.result]
+
+    @property
+    def holes(self):
+        """Где между страницами пропали такты: [(номер страницы, с какого такта, по какой)]. Сверяем номера, напечатанные
+        на листах, со своим счётом: страницу могли просто не снять."""
+        return holes([p.result for p in self.good])
 
     def gather(self):
         """(партитура, места по тактам: (Page, рамка, уверенность, правки не по листу))"""

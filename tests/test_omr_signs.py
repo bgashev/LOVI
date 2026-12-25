@@ -121,7 +121,7 @@ class Sheet(unittest.TestCase):
         from lovi.omr import desk, session
         good, bad = types.SimpleNamespace(result={"bars": []}), types.SimpleNamespace(result=None)
         gone, said = [], []
-        shot = types.SimpleNamespace(pages=[good, bad, good], busy=False, resting=False, good=[good, good],
+        shot = types.SimpleNamespace(pages=[good, bad, good], holes=[], busy=False, resting=False, good=[good, good],
                                      gather=lambda: ("ноты", []), close_link=lambda **_: None)
         shot.lost = session.Session.lost.fget(shot)
         self.assertEqual(shot.lost, [2])

@@ -494,9 +494,8 @@ def _decode_alters(rd: Reading, syms: list, events: list[Event], sp: float, key=
         elif line in held:
             rule = held[line]
         else:
-            import os
-            if os.environ.get("NOALT"):
-                e.alter = key_alter(e.step, key) if key is not None else e.alter
+            if key is not None:         # LOVI: знака перед нотой нет и в такте его не было — значит, только ключ, что бы сеть ни услышала
+                e.alter = key_alter(e.step, key)
             continue
         if rule != e.alter and rd.tok[e.si]["alter"].get("p", 0.0) < ALTER_KEEP_P:
             e.alter = rule

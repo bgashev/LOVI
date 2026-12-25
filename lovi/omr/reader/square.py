@@ -143,7 +143,7 @@ def crammed(events, i, at, bar):
     many, out = j - i, []
     for span in (Fraction(1, 2), Fraction(1), Fraction(3, 2), Fraction(2), Fraction(3), Fraction(4)):
         normal = span / FAST[e.typ]
-        if many >= 5 and normal.denominator == 1 and normal < many < 2.2 * normal and at + span <= bar:
+        if many >= 5 and many & many - 1 and normal.denominator == 1 and normal < many < 2.2 * normal and at + span <= bar:
             out.append((f"{many}/{normal.numerator}", j, span))
     return out
 
