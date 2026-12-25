@@ -254,7 +254,7 @@ class ViewerToChat(unittest.TestCase):
         w = ui.Window()
         w.open_target("llm")
         page = w.findChild(LlmPage)
-        with tempfile.TemporaryDirectory() as folder:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:   # миниатюру могут ещё читать
             path = os.path.join(folder, "a.jpg")
             open(path, "wb").write(b"x")
             page.send_files([path])

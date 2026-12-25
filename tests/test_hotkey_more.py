@@ -56,7 +56,7 @@ class Undo(Base):
 
     def file(self, name, age=0):
         path = os.path.join(self.box, name)
-        with open(path, "w") as out:
+        with open(path, "w", encoding="utf-8") as out:
             out.write(name)
         os.utime(path, (time.time() - age,) * 2)
         return path
@@ -90,7 +90,7 @@ class Undo(Base):
         self.go({"do": "folders", "tree": "Новый/Макет", "folder": self.box}, {"do": "rename", "name": "итог {номер}"},
                 {"do": "carry", "how": "copy", "folder": os.path.join(self.box, "Новый")}, {"do": "say"}, files=[a, b])
         self.assertIn(os.path.join("Новый", "итог 01.txt"), self.tree())
-        with open(os.path.join(self.box, "Новый", "итог 02.txt"), "w") as out:
+        with open(os.path.join(self.box, "Новый", "итог 02.txt"), "w", encoding="utf-8") as out:
             out.write("человек успел поправить копию")
         self.mine.undo_last()
         left = self.tree()

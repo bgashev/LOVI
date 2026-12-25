@@ -20,8 +20,18 @@ def picture():
     return image
 
 
-class Scene(unittest.TestCase):
+class Moving(unittest.TestCase):
+    """На серверах Windows и Mac анимации выключены в системе, а здесь проверяем именно их."""
+
     def setUp(self):
+        patch = mock.patch.object(layershow, "reduced_motion", lambda: False)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+
+class Scene(Moving):
+    def setUp(self):
+        super().setUp()
         self.room = QWidget()
         self.room.resize(800, 600)
         self.room.show()
@@ -92,7 +102,7 @@ class Voice(unittest.TestCase):
         self.assertFalse(room.isVisible() or room.scene.playing)
 
 
-class Converting(unittest.TestCase):
+class Converting(Moving):
     def test_two_files_and_the_result(self):
         stage = convertlayers.Stage(None)
         stage.resize(1100, 740)

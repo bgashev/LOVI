@@ -150,7 +150,7 @@ class Chain(unittest.TestCase):
     def test_files_are_never_overwritten(self):
         a, b = os.path.join(self.home, "а.txt"), os.path.join(self.home, "б.txt")
         for path in (a, b):
-            open(path, "w").write(path)
+            open(path, "w", encoding="utf-8").write(path)
         made, _ = self.go({"do": "rename", "name": "итог"}, files=[a, b])
         self.assertTrue(made[1], made)
         self.assertEqual(sorted(n for n in os.listdir(self.home) if n.startswith("итог")), ["итог (2).txt", "итог.txt"])

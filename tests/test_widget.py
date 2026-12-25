@@ -266,7 +266,7 @@ class Tabs(unittest.TestCase):
             spin(.6)
             one.arrange()
             self.assertEqual(one.where, where)
-            self.assertIsNone(one.melting)
+            self.assertIsNone(getattr(one, "melting", None))
             seen = [w for w in (one.tabs, one.looks, one.styles, one.tone) if w.isVisible()]
             for n, a in enumerate(seen):
                 self.assertTrue(one.rect().contains(a.geometry()), where)

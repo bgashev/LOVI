@@ -14,7 +14,12 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
 from lovi.clicker import eye, page, run, steps, watch
+from lovi.clicker import hands
 from lovi.clicker.hands import Hands
+from lovi.touchpad import inject
+
+hands.WINDOWS = hands.MAC = False                   # настоящую мышь сервера не трогаем: руки только записывают
+hands.inject = type("Dry", (), {"system": staticmethod(inject.Record)})
 
 app = QApplication.instance() or QApplication([])
 
