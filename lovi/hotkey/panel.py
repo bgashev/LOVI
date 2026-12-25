@@ -554,7 +554,7 @@ class Shelf(QWidget):
     def lives(self, one):
         """Пометка у тех, что не уходят в облако: видно, только когда облако включено."""
         together = getattr(self.service, "together", None)
-        return " · только здесь" if one["local"] and together is not None and together.on else ""
+        return "Только здесь · " if one["local"] and together is not None and together.on else ""
 
     def place(self, box):
         return QRectF(box.left(), box.top(), self.width() - 8 - box.left(), box.height())
@@ -595,7 +595,7 @@ class Shelf(QWidget):
             p.setBrush(blend(T["card"], T["fg"], .05 if lit else 0))
             p.setPen(QPen(tinted(T["ac"], .6), 1.6) if self.now == key and mine else Qt.NoPen)
             p.drawRoundedRect(box.adjusted(1, 1, -1, -1), 18, 18)
-            name, note, icon = (data["name"], ready.when_text(data["when"]) + self.lives(data), data["icon"]) if mine else data
+            name, note, icon = (data["name"], self.lives(data) + ready.when_text(data["when"]), data["icon"]) if mine else data
             art.sign(p, icon, QRectF(box.left() + 15, box.center().y() - 10, 20, 20), T["ac"] if on or not mine else T["mu"])
             text(p, QRectF(box.left() + 46, box.center().y() - 19, box.width() - 104, 19), name, 13, T["fg"] if on or not mine else T["mu"], 700, align=LEFT, elide=True)
             bad = mine and data["on"] and key in self.service.taken
