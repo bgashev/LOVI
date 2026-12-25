@@ -14,7 +14,7 @@ from ..typeface import DISPLAY
 from ..parts import font
 from .. import voiceparts
 from ..signature import Signature
-from ..widgets import T, animate, button, window_shape
+from ..widgets import T, animate, window_shape
 from . import kit
 
 NAV, LEFT, TOP = 212, 264, 198
@@ -547,49 +547,7 @@ class PrefsWindow(QWidget):
         p.restore()
 
 
-class Confirm(QWidget):
-    """«Удалить X?»: карточка поверх приглушённых настроек, со списком последствий."""
-
-    def __init__(self, parent, heading, lines, yes):
-        super().__init__(parent)
-        self.setGeometry(parent.rect())
-        self.card = QFrame(self)
-        self.card.setObjectName("prefsCard")
-        box = QVBoxLayout(self.card)
-        box.setContentsMargins(24, 22, 24, 20)
-        box.setSpacing(8)
-        head = QLabel(heading)
-        head.setObjectName("head")
-        head.setWordWrap(True)
-        box.addWidget(head)
-        for text in lines:
-            item = kit.note("−  " + text)
-            box.addWidget(item)
-        row = QHBoxLayout()
-        row.setContentsMargins(0, 10, 0, 0)
-        row.addStretch()
-        row.addWidget(button("Оставить", "soft", self.close_me))
-        row.addWidget(button("Да, удалить", "go", lambda: (self.close_me(), yes())))
-        box.addLayout(row)
-        self.card.setFixedWidth(400)
-        self.card.adjustSize()
-        self.card.move((self.width() - 400) // 2, (self.height() - self.card.height()) // 2)
-        self.setFocusPolicy(Qt.StrongFocus)
-        self.show()
-        self.raise_()
-        self.setFocus()
-
-    def close_me(self):
-        self.hide()
-        self.deleteLater()
-
-    def keyPressEvent(self, event):
-        if event.key() == Qt.Key_Escape:
-            self.close_me()
-
-    def mousePressEvent(self, event):
-        if not self.card.geometry().contains(event.position().toPoint()):
-            self.close_me()
-
-    def paintEvent(self, _):
-        QPainter(self).fillPath(window_shape(self.rect()), QColor(20, 16, 12, 110))
+def Confirm(parent, heading, lines, yes):
+    """«Удалить X?»: общая карточка вопроса поверх приглушённых настроек, со списком последствий."""
+    from ..llm.sure import Ask
+    return Ask(parent, heading, lines, on_yes=yes)

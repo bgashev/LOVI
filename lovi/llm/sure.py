@@ -1,35 +1,60 @@
 """Свой вопрос «Точно?» вместо системного окна: карточка поверх приглушённого окна."""
-from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QVariantAnimation
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
+from PySide6.QtCore import QEasingCurve, QRectF, Qt, QVariantAnimation
+from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
-from ..parts import font
-from ..widgets import T
+from ..hotkey import art
+from ..studio import face
+from ..toolparts import blend
+from ..widgets import T, reduced_motion, window_shape
+
+
+def picture(line):
+    """Значок к строке последствий по её смыслу."""
+    line = line.lower()
+    for words, name in ((("освобод", "гб", "мб"), "save"), (("скача",), "down"), (("памят",), "bolt"), (("файл", "папк"), "file")):
+        if any(w in line for w in words):
+            return name
+    return "menu"
 
 
 class Ask(QWidget):
-    """Показывается поверх окна `host`; Esc или клик мимо — отмена."""
+    """Показывается поверх окна `host`; Esc или клик мимо: отмена.
 
-    W, H = 400, 214
+    text — строка или список последствий: у каждого свой значок."""
 
-    def __init__(self, host, title, text, yes="Удалить", no="Оставить", on_yes=None, danger=True, high=214):
+    W, PAD, FACE = 420, 26, 72
+
+    def __init__(self, host, title, text, yes="Удалить", no="Оставить", on_yes=None, danger=True, high=0):
         super().__init__(host)
-        self.H = high
         self.on_yes, self.danger = on_yes, danger
-        self.title, self.text, self.labels = title, text, (no, yes)
-        self.hover = -1
-        self.t = 0.0
+        self.title, self.labels = title, (no, yes)
+        self.text, self.lines = (text, []) if isinstance(text, str) else ("", [line for line in text if line])
+        self.glyph = "art:bin" if danger else "art:ask"
+        self.signs = ("undo", "bin") if danger else ("x", "ok")
+        self.hover, self.key = -1, -1
+        self.t = 1.0 if reduced_motion() else 0.0
+        room = self.W - 2 * self.PAD
+        self.top = max(self.FACE, self.tall(title, face(19, 800, True), room - self.FACE - 14))
+        self.rows = [max(38, self.tall(line, face(13, 500), room - 60) + 18) for line in self.lines]
+        middle = sum(self.rows) + 6 * (len(self.rows) - 1) if self.rows else self.tall(text, face(14, 500), room)
+        self.H = max(high, round(self.PAD + self.top + 16 + middle + 22 + 46 + self.PAD))
         self.setGeometry(host.rect())
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.StrongFocus)
-        self.anim = QVariantAnimation(self, startValue=0.0, endValue=1.0, duration=260)
-        self.anim.setEasingCurve(QEasingCurve.OutCubic)
-        self.anim.valueChanged.connect(self.step)
         host.installEventFilter(self)
         self.show()
         self.raise_()
         self.setFocus()
-        self.anim.start()
+        if self.t < 1:
+            self.anim = QVariantAnimation(self, startValue=0.0, endValue=1.0, duration=280)
+            self.anim.setEasingCurve(QEasingCurve.OutCubic)
+            self.anim.valueChanged.connect(self.step)
+            self.anim.start()
+
+    @staticmethod
+    def tall(words, kind, room):
+        return QFontMetricsF(kind).boundingRect(QRectF(0, 0, room, 900), int(Qt.TextWordWrap), words).height()
 
     def step(self, value):
         self.t = value
@@ -45,76 +70,59 @@ class Ask(QWidget):
         return QRectF((self.width() - self.W) / 2, (self.height() - self.H) / 2 + lift, self.W, self.H)
 
     def buttons(self):
+        """Две равные кнопки во всю ширину карточки."""
         c = self.card()
-        w = 150
-        return [QRectF(c.right() - 24 - w * 2 - 10, c.bottom() - 24 - 44, w, 44),
-                QRectF(c.right() - 24 - w, c.bottom() - 24 - 44, w, 44)]
+        wide = (self.W - 2 * self.PAD - 10) / 2
+        return [QRectF(c.left() + self.PAD + n * (wide + 10), c.bottom() - self.PAD - 46, wide, 46) for n in (0, 1)]
 
     def paintEvent(self, _):
+        from ..voiceparts import badge, cool
         p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing | QPainter.SmoothPixmapTransform)
         p.setOpacity(self.t)
-        p.fillRect(self.rect(), QColor(20, 16, 12, 120))
+        p.fillPath(window_shape(self.rect()), QColor(20, 16, 12, 130))
         c = self.card()
-        for i, grow in enumerate((26, 14, 6)):
-            path = QPainterPath()
-            path.addRoundedRect(c.adjusted(-grow / 4, 4 - grow / 4, grow / 4, grow / 4 + 6), 26, 26)
-            p.fillPath(path, QColor(0, 0, 0, 14 + i * 4))
-        path = QPainterPath()
-        path.addRoundedRect(c, 24, 24)
-        p.fillPath(path, QColor(T["card"]))
-        p.setPen(QPen(QColor(T["line"]), 1))
-        p.drawPath(path)
-        tone = QColor(T["bad"] if self.danger else T["ac"])
-        # значок-плитка
-        tile = QRectF(c.left() + 24, c.top() + 24, 44, 44)
-        soft = QColor(tone)
-        soft.setAlpha(36)
         p.setPen(Qt.NoPen)
-        p.setBrush(soft)
-        p.drawRoundedRect(tile, 14, 14)
-        p.setPen(QPen(tone, 2.4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-        m = tile.center()
-        if not self.danger:      # не удаление: вместо корзины — «i»
-            p.drawPoint(m + QPointF(0, -8))
-            p.drawLine(m + QPointF(0, -2), m + QPointF(0, 9))
-        else:
-            self.bin(p, m)
-        p.setPen(QColor(T["fg"]))
-        p.setFont(font(19))
-        p.drawText(QRectF(tile.right() + 14, tile.top(), c.width() - 100, 44),
-                   Qt.AlignVCenter | Qt.TextWordWrap, self.title)
-        p.setPen(QColor(T["mu"]))
-        p.setFont(font(14, False))
-        p.drawText(QRectF(c.left() + 24, c.top() + 80, c.width() - 48, self.H - 158),
-                   Qt.AlignTop | Qt.TextWordWrap, self.text)
-        for i, box in enumerate(self.buttons()):
-            yes = i == 1
-            on = self.hover == i
-            if yes:
-                fill = QColor(T["bad"] if self.danger else T["ac"])
-                fill = fill.lighter(108) if on else fill
-                ink = QColor("#FFFFFF")
-            else:
-                fill = QColor(T["line"] if on else T["soft"])
-                ink = QColor(T["fg"])
+        for grow in range(16, 0, -1):
+            p.setBrush(QColor(0, 0, 0, 1 + (16 - grow) // 5))
+            p.drawRoundedRect(c.adjusted(-grow, -grow + 6, grow, grow + 6), 28 + grow, 28 + grow)
+        p.setBrush(QColor(T["card"]))
+        p.setPen(QPen(QColor(T["line"]), 1.3))
+        p.drawRoundedRect(c, 28, 28)
+        tone = T["bad"] if self.danger else T["ac"]
+        left, y = c.left() + self.PAD, c.top() + self.PAD
+        p.drawImage(QRectF(left - 4, y + (self.top - self.FACE) / 2, self.FACE, self.FACE), badge(self.glyph, tone))
+        self.words(p, QRectF(left + self.FACE + 14, y, c.right() - self.PAD - left - self.FACE - 14, self.top), self.title, face(19, 800, True), T["fg"], Qt.AlignVCenter)
+        y += self.top + 16
+        if self.text:
+            self.words(p, QRectF(left, y, self.W - 2 * self.PAD, self.buttons()[0].top() - y), self.text, face(14, 500), T["mu"], Qt.AlignTop)
+        for line, high in zip(self.lines, self.rows):
+            row = QRectF(left, y, self.W - 2 * self.PAD, high)
+            p.setPen(Qt.NoPen)
+            p.setBrush(cool())
+            p.drawRoundedRect(row, 15, 15)
+            art.sign(p, picture(line), QRectF(row.left() + 14, row.center().y() - 9, 18, 18), T["mu"], 2)
+            self.words(p, row.adjusted(44, 0, -14, 0), line, face(13, 500), T["fg"], Qt.AlignVCenter)
+            y += high + 6
+        for n, box in enumerate(self.buttons()):
+            on = n in (self.hover, self.key)
+            fill = blend(tone, "#FFFFFF", .12 if on else 0) if n else blend(cool(), T["fg"], .08 if on else 0)
+            ink = QColor("#FFFFFF" if n else T["fg"])
             p.setPen(Qt.NoPen)
             p.setBrush(fill)
-            p.drawRoundedRect(box.adjusted(0, -1 if on else 0, 0, -1 if on else 0), 22, 22)
+            p.drawRoundedRect(box, 23, 23)
+            p.setFont(face(14, 700))
+            wide = p.fontMetrics().horizontalAdvance(self.labels[n])
+            x = box.center().x() - (wide + 25) / 2
+            art.sign(p, self.signs[n], QRectF(x, box.center().y() - 9, 18, 18), ink, 2.1)
             p.setPen(ink)
-            p.setFont(font(14))
-            p.drawText(box, Qt.AlignCenter, self.labels[i])
+            p.drawText(QRectF(x + 25, box.top(), wide + 8, box.height()), Qt.AlignLeft | Qt.AlignVCenter, self.labels[n])
 
     @staticmethod
-    def bin(p, m):
-        p.drawLine(m.x() - 8, m.y() - 6, m.x() + 8, m.y() - 6)
-        p.drawLine(m.x() - 3, m.y() - 9, m.x() + 3, m.y() - 9)
-        body = QPainterPath()
-        body.moveTo(m.x() - 6, m.y() - 2)
-        body.lineTo(m.x() - 5, m.y() + 9)
-        body.lineTo(m.x() + 5, m.y() + 9)
-        body.lineTo(m.x() + 6, m.y() - 2)
-        p.drawPath(body)
+    def words(p, box, line, kind, ink, how):
+        p.setFont(kind)
+        p.setPen(QColor(ink))
+        p.drawText(box, int(how | Qt.AlignLeft | Qt.TextWordWrap), line)
 
     def mouseMoveEvent(self, event):
         pos = event.position()
@@ -135,8 +143,11 @@ class Ask(QWidget):
     def keyPressEvent(self, event):
         if event.key() == Qt.Key_Escape:
             self.done(False)
+        elif event.key() in (Qt.Key_Left, Qt.Key_Right, Qt.Key_Tab):
+            self.key = 1 - self.key if self.key >= 0 else 0
+            self.update()
         elif event.key() in (Qt.Key_Return, Qt.Key_Enter):
-            self.done(True)
+            self.done(self.key != 0)
 
     def done(self, yes):
         self.parent().removeEventFilter(self)
