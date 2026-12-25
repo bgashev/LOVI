@@ -3616,6 +3616,8 @@ class Window(QWidget):
         QTimer.singleShot(3000, warmup.start)    # инструменты читаются с диска, пока человек осматривается
         from .hotkey import service as hotkey
         QTimer.singleShot(250, lambda: hotkey.wake(self))
+        from .widget import desk
+        QTimer.singleShot(1500, lambda: desk.wake(self))
         if self.settings.get("nearby_always", True):
             QTimer.singleShot(400, self.radar.wake)
         QTimer.singleShot(800, self.spot.refresh)
@@ -4438,6 +4440,8 @@ class Window(QWidget):
         if self.editor:
             self.editor.retheme()
         self.tools.retheme()
+        if getattr(self, "desk", None):
+            self.desk.restyle()
         for page in self.tools.pages.values():
             if hasattr(page, "retheme"):
                 page.retheme()
@@ -4868,6 +4872,8 @@ class Window(QWidget):
             self.devices.shutdown()
         if getattr(self, "hotkey", None):
             self.hotkey.shutdown()
+        if getattr(self, "desk", None):
+            self.desk.shutdown()
         if self.editor:
             self.editor.shutdown()
         if self.tray:

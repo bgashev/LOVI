@@ -1,0 +1,195 @@
+"""Widget: сетка, стол, размеры, готовые виджеты, свой код и задание для ИИ."""
+import os
+import tempfile
+import time
+import unittest
+
+home = tempfile.mkdtemp()
+os.environ.update(HOME=home, XDG_DATA_HOME=home, APPDATA=home, QT_QPA_PLATFORM="offscreen", QTWEBENGINE_DISABLE_SANDBOX="1")
+from PySide6.QtCore import QCoreApplication, QPoint, QPointF, QRectF, Qt
+from PySide6.QtGui import QImage, QPainter
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QWidget
+
+QCoreApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
+from lovi.widget import ask, desk, kinds, page, shelf
+
+app = QApplication.instance() or QApplication([])
+
+
+def spin(seconds, until=lambda: False):
+    end = time.time() + seconds
+    while time.time() < end and not until():
+        app.processEvents()
+        time.sleep(.005)
+
+
+class Host(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.settings, self.hotkey, self.devices, self.woken = {}, None, None, 0
+
+    def wake(self):
+        self.woken += 1
+
+
+class Grid(unittest.TestCase):
+    def test_sizes_lie_on_grid(self):
+        for w, h in shelf.SIZES.values():
+            self.assertEqual(((w + shelf.GAP) % shelf.CELL, (h + shelf.GAP) % shelf.CELL), (0, 0))
+
+    def test_spots(self):
+        one, two = dict(shelf.new("clock", "S"), x=5, y=0), shelf.new("ai", "T")
+        self.assertFalse(shelf.free([one], two, 2, 0, "T", (6, 4)))
+        self.assertTrue(shelf.free([one], two, 1, 0, "T", (6, 4)))
+        self.assertEqual(shelf.spot([one], two, "T", (6, 4)), (2, 1))
+        self.assertIsNone(shelf.spot([one], two, "X", (3, 4)))
+
+    def test_broken_file(self):
+        path = shelf.store.data_dir() / shelf.FILE
+        for body in ("{", "[]", '{"all": 5, "mine": [1], "look": 3}', '{"all": [{"id": 1}], "look": "card"}'):
+            path.write_text(body, encoding="utf-8")
+            self.assertEqual(shelf.load()["all"], [])
+        path.unlink()
+
+
+class Ready(unittest.TestCase):
+    def test_every_kind_draws_in_every_size_and_look(self):
+        host = Host()
+        for kind in kinds.KINDS.values():
+            for size in kind.sizes:
+                for look in dict(shelf.LOOKS):
+                    for demo in (True, False):
+                        one = kind(host, {}, demo)
+                        one.look_up()
+                        w, h = shelf.SIZES[size]
+                        image = QImage(w, h, QImage.Format_ARGB32_Premultiplied)
+                        image.fill(0)
+                        p = QPainter(image)
+                        one.paint(p, QRectF(0, 0, w, h), size, kinds.Look(look, kind.hero))
+                        p.end()
+                        for key, box in one.spots.items():
+                            self.assertTrue(QRectF(0, 0, w, h).contains(box), (kind.key, size, key))
+                        for _, box, _, _ in one.fields(QRectF(0, 0, w, h), size):
+                            self.assertTrue(QRectF(0, 0, w, h).contains(box), (kind.key, size))
+
+    def test_timer(self):
+        from lovi.timer import engine
+        one = kinds.Off(Host(), {})
+        one.act("60")
+        clock = engine._shared
+        self.assertTrue(clock.running)
+        one.act("more")
+        self.assertAlmostEqual(clock.left() / 60, 75, delta=.2)
+        one.act("stop")
+        self.assertFalse(clock.running)
+
+    def test_link(self):
+        one = kinds.Link(Host(), {})
+        self.assertFalse(one.entered("link", "привет"))
+        self.assertEqual(one.line(""), "Это не ссылка")
+
+
+class Desktop(unittest.TestCase):
+    def setUp(self):
+        (shelf.store.data_dir() / shelf.FILE).unlink(missing_ok=True)
+        self.desk = desk.Desk(Host())
+
+    def tearDown(self):
+        self.desk.shutdown()
+
+    def test_add_move_resize_remove(self):
+        d = self.desk
+        self.assertEqual(d.add("clock", "S"), "")
+        self.assertEqual(d.add("note", "M"), "")
+        clock, note = d.tiles.values()
+        self.assertFalse(clock.geometry().intersects(note.geometry()))
+        note.grab_it(QPoint(0, 0))
+        note.move(clock.pos() + QPoint(9, 7))                   # бросили прямо на часы
+        d.settle(note)
+        spin(.5)
+        self.assertFalse(clock.geometry().intersects(note.geometry()))
+        self.assertTrue(d.resize(note, "L"))
+        self.assertEqual((note.width(), note.height()), (330, 330))
+        self.assertFalse(clock.geometry().intersects(note.geometry()))
+        note.inputs["note"].setPlainText("Визитки до пятницы")
+        spin(.8)
+        again = shelf.load()["all"]
+        self.assertEqual(again[1]["data"]["text"], "Визитки до пятницы")
+        d.remove(note)
+        self.assertEqual(len(shelf.load()["all"]), 1)
+        d.back()
+        self.assertEqual(len(d.tiles), 2)
+
+    def test_full_desk_says_so(self):
+        while not (line := self.desk.add("drop", "L")):
+            pass
+        self.assertIn("нет места", line)
+        boxes = [t.geometry() for t in self.desk.tiles.values()]
+        self.assertFalse(any(a.intersects(b) for n, a in enumerate(boxes) for b in boxes[n + 1:]))
+
+    def test_hide_and_show(self):
+        self.desk.add("clock", "M")
+        self.desk.turn(False)
+        self.assertEqual((len(self.desk.tiles), len(self.desk.state["all"])), (0, 1))
+        self.desk.turn(True)
+        self.assertEqual(len(self.desk.tiles), 1)
+
+    def test_press_a_button(self):
+        self.desk.add("drop", "L")
+        tile = next(iter(self.desk.tiles.values()))
+        tile.grab()
+        QTest.mouseClick(tile, Qt.LeftButton, pos=tile.kind.spots["phone"].center().toPoint())
+        self.assertEqual(tile.one["data"]["way"], "phone")
+
+
+class Own(unittest.TestCase):
+    def test_answer_of_ai_is_cleaned(self):
+        code = "<!DOCTYPE html><html><b>7</b></html>"
+        for words in (code, f"Вот виджет:\n```html\n{code}\n```\nГотово!", f"```\n{code}\n```", f"Держи {code} и пояснение"):
+            self.assertEqual(page.Shop.tidy(words), code)
+        self.assertEqual(page.Shop.tidy("<style>b{}</style><b>7</b>"), "<style>b{}</style><b>7</b>")
+
+    def test_task(self):
+        words = ask.words("погода", "T", "black", False)
+        for part in ("погода", "670×160", "634×124", "без библиотек", "белая плашка".split()[0], "КАК РАБОТАТЬ"):
+            self.assertIn(part, words)
+
+    def test_whole_way(self):
+        (shelf.store.data_dir() / shelf.FILE).unlink(missing_ok=True)
+        host = Host()
+        box = QWidget(host)
+        box.host, box.back = host, lambda: None
+        host.resize(1180, 780)
+        one = page.WidgetPage(box)
+        one.setGeometry(0, 0, 1180, 780)
+        host.show()
+        one.turn("own")
+        shop = one.shop
+        code = ("<!DOCTYPE html><style>*{box-sizing:border-box}html,body{margin:0;width:100%;height:100vh;overflow:hidden}body{padding:18px;background:#b01030;color:#fff;font:600 13px sans-serif}"
+                "</style>Привет<script>fetch('https://example.com').catch(()=>{});try{localStorage.a=1}catch(e){}</script></html>")
+        shop.code.setPlainText(code)
+        spin(12, lambda: shop.found is not None)
+        self.assertEqual(shop.found["ad"], list(shelf.SIZES))
+        self.assertEqual((shop.size, shop.verdict()[2]), ("M", False))
+        spin(.8)
+        shop.finish()
+        self.assertEqual(one.where, "ready")
+        tile = next(iter(one.desk.tiles.values()))
+        spin(6, lambda: tile.grab().toImage().pixelColor(165, 100).red() > 150)
+        seen = tile.grab().toImage()
+        self.assertGreater(seen.pixelColor(165, 100).red(), 150)          # код виден на столе
+        self.assertLess(seen.pixelColor(1, 1).red(), 120)                  # а углы скруглены
+        shop.code.setPlainText("<style>body{margin:0;width:2800px;height:750px;font:16px sans-serif}</style>много")
+        spin(12, lambda: shop.found is not None and shop.found["w"] == 2800)
+        self.assertTrue(shop.verdict()[2])
+        shop.turn_part()
+        shop.drag_part(-90000, 50)
+        self.assertEqual(shop.part[1], 0.0)
+        self.assertGreater(shop.part[0], -2800)
+        one.desk.shutdown()
+        one.shutdown()
+
+
+if __name__ == "__main__":
+    unittest.main()
