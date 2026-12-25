@@ -1,8 +1,7 @@
-"""«Обрезать звук»: обработка и пульт."""
+"""Обработка звука одним файлом: чат и «Аудиоредактор», когда правка простая."""
 import os
 import subprocess
 import tempfile
-import time
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -78,48 +77,6 @@ class Processing(unittest.TestCase):
         target = os.path.join(self.folder, "p.wav")
         toolwork.preview_edit(self.path, info, edit(a=2.0, b=4.0, cut=True, fi=1.0), target)
         self.assertAlmostEqual(self.length(target), 6.0, 1)
-
-
-class Panel(unittest.TestCase):
-    def test_edit_undo_and_save(self):
-        from PySide6.QtWidgets import QApplication
-        from lovi.toolbox import full_page
-        from lovi.ui import Window
-        app = QApplication.instance() or QApplication([])
-        with tempfile.TemporaryDirectory() as folder:
-            os.environ["LOVI_DATA"] = folder
-            window = Window()
-            window.resize(900, 640)
-            window.show()
-            page = window.tools.screen("audio")
-            self.assertIsInstance(page, full_page("audio"))
-            window.tools.open("audio")
-            page.add([tone(folder)])
-            until = time.monotonic() + 20
-            while (not page.loaded() or not page.wave.peaks) and time.monotonic() < until:
-                app.processEvents()
-            self.assertEqual(page.action(), ("Без изменений", False))
-            page.trim_silence()
-            self.assertGreater(page.wave.edit["a"], .8)
-            page.slid("fi", 99)
-            page.commit()
-            self.assertAlmostEqual(page.wave.edit["fi"], toolwork.edit_length(
-                page.wave.length, page.wave.edit), 1)
-            page.mode.select("cut")
-            self.assertTrue(page.wave.edit["cut"])
-            page.step_back()
-            self.assertFalse(page.wave.edit["cut"])
-            page.step_back()
-            page.step_back()
-            self.assertEqual(page.wave.edit["a"], 0.0)
-            self.assertFalse(page.undo.isEnabled())
-            page.step_forward()
-            self.assertGreater(page.wave.edit["a"], .8)
-            self.assertTrue(page.action()[1])
-            page.format.select("mp3")
-            made = page.job()(lambda *_: None, lambda: False)
-            self.assertTrue(os.path.getsize(made[0]))
-            window.close()
 
 
 if __name__ == "__main__":

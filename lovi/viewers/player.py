@@ -952,7 +952,7 @@ class Viewer(ViewerWindow):
     # --- «В LOVI» -----------------------------------------------------------------
     def lovi_entries(self):
         if self.sound:
-            first = [self.tool_entry("Обрезать звук", "audio"),
+            first = [self.tool_entry("Аудиоредактор", "audio"),
                      self.tool_entry("Анализ звука", "analysis")]
         else:
             first = [self.tool_entry("Быстрая обрезка", "video"),

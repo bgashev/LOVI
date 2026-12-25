@@ -9,7 +9,7 @@ from lovi.llm import skills  # noqa: E402
 
 # Инструменты, о которых чату знать не нужно (или которые описаны под другим именем)
 NOT_NEEDED = {"llm", "editor", "notes", "photo", "cutout", "upscale"}   # сам чат, «в разработке», режимы Photo
-SYNONYMS = {"audio": "Обрезать звук", "video": "Быстрая обрезка"}
+SYNONYMS = {"audio": "Аудиоредактор", "video": "Быстрая обрезка"}
 
 
 class Fresh(unittest.TestCase):
