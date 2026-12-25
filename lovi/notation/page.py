@@ -84,6 +84,12 @@ def fade_away(widget):
     animate(ghost, 1.0, 0.0, 380, step, done=ghost.deleteLater)
 
 
+def _still(widget):
+    """Карточка ещё на экране, а не удалена."""
+    from shiboken6 import isValid
+    return isValid(widget)
+
+
 class NotesPage(FullPage):
     key, title, empty = "notes", "Нотный редактор", "Открыть ноты"
     want, least = (1220, 820), (940, 660)
@@ -435,6 +441,31 @@ class NotesPage(FullPage):
         self.arrange()
         if self.check.isHidden():
             self.say(f"Готово: {score.bars} тактов, сомнительных нет")
+        if getattr(score, "paceless", False):
+            self.ask_tempo()
+
+    def ask_tempo(self):
+        """Темп на листе не напечатан: спрашиваем, в каком играть."""
+        from ..omr.tempoask import TempoAsk
+        card = TempoAsk(self, self.score.bpm)
+        before = self.score.bpm
+
+        def play(on):
+            self.piano.stop()
+            if on:
+                self.score.bpm = card.slide.value
+                self.play_from(0)
+
+        def done(bpm):
+            self.piano.stop()
+            self.score.bpm = before
+            if bpm != before:
+                self.do(lambda: setattr(self.score, "bpm", bpm))
+        card.listen.connect(play)
+        card.changed.connect(lambda _: card.playing and play(True))
+        card.done.connect(done)
+        self.piano.stopped.connect(lambda: _still(card) and card.playing and not self.piano.on and card.sound(False))
+        return card
 
     def go_bar(self, bar):
         """Показать такт из сверки: его ноты подсвечены, лист подъехал."""

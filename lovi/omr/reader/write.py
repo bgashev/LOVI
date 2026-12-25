@@ -800,6 +800,15 @@ def _attach(rd: Reading, built: list, plans: list, texts: list, place: list, mas
             if inside:
                 inside[0].pre.append(("pedal", "start", True))
                 inside[-1].post.append(("pedal", "stop", True))
+        elif c == "pedal_line":                     # LOVI: педаль скобкой, нажатие и снятие по её концам
+            sy = L.systems[L.staves[s.staff].system]
+            hands = sorted((e for k in sy.staves[-2:] for e in notes_on.get(k, []) if e.grace == "none"), key=lambda e: e.x)
+            inside = [e for e in hands if s.box[0] - 1.2 * sp <= e.x <= s.box[2] - .3 * sp]
+            if not inside and hands:
+                inside = [min(hands, key=lambda e: abs(e.x - s.box[0]))]
+            if inside:
+                inside[0].pre.append(("pedal", "start", True))
+                inside[-1].post.append(("pedal", "stop", True))
         elif c in ("repeatMark_segno", "repeatMark_coda") and evs:
             e = min(evs, key=lambda e: abs(sym[e.si].cx - s.cx))
             e.pre.append(("segno" if c.endswith("segno") else "coda", None, False))
@@ -810,6 +819,13 @@ def _attach(rd: Reading, built: list, plans: list, texts: list, place: list, mas
             continue
         word = str(t.get("text", "")).strip()
         # bar and page numbers are not directions; a word is mostly letters
+        if t.get("bpm"):                            # LOVI: темп слышен, а не только написан
+            tops = [(L.staves[sy.staves[0]].y0 - t["xyxy"][3], sy.staves[0]) for sy in L.systems if L.staves[sy.staves[0]].y0 > t["xyxy"][1]]
+            evs = notes_on.get(min(tops)[1]) if tops else None
+            if evs:
+                e = min(evs, key=lambda e: abs(sym[e.si].cx - t["xyxy"][0]))
+                e.pre.append(("tempo", (word, int(t["bpm"]), bool(t.get("beat"))), False))
+                continue
         if not word or sum(ch.isalpha() for ch in word) < max(2, 0.6 * len(word.replace(" ", ""))):
             continue
         x0, y0, x1, y1 = t["xyxy"]
@@ -1850,6 +1866,14 @@ def _direction(meas, d, staff_no):
         _sub(dt, "pedal", type=payload, line="no", sign="yes")
     elif kind in ("segno", "coda"):
         _sub(dt, kind)
+    elif kind == "tempo":
+        said, bpm, beat = payload
+        if said:
+            _sub(dt, "words", said)
+        if beat:
+            own = _sub(_sub(de, "direction-type") if said else dt, "metronome")
+            _sub(own, "beat-unit", "quarter")
+            _sub(own, "per-minute", bpm)
     elif kind == "words":
         _sub(dt, "words", payload)
     elif kind == "words_dashes":
@@ -1859,6 +1883,8 @@ def _direction(meas, d, staff_no):
         _sub(dt, "dashes", type="stop", number=1)
     if staff_no:
         _sub(de, "staff", staff_no)
+    if kind == "tempo":
+        _sub(de, "sound", tempo=payload[1])
 
 
 def _note(meas, e: Event, dur: int, voice: int, staff_no, whole_rest: bool = False):

@@ -123,6 +123,27 @@ def bend(gray):
     return (np.stack(ways), xs, sp) if ways else None
 
 
+def staves(gray):
+    """Станы ровного листа: [(верх, низ, слева, справа)] или []. Каждый стан ведём через весь лист, поэтому бледные,
+    перечёркнутые рёбрами и короткие линейки не теряются, а рамкам сети верить не нужно."""
+    rows, xs = lines(gray)
+    sp = space(rows)
+    if sp < 5:
+        return []
+    out = []
+    for way, weight in follow(comb(rows, sp), sp):
+        line = smooth(way, weight)
+        good = np.flatnonzero(weight > 0)
+        if np.median(np.abs(line - way)[good]) >= .3 * sp or np.ptp(line) >= 1.2 * sp or len(good) < .3 * len(way):
+            continue
+        runs = np.split(good, np.flatnonzero(np.diff(good) > 4) + 1)        # отдельная полоска на полях — не стан
+        run = max(runs, key=len)
+        half = (xs[1] - xs[0]) / 2
+        mid = float(np.average(way[run], weights=weight[run]))
+        out.append((mid - 2 * sp, mid + 2 * sp, float(xs[run[0]] - half), float(xs[run[-1]] + half)))
+    return out
+
+
 def straight(image):
     """Картинка «L» с ровными линейками; уже ровная возвращается как есть."""
     from PIL import Image

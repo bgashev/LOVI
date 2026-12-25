@@ -1,6 +1,7 @@
 """Страницы → одна партитура. Каждая страница прочитана отдельно: здесь они встают друг за другом,
 партии сводятся к одному составу, а каждый такт помнит, с какого места бумаги он взялся."""
 import os
+import re
 import tempfile
 from dataclasses import replace
 
@@ -51,6 +52,7 @@ def together(pages):
         if head.get("author") and not out.author:
             out.author = head["author"]
     edit.tidy(out)
+    out.paceless = not any(re.search(r"<sound[^>]*\btempo=", page["xml"]) for page in pages[:1])      # темп спросим у человека
     return out, [(page, box, min(sure, .4) if odd(out, bar) else sure, own) for bar, (page, box, sure, own) in enumerate(places)]
 
 

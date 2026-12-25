@@ -16,6 +16,34 @@ AHEAD = 5.0                  # на столько секунд вперёд г�
 LOUD = {"ppp": .22, "pp": .29, "p": .38, "mp": .47, "mf": .57, "f": .70, "ff": .82, "fff": .92}
 
 
+class Swell(float):
+    """Сила ноты, которая за свою длину растёт или тает: вилка под длинной нотой у скрипки, голоса, духовых."""
+    grow = 1.0        # во сколько раз громче к концу
+    size = 1.0        # секунд, за которые это происходит
+
+    @classmethod
+    def of(cls, begin, end, seconds):
+        if abs(end - begin) < .02 or seconds < .35:
+            return begin
+        out = cls(begin)
+        out.grow, out.size = 10 ** ((end - begin) * 1.3), seconds
+        return out
+
+    def times(self, force):
+        """Та же огибающая для громкости партии из микшера."""
+        out = Swell(force)
+        out.grow, out.size = self.grow, self.size
+        return out
+
+
+def swelled(wave, loud, skip=0):
+    """Звук с вилкой внутри. skip — сколько отсчётов уже сыграно."""
+    if not isinstance(loud, Swell):
+        return wave
+    way = np.clip((np.arange(wave.shape[1]) + skip) / (loud.size * RATE), 0, 1)
+    return wave * (loud.grow ** way).astype(np.float32)
+
+
 SLOWER = ("rit", "rall", "allarg", "замедл")
 FASTER = ("accel", "string", "ускор")
 
@@ -150,6 +178,9 @@ class Clock:
         return second
 
 
+FORK = .24      # вилка без оттенка на конце: примерно полтора оттенка, чтобы было слышно без сравнения
+
+
 def loudness(score):
     """[(тик, сила)] по оттенкам и вилочкам."""
     marks = sorted((m for m in score.marks if m.kind == "dynam"), key=lambda m: m.t)
@@ -167,7 +198,7 @@ def loudness(score):
         begin = [v for t, v in out if t <= at][-1]
         goal = next((LOUD[m.text] for m in steady if value <= m.t <= value + Q), None)
         if goal is None or (goal - begin) * way < 0:
-            goal = max(.16, min(.95, begin + .16 * way))
+            goal = max(.16, min(.95, begin + FORK * way))
         out += [(at + (value - at) * k // 10, begin + (goal - begin) * k / 10) for k in range(1, 11)]
     return sorted(out, key=lambda x: x[0])
 
@@ -290,6 +321,7 @@ def bowed(score, clock=None):
                 seconds = clock.after(n, begin, e.d) - begin
                 loud = e.loud or levels[bisect_right(marks, e.t) - 1][1] - .04
                 loud += .13 * ("acc" in e.arts) + .19 * ("marc" in e.arts)
+                ends = 0 if drums or e.loud else levels[bisect_right(marks, e.end - 1) - 1][1] - levels[bisect_right(marks, e.t) - 1][1]
                 pluck = next((on for t, on in reversed(said) if t <= e.t), False)
                 share = .5 if "stacc" in e.arts else .78 if "breath" in e.arts else 1.0
                 if drums or "trem" in e.arts or "gliss" in e.arts:
@@ -302,7 +334,9 @@ def bowed(score, clock=None):
                     rows += [(x, max(.06, d), m, max(.15, min(.95, v)), pluck) for x, d, m, v in extra]
                     continue
                 for p in e.pitches:
-                    rows.append((begin, max(.08, seconds * share), p.midi, max(.15, min(.95, loud)), pluck))
+                    force = max(.15, min(.95, loud))
+                    rows.append((begin, max(.08, seconds * share), p.midi,
+                                 force if pluck else Swell.of(force, max(.15, min(.95, loud + ends)), seconds * share), pluck))
         out[staff] = sorted(rows)
     return out
 
@@ -524,7 +558,8 @@ class Piano(QObject):
                 tied = bool(before) and not before[4] and at - before[0] - before[1] < .03 and before[2] != midi
                 key = tone_key(part, midi, seconds, loud, pluck, tied)
                 start = self.zero + int((at - begin - (0 if pluck or key[0] == "own" else .03 if tied else .05)) * RATE)
-                self.queue.append((max(self.at, start), key, force[0] if force else 1.0))
+                level_ = force[0] if force else 1.0
+                self.queue.append((max(self.at, start), key, loud.times(level_) if isinstance(loud, Swell) else level_))
                 if at < begin + AHEAD:
                     keys.append(key)
                     line.append((at,))
@@ -605,7 +640,8 @@ class Piano(QObject):
                 if end < start + tone.shape[1]:    # гаснет раньше срока
                     fade = np.clip((end - np.arange(x, y)) / (.08 * RATE), 0, 1)
                     piece = piece * fade
-                out[:, x - a:y - a] += piece if force == 1 else piece * force
+                piece = swelled(piece, force, x - start)
+                out[:, x - a:y - a] += piece if force == 1 else piece * float(force)
             if end > b:
                 left.append(one)
         self.live = left

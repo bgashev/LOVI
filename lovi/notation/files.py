@@ -9,7 +9,7 @@ from .. import toolwork
 from . import derive, edit, paper, voices
 from .model import DRUMS, DYNAMS, JUMPS, PARTS, STRINGS, VOICES, Q, WHOLE, Event, Mark, Pitch, Score, Span, Tuplet, at_place
 from .mei import SHAPES
-from .sound import RATE, Clock, bowed, gain, notes, pedal_moves
+from .sound import RATE, Clock, bowed, gain, notes, pedal_moves, swelled
 
 TYPES = {WHOLE: "whole", WHOLE // 2: "half", Q: "quarter", Q // 2: "eighth", Q // 4: "16th", Q // 8: "32nd", Q // 16: "64th"}
 ARTIC = {"stacc": "staccato", "ten": "tenuto", "acc": "accent", "marc": "strong-accent"}
@@ -189,6 +189,7 @@ def audio(score, progress=lambda *_: None, cancelled=lambda: False, space="hall"
             if cancelled():
                 raise toolwork.Cancelled()
             wave = voices.one(part[0], key, 0 if part[0] == "drums" else round(seconds, 1) or .1, round(loud, 1))
+            wave = swelled(wave, loud)
             a = int(begin * RATE)
             stop = min(out.shape[1], a + wave.shape[1])
             out[:, a:stop] += wave[:, :stop - a] * level

@@ -6,6 +6,8 @@ import difflib
 import os
 import re
 
+from ..notation.tempi import bare, pace_of
+
 TERMS = """accel. accelerando ad libitum adagietto adagio affettuoso affrettando agitato allargando allegretto allegro amabile amoroso
 andante andantino animando animato appassionato arioso assai attacca ben brillante brio calando calmo cantabile cantando capriccio
 capriccioso col colla come con corda corde cresc. crescendo da deciso decresc. decrescendo delicato dim. diminuendo dolce dolcissimo
@@ -15,16 +17,19 @@ maestoso malinconico marcato marcatissimo marcia meno mesto misterioso moderato 
 pesante piacere piano pianissimo placido poco portamento prestissimo presto primo quasi rall. rallentando rapido rinforz. rinforzando
 rinf. risoluto rit. ritard. ritardando ritenuto rubato scherzando scherzo semplice sempre senza simile smorz. smorzando sostenuto sotto
 stacc. staccato stretto string. stringendo subito tempo ten. tenuto tranquillo tre troppo tutta una vivace vivacissimo vivo voce volante
+langsam lebhaft mässig schnell geschwind bewegt ruhig gehend gehende bewegung belebt munter drängend innig rasch etwas sehr nicht zart
+feierlich zeitmass lent lentement douloureux animé animant modéré vif très expressif simplement retenu mouvement cédez allegramente mosso
+gran espressione slowly moderately
 подвижно скоро медленно умеренно певуче выразительно быстро спокойно оживлённо протяжно замедляя ускоряя""".split()
-SMALL = {"a", "e", "il", "in", "la", "le", "al", "di", "piu", "più", "un"}
+SMALL = {"a", "e", "et", "de", "en", "und", "mit", "zu", "il", "in", "la", "le", "al", "di", "piu", "più", "un"}
 TWINS = {"rif": "rit.", "rlt": "rit.", "nit": "rit.", "dirn": "dim.", "dlm": "dim.", "rail": "rall.", "raii": "rall.", "ternpo": "tempo"}   # курсив t = f, m = rn
-KEYS = {re.sub(r"\W", "", t): t for t in TERMS}
+KEYS = {re.sub(r"\W", "", bare(t) if t.isascii() is False and not re.search("[а-яё]", t) else t): t for t in TERMS}
 ALIKE = str.maketrans("аеорсухктмвнпигё", "aeopcyxktmbnnure")            # латинский курсив, прочитанный кириллицей
 LONG = 20                       # слов в строке больше — это сноска, а не указание
 
 
 def plain(word):
-    return re.sub(r"[\W\d_]", "", word.lower())
+    return re.sub(r"[\W\d_]", "", bare(word) if not re.search("[а-яё]", word.lower()) else word.lower())
 
 
 def term(word):
@@ -149,6 +154,14 @@ def pieces(api, crop, box):
     return out, api.MeanTextConf()
 
 
+def lead(L, y):
+    """Верхний стан системы, над которым стоит строка: темп пишут только там."""
+    near = [(L.staves[sy.staves[0]].y0 - y, sy.staves[0]) for sy in L.systems if L.staves[sy.staves[0]].y0 > y]
+    if not near or min(near)[0] > 12 * L.sp:
+        return None
+    return None if any(st.y0 - .5 * st.sp < y < st.y1 + .5 * st.sp for st in L.staves) else min(near)[1]
+
+
 def sung_staves(L):
     """Станы голоса: один над роялем. {стан: (верх, низ) полосы для текста}"""
     out = {}
@@ -178,7 +191,15 @@ def read(image, rd):
             if any(st.y0 + .5 * st.sp < middle < st.y1 - .5 * st.sp for st in L.staves):
                 continue                                            # на самом стане слов не пишут
             tokens, sure = pieces(api, crop, box)
-            said = direction(" ".join(t for t, *_ in tokens)) if sure >= 35 else None
+            line = " ".join(t for t, *_ in tokens)
+            said = direction(line) if sure >= 35 else None
+            top = lead(L, middle)
+            speed = pace_of(line) if top is not None else None
+            beats = re.search(r"=\s*(\d{2,3})\b", line) if top is not None else None
+            if beats and speed:                                     # «♩ = 120», перед ним может стоять слово темпа
+                texts.append({"text": said or "", "role": "tempo", "bpm": speed, "beat": True,
+                              "xyxy": (tokens[0][1], box[1], tokens[-1][2], box[3])})
+                continue
             home = next((k for k, (a, b) in bands.items() if a <= middle <= b), None)
             if said and home is not None and any(plain(t) not in KEYS and plain(t) not in SMALL for t, *_ in tokens):
                 said = None                                         # под голосом «Sing» — это слово песни, а не «string.»
@@ -186,7 +207,7 @@ def read(image, rd):
                 continue                                            # имя инструмента слева от системы
             if said:
                 x0 = tokens[0][1]
-                texts.append({"text": said, "role": "tempo" if middle < first else "dir", "xyxy": (x0, box[1], tokens[-1][2], box[3])})
+                texts.append({"text": said, "role": "tempo" if middle < first else "dir", "bpm": pace_of(said) if top is not None else None, "xyxy": (x0, box[1], tokens[-1][2], box[3])})
             elif home is not None and sure >= 45:
                 lines.setdefault(home, []).append((box, crop, tokens))
     return texts, lyrics(rd, lines, langs, signs)

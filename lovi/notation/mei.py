@@ -3,6 +3,7 @@ from xml.sax.saxutils import quoteattr
 
 from .model import DRUMS, JUMPS, MARKS, PARTS, STRINGS, RIGHT, TAB, TUNING, VOICES, WHOLE, key_alter, moved
 from .derive import bars as notate
+from .tempi import pace_of
 
 ACCID = {-2: "ff", -1: "f", 0: "n", 1: "s", 2: "x"}
 ARTIC = {"stacc": "stacc", "ten": "ten", "acc": "acc", "marc": "marc"}
@@ -351,6 +352,8 @@ class Writer:
             elif m.kind == "dynam":
                 place = "below"
                 out.append(f'<dynam {at} place="{place}">{words}</dynam>')
+            elif m.kind == "tempo" and any(o.kind == "words" and o.t == m.t and str(pace_of(o.text)) == m.text for o in self.score.marks):
+                continue                    # темп взят из слова, оно уже стоит на листе: числа там нет
             elif m.kind == "tempo":
                 out.append(f'<tempo {at} place="above">♩ = {words}</tempo>')
             elif m.kind == "words":

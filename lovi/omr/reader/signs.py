@@ -45,6 +45,7 @@ def mend(rd, image=None):
         import numpy as np
         grey = np.asarray(image.convert("L") if hasattr(image, "convert") else image)
         octaves(rd, front.ink_mask(grey), faint(grey, rd.layout.sp), grey)
+        brackets(rd, grey)
     return rd
 
 
@@ -407,3 +408,107 @@ def odd_groups(rd):
             odds = [v * .1 for v in r["tup_p"]]
             odds[TUPLETS.index(tup)] += .9
             r["tup_p"], r["tup"] = odds, {**r["tup"], "v": tup}
+
+
+# --- педаль скобкой ----------------------------------------------------------------------
+def brackets(rd, grey):
+    """Педаль чертой └──────┘ под нижним станом: ровная тонкая линия, на концах крючки вверх. Сеть её почти не видит.
+    Без крючка с одной стороны педаль тянется из прошлой строки или в следующую."""
+    import numpy as np
+    from scipy import ndimage
+    L, sp = rd.layout, rd.layout.sp
+    paper_, black = float(np.median(grey)), float(np.percentile(grey, 1))
+    ink = max(1.0, paper_ - black)
+    level = grey.astype(np.uint8)
+    # тонкое по вертикали: темнее того, что чуть выше и чуть ниже
+    tall = max(3, int(.8 * sp)) | 1
+    thin = ndimage.grey_closing(level, size=(tall, 1)).astype(int) - level > .16 * ink
+    # тонкое по горизонтали: крючки
+    post = ndimage.grey_closing(level, size=(1, tall)).astype(int) - level > .16 * ink
+    thin_ink = grey < paper_ - .3 * ink
+    found = []
+    for sy in L.systems:
+        low = sy.staves[-1]
+        st = L.staves[low]
+        below = [L.staves[o.staves[0]].y0 for o in L.systems if L.staves[o.staves[0]].y0 > st.y1 + 2 * sp
+                 and L.staves[o.staves[0]].x0 < st.x1 and L.staves[o.staves[0]].x1 > st.x0]
+        top = int(st.y1 + .9 * sp)
+        end = int(min((st.y1 + min(below)) / 2 + 2 * sp if below else grey.shape[0], st.y1 + 15 * sp, grey.shape[0]))
+        left, right = max(0, int(st.x0 - 3 * sp)), min(grey.shape[1], int(st.x1 + 2 * sp))
+        if end - top < sp or right - left < 6 * sp:
+            continue
+        lines = flat(thin[top:end, left:right], sp, post[top:end, left:right])
+        for x0, x1, y0, y1 in lines:
+            x0, x1, y0, y1 = x0 + left, x1 + left, y0 + top, y1 + top
+            y = (y0 + y1) / 2
+            a, b = hook(post, x0, y0, sp), hook(post, x1, y1, sp)
+            if not (a and b) and (not (a or b) or x1 - x0 < 2.5 * sp):
+                continue
+            row = thin_ink[max(0, int(y - .95 * sp)):int(y + .95 * sp) + 1, int(x0 + .3 * sp):max(int(x0 + .3 * sp) + 1, int(x1 - .3 * sp))]
+            mid = min(int(.95 * sp), int(y))
+            r = max(3, int(.42 * sp))
+            most = .5 if x1 - x0 > 2.5 * sp else .3
+            if row.size and (row[:mid - r].any(axis=0).mean() > most or row[mid + r:].any(axis=0).mean() > most):
+                continue                    # вокруг чернила: это строка букв, а не черта
+            found.append((low, x0, x1, y))
+    groups = [s for s in L.syms if s.staff >= 0 and (s.cls.startswith("tuplet"))]
+    made = 0
+    for low, x0, x1, y in found:
+        if any(s.box[0] < x1 and s.box[2] > x0 and abs(s.cy - y) < 1.6 * sp and s.p >= .3 for s in groups):
+            continue                        # такая же скобка с цифрой посередине — группа
+        for s in L.syms:
+            if s.i in rd.tok and s.cls == "pedal" and s.box[0] < x1 and s.box[2] > x0 and abs(s.cy - y) < 1.5 * sp \
+                    and s.box[2] - s.box[0] >= LINE * sp:
+                rd.tok[s.i]["real"]["p"] = 0.0
+        add(rd, "pedal_line", (x0, y - .5 * sp, x1, y + .5 * sp), low, bar_at(L, low, x0))
+        made += 1
+    return made
+
+
+def flat(thin, sp, post):
+    """Ровные горизонтальные линии: [(x0, x1, высота слева, справа)]. Штиль или лига, перечеркнувшие линию, её не рвут."""
+    import numpy as np
+    from scipy import ndimage
+    fat = ndimage.binary_dilation(thin, np.ones((3, 1)))
+    long_ = ndimage.binary_opening(ndimage.binary_closing(fat, np.ones((1, max(3, int(.2 * sp)) | 1))),
+                                   np.ones((1, max(4, int(.7 * sp)))))
+    marks, _ = ndimage.label(long_, np.ones((3, 3)))
+    parts = []
+    for k, (rows, cols) in enumerate(ndimage.find_objects(marks), 1):
+        ys, xs = np.nonzero(marks[rows, cols] == k)
+        wide = cols.stop - cols.start
+        mid = np.array([ys[xs == x].mean() for x in range(0, wide, max(1, wide // 24)) if (xs == x).any()])
+        at = np.array([x for x in range(0, wide, max(1, wide // 24)) if (xs == x).any()], float)
+        if len(mid) < 3:
+            continue
+        slope, base = np.polyfit(at, mid, 1)
+        if abs(slope) > .03 or np.abs(mid - slope * at - base).max() > .28 * sp:
+            continue                        # вилка наклонная, лига гнётся
+        parts.append([cols.start, cols.stop, rows.start + base, rows.start + base + slope * wide])
+    parts.sort()
+    out = []
+    for x0, x1, y0, y1 in parts:
+        near = [o for o in out if abs(o[3] - y0) < .3 * sp and -sp < x0 - o[1] < .9 * sp
+                and not hook(post, o[1], o[3], sp) and not hook(post, x0, y0, sp)]     # два крючка рядом — две педали
+        if near and x1 > near[-1][1]:
+            near[-1][1], near[-1][3] = x1, y1
+        elif not near:
+            out.append([x0, x1, y0, y1])
+    return out
+
+
+def hook(post, x, y, sp):
+    """Стоит ли на конце линии короткий крючок вверх (вниз — это скобка вольты или группы)."""
+    r = max(1, int(.35 * sp))
+    x, y = int(round(x)), int(round(y))
+    box = post[max(0, int(y - 1.7 * sp)):y + 1, max(0, x - r):x + r + 1]
+    if not box.size:
+        return False
+    up = box.any(axis=1)[::-1]              # от линии вверх
+    run = 0
+    for v in up[max(1, int(.12 * sp)):]:
+        if not v:
+            break
+        run += 1
+    down = post[y + max(2, int(.25 * sp)):int(y + 1.0 * sp), max(0, x - r):x + r + 1]
+    return .3 * sp <= run <= 1.55 * sp and not (down.size and down.any(axis=1).mean() > .7)
