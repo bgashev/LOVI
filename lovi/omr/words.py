@@ -24,6 +24,8 @@ gran espressione slowly moderately riten. leise lauter anwachsend abnehmend star
 SMALL = {"a", "e", "et", "de", "en", "und", "mit", "zu", "il", "in", "la", "le", "al", "di", "piu", "più", "un"}
 TWINS = {"rif": "rit.", "rlt": "rit.", "nit": "rit.", "dirn": "dim.", "dlm": "dim.", "rail": "rall.", "raii": "rall.", "ternpo": "tempo"}   # курсив t = f, m = rn
 KEYS = {re.sub(r"\W", "", bare(t) if t.isascii() is False and not re.search("[а-яё]", t) else t): t for t in TERMS}
+EXACT = {"leise", "lauter", "stark", "breit", "frei", "plus", "vite"}      # короткие и обычные слова: только точь-в-точь, иначе «Elise» станет «leise»
+NEAR = [k for k in KEYS if k not in EXACT]
 ALIKE = str.maketrans("аеорсухктмвнпигё", "aeopcyxktmbnnure")            # латинский курсив, прочитанный кириллицей
 LONG = 20                       # слов в строке больше — это сноска, а не указание
 
@@ -42,7 +44,7 @@ def term(word):
             return one
     for one in dict.fromkeys((raw, raw.translate(ALIKE))):
         if len(one) >= 4:
-            near = difflib.get_close_matches(one, KEYS, 1, .78 if len(one) > 5 else .74)
+            near = difflib.get_close_matches(one, NEAR, 1, .78 if len(one) > 5 else .74)
             if near and abs(len(near[0]) - len(one)) <= 2:
                 return KEYS[near[0]]
     return None

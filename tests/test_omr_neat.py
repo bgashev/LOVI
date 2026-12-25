@@ -69,6 +69,8 @@ class Words(unittest.TestCase):
         self.assertEqual(words.direction("L.H."), "L.H.")
         self.assertEqual(words.direction("m. s."), "m.s.")
         self.assertIsNone(words.direction("La"))
+        self.assertIsNone(words.direction("Für Elise"))
+        self.assertEqual(words.direction("leise"), "leise")
         self.assertEqual((words.latin("Fiir"), words.latin("Biischen"), words.latin("III"), words.latin("ii")), ("Für", "Büschen", "III", "ii"))
 
 
