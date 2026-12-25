@@ -324,6 +324,8 @@ class Service(QObject):
     def __init__(self, host):
         super().__init__(host)
         self.host, self.all, self.short = host, ready.load(), short.load()
+        if ready.part(self.all, host.settings):
+            ready.save(self.all)
         self.journal = undo.Journal()
         self.running, self.shared, self.ours = {}, {}, set()
         self.ears, self.taken, self.fired_at = None, set(), {}

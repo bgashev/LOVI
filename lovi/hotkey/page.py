@@ -219,7 +219,7 @@ class HotKeyPage(FullPage):
     def add_one(self, one):
         """Новый сценарий в списке. Занятое сочетание не перехватываем: оставляем пустым."""
         combo = one["when"].get("combo")
-        if combo and any(o["when"].get("combo") == combo and o["id"] != one["id"] for o in self.service.all):
+        if combo and combo == ready.spoken(self.service.host.settings) or combo and any(o["when"].get("combo") == combo and o["id"] != one["id"] for o in self.service.all):
             one["when"] = ready.by_keys("")
         one = self.service.put(one)
         self.turn("threads")

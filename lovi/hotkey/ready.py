@@ -27,7 +27,7 @@ def s(what, /, **args):
 # (раздел, ключ, имя, о чём, значок, клавиши, шаги)
 READY = (
     ("system", "undo", "Откат", "Вернуть, что сделал сценарий", "undo", "ctrl+alt+Z", [s("undo")]),
-    ("text", "accent", "Ударение", "Знак над выделенной буквой", "accent", "ctrl+alt+SPACE", [s("accent")]),
+    ("text", "accent", "Ударение", "Знак над выделенной буквой", "accent", "ctrl+alt+A", [s("accent")]),
     ("text", "bold", "Жирный везде", "Каждая программа по-своему", "bold", "ctrl+alt+B", [s("look", how="bold")]),
     ("text", "strike", "Зачеркнуть везде", "Даже в Instagram", "strike", "ctrl+alt+X", [s("look", how="strike")]),
     ("text", "layout", "Забыл раскладку", "ghbdtn станет «привет»", "swap", "ctrl+alt+L", [s("change", how="layout")]),
@@ -109,6 +109,24 @@ def when_text(when):
 
 def path():
     return store.data_dir() / "hotkey.json"
+
+
+def spoken(settings):
+    """Сочетание «Диктовки везде» в нашей записи; пусто, если она выключена."""
+    if not settings.get("dictate_on"):
+        return ""
+    name = settings.get("dictate_key", "")
+    return {"ctrl_space": key("ctrl+SPACE"), "ctrl_alt_space": key("ctrl+alt+SPACE"), "f9": "custom::F9"}.get(name, name)
+
+
+def part(all_, settings):
+    """«Ударение» раньше садилось на Ctrl+Alt+Пробел. Если там диктовка, пересаживаем на новую клавишу. True — поменяли."""
+    old, new, done = key("ctrl+alt+SPACE"), template("accent")["when"]["combo"], False
+    for one in all_:
+        if (one["from"] == "accent" and one["when"].get("combo") == old == spoken(settings)
+                and not any(o["when"].get("combo") == new for o in all_)):
+            one["when"], done = by_keys("ctrl+alt+A"), True
+    return done
 
 
 def load():

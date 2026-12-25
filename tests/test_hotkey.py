@@ -84,6 +84,22 @@ class Words(unittest.TestCase):
         for row in ready.READY:
             self.assertEqual(len(ready.template(row[1])["steps"]), len(row[6]), row[1])
 
+    def test_keys_do_not_meet(self):
+        """Готовые сценарии не делят клавиши ни между собой, ни с диктовкой; старое «Ударение» уступает ей место."""
+        from lovi.dictate import keys
+        combos = [ready.key(row[5]) for row in ready.READY if row[5]]
+        self.assertEqual(len(combos), len(set(combos)))
+        for name in keys.COMBOS:
+            self.assertNotIn(ready.spoken({"dictate_on": True, "dictate_key": name}), combos)
+        self.assertTrue(all(keys.custom(c) for c in combos))
+        old = ready.template("accent")
+        old["when"] = ready.by_keys("ctrl+alt+SPACE")
+        busy = {"dictate_on": True, "dictate_key": "ctrl_alt_space"}
+        self.assertFalse(ready.part([old], {}))                          # диктовки нет: человек привык, не трогаем
+        self.assertTrue(ready.part([old], busy))
+        self.assertEqual(old["when"]["combo"], "custom:ctrl+alt:A")
+        self.assertFalse(ready.part([old], busy))
+
     def test_broken_file_does_not_break(self):
         self.assertEqual(ready.tidy({"steps": [{"do": "нет"}, {"do": "wait", "seconds": "много"}], "when": {"kind": "time", "at": "99:99"}})["steps"], [{"do": "wait", "seconds": 1}])
 
