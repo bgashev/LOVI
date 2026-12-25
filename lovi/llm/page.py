@@ -1327,7 +1327,7 @@ class LlmPage(FullPage):
         self.scroll.setSizePolicy(keep)
         self.scroll.setVisible(False)
         self.chooser.open(QRect(0, top, self.width(), self.holder.mapTo(self, QPoint(0, 0)).y() - top),
-                          start, 72 * orb.zoom, self.form_home)
+                          start, 72 * orb.zoom, self.form_home, orb.cloud if orb is self.hero_sphere() else None)
         self.talk_parts()
 
     def picked_form(self, key):
