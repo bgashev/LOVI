@@ -3930,7 +3930,7 @@ class Toolbox(QWidget):
             return self.found()
         by_key = {card.key: card for card in self.cards}
         if self.waiting:
-            return [by_key[k] for k in self.offer]
+            return [by_key[k] for k in self.offer if k in by_key]
         if self.group:
             inside = next(c[4] for c in CATEGORIES if c[0] == self.group)
             return [by_key[k] for k in inside]
@@ -4196,7 +4196,7 @@ class Toolbox(QWidget):
                     self.say("Дождись, пока закончу")
                 return
         self.pin_mode(False)
-        keys = [t[0] for t in TOOLS if t[0] not in SOON and any(suits(t[0], p) for p in paths)]
+        keys = [t[0] for t in TOOLS if t[0] not in (*SOON, *HIDDEN, *INSIDE_PHOTO) and any(suits(t[0], p) for p in paths)]
         if not keys:
             self.say("Эти файлы мне не подходят: нужны фото, видео, звук или PDF")
             return

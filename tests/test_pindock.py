@@ -77,6 +77,27 @@ class Pinned(unittest.TestCase):
         self.box.arrange()
         self.assertEqual(self.box.sight, "inside")
 
+    def test_dropped_file_of_any_kind(self):
+        """Любой файл на витрину: подборка разложена, у каждого предложения есть карточка, вкладки живы."""
+        from lovi import toolbox
+        for kind in ("jpg", "png", "heic", "gif", "svg", "pdf", "mp4", "mp3", "txt"):
+            path = os.path.join(self.folder.name, "a." + kind)
+            with open(path, "wb") as f:
+                f.write(b"x")
+            self.box.back(False)
+            self.box.enter("other")
+            with mock.patch.object(self.box, "open", lambda *a, **k: None):
+                self.box.take([path])
+            if len(self.box.waiting) and len(self.box.offer or []) > 1 and self.box.sight == "offer":
+                self.assertEqual([c.key for c in self.box.shown()], self.box.offer, kind)
+            self.assertNotIn(toolbox.INSIDE_PHOTO[0], self.box.offer or [])
+            if kind in ("jpg", "png", "pdf", "mp4", "mp3"):
+                self.assertEqual(self.box.sight, "offer", kind)
+            self.box.waiting = []
+            self.box.enter("video")
+            self.box.arrange()
+            self.assertEqual(self.box.sight, "inside")
+
     def test_pin_opens_nothing_and_is_remembered(self):
         self.assertFalse(self.dock.isVisible())                      # на главном пустой док не мешает
         self.box.enter("other")
