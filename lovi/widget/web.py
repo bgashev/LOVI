@@ -19,12 +19,20 @@ addEventListener("message",e=>{const d=e.data;if(e.source!==parent||!d||!d.reply
 window.lovi={get:u=>go("get",String(u)).then(t=>{try{return JSON.parse(t)}catch(e){return t}}),load:()=>go("load"),save:v=>go("save",JSON.parse(JSON.stringify(v===undefined?null:v)))}})()</script>"""
 # рамка со своим миром: стили и скрипты виджета не достают ни до LOVI, ни до соседей
 FRAME = """<!DOCTYPE html><meta charset="utf-8"><style>html,body{margin:0;overflow:hidden;background:transparent}
-#w{position:fixed;inset:0;border-radius:%dpx;overflow:hidden}iframe{border:0;position:absolute;transform-origin:0 0;background:transparent;color-scheme:normal}</style>
-<div id="w"><iframe id="f" sandbox="allow-scripts"></iframe></div><script>
+#w{position:fixed;inset:0;border-radius:%dpx;overflow:hidden}iframe{border:0;position:absolute;transform-origin:0 0;background:transparent;color-scheme:normal}
+@property --r{syntax:"<percentage>";inherits:true;initial-value:0%%}
+#w.veil{opacity:0}#w.born{animation:born .95s cubic-bezier(.22,.7,.2,1) both;mask-image:radial-gradient(circle farthest-corner at 50%% 50%%,#000 calc(var(--r) - 26%%),transparent var(--r))}
+@keyframes born{from{--r:0%%;filter:blur(16px) brightness(1.5);scale:1.05}55%%{filter:blur(3px) brightness(1.15)}to{--r:130%%;filter:none;scale:1}}
+#o{position:fixed;inset:0;border-radius:inherit;opacity:0;pointer-events:none}#o.go{animation:ring .95s cubic-bezier(.22,.7,.2,1) both;background:radial-gradient(circle farthest-corner at 50%% 50%%,transparent calc(var(--r) - 22%%),var(--c) calc(var(--r) - 7%%),transparent calc(var(--r) + 3%%))}
+@keyframes ring{from{--r:0%%;opacity:.75}to{--r:130%%;opacity:0}}</style>
+<div id="w"><iframe id="f" sandbox="allow-scripts"></iframe></div><div id="o"></div><script>
 const f=document.getElementById("f");window.got=null;addEventListener("message",e=>{if(e.source!==f.contentWindow||!e.data)return;if(e.data.lovi)window.got=e.data;if(e.data.ask)console.info("lovi-ask:"+JSON.stringify([e.data.ask,e.data.id,e.data.data===undefined?null:e.data.data]))});
 window.reply=(id,body,bad)=>f.contentWindow.postMessage({reply:id,body,bad},"*");
 window.fit=(w,h,x,y,k)=>{f.style.cssText=`width:${w}px;height:${h}px;left:${x}px;top:${y}px;transform:scale(${k})`};
-window.put=c=>{window.got=null;f.srcdoc=c};</script>"""
+window.put=c=>{window.got=null;f.dataset.up="";f.onload=()=>{f.dataset.up=1};f.srcdoc=c};
+const w=document.getElementById("w"),o=document.getElementById("o");
+window.veil=()=>{w.className="veil";o.className=""};window.bare=()=>{w.className="";o.className=""};
+window.born=(c,n=0)=>{if(!f.dataset.up&&n<30)return setTimeout(()=>born(c,n+1),40);o.style.setProperty("--c",c);w.className="born";o.className="go";setTimeout(bare,1000)};</script>"""
 # линейка: размер страницы, самый мелкий и самый крупный текст, а ещё сколько строк и сколько «бед»:
 # обрезанный текст, вылезшие за край и наехавшие друг на друга кусочки
 RULER = """<script>addEventListener("load",()=>setTimeout(()=>{const d=document.documentElement,b=document.body,r=b.getBoundingClientRect(),W=innerWidth,H=innerHeight;let m=99,M=0,n=0,bad=0;const L=[];

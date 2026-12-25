@@ -4,7 +4,7 @@ import re
 import time
 import uuid
 
-from PySide6.QtCore import QBuffer, QByteArray, QEasingCurve, QIODevice, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QBuffer, QByteArray, QEasingCurve, QIODevice, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetricsF, QGuiApplication, QLinearGradient, QPainterPath, QPen
 from PySide6.QtWidgets import QPlainTextEdit, QWidget
 
@@ -159,6 +159,7 @@ class Stage(QWidget):
         super().__init__(shop)
         self.shop, self.view, self.held, self.anim = shop, None, None, None
         self.size_, self.fit_, self.now = "M", None, None
+        self.birth, self.birth_anim, self.bloomed = None, None, False        # 0…1, пока виджет появляется
         self.began = time.monotonic()
         self.alive = QTimer(self)
         tune(self.alive)
@@ -186,9 +187,80 @@ class Stage(QWidget):
         same = not fresh and self.view.code == code
         self.size_, self.fit_ = size, fit
         self.alive.stop()
+        if fresh and self.isVisible() and not reduced_motion():
+            self.view.run("veil()")
+            self.birth, self.bloomed = 0.0, False
+            halt(self.birth_anim)
+            self.birth_anim = animate(self, 0.0, 1.0, self.BIRTH, self.bear, QEasingCurve.Linear, self.grown)
         if not same:
             self.view.put(code, self.goal()[4:])
         self.morph()
+
+    # --- появление: набросок стягивается в точку, из неё волной раскрывается виджет, по краю пробегает свет ---
+    BIRTH, SEED = 1650, .26
+
+    def bear(self, value):
+        self.birth = value
+        if value >= self.SEED and not self.bloomed and self.view is not None:
+            self.bloomed = True
+            self.view.run("born(%r)" % QColor(T["ac"]).name())
+        self.update()
+
+    def grown(self):
+        self.birth = None
+        self.update()
+
+    def hurry(self):
+        """Не ждать конца: виджет нужен целиком прямо сейчас."""
+        halt(self.birth_anim)
+        self.birth_anim = None
+        if self.birth is not None:
+            self.birth = None
+            if self.view is not None:
+                self.view.run("bare()")
+            self.update()
+
+    def light(self, p, place):
+        """Свет по краю: из середины верха в обе стороны, встречается внизу."""
+        t = (self.birth - .42) / .58
+        if t <= 0:
+            return
+        path = QPainterPath()
+        box = place.adjusted(-2.5, -2.5, 2.5, 2.5)
+        r = 30.0
+        path.moveTo(box.center().x(), box.top())
+        path.lineTo(box.right() - r, box.top())
+        path.arcTo(QRectF(box.right() - 2 * r, box.top(), 2 * r, 2 * r), 90, -90)
+        path.lineTo(box.right(), box.bottom() - r)
+        path.arcTo(QRectF(box.right() - 2 * r, box.bottom() - 2 * r, 2 * r, 2 * r), 0, -90)
+        path.lineTo(box.center().x(), box.bottom())
+        head = 1 - (1 - min(1.0, t / .72)) ** 2.4
+        gone = max(0.0, (t - .62) / .38)
+        tail, steps, tone = .55, 34, QColor(T["ac"])
+        points = [path.pointAtPercent(max(0.0, head - tail * (1 - n / steps))) for n in range(steps + 1)]
+        for wide, power in ((7.0, .16), (2.2, 1.0)):                          # мягкое сияние и сама нить
+            for n in range(steps):
+                if points[n] == points[n + 1]:
+                    continue
+                tone.setAlphaF(max(0.0, min(1.0, ((n + 1) / steps) ** 1.8 * power * (1 - gone))))
+                p.setPen(QPen(tone, wide, Qt.SolidLine, Qt.FlatCap))
+                a, b = points[n], points[n + 1]
+                p.drawLine(a, b)
+                mid = 2 * box.center().x()
+                p.drawLine(QPointF(mid - a.x(), a.y()), QPointF(mid - b.x(), b.y()))
+
+    def seed(self, p, place):
+        """Точка, в которую собрался набросок: вспыхивает и отдаёт свет волне."""
+        t = self.birth / self.SEED
+        near = max(0.0, 1 - abs(t - 1) / .55)
+        if near <= 0:
+            return
+        tone, c = QColor(T["ac"]), place.center()
+        p.setPen(Qt.NoPen)
+        for r, power in ((26, .10), (15, .20), (6.5, 1.0)):
+            tone.setAlphaF(near * power)
+            p.setBrush(tone)
+            p.drawEllipse(c, r * (.5 + .5 * near), r * (.5 + .5 * near))
 
     def morph(self):
         start, goal = list(self.now or self.goal()), self.goal()
@@ -213,6 +285,8 @@ class Stage(QWidget):
 
     def clear(self):
         halt(self.anim)
+        halt(self.birth_anim)
+        self.birth = None
         if self.view is not None:
             self.view.hide()
             self.view.deleteLater()
@@ -281,6 +355,11 @@ class Stage(QWidget):
         look = Look(page.desk.state["look"], tones=page.desk.tones())
         plate(p, place, look, paper, spot, 28)
         if self.view is not None:
+            if self.birth is not None:
+                if self.birth < self.SEED:
+                    self.bones(p, place, look, (self.birth / self.SEED) ** 2.2)
+                self.seed(p, place)
+                self.light(p, place)
             return
         self.bones(p, place, look)
         words = self.shop.empty()
@@ -292,8 +371,15 @@ class Stage(QWidget):
         art.sign(p, "x" if self.shop.bad else "code", QRectF(note.left() + 14, note.center().y() - 8, 16, 16), "#FFFFFF")
         text(p, QRectF(note.left() + 38, note.top(), wide - 50, 36), words, 12.5, "#FFFFFF", 600, align=LEFT, elide=True)
 
-    def bones(self, p, place, look):
-        """Набросок содержимого; во время замера по нему бежит свет."""
+    def bones(self, p, place, look, near=0.0):
+        """Набросок содержимого; во время замера по нему бежит свет. near — насколько стянулся в середину."""
+        if near > 0:
+            p.save()
+            c = place.center()
+            p.translate(c)
+            p.scale(1 - near, 1 - near)
+            p.rotate(near * 14)
+            p.translate(-c)
         ink = QColor(look.fg)
         ink.setAlphaF(.16)
         p.setPen(Qt.NoPen)
@@ -316,6 +402,8 @@ class Stage(QWidget):
             path = QPainterPath()
             path.addRoundedRect(place, 28, 28)
             p.fillPath(path, shine)
+        if near > 0:
+            p.restore()
 
 
 class Shop(QWidget):
@@ -699,6 +787,9 @@ class Shop(QWidget):
     def finish(self):
         if not self.found:
             return
+        if self.stage.birth is not None:             # ещё появляется: показать целиком и снять портрет уже с готового
+            self.stage.hurry()
+            return QTimer.singleShot(160, self, self.finish)
         w, h = shelf.SIZES[self.size]
         shot = self.stage.view.grab().toImage().scaled(w, h, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
         raw = QByteArray()

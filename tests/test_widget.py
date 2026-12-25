@@ -420,6 +420,7 @@ class Own(unittest.TestCase):
         if os.environ.get("SHOT"):
             spin(.8)
             one.grab().save(os.environ["SHOT"] + "real.png")
+        spin(3, lambda: shop.stage.birth is None)
         shop.finish()
         self.assertEqual([t["data"]["code"] for t in d.state["all"]], [self.WEATHER])
         self.assertEqual(len(d.state["mine"]), 1)
@@ -435,6 +436,9 @@ class Own(unittest.TestCase):
         one = page.WidgetPage(box)
         one.setGeometry(0, 0, 1180, 780)
         host.show()
+        box.resize(1180, 780)
+        box.show()
+        one.show()
         one.turn("own")
         shop = one.shop
         code = ("<!DOCTYPE html><style>*{box-sizing:border-box}html,body{margin:0;width:100%;height:100vh;overflow:hidden}body{padding:18px;background:#b01030;color:#fff;font:600 13px sans-serif}"
@@ -443,8 +447,9 @@ class Own(unittest.TestCase):
         spin(12, lambda: shop.found is not None)
         self.assertEqual(shop.found["ad"], list(shelf.SIZES))
         self.assertEqual((shop.size, shop.verdict()[2]), ("M", False))
-        spin(.8)
-        shop.finish()
+        self.assertIsNotNone(shop.stage.birth)                          # появляется красиво
+        shop.finish()                                                  # а нажали раньше конца: дождётся целого
+        spin(2, lambda: one.where == "ready")
         self.assertEqual(one.where, "ready")
         tile = next(iter(one.desk.tiles.values()))
         spin(6, lambda: tile.grab().toImage().pixelColor(165, 100).red() > 150)
