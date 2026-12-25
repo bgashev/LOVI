@@ -15,6 +15,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from . import template
 from ..toolwork import Cancelled, Failed
 
 CONTEXT = 8192        # память модели, если не знаем размера модели и компьютера
@@ -410,6 +411,9 @@ class Server:
         self.log = tempfile.TemporaryFile()
         command = [binary, "-m", model, "--host", "127.0.0.1", "--port", str(self.port),
                    "-c", str(self.ctx), "-np", "1", "--jinja", *extra]
+        calm = template.fixed(model, str(_pid_file().parent))       # модель, которая не умеет «не думать»
+        if calm:
+            command += ["--chat-template-file", calm]
         flags = 0x08000000 if os.name == "nt" else 0  # без чёрного окна
         if gentle and self.gentle and os.name == "nt":
             flags |= BELOW_NORMAL   # фоновый прогрев уступает процессор окну и другим программам
