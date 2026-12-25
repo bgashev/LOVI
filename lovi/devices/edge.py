@@ -11,6 +11,7 @@ from ..studio import face, text
 from ..toolparts import painter
 from ..widgets import T, WINDOW, animate
 from . import catalog
+from .service import word
 
 STAY = 2400          # мс: столько рамка горит после последнего действия
 HIGH = 46            # язычок закрывает переключатель целиком: из-под него ничего не торчит
@@ -22,9 +23,7 @@ def device(service, ident):
     one = service.devices.get(ident or "")
     if one is None:
         return "Другое устройство"
-    if one.os == "macOS":
-        return "MacBook" if one.kind == "lap" else "Mac"
-    return "Ноутбук" if one.kind == "lap" else "Компьютер"
+    return word(one.kind, one.os)
 
 
 def told(service, key, value):

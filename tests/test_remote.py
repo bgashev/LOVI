@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 import unittest
+from types import SimpleNamespace as Fake
 from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -95,7 +96,7 @@ class Radar:
 class Host(QWidget):
     def __init__(self, name):
         super().__init__()
-        self.settings, self.radar, self.release, self.stage, self.told = {}, Radar(name), None, "", []
+        self.settings, self.radar, self.release, self.stage, self.told = {"device_name": name}, Radar(name), None, "", []
         self.resize(1180, 780)
 
     def set_option(self, key, value):
@@ -362,6 +363,17 @@ class Remote(unittest.TestCase):
                     spot = view.real(box)
                     self.assertTrue(view.rect().adjusted(-1, -1, 1, 1).contains(spot), (size, key, spot))
         view.tuck()
+
+    def test_nobody_sees_the_owners_name(self):
+        """Без своего названия компьютер зовётся просто устройством: ни имени человека, ни сетевого имени."""
+        host = Host("")
+        host.settings["user_name"], host.radar = "Влад", Radar("Влад")
+        for kind, system, want in (("lap", "macOS", "MacBook"), ("pc", "macOS", "Mac"), ("lap", "Windows 11", "Ноутбук"), ("pc", "Windows 11", "Компьютер")):
+            with mock.patch.object(service.nearby, "system", lambda: system):
+                self.assertEqual(service.Service.name(Fake(host=host, kind=lambda: kind)), want)
+        two = [service.Device(ident, "Ноутбук", "lap") for ident in "бав"]
+        service.tell_apart(two)
+        self.assertEqual({d.id: d.name for d in two}, {"а": "Ноутбук", "б": "Ноутбук 2", "в": "Ноутбук 3"})
 
 
 if __name__ == "__main__":

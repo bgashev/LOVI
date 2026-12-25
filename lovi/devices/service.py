@@ -72,6 +72,22 @@ def knock(mac):
         pass
 
 
+def word(kind, system):
+    """Каким словом назвать компьютер: просто устройство. Имя хозяина и сетевое имя никуда не уходят."""
+    if system == "macOS":
+        return "MacBook" if kind == "lap" else "Mac"
+    return "Ноутбук" if kind == "lap" else "Компьютер"
+
+
+def tell_apart(devices):
+    """Два ноутбука — «Ноутбук» и «Ноутбук 2». Номер не скачет: порядок по постоянному знаку устройства."""
+    seen = {}
+    for d in sorted(devices, key=lambda d: d.id):
+        seen[d.name] = seen.get(d.name, 0) + 1
+        if seen[d.name] > 1:
+            d.name = f"{d.name} {seen[d.name]}"
+
+
 class Device:
     def __init__(self, ident, name="Компьютер", kind="pc"):
         self.id, self.name, self.kind, self.os = ident, name, kind, ""
@@ -193,7 +209,8 @@ class Service(QObject):
         return ident
 
     def name(self):
-        return (str(self.host.settings.get("device_name") or "").strip() or self.host.radar.name() or "Компьютер")[:40]
+        """Своё название, если человек сам его дал, иначе просто вид устройства."""
+        return str(self.host.settings.get("device_name") or "").strip()[:40] or word(self.kind(), nearby.system())
 
     @property
     def control(self):
@@ -267,6 +284,7 @@ class Service(QObject):
             d.mail_on = not row.get("off") and float(row["ago"] or 0) < SEVERAL / 1000 + 900
             d.on = d.me or d.on or d.mail_on and not d.sleep
             fresh[d.id] = d
+        tell_apart(fresh.values())
         self.devices = fresh
         for errand in answer.get("errands") or []:
             said = self.seal.open(errand.get("body"), late=True)

@@ -33,7 +33,7 @@ def crowd():
     window.taskdock.sources = lambda: []
     window.taskdock.kept.look = lambda: None
     window.taskdock.kept.state = lambda key: taskdock.Opened.state(window.taskdock.kept, key) if key in window.tools.pages else Fake(note="Открыт", busy=key == "metro", share=.4 if key == "metro" else None, unsaved=False, draft=key == "audio")
-    machines = [Fake(id=str(n), name=name, me=not n, on=True, kind="pc", os="win") for n, name in enumerate(("Домашний", "MacBook Влада", "Рабочий в офисе"))]
+    machines = [Fake(id=str(n), name=name, me=not n, on=True, kind="pc", os="win") for n, name in enumerate(("Компьютер", "MacBook", "Ноутбук"))]
     window.strip.service = Fake(order=lambda: machines, gate=True, control=True)
     window.strip.current = "1"
     window.strip.sync()
