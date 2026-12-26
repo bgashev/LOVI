@@ -1,15 +1,18 @@
 """Плашка обновления: вырастает без скачка и не дышит, пока идут проценты."""
 import unittest
+from unittest import mock
 
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
+from lovi import updateline
 from lovi.updateline import HIGH, UpdateLine
 
 app = QApplication.instance() or QApplication([])
 
 
 class Smooth(unittest.TestCase):
+    @mock.patch.object(updateline, "reduced_motion", lambda: False)     # на сборочной машине эффекты выключены
     def test_grows_then_stays(self):
         window = QWidget()
         line = UpdateLine(window)
