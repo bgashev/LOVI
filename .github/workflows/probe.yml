@@ -1,0 +1,16 @@
+name: Probe
+on:
+  push:
+    branches: [probe]
+jobs:
+  morph:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.13'}
+      - run: pip install -q PySide6==6.* numpy pynput pillow requests
+      - shell: pwsh
+        env: {PYTHONIOENCODING: utf-8, PYTHONUTF8: '1'}
+        run: python -W ignore probe_morph.py; exit 0
