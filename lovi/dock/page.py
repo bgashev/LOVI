@@ -24,19 +24,20 @@ from ..viewers.stage import Fader
 from ..voiceparts import cool, header, place_header
 from ..widget.shop import scene
 from ..widgets import T, animate, reduced_motion
-from . import faces, service, shelf, win
+from . import faces, looks, service, shelf, wild, win
 from .row import Row, drop, hop
 
 SIDE, GAP = 22, 14
 TILES = ("#5A7BFF", "#3FB37F", "#E0628F", "#E9A23B", "#7B6CF0", "#E5604D", "#2FA8B8")
-TABS = (("look", "Вид", "image"), ("move", "Движение", "wavy"), ("act", "Поведение", "gear"), ("mix", "Состав", "grid"))
+TABS = (("look", "Вид", "image"), ("wild", "Необычные", "star"), ("move", "Движение", "wavy"), ("act", "Поведение", "gear"), ("mix", "Состав", "grid"))
 art.PATHS.update({"d:l": "M3 4h18v16H3zM6 7v10", "d:b": "M3 4h18v16H3zM8 17h8", "d:r": "M3 4h18v16H3zM18 7v10", "d:hide": "M4 5h16M12 9v9M8 14l4 4l4-4", "d:room": "M3 4h18v16H3zM3 16h18M8 7h8v6H8z",
                   "d:win": "M3 5h18v14H3zM3 9h18", "d:text": "M5 6h14M12 6v13", "d:style": "M12 3a9 9 0 1 0 0 18c1.500 0 2-1 1.500-2c-.8-1.800 .3-3 2-3h2.500a3 3 0 0 0 3-3c0-5.500-4-10-9-10M7.500 12h.1M9.500 7.500h.1M14.500 7.500h.1",
                   "d:size": "M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7", "d:icon": "M5 5h14v14H5z", "d:gap": "M4 5v14M20 5v14M8 12h8M10 9.500L7.500 12l2.500 2.500M14 9.500l2.500 2.500L14 14.500",
                   "d:rise": "M4 20h16M12 16V4M8 8l4-4l4 4", "d:inset": "M4 4v16M8 12h12M16 8l4 4l-4 4", "d:side": "M4 12h16M7 9l-3 3l3 3M17 9l3 3l-3 3", "d:tall": "M12 4v16M9 7l3-3l3 3M9 17l3 3l3-3",
                   "d:place": "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5M12 9v6M9 12h6", "d:mouse": "M6 4l12 7l-5 1.500L10.500 18z", "d:go": "M8 5l10 7l-10 7z", "d:open": "M5 5h14v10H5zM12 19.500h.1", "d:force": "M4 17a8 8 0 0 1 16 0M12 17l4-5",
                   "d:tips": "M4 5h16v11H12l-4 4v-4H4zM8 10.500h8", "d:live": "M5 14v-4M9 17V7M13 20V4M17 16V8M21 13v-2", "d:eye": "M3 12s3-6 9-6 9 6 9 6-3 6-9 6-9-6-9-6M12 10a2 2 0 1 0 0 4a2 2 0 0 0 0-4",
-                  "d:mono": "M12 3a9 9 0 1 0 0 18zM12 3a9 9 0 0 1 0 18"})
+                  "d:round": "M4 20v-7a9 9 0 0 1 9-9h7", "d:clear": "M12 3s6.500 7 6.500 11.500a6.500 6.500 0 0 1-13 0C5.500 10 12 3 12 3M12 8v13", "d:edge": "M4 4h16v16H4zM8 8h8v8H8z", "d:shade": "M4 4h12v12H4zM8 20h12V8", "d:pad": "M3 3h18v18H3zM12 6.500v3M12 14.500v3M6.500 12h3M14.500 12h3",
+                  "d:theme": "M12 4a8 8 0 1 0 0 16zM12 4a8 8 0 0 1 0 16M12 4v16", "d:mono": "M12 3a9 9 0 1 0 0 18zM12 3a9 9 0 0 1 0 18"})
 
 
 class Choice(QWidget):
@@ -50,7 +51,7 @@ class Choice(QWidget):
         self.setFixedHeight(self.HIGH)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.TabFocus)
-        self.setAccessibleName({"style": "Стиль", "pos": "Где стоит", "hover": "Под мышью", "launch": "Запуск", "mark": "Что открыто", "show": "Когда показывать"}[kind])
+        self.setAccessibleName({"style": "Стиль", "pos": "Где стоит", "hover": "Под мышью", "launch": "Запуск", "mark": "Что открыто", "show": "Когда показывать", "theme": "Тема"}[kind])
         self.timer = QTimer(self)
         tune(self.timer)
         self.timer.timeout.connect(self.live)
@@ -177,6 +178,19 @@ class Choice(QWidget):
             p.setBrush(QColor(12, 11, 14, 215))
             p.drawRoundedRect(QRectF(c.x() - 30, pane.bottom() - 18, 60, 14), 5, 5)
             return dots(pane.bottom() - 7.5, 7, 10.5)
+        if self.kind == "theme":
+            half = {"dark": (1, 1), "light": (0, 0), "auto": (0, 1)}[key]
+            bar = QRectF(c.x() - 48, c.y() - 13, 96, 26)
+            for n, dark in enumerate(half):
+                p.save()
+                p.setClipRect(QRectF(bar.left() + n * 48, bar.top(), 48, 26), Qt.IntersectClip)
+                p.setBrush(QColor(22, 21, 26, 225) if dark else QColor(250, 247, 242, 238))
+                p.drawRoundedRect(bar, 9, 9)
+                p.setBrush(QColor("#FFFFFF") if dark else QColor("#3A342E"))
+                for i in range(6):
+                    p.drawRoundedRect(QRectF(bar.left() + 5 + i * 14.8, bar.top() + 7, 12, 12), 3.6, 3.6)
+                p.restore()
+            return
         ground = QRectF(c.x() - 46, pane.bottom() - 30, 92, 24)
         low = ground.bottom() - 5
         if self.kind == "style":
@@ -311,7 +325,7 @@ class Show(QWidget):
 
     def __init__(self, page):
         super().__init__()
-        self.page, self.row, self.clock, self.aside, self.beat = page, Row(), 0.0, 0.0, 0.0
+        self.page, self.row, self.clock, self.aside, self.beat, self.demo = page, Row(), 0.0, 0.0, 0.0, None
         self.setAccessibleName("Как выглядит док")
         self.timer = QTimer(self)
         tune(self.timer)
@@ -339,6 +353,16 @@ class Show(QWidget):
         if self.window().isMinimized() or getattr(self.page, "gliding", None) is not None:
             return                                      # раздел переезжает: весь кадр ему
         self.clock += 0 if reduced_motion() else dt
+        name = self.page.dock.state["wild"]
+        if name:
+            if self.demo is None or self.demo.name != name:
+                self.demo = looks.Demo(name)
+            keys, look = self.page.sample(), self.state()
+            size = min(look["size"] * 1.2, (self.width() - 60) / (len(keys) * 1.24))
+            self.demo.step(dt, self.width(), size, min(look["gap"] * 1.2, size * .5), look["power"], keys)
+            self.aside = (look["along"] - 50) / 100 * max(0.0, self.width() - (self.demo.row.end - self.demo.row.start) - 60)
+            self.page.album.work()
+            return self.update()
         items = [i for i in self.page.dock.state["items"] if i["k"] != "gap"][:7]
         keys = [i["id"] for i in items] or [f"demo{n}" for n in range(6)]
         self.row.put(keys)
@@ -365,11 +389,24 @@ class Show(QWidget):
         if not state["bar"] and state["pos"] == "b":
             p.fillRect(QRectF(0, box.height() - 13, box.width(), 13), QColor(20, 20, 24, 170))
         low = 3 + state["rise"] * self.k() + (13 if not state["bar"] and state["pos"] == "b" else 0)
-        slab = self.spot(row.start - 7, low, row.end - row.start + 14, row.size + 14)
-        r = min(slab.width(), slab.height()) * .34
+        if state["wild"]:
+            if self.demo is not None and self.demo.wide:
+                self.demo.paint(p, box.height() - low, page.portrait, state["lava"], self.aside)
+            return
+        pad = state["pad"] * self.k()
+        slab = self.spot(row.start - pad, low + 7 - pad, row.end - row.start + 2 * pad, row.size + 2 * pad)
+        r = shelf.radius(state, slab.width(), slab.height())
         if state["style"] != "line":
-            p.setPen(QPen(QColor(255, 255, 255, 90), 1) if state["style"] != "black" else Qt.NoPen)
-            p.setBrush(QColor("#0B0B0C") if state["style"] == "black" else QColor(24, 22, 28, 130))
+            if state["shade"]:
+                p.setPen(Qt.NoPen)
+                for grow in range(2, 13, 2):
+                    p.setBrush(QColor(0, 0, 0, round(12 * state["shade"] / 100)))
+                    p.drawRoundedRect(slab.adjusted(-grow, -grow + 2, grow, grow + 2), r + grow, r + grow)
+            fill, edge = shelf.slab(state), state["edge"] / 100
+            if state["style"] != "black":
+                fill.setAlphaF(max(.02, 1 - state["clear"] / 100))
+            p.setPen(QPen(QColor(255, 255, 255, round(220 * edge)), 1) if state["style"] != "black" and edge else Qt.NoPen)
+            p.setBrush(fill)
             p.drawRoundedRect(slab, r, r)
         else:
             p.setPen(Qt.NoPen)
@@ -520,7 +557,7 @@ class DockPage(FullPage):
         self.dock = service.shared(box.host)
         self.album = self.dock.bar.album if self.dock.bar else faces.Album()
         self.note, self.where, self.wall = "", "look", None
-        self.tabs = voiceparts.Marked(TABS, "look", 112)
+        self.tabs = voiceparts.Marked(TABS, "look", 116)
         self.tabs.setParent(self)
         self.tabs.changed.connect(self.turn)
         self.show_ = Show(self)
@@ -559,12 +596,16 @@ class DockPage(FullPage):
         low, high, _ = shelf.RANGE[key]
         line = Fader(name, low, high, self.dock.state[key], lambda v: f"{v}{unit}", lambda v, key=key: self.slide(key, v))
         side = self.dock.state["pos"] != "b"
-        line.key, line.mark = key, {"size": "d:icon", "gap": "d:gap", "power": "d:force", "rise": "d:inset" if side else "d:rise"}[key]
+        line.key, line.mark = key, {"size": "d:icon", "gap": "d:gap", "power": "d:force", "rise": "d:inset" if side else "d:rise", "round": "d:round", "clear": "d:clear", "edge": "d:edge", "shade": "d:shade", "pad": "d:pad"}[key]
         return line
 
     def slide(self, key, value):
         self.dock.state[key] = value
-        if self.dock.bar is not None and key in ("size", "rise", "along"):
+        if key in ("clear", "edge", "shade", "round", "pad") and self.dock.state["style"] == ("black" if key == "clear" else "line"):
+            self.dock.state["style"] = "glass"                # у чёрного нет прозрачности, у линии нет подложки: ползунок не должен молчать
+        if key in ("clear", "edge", "shade", "round", "pad", "gap"):
+            self.dock.state["wild"] = "" if key != "gap" else self.dock.state["wild"]
+        if self.dock.bar is not None and key in ("size", "rise", "along", "round", "clear", "edge", "shade", "pad"):
             self.dock.bar.restyle()
             self.settle.start()                              # место для окон меняем, когда ползунок остановился
         self.dock.keep()
@@ -583,6 +624,36 @@ class DockPage(FullPage):
         item.picked.connect(lambda value, key=key: self.dock.set(**{key: value}))
         return item
 
+    def tones(self, key, tones, light=False):
+        item = looks.Tones(key, self.dock.state[key], tones, light)
+        item.picked.connect(lambda value, key=key: self.paint_in(key, value))
+        return item
+
+    def paint_in(self, key, value):
+        self.dock.state[key] = value
+        if key == "tint" and self.dock.state["style"] == "line":
+            self.dock.state["style"] = "glass"
+        self.dock.state["wild"] = "lava" if key == "lava" else ""
+        if self.dock.bar is not None:
+            self.dock.bar.restyle()
+        self.dock.keep()
+
+    def sample(self):
+        """Что показать на образцах: свои программы, а пока их нет, цветные плитки."""
+        items = [i["id"] for i in self.dock.state["items"] if i["k"] != "gap"][:6]
+        return items + [f"demo{n}" for n in range(6 - len(items))]
+
+    def portrait(self, key, kind):
+        if key.startswith("demo"):
+            n = int(key[4:])
+            if key not in self.album.kept:
+                sign, tone = (("dir", "#4F8FF0"), ("globe", "#22A884"), ("music", "#E2457F"), ("image", "#F08A24"), ("chat", "#2F96E8"), ("play", "#7650E8"))[n]
+                sheet = faces.signed(sign, tone)
+                self.album.kept[key] = {False: QPixmap.fromImage(sheet), True: QPixmap.fromImage(faces.grey(sheet)), "ink": QPixmap.fromImage(faces.ink(sheet))}
+            return self.album.kept[key][kind or self.dock.state["mono"]]
+        item = next((i for i in self.dock.state["items"] if i["id"] == key), None)
+        return self.album.get(item, kind or self.dock.state["mono"]) if item else None
+
     def move_to(self, key):
         self.dock.set(pos=key)
         if self.where == "look":                             # слова у ползунков зависят от стороны
@@ -596,9 +667,19 @@ class DockPage(FullPage):
     def pages(self):
         s = self.switch
         if self.where == "look":
-            return [Card("Стиль", "d:style", self.choice("style")), Card("Размер", "d:size", self.slider("size", "Значки"), self.slider("gap", "Расстояние")),
+            return [Card("Стиль", "d:style", self.choice("style")), Card("Тема", "d:theme", self.choice("theme"), self.tones("tint", looks.TINTS)),
+                    Card("Подложка", "d:edge", self.slider("round", "Скругление углов", "%"), self.slider("clear", "Прозрачность", "%"), self.slider("edge", "Кромка", "%"), self.slider("shade", "Тень", "%"), self.slider("pad", "Воздух внутри")),
+                    Card("Размер", "d:size", self.slider("size", "Значки"), self.slider("gap", "Расстояние")),
                     Card("Положение", "d:place", self.slider("rise", *self.along_words()[:1]), self.where_along()),
                     Card("Цвет", "d:mono", s("mono", "d:mono", "Одноцветные значки", "Все в один тон: спокойнее на ярких обоях"))]
+        if self.where == "wild":
+            quiet = [k for k, _ in shelf.WILDS if k in wild.QUIET]
+            cards = []
+            for title, icon, names in (("С характером", "bolt", [k for k, _ in shelf.WILDS if k and k not in quiet]), ("Минимализм", "d:edge", quiet)):
+                item = looks.Wilds(self, names)
+                item.picked.connect(lambda name: self.dock.set(wild=name))
+                cards.append(Card(title, icon, item))
+            return [cards[0], Card("Цвет лавы", "d:style", self.tones("lava", looks.LAVAS, True)), cards[1]]
         if self.where == "move":
             return [Card("Под мышью", "d:mouse", self.choice("hover"), self.slider("power", "Сила", "%")), Card("Запуск программы", "d:go", self.choice("launch")), Card("Что открыто", "d:open", self.choice("mark"))]
         if self.where == "act":
@@ -731,8 +812,11 @@ class DockPage(FullPage):
                     item.t = float(value)
                 elif isinstance(item, Fader):
                     item.now = value
-                elif isinstance(item, Choice):
+                elif isinstance(item, (Choice, looks.Wilds)):
                     item.value = value
+                elif isinstance(item, looks.Tones):
+                    if item.held is None and item.value != value:
+                        item.value = value
                 else:
                     continue
                 item.update()

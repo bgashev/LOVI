@@ -11,11 +11,12 @@ from PySide6.QtCore import QCoreApplication, QMimeData, QPoint, QPointF, Qt, QUr
 
 QCoreApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
 from PySide6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent, QImage, QMouseEvent
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
 app = QApplication.instance() or QApplication([])
 from lovi import widgets
-from lovi.dock import bar, faces, keeper, row, service, shelf, win
+from lovi.dock import bar, faces, keeper, looks, row, service, shelf, win
 from lovi.hotkey import system
 
 widgets._still = False           # на серверах анимации выключены
@@ -296,6 +297,55 @@ class Live(unittest.TestCase):
                         image = b.grab().toImage()
                         self.assertTrue(any(image.pixelColor(x, y).alpha() > 40 for x in range(0, image.width(), 9) for y in range(0, image.height(), 9)), (style, pos))
 
+    def test_wild(self):
+        """Необычные доки: рисуются все, ловят мышь и щелчок, живут снизу, лава любого цвета, значки читаются на ней."""
+        from lovi.dock import wild
+        d = self.dock
+        for name in ("a.exe", "b.exe", "c.exe", "d.txt"):
+            d.pin_paths([self.file(name)])
+        d.set(on=True, clock=True, media=True, pos="l")
+        b, first = d.bar, d.state["items"][0]["id"]
+        for name in wild.SCENES:
+            d.set(wild=name)
+            self.assertEqual((d.state["pos"], type(b.odd())), ("b", wild.SCENES[name]))
+            b.row.settle(d.state, b.length())
+            b.run = {first: [(1, "(3) x")]}
+            for _ in range(12):
+                b.clock += .016
+                b.grab()
+            self.assertEqual(set(b.places), {k for k in b.row.keys if k[0] != "|"}, name)
+            for key in b.places:
+                box = b.cell_box(key)
+                self.assertTrue(QPointF(b.rect().center()).x() - 900 < box.center().x() and b.rect().contains(box.center().toPoint()), (name, key))
+                self.assertEqual(b.under(box.center().x()), key, name)
+            b.press(first, True)
+            b.row.hot, b.dwell = 1.0, first
+            b.mouse_ = b.cell_box(first).center()
+            image = b.grab().toImage()
+            self.assertGreater(sum(image.pixelColor(x, y).alpha() > 40 for x in range(0, image.width(), 9) for y in range(0, image.height(), 9)), 20, name)
+        for tone, ink in (("#000000", "#FFFFFF"), ("#FFFFFF", "#1B1512"), ("#F2D632", "#1B1512"), ("#2F2FE8", "#FFFFFF")):
+            self.assertEqual(wild.ink_on(tone), ink)
+        d.set(pos="r")
+        self.assertEqual(d.state["wild"], "")                    # сбоку необычных нет: вернулся обычный
+        d.set(wild="lava")
+        d.set(style="black")
+        self.assertEqual((d.state["wild"], b.odd()), ("", None))
+        self.assertEqual(shelf.tidy({"wild": "lava", "pos": "l", "lava": "red", "tint": "#12345"})["lava"], shelf.TONES["lava"])
+        for theme in ("dark", "light", "auto"):
+            for tint in ("", "#2F7DE8"):
+                d.set(theme=theme, tint=tint, shade=60, edge=70, clear=20, round=100, pad=20, style="glass")
+                b.row.settle(d.state, b.length())
+                b.grab()
+        self.assertGreater(shelf.slab({**d.state, "theme": "light", "tint": ""}).lightnessF(), .9)
+
+    def test_ink(self):
+        """Знак вырезается из плитки: фон уходит, буква остаётся."""
+        sheet = faces.signed("", "#5A7BFF", "P")
+        mark = faces.ink(sheet)
+        solid = lambda image: sum(image.pixelColor(x, y).alpha() > 120 for x in range(0, 192, 6) for y in range(0, 192, 6)) / 1024
+        self.assertGreater(solid(sheet), .6)
+        self.assertTrue(.05 < solid(mark) < .5)
+
     def test_hides(self):
         d = self.dock
         d.pin_paths([self.file("a.exe")])
@@ -470,13 +520,23 @@ class Page(unittest.TestCase):
         for name in ("Макет.exe", "Смета.pdf", "Заметки.txt"):
             open(os.path.join(folder, name), "wb").write(b"1")
             page.add([os.path.join(folder, name)])
-        for where in ("look", "move", "act", "mix"):
+        for where in ("look", "wild", "move", "act", "mix"):
             page.tabs.select(where)
             page.turn(where)
             spin(.6)
             if os.environ.get("SHOT"):
                 page.grab().save(os.environ["SHOT"] + where + ".png")
             self.assertGreater(page.area.height(), 200)
+        page.turn("wild")
+        tones = next(t for t in page.body_.findChildren(looks.Tones))
+        QTest.mouseClick(tones, Qt.LeftButton, Qt.NoModifier, tones.strip(1).topLeft().toPoint() + QPoint(4, 12))
+        self.assertEqual((page.dock.state["lava"], page.dock.state["wild"]), ("#000000", "lava"))      # до чисто чёрного
+        grid = page.body_.findChildren(looks.Wilds)[1]
+        grid.mouseMoveEvent(QMouseEvent(QMouseEvent.MouseMove, grid.cell(2).center(), grid.cell(2).center(), Qt.NoButton, Qt.NoButton, Qt.NoModifier))
+        QTest.mouseClick(grid, Qt.LeftButton, Qt.NoModifier, grid.cell(2).center().toPoint())
+        self.assertEqual(page.dock.state["wild"], "lens")
+        spin(.3)
+        page.turn("mix")
         item = next(i for i in page.library.rows if i["path"] == "timer")
         page.toggle(item)
         self.assertTrue(page.has(item))

@@ -47,6 +47,10 @@ class Dock(QObject):
 
     # --- перемены ---
     def set(self, **what):
+        if what.get("wild"):                                     # необычные доки живут только снизу
+            what["pos"] = "b"
+        elif what.get("pos", "b") != "b" or "style" in what:       # поставили сбоку или выбрали обычный стиль
+            what["wild"] = ""
         self.state.update(what)
         self.keep()
         self.refresh()
@@ -75,10 +79,9 @@ class Dock(QObject):
         """Развёрнутые окна не заходят под док. Если док прячется, место ему не нужно."""
         if self.bar is None or self.state["hide"] or not self.state["room"] or self.state["show"] != "always" or not self.state["top"]:
             return self.room.give()
-        from .bar import PAD
         screen = self.bar.screen_()
         area, k = screen.geometry(), screen.devicePixelRatio()
-        self.room.take(self.bar, self.state["pos"], (round(area.left()), round(area.top()), round(area.width() * k), round(area.height() * k)), round((self.state["size"] + 2 * PAD + self.bar.away() + 10) * k))
+        self.room.take(self.bar, self.state["pos"], (round(area.left()), round(area.top()), round(area.width() * k), round(area.height() * k)), round((self.bar.thick(self.state["size"]) + self.bar.away() + 10) * k))
 
     # --- панель задач ---
     def taskbar(self, show):

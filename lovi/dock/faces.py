@@ -193,6 +193,65 @@ def grey(image):
     return flat
 
 
+def ink(image):
+    """Знак из чужого значка: белый силуэт на прозрачном, его можно залить любым цветом. У плитки со знаком берём то,
+    что отличается от её фона, у пёстрой картинки светлое на тёмном."""
+    h, w = image.height(), image.width()
+    flat = image.convertToFormat(QImage.Format_ARGB32)
+    data = np.frombuffer(flat.constBits(), np.uint8).reshape(h, flat.bytesPerLine() // 4, 4)[:, :w].astype(np.float32) / 255
+    solid, tone = data[..., 3], data[..., :3]
+    seen = solid > .5
+    if seen.sum() < 40:
+        return image
+    rows, columns = np.flatnonzero(seen.any(1)), np.flatnonzero(seen.any(0))
+    top, low, left, right = rows[0], rows[-1] + 1, columns[0], columns[-1] + 1
+    full = seen[top:low, left:right].mean()
+    light = tone @ np.float32([.11, .59, .30])
+    mask = None
+    if full > .7:                                                  # плитка: фон у неё вдоль края
+        y, x = np.mgrid[0:h, 0:w]
+        cy, cx, ry, rx = (top + low) / 2, (left + right) / 2, (low - top) / 2, (right - left) / 2
+        far = np.maximum(np.abs(y - cy) / ry, np.abs(x - cx) / rx) if full > .84 else np.hypot((y - cy) / ry, (x - cx) / rx)
+        ring = seen & (far > .80) & (far < .92)
+        if ring.sum() > 60:
+            line = (y - cy) / ry
+            back = np.median(tone[ring & (np.abs(line) < .5)] if (ring & (np.abs(line) < .5)).sum() > 30 else tone[ring], 0)
+            spread = np.abs(tone[ring] - back).max(1)
+            if np.percentile(spread, 80) < .34:
+                gap = np.abs(tone - back).max(2) * seen
+                most = np.percentile(gap[seen], 97)
+                edge = min(.3, float(np.percentile(spread, 90)))        # перелив фона знаком не считаем
+                if most > edge + .16:
+                    mask = np.clip((gap - edge) / (most - edge) * 1.25, 0, 1) * solid * (far < .93)
+                    if not .015 < (mask > .5).mean() < .55:
+                        mask = None
+    if mask is None:                                               # сам себе силуэт: пёстрое внутри отличаем яркостью
+        dim, bright = np.percentile(light[seen], (6, 94))
+        rich = (light - dim) / max(.12, bright - dim) if bright - dim > .22 else np.ones_like(light)
+        mask = solid * (.45 + .55 * np.clip(rich, 0, 1))
+        box = top, low, left, right
+    else:
+        rows, columns = np.flatnonzero((mask > .3).any(1)), np.flatnonzero((mask > .3).any(0))
+        box = (rows[0], rows[-1] + 1, columns[0], columns[-1] + 1) if len(rows) else (top, low, left, right)
+    sheet = np.zeros((h, w, 4), np.uint8)
+    sheet[..., 3] = np.round(mask * 255)
+    sheet[..., :3] = sheet[..., 3:]
+    made = QImage(sheet.tobytes(), w, h, w * 4, QImage.Format_ARGB32_Premultiplied)
+    return onto(made.copy(int(box[2]), int(box[0]), int(box[3] - box[2]), int(box[1] - box[0])), .94)
+
+
+def hue(image):
+    """Главный цвет значка для неоновой трубки. Серым и чёрным значкам своего цвета не хватает: отдаём None."""
+    small = image.scaled(24, 24, Qt.IgnoreAspectRatio, Qt.SmoothTransformation).convertToFormat(QImage.Format_ARGB32)
+    best = [0.0] * 12
+    for y in range(24):
+        for x in range(24):
+            c = small.pixelColor(x, y)
+            best[int(max(0.0, c.hueF()) * 11.99)] += c.alphaF() * c.saturationF() ** 2 * c.valueF()
+    n = max(range(12), key=best.__getitem__)
+    return (n + .5) / 12 if best[n] > 22 else None
+
+
 class Album:
     """Готовые значки. Чужие достаём у Windows в стороне, окно их не ждёт. Первым делаем то, что попросили последним:
     список пролистали — нужны значки, которые видно сейчас, а не те, что промелькнули."""
@@ -213,7 +272,7 @@ class Album:
         return shelf.links() / f"{name}-{stamp}.png"
 
     def get(self, item, mono=False):
-        """QPixmap или None, если ещё не готов."""
+        """QPixmap или None, если ещё не готов. mono: False — как есть, True — серый, "ink" — один знак белым."""
         key = item["id"], mono
         if key in self.kept:
             return self.kept[key]
@@ -248,10 +307,11 @@ class Album:
             image = picture(item)
             if file is not None and not item["id"].startswith("x:"):
                 image.save(str(file), "PNG", 90)                        # 90 — почти без сжатия, зато быстро
-        return image, grey(image)
+        return image, grey(image), ink(image)
 
-    def keep(self, name, pair):
-        self.kept[name, False], self.kept[name, True] = (QPixmap.fromImage(one) for one in pair)
+    def keep(self, name, looks):
+        for kind, one in zip((False, True, "ink"), looks):
+            self.kept[name, kind] = QPixmap.fromImage(one)
 
     def work(self):
         """Шаг в окне программы: забрать готовое и сделать одно лёгкое. Отдаёт имена того, что появилось."""
@@ -293,7 +353,7 @@ class Album:
                 pair = self.make(item)
             except Exception:                                           # одна кривая программа не лишит значков остальные
                 image = signed("app", TONES[0], (item["name"] or "?")[:1].upper())
-                pair = image, grey(image)
+                pair = image, grey(image), ink(image)
             self.made.append((age, name, pair))
             time.sleep(.002)
 
