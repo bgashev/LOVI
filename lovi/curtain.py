@@ -4,7 +4,7 @@
 начинается движение, и в нём лишь две готовые картинки: считать нечего, терять кадры не на чем. Окно подрастает там же, плавно."""
 import time
 
-from PySide6.QtCore import QEasingCurve, QPoint, QPointF, QRect, QRectF, Qt, QTimer
+from PySide6.QtCore import QEasingCurve, QPoint, QPointF, QRect, QRectF, QTimer
 from PySide6.QtGui import QColor, QPainter, QPixmap, QRegion
 from PySide6.QtWidgets import QWidget
 
@@ -117,7 +117,7 @@ class Curtain(QWidget):
         """Снимок по середине: пока окно растёт, края у снимка и у окна разные."""
         if alpha <= .004:
             return
-        w, h = pix.width() / pix.devicePixelRatio(), pix.height() / pix.devicePixelRatio()
+        w = pix.width() / pix.devicePixelRatio()
         p.save()
         p.setOpacity(alpha)
         p.translate(self.width() / 2, down)
