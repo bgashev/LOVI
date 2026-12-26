@@ -458,7 +458,7 @@ class Chain(unittest.TestCase):
         with mock.patch.object(programs, "running", lambda: items[:3]), mock.patch.object(programs, "installed", lambda: items), mock.patch.object(programs, "_found", items):
             row = view.panel.findChild(programs.AppRow)
             row.click()
-            pick = view.findChild(programs.Picker)
+            pick = view.findChildren(programs.Picker)[-1]
             self.until(lambda: pick.t == 1.0 and pick.rows.rows, 2)
             shot("pick1.png")
             pick.find.setText("ste")
@@ -469,7 +469,7 @@ class Chain(unittest.TestCase):
             view.pick(0)
             button = next(b for b in view.panel.findChildren(QAbstractButton) if b.text() == "Выбрать программы")
             button.click()
-            pick = view.findChild(programs.Picker)
+            pick = view.findChildren(programs.Picker)[-1]
             self.until(lambda: pick.t == 1.0, 1)
             for n, (one, _) in enumerate(pick.rows.rows):
                 if isinstance(one, dict) and one["title"] in ("Discord", "Telegram", "Steam"):

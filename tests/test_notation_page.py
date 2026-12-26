@@ -13,6 +13,8 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
 APP = QApplication.instance() or QApplication([])
+from lovi import widgets as _w  # noqa: E402
+_w._still = False                 # на серверах анимации выключены
 
 from lovi.notation import model  # noqa: E402
 from lovi.notation.model import Q, spell  # noqa: E402

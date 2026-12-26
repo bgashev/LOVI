@@ -50,7 +50,7 @@ class Revive(unittest.TestCase):
                     raise got
                 return got
             with mock.patch.object(reading, "page", fake), mock.patch.object(revive, "print_of", lambda *_: "печать"):
-                return session.Session.read(page, lambda *_: None, lambda: False)["name"], len(asked)
+                return session.Session.decipher(page, lambda *_: None, lambda: False)["name"], len(asked)
         self.assertEqual(read(result(.97, "лист"), None), ("лист", 1))
         self.assertEqual(read(result(.50, "лист"), result(.72, "печать")), ("печать", 2))
         self.assertEqual(read(result(.73, "лист"), result(.68, "печать")), ("лист", 2))

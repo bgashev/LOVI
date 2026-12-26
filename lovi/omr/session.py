@@ -502,13 +502,13 @@ class Session(QObject):
                 if not reading.ready():
                     reading.prepare(lambda s, _="": progress(s * .5, f"Качаю нейросеть · {s * 100:.0f}%"), halted)
                 try:
-                    page.result = self.read(page, progress, halted)
+                    page.result = self.decipher(page, progress, halted)
                 except toolwork.Cancelled:
                     raise
                 except toolwork.Failed:
                     raise                           # на листе правда нет нот: второй раз не поможет
                 except Exception:                   # сбой на ровном месте (память, упал помощник): пробуем ещё раз сами
-                    page.result = self.read(page, progress, halted)
+                    page.result = self.decipher(page, progress, halted)
                 if page.result.get("turned"):       # лежал вверх ногами: на экране и в сверке он тоже встаёт как надо
                     page.flat = page.flat.transpose(Image.ROTATE_180)
                     page.measure()
@@ -520,7 +520,7 @@ class Session(QObject):
             self.changed.emit()
 
     @staticmethod
-    def read(page, progress, halted):
+    def decipher(page, progress, halted):
         """Обычный лист читаем как есть. Если сеть сама не уверена в прочитанном, лист, похоже, испорчен:
         отделяем печать от пятен и карандаша и читаем ещё раз, а оставляем то, в чём уверенности больше."""
         first = problem = None
