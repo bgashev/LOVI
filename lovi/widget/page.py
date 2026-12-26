@@ -20,9 +20,9 @@ from ..widgets import T, animate, reduced_motion
 from . import ask, shelf
 from ..pet import signs  # noqa: F401  значки вкладок и стилей
 from .desk import plate, shared
+from .create import Sketch
 from .kinds import KINDS, Look
 from .shop import Shop, scene
-from .steps import invite
 from .styles import inks
 
 SIDE, GAP = 22, 14
@@ -46,8 +46,15 @@ class Gallery(QWidget):
         self.alive = QTimer(self)            # карточка под мышью живёт, остальные стоят
         tune(self.alive)
         self.alive.timeout.connect(self.live)
+        self.sketch = Sketch(self, lambda: self.cell(0), lambda: bool(self.hot) and self.hot[0] == 0)      # плашка «Создать» живёт сама
         self.setMouseTracking(True)
         self.setAccessibleName("Галерея виджетов")
+
+    def showEvent(self, _):
+        self.sketch.run(True)
+
+    def hideEvent(self, _):
+        self.sketch.run(False)
 
     def items(self):
         return [("new", None)] + [("mine", m) for m in self.page.desk.state["mine"]] + [("kind", KINDS[k]) for k in KINDS]
@@ -132,6 +139,7 @@ class Gallery(QWidget):
         hot = self.hit(event.position())
         if hot != self.hot:
             self.hot = hot
+            self.sketch.wake()
             self.stir()
             self.setCursor(Qt.PointingHandCursor if hot else Qt.ArrowCursor)
             self.setToolTip({"add": "Поставить на стол", "gone": "Удалить из своих"}.get(hot[1], "") if hot else "")
@@ -235,7 +243,7 @@ class Gallery(QWidget):
                 continue
             (sort, one), size = item, self.size_of(item)
             if sort == "new":
-                invite(p, box, self.warm.get(n, 0.0), self.phases.get(n, 0.0))
+                self.sketch.paint(p, box, "widget")
                 continue
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(T["card"]))

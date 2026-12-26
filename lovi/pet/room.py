@@ -14,7 +14,7 @@ from ..studio import face, text
 from ..toolparts import painter
 from ..voiceparts import cool
 from ..widgets import T, reduced_motion
-from ..widget.steps import invite
+from ..widget.create import Sketch
 from . import body, looks, own, roam, signs  # noqa: F401  signs раздаёт значки
 
 LEFT = Qt.AlignLeft | Qt.AlignVCenter
@@ -38,17 +38,24 @@ def someone(p, box, n, st, t, k, look, ratio):
 
 
 class Cast(QWidget):
-    """Все персонажи карточками. Первая карточка — «Свой»."""
+    """Все персонажи карточками. Первая карточка — «Создать»."""
     HIGH = 178
 
     def __init__(self, room):
         super().__init__(room)
         self.room, self.hot, self.still = room, None, {}
+        self.sketch = Sketch(self, lambda: self.cell(0), lambda: bool(self.hot) and self.hot[0] < 0)       # плашка «Создать» живёт сама
         self.setMouseTracking(True)
         self.setAccessibleName("Персонажи")
 
+    def showEvent(self, _):
+        self.sketch.run(True)
+
+    def hideEvent(self, _):
+        self.sketch.run(False)
+
     def order(self):
-        """Что в клетках: -1 — «Свой», дальше номера: сначала свои, потом готовые."""
+        """Что в клетках: -1 — «Создать», дальше номера: сначала свои, потом готовые."""
         return [-1, *range(body.READY, len(body.HEROES)), *range(body.READY)]
 
     def columns(self):
@@ -82,8 +89,9 @@ class Cast(QWidget):
         hot = self.hit(event.position())
         if hot != self.hot:
             self.hot = hot
+            self.sketch.wake()
             self.setCursor(Qt.PointingHandCursor if hot else Qt.ArrowCursor)
-            self.setToolTip({"edit": "Изменить", "gone": "Удалить"}.get(hot[1], "") if hot else "")
+            self.setToolTip("Опиши словами, ИИ нарисует" if hot and hot[0] < 0 else {"edit": "Изменить", "gone": "Удалить"}.get(hot[1], "") if hot else "")
             self.update()
 
     def leaveEvent(self, _):
@@ -103,7 +111,7 @@ class Cast(QWidget):
         self.room.desk.pet_set(who=body.HEROES[n].key, on=True)
 
     def live(self):
-        names = {self.room.who, self.hot[0] if self.hot else None, -1}
+        names = {self.room.who, self.hot[0] if self.hot and self.hot[0] >= 0 else None}
         for place, n in enumerate(self.order()):
             if n in names:
                 self.update(self.cell(place).toAlignedRect())
@@ -127,10 +135,7 @@ class Cast(QWidget):
         for place, n in enumerate(self.order()):
             box = self.cell(place)
             if box.intersects(seen):
-                self.invite(p, box) if n < 0 else self.card(p, box, n, body.HEROES[n], paper)
-
-    def invite(self, p, box):
-        invite(p, box, bool(self.hot and self.hot[0] < 0), self.room.clock)
+                self.sketch.paint(p, box, "pet") if n < 0 else self.card(p, box, n, body.HEROES[n], paper)
 
     def card(self, p, box, n, one, paper):
         from ..widget.page import scene

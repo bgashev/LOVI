@@ -1,5 +1,4 @@
-"""Три шага к своему виджету или персонажу: раскрыт всегда один. Здесь общее: плашки, выбор чата и ожидание ответа."""
-import math
+"""Три шага к своему виджету или персонажу: раскрыт всегда один. Здесь общее: шаги, выбор чата и ожидание ответа."""
 import time
 
 from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QUrl
@@ -18,29 +17,6 @@ GAP = 14
 CHATS = (("ChatGPT", "https://chatgpt.com/", "t:brand-openai"), ("Claude", "https://claude.ai/new", "s:claude"),
          ("Gemini", "https://gemini.google.com/app", "s:googlegemini"), ("DeepSeek", "https://chat.deepseek.com/", "s:deepseek"))
 SHUT = 62                                        # высота свёрнутого шага
-
-
-
-def invite(p, box, hot, t, high=50):
-    """«Свой»: пустое место, где по пунктиру бежит свет."""
-    soft = QColor(T["ac"])
-    soft.setAlphaF(.10 + .07 * hot)
-    p.setPen(Qt.NoPen)
-    p.setBrush(soft)
-    p.drawRoundedRect(box.adjusted(1, 1, -1, -1), 24, 24)
-    pen = QPen(QColor(T["ac"]), 1.8, Qt.CustomDashLine, Qt.RoundCap)
-    pen.setDashPattern([4, 4])
-    pen.setDashOffset(-t * 5)
-    p.setPen(pen)
-    p.setBrush(Qt.NoBrush)
-    p.drawRoundedRect(box.adjusted(8, 8, -8, -8), 18, 18)
-    c, r = QPointF(box.center().x(), box.top() + (box.height() - 50) / 2 + 4), 23 + math.sin(t * 2.4) * 1.2 + 2 * hot
-    p.setPen(Qt.NoPen)
-    p.setBrush(QColor(T["ac"]))
-    p.drawEllipse(c, r, r)
-    art.sign(p, "plus", QRectF(c.x() - 10, c.y() - 10, 20, 20), T["on"], 2.4)
-    text(p, QRectF(box.left(), box.bottom() - 50, box.width(), 20), "Свой", 14, T["fg"], 700)
-    text(p, QRectF(box.left() + 3, box.bottom() - 30, box.width() - 6, 17), "Придумай через ИИ", 11.5 if box.width() > 130 else 10.5, T["mu"], 500, elide=True)
 
 
 class Steps:

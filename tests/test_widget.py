@@ -722,7 +722,7 @@ class Tabs(unittest.TestCase):
         self.assertLess(one.gallery.cell(1).left() + one.gallery.cell(1).top() * 9, was + one.gallery.seat(2).top() * 9 + 1)
         self.assertFalse(one.window().findChildren(haze.Haze))
         ask.deleteLater()
-        QTest.mouseClick(one.gallery, Qt.LeftButton, pos=one.gallery.cell(0).center().toPoint())      # первая карточка «Свой»
+        QTest.mouseClick(one.gallery, Qt.LeftButton, pos=one.gallery.cell(0).center().toPoint())      # первая карточка «Создать»
         spin(.6)
         self.assertEqual(one.where, "own")
         one.desk.shutdown()
