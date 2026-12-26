@@ -1,5 +1,5 @@
 import os,sys,time
-sys.path[:0]=['src','src/tests']; os.chdir('src')
+sys.path[:0]=[os.path.abspath('src'),os.path.abspath('src/tests')]; os.chdir('src')
 import test_pipe as T
 from test_pipe import *
 print('АДРЕСА',bridge.addresses())
