@@ -5,14 +5,15 @@ on:
 jobs:
   dock:
     runs-on: windows-latest
-    timeout-minutes: 14
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: {python-version: '3.13'}
-      - run: pip install -q -r requirements.txt
       - shell: pwsh
-        env: {PYTHONIOENCODING: utf-8, PYTHONUTF8: '1'}
         run: |
-          Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction SilentlyContinue
-          python -W ignore rs_bench.py old; python -W ignore rs_bench.py new; python -W ignore open_bench.py; exit 0
+          Copy-Item ins C:\ins -Recurse -Force; New-Item C:\ins\data -ItemType Directory -Force | Out-Null
+          C:\ins\run.exe -2; Get-ChildItem C:\ins\data | ForEach-Object { "$($_.Name) $($_.Length)" }
+          foreach ($n in 'update','updated') { "SHOT$n " + [Convert]::ToBase64String([IO.File]::ReadAllBytes("C:\ins\data\half-$n.png")) }
+          Remove-Item C:\ins\log.txt -ErrorAction SilentlyContinue
+          $t = [Diagnostics.Stopwatch]::StartNew(); C:\ins\run.exe -1; "ВСЕГО $($t.ElapsedMilliseconds)"; Get-Content C:\ins\log.txt -Encoding utf8 | ForEach-Object { "ЖУРНАЛ $_" }
+          Get-Process LOVI -ErrorAction SilentlyContinue | ForEach-Object { "ЖИВА $($_.Id)" }
+          exit 0
