@@ -3,11 +3,11 @@ import base64
 import time
 import uuid
 
-from PySide6.QtCore import QBuffer, QByteArray, QEasingCurve, QIODevice, QPoint, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QBuffer, QByteArray, QEasingCurve, QIODevice, QPoint, QPointF, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QImage, QPixmap, QPainter, QLinearGradient, QPainterPath, QPen
 from PySide6.QtWidgets import QLineEdit, QPlainTextEdit, QWidget
 
-from .. import voiceparts
+from .. import pageturn, voiceparts
 from ..hotkey import art
 from ..hotkey.board import blend
 from ..hotkey.panel import LEFT, Flat, Flip, scroller
@@ -37,7 +37,7 @@ class Gallery(QWidget):
         super().__init__(page)
         self.page, self.hot, self.pick, self.demos = page, None, {}, {k: kind(page.box.host, {}, True) for k, kind in KINDS.items()}
         self.shots, self.flash, self.phase = {}, {}, 0.0
-        self.frozen, self.until = None, 0.0
+        self.frozen, self.until, self.beat = None, 0.0, 0.0
         self.alive = QTimer(self)            # карточка под мышью живёт, остальные стоят
         tune(self.alive)
         self.alive.timeout.connect(self.live)
@@ -107,7 +107,8 @@ class Gallery(QWidget):
     def live(self):
         if not self.hot or not self.isVisible():
             return self.alive.stop()
-        self.phase += self.alive.interval() / 1000
+        now = time.monotonic()
+        self.phase, self.beat = self.phase + min(.05, now - self.beat), now
         self.update(self.cell(self.hot[0]).toAlignedRect())
 
     def mouseReleaseEvent(self, event):
@@ -286,14 +287,13 @@ class WidgetPage(FullPage):
         # одна строка: слева стиль, посередине вкладки, справа подложка и тема
         ready, line = self.where == "ready", TOP + 56
         self.styles.setVisible(ready)
-        self.styles.move(SIDE, line)
+        self.styles.move(SIDE, line)      # вкладки стоят на одном месте во всех разделах, даже если соседей сейчас нет
         self.looks.setVisible(self.where != "pet")
         self.tone.setVisible(self.where != "pet")
         self.tone.move(w - SIDE - self.tone.width(), line)
         self.looks.move(self.tone.x() - 8 - self.looks.width(), line)
-        middle, wide = (w - self.tabs.width()) // 2, self.tabs.width()
-        if ready:                                   # узко: вкладки сдвигаются, чтобы соседи не задели
-            middle = max(SIDE + self.styles.width() + 10, min(middle, self.looks.x() - 10 - wide))
+        wide = self.tabs.width()                    # узко: вкладки сдвигаются, чтобы соседи не задели
+        middle = max(SIDE + self.styles.width() + 10, min((w - wide) // 2, self.looks.x() - 10 - wide))
         self.tabs.move(middle, line)
         top = TOP + 108
         self.area.setGeometry(SIDE, top, w - 2 * SIDE + 8, h - top - 62)
@@ -323,6 +323,7 @@ class WidgetPage(FullPage):
         return "Поставь первый виджет" if not n else f"На столе: {n}" if self.desk.state["on"] else f"Спрятано: {n}"
 
     def retheme(self):
+        pageturn.stay(self)
         super().retheme()
         if self.shop:
             self.shop.dress()
@@ -351,15 +352,12 @@ class WidgetPage(FullPage):
         self.desk.pet_set(on=on) if self.where == "pet" else self.desk.turn(on)
 
     def turn(self, where):
+        order, move = ("ready", "pet", "own"), None
         if where != self.where:
-            voiceparts.melt(self, TOP + 104)
+            # вкладки остаются поверх, под ними едет всё остальное вместе со строкой настроек
+            move = pageturn.Glide.catch(self, QRect(0, TOP + 50, self.width(), self.height() - TOP - 50 - 4), 1 if order.index(where) > order.index(self.where) else -1, (self.tabs,))
         self.where, self.note = where, ""
-        if where == "own" and self.shop is None:
-            self.shop = Shop(self)
-            self.shop.done.connect(self.keep)
-        if where == "pet" and self.room is None:
-            from ..pet.room import Room
-            self.room = Room(self)
+        self.make(where)
         self.area.setVisible(where == "ready")
         if self.room:
             self.room.setVisible(where == "pet")
@@ -368,6 +366,40 @@ class WidgetPage(FullPage):
             self.shop.setVisible(where == "own")
         self.arrange()
         self.update()
+        if move is not None:
+            at = self.gallery.mapTo(self, QPoint(0, 0))
+            cards = [self.gallery.cell(n).toAlignedRect().translated(at) for n in range(len(self.gallery.items()))] if where == "ready" else []
+            seen = self.area.geometry()
+            move.go([c.intersected(seen) for c in cards if c.intersects(seen)])
+
+    def make(self, where):
+        """Собрать раздел, если его ещё нет."""
+        if where == "own" and self.shop is None:
+            self.shop = Shop(self)
+            self.shop.hide()
+            self.shop.done.connect(self.keep)
+        if where == "pet" and self.room is None:
+            from ..pet.room import Room
+            self.room = Room(self)
+            self.room.hide()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        QTimer.singleShot(900, self, lambda: self.ahead("pet"))
+
+    def ahead(self, where):
+        """Пока человек смотрит галерею, соседние разделы собираются заранее: первое нажатие не ждёт."""
+        if not self.isVisible() or getattr(self, "gliding", None) is not None:
+            return
+        if self.where != where and (self.room if where == "pet" else self.shop) is None:
+            self.make(where)
+            self.arrange()
+        if where == "pet":
+            QTimer.singleShot(500, self, lambda: self.ahead("own"))
+
+    def resizeEvent(self, event):
+        pageturn.stay(self)
+        super().resizeEvent(event)
 
     def name_tone(self):
         """Кнопка темы показывает, что выбрано сейчас."""

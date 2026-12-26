@@ -1,11 +1,13 @@
 """Мастерская своего виджета: задание для ИИ, ответ, замер, подгонка под размеры и «На рабочий стол»."""
 import base64
+import math
 import re
 import time
 import uuid
+from collections import OrderedDict
 
 from PySide6.QtCore import QBuffer, QByteArray, QEasingCurve, QIODevice, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFontMetricsF, QGuiApplication, QLinearGradient, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFontMetricsF, QGuiApplication, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QPlainTextEdit, QWidget
 
 from ..hotkey import art
@@ -30,8 +32,36 @@ IDEAS = (("Помодоро", "Таймер помодоро: 25 минут ра
          ("Цитата", "Короткая мысль дня, новая каждый день из встроенного списка"))
 
 
+_views = OrderedDict()
+
+
 def scene(p, box, paper=None, radius=20):
-    """Кусочек «рабочего стола» под примером: обои человека, а без них спокойный закат."""
+    """Кусочек «рабочего стола» под примером: обои человека, а без них спокойный закат.
+
+    Готовую картинку держим: ужимать большие обои заново на каждый кадр дорого."""
+    k = p.device().devicePixelRatioF() * max(.1, math.hypot(p.transform().m11(), p.transform().m12()))
+    key = paper.cacheKey() if paper is not None else T["bg"], round(box.width() * k), round(box.height() * k), round(radius * k)
+    view = _views.get(key)
+    if view is None:
+        view = QPixmap(max(1, key[1]), max(1, key[2]))
+        view.fill(Qt.transparent)
+        q = QPainter(view)
+        q.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        q.scale(view.width() / box.width(), view.height() / box.height())
+        backdrop(q, QRectF(0, 0, box.width(), box.height()), paper, radius)
+        q.end()
+        _views[key] = view
+        while len(_views) > 10:
+            _views.popitem(last=False)
+    else:
+        _views.move_to_end(key)
+    p.save()
+    p.setRenderHint(QPainter.SmoothPixmapTransform)
+    p.drawPixmap(box, view, QRectF(view.rect()))
+    p.restore()
+
+
+def backdrop(p, box, paper, radius):
     path = QPainterPath()
     path.addRoundedRect(box, radius, radius)
     p.save()

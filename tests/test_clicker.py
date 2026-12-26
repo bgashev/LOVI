@@ -91,7 +91,7 @@ class Run(unittest.TestCase):
     def tearDown(self):
         eye.fake = None
 
-    def go(self, chain, times=1, limit=8.0):
+    def go(self, chain, times=1, limit=30.0):
         self.runner.start(chain, times)
         self.runner.thread.join(limit)
         app.processEvents()

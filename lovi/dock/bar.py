@@ -13,11 +13,10 @@ from ..smart import halt
 from ..studio import face, menu, text
 from ..toolparts import painter
 from ..widgets import T, animate, reduced_motion
-from . import faces, shelf, win
+from . import faces, shelf, wild, win
 from .extra import FLAGS, Fan, Ghost, Preview, float_
-from .row import Row, drop, hop, squish
+from .row import THIN, Row, drop, hop, squish
 
-PAD, AWAY = 10, 10                    # воздух внутри подложки и до края экрана
 TAKES = {"hop": .9, "drop": .82, "ring": 1.0}
 # что умеет LOVI с файлом: расширения → [(слово, значок, инструмент)]
 DEEDS = (((".jpg", ".jpeg", ".png", ".webp", ".heic", ".bmp"), (("Убрать фон", "wand", "cutout"), ("Увеличить", "up", "upscale"), ("Сжать", "crop", "compress"))),
@@ -43,14 +42,16 @@ class Bar(QWidget):
         self.setAccessibleName("Dock")
         self.dock, self.row, self.album = dock, Row(), faces.Album()
         self.ghost, self.preview, self.fan = Ghost(), Preview(), Fan()
-        self.run, self.front, self.others = {}, 0, []             # значок → [(окно, заголовок)]; прочие открытые программы
+        self.run, self.front, self.others, self.tops = {}, 0, [], []             # значок → [(окно, заголовок)]; прочие открытые программы
         self.jumps, self.alarm = {}, set()
         self.press_, self.drag, self.keep, self.menu_ = None, None, False, None
         self.coming, self.deeds, self.deed = None, [], -1        # что несут снаружи; кнопки «Действия»; над какой кнопкой
         self.deed_t, self.deed_anim = 0.0, None
         self.last, self.clock, self.moving, self.level, self.full = time.monotonic(), 0.0, True, 0.0, False
-        self.shown, self.hidden_by, self.dwell, self.dwell_at = True, False, None, 0.0
-        self.sheet, self.meter = None, win.Meter()
+        self.shown, self.hidden_by, self.dwell, self.dwell_at = True, "", None, 0.0       # hidden_by: "full" — фильм или игра, "mode" — так просили в настройках
+        self.over, self.sight = True, "desk"                                              # поверх окон ли сейчас; что на экране
+        self.scene, self.mood, self.places, self.hits, self.pointer, self.pace_ = None, "", {}, {}, None, 0.0      # необычный док: сцена, места значков, щелчки, мышь и её скорость
+        self.sheet, self.meter, self.panel = None, win.Meter(), win.panel(self.screen_())
         self.heard.connect(self.windows)
         self.preview.picked.connect(self.raise_window)
         self.preview.closed.connect(lambda w: system.close(w) if win.WINDOWS else None)
@@ -82,20 +83,58 @@ class Bar(QWidget):
 
     def deep(self):
         """Высота полосы: место под выросший значок, подпись и кнопки действий."""
-        return round(self.state["size"] * 2.2 + 150)
+        return round(self.state["size"] * (3.3 if self.odd() else 2.2) + 150 + self.away())
+
+    @property
+    def pad(self):
+        """Воздух внутри подложки."""
+        return self.state["pad"]
+
+    def odd(self):
+        """Сцена необычного дока или None. Они живут только снизу."""
+        want = self.state["wild"] if self.state["pos"] == "b" else ""
+        if want != self.mood:
+            self.mood, self.scene = want, wild.SCENES[want]() if want else None
+            self.places = {}
+        return self.scene
+
+    def thick(self, size=None):
+        """Высота самого дока без отступа от края."""
+        size = self.row.size if size is None else size
+        return size * self.odd().tall + 14 if self.odd() else size + 2 * self.pad
+
+    def light(self):
+        """Светлая ли подложка."""
+        return shelf.light(self.state)
+
+    def away(self):
+        """Сколько от края экрана до подложки: высота из настроек, а снизу ещё и панель задач Windows."""
+        return self.state["rise"] + (self.panel if self.state["pos"] == "b" else 0)
+
+    def aside(self):
+        """Сдвиг вдоль края: 0 — по центру. Док всегда остаётся на экране целиком."""
+        icons = sum(k[0] != "|" for k in self.row.keys)
+        long = icons * (self.state["size"] + self.state["gap"]) + (len(self.row.keys) - icons) * (THIN + self.state["gap"]) + 2 * self.pad
+        return round((self.state["along"] - 50) / 100 * max(0.0, self.length() - long - 40))
+
+    def stand(self):
+        """Окно дока на своё место. Вдоль края едет оно само, поэтому подписи и миниатюры едут следом."""
+        area, deep, pos, by = self.screen_().geometry(), self.deep(), self.state["pos"], self.aside()
+        wide = max(deep, 300 + self.away()) if self.upright() else deep          # подписи сбоку длиннее
+        box = (QRect(area.left() + by, area.bottom() + 1 - deep, area.width(), deep) if pos == "b" else
+               QRect(area.left() if pos == "l" else area.right() + 1 - wide, area.top() + by, wide, area.height()))
+        if box != self.geometry():
+            self.setGeometry(box)
+            self.sheet, self.moving = None, True
 
     def restyle(self):
         """Поменяли вид, место или состав."""
-        area, deep = self.screen_().geometry(), self.deep()
-        pos = self.state["pos"]
-        wide = max(deep, 300) if self.upright() else deep          # подписи сбоку длиннее
-        self.setGeometry(QRect(area.left(), area.bottom() + 1 - deep, area.width(), deep) if pos == "b" else
-                         QRect(area.left() if pos == "l" else area.right() + 1 - wide, area.top(), wide, area.height()))
         self.sheet = None
+        self.odd()
         self.compose()
         self.moving = True
         self.show()
-        win.top(self)
+        self.rank(self.state["top"], True)
 
     def compose(self):
         """Порядок значков: закреплённые, открытые, живые блоки."""
@@ -115,6 +154,7 @@ class Bar(QWidget):
         while keys and keys[-1][0] == "|":
             keys.pop()
         self.row.put(keys)
+        self.stand()
         self.moving = True
 
     def item(self, key):
@@ -146,7 +186,7 @@ class Bar(QWidget):
         return os.path.basename(mine) == "update.exe" and road.startswith(os.path.dirname(mine) + os.sep)
 
     def windows(self, rows):
-        run, rest = {}, {}
+        run, rest, self.tops = {}, {}, [w for w, _, _ in rows]
         for window, title, road in rows:
             owner = next((i["id"] for i in self.state["items"] if i["k"] == "app" and self.belongs(i, road)), None)
             if owner is None:
@@ -181,7 +221,7 @@ class Bar(QWidget):
     # --- места ---
     def base(self):
         """Насколько подложка ушла за край."""
-        return AWAY - (1 - self.row.shown) * (self.row.size + 2 * PAD + AWAY + 6)
+        return self.away() - (1 - self.row.shown) * (self.thick() + self.away() + 6)
 
     def spot(self, along, depth, size, other=None):
         """Прямоугольник по месту вдоль края и высоте над ним."""
@@ -193,11 +233,21 @@ class Bar(QWidget):
 
     def cell_box(self, key):
         cell = self.row.cells[key]
+        if self.scene and not cell.gap and key in self.places:
+            place, size = self.places[key]
+            return QRectF(place.x() - size / 2, place.y() - size / 2, size, size)
         up = cell.lift + self.leap(key)[0] * self.row.size
         if cell.gap:
             long = self.row.size * .62
-            return self.spot((cell.at or 0) + cell.size / 2 - 1, self.base() + PAD + (self.row.size - long) / 2, 2, long)
-        return self.spot(cell.at or 0, self.base() + PAD + up, cell.size)
+            return self.spot((cell.at or 0) + cell.size / 2 - 1, self.base() + self.pad + (self.row.size - long) / 2, 2, long)
+        return self.spot(cell.at or 0, self.base() + self.pad + up, cell.size)
+
+    def under(self, at):
+        """Кто под точкой вдоль края. В необычном доке значки стоят не строго по ряду: берём ближайший нарисованный."""
+        if not self.scene:
+            return self.row.under(at)
+        found = min(((abs(place.x() - at) - size / 2, key) for key, (place, size) in self.places.items() if key in self.row.cells), default=(99, None))
+        return found[1] if found[0] <= self.row.gap / 2 + 1 else None
 
     def leap(self, key):
         """(подъём, приплюснутость) от прыжка."""
@@ -224,23 +274,37 @@ class Bar(QWidget):
         dt, self.last = min(.05, now - self.last), now
         self.clock += dt
         at = QPointF(self.mapFromGlobal(QCursor.pos()))
-        along, depth, row = self.along(at), self.depth(at), self.row
+        along, depth, row, away = self.along(at), self.depth(at), self.row, self.away()
         near = row.start - 40 < along < row.end + 40
-        touch = near and -2 <= depth < row.size * (1.9 if row.hot > .3 else 1.0) + 2 * PAD + AWAY
+        tall = self.thick()
+        touch = near and away - 12 <= depth < (tall if self.scene else row.size * (1.9 if row.hot > .3 else 1.0) + 2 * self.pad) + away
         busy = bool(self.drag or self.coming or self.menu_ or self.preview.isVisible() or self.fan.isVisible())
-        edge = near and depth < (row.size * 2 + 30 if row.shown > .5 else 4)
-        self.shown = not self.hidden_by and (busy or not self.state["hide"] or edge)
-        hot = along if touch and row.shown > .6 and not self.drag and not self.coming and not self.menu_ and not self.hidden_by else None
+        edge = near and depth < (max(tall, row.size * 2) + 20 + away if row.shown > .5 else 4)
+        call = edge and self.state["peek"] if self.hidden_by == "mode" else edge
+        self.shown = self.hidden_by != "full" and (busy or call or not self.state["hide"] and not self.hidden_by)
+        if not self.state["top"]:                                 # живёт под окнами, а к мыши у края поднимается
+            self.rank(busy or self.state["peek"] and near and depth < (row.size * 2 + 20 + away if self.over else 4))
+        hot = along if touch and row.shown > .6 and not self.drag and not self.coming and not self.menu_ and self.shown and (self.over or win.under_hand(self)) else None
         if self.drag:
             hot = None
-        moving = row.step(dt, self.state, self.length(), hot, self.shown)
-        self.dwell_on(row.under(hot) if hot is not None else None)
+        view = self.state
+        if self.scene:                                            # сцена двигает значки сама, от ряда ей нужны места и близость мыши
+            view = {**view, "hover": "zoom", "power": view["power"] * self.scene.zoom}
+            self.pace_ += (((along - self.pointer) / dt if self.pointer is not None and dt > 0 else 0.0) - self.pace_) * .4
+            self.pointer = along
+        moving = row.step(dt, view, self.length(), hot, self.shown)
+        self.mouse_ = at
+        self.dwell_on(self.under(hot) if hot is not None else None)
         ready = self.album.work()
         level = self.meter.now() if self.state["media"] and row.shown > .1 else 0.0
         self.level += (level - self.level) * .35
+        if self.scene and row.shown > .02 and (self.over or self.sight not in ("big", "full")):       # под чужим окном сцена спит
+            moving = True
         alive = moving or ready or self.jumps or self.drag or self.coming or self.moving or self.level > .01 or self.state["clock"] and row.shown > .05
         self.moving = False
         want = self.quick if alive and not (self.state["clock"] and not moving and not self.jumps and not self.drag) else 100 if self.state["clock"] and row.shown > .05 else 70
+        if self.scene and want == self.quick and row.hot < .02 and not any(self.clock - t < 2 for t in self.hits.values()):
+            want = max(want, 16)                                  # сцена просто живёт: 120 кадров в секунду ей ни к чему
         if self.timer.interval() != want:
             self.timer.setInterval(want)
         if alive:
@@ -252,9 +316,16 @@ class Bar(QWidget):
         if self.clock - getattr(self, "looked", -9) < .5:
             return
         self.looked = self.clock
+        panel = win.panel(self.screen_())
+        if panel != self.panel:                                   # панель задач появилась, спряталась или сменила размер
+            self.panel = panel
+            self.stand()
+            self.dock.reserve()
         area = self.screen_().geometry()
         k = self.screen_().devicePixelRatio()
-        hidden = win.covered((round(area.left()), round(area.top()), round(area.width() * k), round(area.height() * k)))
+        spot = round(area.left()), round(area.top()), round(area.width() * k), round(area.height() * k)
+        self.sight = win.look(spot, self.tops) or self.sight
+        hidden = "full" if win.covered(spot) else self.asked()
         if hidden != self.hidden_by:
             self.hidden_by, self.moving = hidden, True
             if hidden:
@@ -263,8 +334,20 @@ class Bar(QWidget):
         if front != self.front:
             self.front, self.moving = front, True
             if front and not self.preview.isVisible():
-                win.top(self)
+                self.rank(self.over, True)
         self.dock.mind_taskbar()
+
+    def asked(self):
+        """Просили ли прятаться при том, что сейчас на экране."""
+        show = self.state["show"]
+        return "mode" if show == "desk" and self.sight != "desk" or show == "big" and self.sight in ("big", "full") else ""
+
+    def rank(self, over, again=False):
+        """Поверх окон или под ними."""
+        over = bool(over) or self.state["top"]
+        if over != self.over or again:
+            self.over = over
+            win.top(self) if over else win.low(self)
 
     def dwell_on(self, key):
         """Мышь задержалась на значке: показать его окна."""
@@ -287,7 +370,9 @@ class Bar(QWidget):
     # --- щелчок ---
     def jump(self, key, kind=None):
         if key in self.row.cells and not reduced_motion():
-            self.jumps[key] = kind or "squish", self.clock
+            self.hits[key] = self.clock
+            if self.scene is None:
+                self.jumps[key] = kind or "squish", self.clock
             self.moving = True
 
     def raise_window(self, window):
@@ -335,7 +420,7 @@ class Bar(QWidget):
 
     # --- мышь ---
     def mousePressEvent(self, event):
-        key = self.row.under(self.along(event.position())) if self.depth(event.position()) < self.row.size * 2.3 + 40 else None
+        key = self.under(self.along(event.position())) if self.depth(event.position()) < max(self.row.size * 2.3 + 40, self.thick() + self.away()) else None
         if event.button() == Qt.LeftButton:
             if self.fan.isVisible() and key != "@down":
                 self.fan.shut()
@@ -353,7 +438,7 @@ class Bar(QWidget):
             self.ghost.carry(self.face(key), size, event.globalPosition())
         if not self.drag:
             return
-        far = self.depth(at) > self.row.size * 2.3
+        far = self.depth(at) > max(self.row.size * 2.3, self.thick() + self.away() + 24)
         self.drag["far"] = far
         self.ghost.follow(event.globalPosition(), far)
         key = self.drag["key"]
@@ -393,7 +478,7 @@ class Bar(QWidget):
                 self.jump(key)
             self.moving = True
             return
-        if press and self.row.under(self.along(event.position())) == press[0]:
+        if press and self.under(self.along(event.position())) == press[0]:
             self.press(press[0], bool(event.modifiers() & Qt.ShiftModifier))
 
     def remove(self, key):
@@ -404,7 +489,7 @@ class Bar(QWidget):
             self.dock.unpin(key)
 
     def contextMenuEvent(self, event):
-        key = self.row.under(self.along(QPointF(event.pos())))
+        key = self.under(self.along(QPointF(event.pos())))
         self.shut()
         sign = lambda name: lambda p, box, ink: art.sign(p, name, box, ink)
         rows = []
@@ -487,7 +572,7 @@ class Bar(QWidget):
             after = next((n for n, k in enumerate(keys) if items[place:] and k.lstrip("|") == items[place]["id"]), None)
             count = sum(k.lstrip("|") in {i["id"] for i in items} for k in keys)
             self.row.hole = after if after is not None else count
-            if self.depth(at) < self.row.size + 2 * PAD + AWAY:
+            if self.depth(at) < self.thick() + self.away():
                 self.open_deeds(False)
         event.setDropAction(self.gentle(event))
         event.accept()
@@ -528,7 +613,7 @@ class Bar(QWidget):
         """Свёрнуто — одна кнопка «Действия» над доком, под рукой раскрывается в ряд."""
         if not self.deeds:
             return []
-        size, up = QFontMetricsF(face(12.5, 700)), self.base() + self.row.size + 2 * PAD + 16
+        size, up = QFontMetricsF(face(12.5, 700)), self.base() + self.thick() + 16
         rest = size.horizontalAdvance("Действия") + 52
         if self.deed_t < .05:
             return [self.spot((self.length() - (rest if not self.upright() else 38)) / 2, up, rest if not self.upright() else 38, 38 if not self.upright() else rest)]
@@ -570,18 +655,30 @@ class Bar(QWidget):
         row = self.row
         if not row.keys and row.hole is None:                    # пустой док: приглашение
             wide = 340.0
-            return [self.spot((self.length() - wide) / 2, self.base(), wide, row.size + 2 * PAD)]
+            return [self.spot((self.length() - wide) / 2, self.base(), wide, row.size + 2 * self.pad)]
         parts = row.islands() if self.state["style"] == "isles" and row.hole is None and self.drag is None else [[row.start, row.end]]
-        return [self.spot(a - PAD, self.base(), b - a + 2 * PAD, row.size + 2 * PAD) for a, b in parts]
+        return [self.spot(a - self.pad, self.base(), b - a + 2 * self.pad, row.size + 2 * self.pad) for a, b in parts]
 
     def ground(self, p, box):
         style = self.state["style"]
-        r = min(26.0, min(box.width(), box.height()) * .34)
+        r = shelf.radius(self.state, box.width(), box.height())
         path = QPainterPath()
         path.addRoundedRect(box, r, r)
         if style == "line":
             p.fillPath(path, QColor(0, 0, 0, 1))                 # невидимо, но ловит мышь
             return
+        light, base, edge = self.light(), shelf.slab(self.state), self.state["edge"] / 100
+        if self.state["shade"]:                                  # мягкая тень слоями
+            much = self.state["shade"] / 100
+            p.setPen(Qt.NoPen)
+            hole = QPainterPath()
+            hole.addRect(QRectF(self.rect()))
+            p.save()
+            p.setClipPath(hole.subtracted(path))
+            for grow in range(2, 23, 2):
+                p.setBrush(QColor(0, 0, 0, round(9 * much * (1.4 - grow / 22))))
+                p.drawRoundedRect(box.adjusted(-grow, -grow + 4, grow, grow + 4), r + grow, r + grow)
+            p.restore()
         if style in ("glass", "isles"):
             paper = self.dock.paper(self.screen_())
             if paper is not None:
@@ -592,38 +689,46 @@ class Bar(QWidget):
                 p.setClipPath(path)
                 p.drawImage(box, paper, QRectF(at.x() * k, at.y() * m, box.width() * k, box.height() * m))
                 p.restore()
-            p.fillPath(path, QColor(22, 21, 26, 118 if paper is not None else 205))
+            fill, clear = QColor(base), 1 - self.state["clear"] / 100
+            fill.setAlphaF(max(.02, clear if paper is not None else max(clear, .8)))
+            p.fillPath(path, fill)
             shine = QLinearGradient(box.topLeft(), box.bottomLeft())
-            shine.setColorAt(0, QColor(255, 255, 255, 96))
-            shine.setColorAt(1, QColor(255, 255, 255, 26))
-            p.setPen(QPen(shine, 1.2))
+            shine.setColorAt(0, QColor(255, 255, 255, round(255 * min(1, edge * (1.6 if light else 1)))))
+            shine.setColorAt(1, QColor(255, 255, 255, round(255 * edge * (.8 if light else .27))))
+            p.setPen(QPen(shine, 1.2) if edge else Qt.NoPen)
             p.setBrush(Qt.NoBrush)
             p.drawRoundedRect(box.adjusted(.6, .6, -.6, -.6), r, r)
         else:
-            p.fillPath(path, QColor("#0B0B0C"))
+            p.fillPath(path, base)
+            if edge > .40:                                        # чёрному кромка по умолчанию не нужна
+                p.setPen(QPen(QColor(255, 255, 255, round(150 * (edge - .38))) if not light else QColor(0, 0, 0, round(90 * (edge - .38))), 1.2))
+                p.setBrush(Qt.NoBrush)
+                p.drawRoundedRect(box.adjusted(.6, .6, -.6, -.6), r, r)
 
     def ray(self, p):
-        """Стиль «Линия»: у самого края светится черта, под мышью ярче."""
+        """Стиль «Линия»: под значками светится черта, под мышью ярче."""
         row = self.row
         a, b = row.start - 14, row.end + 14
         at = self.along(QPointF(self.mapFromGlobal(QCursor.pos()))) if row.hot > .02 else (a + b) / 2
         tone, soft = QColor("#FFFFFF"), QColor(255, 255, 255, 70)
-        off = (1 - row.shown) * 12
+        off, low = (1 - row.shown) * (12 + self.away()), self.away() - 8
         p.setPen(Qt.NoPen)
         p.setBrush(soft)
-        p.drawRoundedRect(self.spot(a, 2 - off, b - a, 3), 1.5, 1.5)
+        p.drawRoundedRect(self.spot(a, low - off, b - a, 3), 1.5, 1.5)
         fill = QLinearGradient(QPointF(0, at - 90) if self.upright() else QPointF(at - 90, 0), QPointF(0, at + 90) if self.upright() else QPointF(at + 90, 0))
         clear = QColor(tone)
         clear.setAlpha(0)
         for stop, c in ((0, clear), (.5, tone), (1, clear)):
             fill.setColorAt(stop, c)
         p.setBrush(fill)
-        p.drawRoundedRect(self.spot(max(a, at - 90), 2 - off, min(b, at + 90) - max(a, at - 90), 3), 1.5, 1.5)
+        p.drawRoundedRect(self.spot(max(a, at - 90), low - off, min(b, at + 90) - max(a, at - 90), 3), 1.5, 1.5)
 
     def paintEvent(self, _):
         p, row, state = painter(self), self.row, self.state
         if row.shown < .01:
             return
+        if self.scene and row.keys:
+            return self.stage(p)
         for box in self.slabs():
             self.ground(p, box)
         if state["style"] == "line":
@@ -634,7 +739,7 @@ class Bar(QWidget):
             p.translate(box.center())
             if self.upright():
                 p.rotate(-90 if state["pos"] == "l" else 90)
-            text(p, QRectF(-170, -20, 340, 40), "Перетащи сюда программу или файл", 13.5, "#FFFFFF", 600)
+            text(p, QRectF(-170, -20, 340, 40), "Перетащи сюда программу или файл", 13.5, self.inked(255), 600)
             p.restore()
         if row.hole is not None:
             self.gap(p)
@@ -645,7 +750,7 @@ class Bar(QWidget):
             if cell.gap:
                 if state["style"] not in ("isles",):
                     p.setPen(Qt.NoPen)
-                    p.setBrush(QColor(255, 255, 255, 56))
+                    p.setBrush(self.inked(56))
                     p.drawRoundedRect(box, 1, 1)
                 continue
             if key == held:
@@ -653,6 +758,79 @@ class Bar(QWidget):
             self.icon(p, key, cell, box)
         self.caption(p)
         self.deed_paint(p)
+
+    def inked(self, alpha):
+        """Знаки на подложке: белые на тёмной, тёмные на светлой."""
+        c = QColor("#2A2622" if self.light() and self.state["style"] != "line" else "#FFFFFF")
+        c.setAlpha(alpha)
+        return c
+
+    # --- необычный док ---
+    def view(self):
+        row = self.row
+        v = wild.View(self.width(), self.height() - self.base(), row.size, row.gap)
+        held = self.drag["key"] if self.drag else None
+        for key in row.keys:
+            cell = row.cells[key]
+            if not cell.gap and cell.at is not None and key != held:
+                v.keys.append(key)
+                v.x[key], v.big[key], v.near[key] = cell.at + cell.size / 2, cell.size * (cell.born * (2 - cell.born) or .01), cell.near
+        v.hot, v.t, v.lava = row.hot, self.clock, self.state["lava"]
+        v.dt = max(.001, min(.05, self.clock - getattr(self, "staged", self.clock - .016)))
+        v.speed = self.pace_ if row.hot > .3 else 0.0
+        if row.hot > .02 and hasattr(self, "mouse_"):
+            v.mouse = self.mouse_.x(), self.mouse_.y()
+        v.hits, v.open, v.pic = {k: self.clock - t for k, t in self.hits.items() if self.clock - t < 3}, set(self.run), self.portrait
+        return v
+
+    def portrait(self, key, kind):
+        if key[0] == "@":
+            if kind == "ink":
+                if key not in self.album.kept:
+                    self.album.kept[key] = wild.block_ink(key)
+                return self.album.kept[key]
+            stamp = int(self.clock * 30) if key == "@clock" or key == "@media" and self.level > .02 else self.full
+            if self.album.kept.get((key, "live"), (None,))[0] != stamp:
+                self.album.kept[key, "live"] = stamp, self.block_face(key)
+            return self.album.kept[key, "live"][1]
+        item = self.item(key)
+        return self.album.get(item, kind or self.state["mono"]) if item else None
+
+    def stage(self, p):
+        v = self.view()
+        self.staged = self.clock
+        net = QRectF(v.left - 20, v.ground - self.thick(), v.right - v.left + 40, self.thick())
+        p.fillRect(net, QColor(0, 0, 0, 1))                      # невидимо, но ловит мышь: щелчок мимо значка не проваливается в окно под доком
+        self.places = self.scene.paint(p, v)
+        p.setOpacity(1)
+        if self.row.hole is not None:
+            self.gap(p)
+        for key in v.keys:
+            if key not in self.places:
+                continue
+            place, size = self.places[key]
+            mine = self.run.get(key, [])
+            if mine and self.mood != "dots":
+                on = self.front in [w for w, _ in mine]
+                p.setPen(QPen(QColor(0, 0, 0, 70), 1))
+                p.setBrush(QColor(255, 255, 255, 255 if on else 165))
+                wide = 12 if on else 4.6
+                p.drawRoundedRect(QRectF(place.x() - wide / 2, min(place.y() + size / 2 + 3, v.ground - 6), wide, 4.6), 2.3, 2.3)
+            if mine and self.state["badge"]:
+                self.badge(p, self.cell_box(key), mine)
+        self.caption(p)
+        self.deed_paint(p)
+
+    def badge(self, p, box, mine):
+        count = sum(win.count_in(title) for _, title in mine)
+        if count:
+            words = str(count) if count < 100 else "99+"
+            wide = max(18.0, QFontMetricsF(face(11, 800)).horizontalAdvance(words) + 10)
+            spot = QRectF(box.right() - wide * .72, box.top() - 5, wide, 18)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor("#E5484D"))
+            p.drawRoundedRect(spot, 9, 9)
+            text(p, spot, words, 11, "#FFFFFF", 800)
 
     def gap(self, p):
         """Место, куда ляжет то, что несут."""
@@ -665,7 +843,7 @@ class Bar(QWidget):
         else:
             left = (self.length() - row.size) / 2
         k = min(1.0, row.hole_size / max(1.0, row.size + row.gap))
-        box = self.spot(left, self.base() + PAD, row.size)
+        box = self.spot(left, self.base() + (self.scene.middle(self.view()) - row.size / 2 if self.scene else self.pad), row.size)
         box = box.adjusted(*(row.size * (1 - k) / 2 * s for s in (1, 1, -1, -1)))
         p.save()
         p.setOpacity(k)
@@ -723,22 +901,13 @@ class Bar(QWidget):
         if mine:
             self.mark(p, key, cell, mine)
         if state["badge"] and mine:
-            count = sum(win.count_in(title) for _, title in mine)
-            if count:
-                words = str(count) if count < 100 else "99+"
-                wide = max(18.0, QFontMetricsF(face(11, 800)).horizontalAdvance(words) + 10)
-                spot = QRectF(box.right() - wide * .72, box.top() - 5, wide, 18)
-                p.setPen(Qt.NoPen)
-                p.setBrush(QColor("#E5484D"))
-                p.drawRoundedRect(spot, 9, 9)
-                text(p, spot, words, 11, "#FFFFFF", 800)
+            self.badge(p, box, mine)
 
     def mark(self, p, key, cell, mine):
         """Что открыто: точка, черта или свечение у края. Окно впереди отмечено ярче."""
         kind, on = self.state["mark"], self.front in [w for w, _ in mine]
         middle, low = (cell.at or 0) + cell.size / 2, self.base() + 3
-        tone = QColor("#FFFFFF")
-        tone.setAlpha(255 if on else 150)
+        tone = self.inked(255 if on else 150)
         p.setPen(Qt.NoPen)
         if kind == "glow":
             for wide, tall, share in ((.70, 7, .16), (.56, 5, .26), (.44, 3, 1.0)):

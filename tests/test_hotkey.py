@@ -241,13 +241,73 @@ class Chain(unittest.TestCase):
             view.now["when"] = ready.when_of({"kind": kind, "at": "9:00", "folder": "", "app": ""})
             view.pick(-1)
         view.turn("keyboard")
-        view.grab()
+        board = view.keyboard
+        self.until(lambda: False, .4)
+        if os.environ.get("SHOT"):
+            view.grab().save(os.environ["SHOT"] + "keys.png")
+        boxes = dict(board.boxes())
+        self.assertTrue(all(b.right() < board.side().left() for b in boxes.values()))
+        move = lambda at: board.mouseMoveEvent(QMouseEvent(QEvent.MouseMove, at, at, Qt.NoButton, Qt.NoButton, Qt.NoModifier))
+        one, row = board.rows()[0]
+        move(row.center())                                       # навёл на строку: клавиатура сама показала его сочетание
+        self.assertEqual((board.row, len(board.taken())), (one["id"], 1))
+        self.assertIn(one["name"], board.talk()[1])
+        move(boxes["J"].center())
+        self.assertIn("свободно", board.talk()[1])
+        self.assertEqual(board.talk()[0], "Control+Option+J" if sys.platform == "darwin" else "Ctrl+Alt+J")
         name = next(n for n, _ in view.keyboard.boxes() if n == "J")
         at = dict(view.keyboard.boxes())[name].center()
         QTest.mouseClick(view.keyboard, Qt.LeftButton, Qt.NoModifier, at.toPoint())
         self.assertEqual(view.now["when"]["combo"], "custom:ctrl+alt:J")
         view.grab()
         self.assertFalse(self.mine.guarding)                     # клавиатуру без спроса никто не слушает
+
+    def test_plus_comes_to_hand(self):
+        """Плюс появляется у того края плашки, к которому подвели мышь, и новый шаг встаёт туда."""
+        from PySide6.QtCore import QPointF
+        self.host.set_option = self.host.settings.__setitem__
+        box = QWidget(self.host)
+        box.host, box.back = self.host, lambda: None
+        view = page.HotKeyPage(box)
+        view.resize(1240, 780)
+        box.resize(1240, 780)
+        self.host.resize(1240, 780)
+        self.host.show()
+        box.show()
+        view.show()
+        view.adopt("minus")                                      # запуск и три шага
+        board = view.board
+        self.until(lambda: False, .8)
+
+        def near(n, side, far=22):
+            b = board.box(n)
+            at = {"r": QPointF(b.right() + far, b.center().y()), "l": QPointF(b.left() - far, b.center().y()), "b": QPointF(b.center().x(), b.bottom() + far), "t": QPointF(b.center().x(), b.top() - far), "in": b.center()}[side]
+            board.plus = None
+            board.lure(at)
+            return board.plus and board.plus[0]
+        self.assertIsNone(near(1, "in"))                         # над самой плашкой не мешает
+        self.assertIsNone(near(1, "b", 90))
+        self.assertEqual([near(0, "r"), near(1, "l"), near(1, "r")], [0, 0, 1])       # между плашками вклинивается в нить
+        self.assertEqual(near(3, "b"), 3)
+        near(1, "r")
+        self.until(lambda: False, .5)
+        if os.environ.get("SHOT"):
+            view.grab().save(os.environ["SHOT"] + "plus_mid.png")
+        was = [s["do"] for s in view.now["steps"]]
+        what = board.hit(board.spot)
+        self.assertEqual(what, ("plus", 1))
+        QTest.mouseClick(board, Qt.LeftButton, Qt.NoModifier, board.spot.toPoint())
+        self.assertTrue(view.store.isVisible())
+        view.append("volume")
+        self.assertEqual([s["do"] for s in view.now["steps"]], [was[0], "volume", *was[1:]])
+        view.store.hide()
+        near(4, "b")
+        self.until(lambda: False, .6)
+        if os.environ.get("SHOT"):
+            view.grab().save(os.environ["SHOT"] + "plus_end.png")
+        view.append("volume")                                    # без плюса — в конец
+        self.assertEqual(view.now["steps"][-1]["do"], "volume")
+        view.close()
 
     def test_layout_page(self):
         """Вкладка «Раскладка»: проба правит вместе с прошлым словом, белый список живёт и сильнее всего."""
@@ -282,12 +342,54 @@ class Chain(unittest.TestCase):
         self.assertEqual((self.mine.counted(), self.mine.white[0]), ((2, 2), "ntrcn"))
         self.until(lambda: False, 1.9)
         shot("fix_1.png")
+        fix.lists.select("apps")
+        fix.swap("apps")
+        self.mine.keep_apps({"photoshop": {"title": "Photoshop", "path": "C:/photoshop.exe", "mode": "off"}, "code": {"title": "Code", "path": "C:/code.exe", "mode": "calm"}})
+        self.until(lambda: False, .6)
+        shot("fix_apps.png")
+        QTest.mouseClick(fix.apps, Qt.LeftButton, Qt.NoModifier, fix.apps.boxes[0].center().toPoint())
+        self.assertEqual(self.mine.apps["photoshop"]["mode"], "calm")
+        QTest.mouseClick(fix.apps, Qt.LeftButton, Qt.NoModifier, fix.apps.cross(fix.apps.boxes[1]).center().toPoint())
+        self.assertEqual(list(self.mine.apps), ["photoshop"])
+        fix.lists.select("show")
+        fix.swap("show")
+        self.assertEqual(self.mine.smart("show"), "wave")
+        self.until(lambda: False, 1.1)
+        shot("fix_show.png")
+        spot = fix.kinds.cell(5).center()
+        fix.kinds.mouseMoveEvent(QMouseEvent(QEvent.MouseMove, spot, spot, Qt.NoButton, Qt.NoButton, Qt.NoModifier))
+        QTest.mouseClick(fix.kinds, Qt.LeftButton, Qt.NoModifier, spot.toPoint())
+        self.assertEqual(self.mine.smart("show"), "spark")
+        fix.lists.select("words")
+        fix.swap("words")
+        fix.try_.setText("")
+        type_("првиет ")
+        self.assertEqual(fix.try_.text(), "првиет ")            # опечатки чинит только с разрешения
+        fix.typos.click()
+        fix.try_.setText("")
+        type_("првиет ")
+        self.assertEqual(fix.try_.text(), "привет ")
+        self.assertIsNone(self.mine.smart("learn"))
+        fix.flip(False)
+        fix.flip(True)                                           # первое включение: предложил, но сам не включил
+        self.until(lambda: False, .6)
+        shot("fix_offer.png")
+        self.assertTrue(fix.offer.isVisible())
+        self.assertIsNone(self.mine.smart("learn"))
+        fix.offer.leave(True)
+        self.assertTrue(self.mine.smart("learn") and fix.learn.isChecked())
+        self.until(lambda: not fix.offer.isVisible(), 2)
+        fix.flip(False)
+        fix.flip(True)
+        self.assertFalse(fix.offer.isVisible())
+        fix.keys.select("pause")
+        self.mine.set_smart("flip", "pause")
         drop = next(b for w, b in zip(fix.white.words, fix.white.boxes) if w == "ghbdtn")
         QTest.mouseClick(fix.white, Qt.LeftButton, Qt.NoModifier, fix.white.cross(drop).center().toPoint())
         self.assertEqual(self.mine.white, ["ntrcn", "Коворк"])
         view.resize(1020, 660)
         self.until(lambda: False, .2)
-        for one in (fix.try_, fix.word, fix.plus, fix.area, fix.switch):
+        for one in (fix.try_, fix.word, fix.plus, fix.area, fix.switch, fix.typos, fix.learn, fix.keys, fix.lists):
             self.assertTrue(fix.rect().contains(one.geometry()), one)
         self.assertGreaterEqual(fix.area.height(), 60)
         self.assertFalse(fix.word.geometry().intersects(fix.plus.geometry()))

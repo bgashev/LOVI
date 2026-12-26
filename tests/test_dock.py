@@ -11,11 +11,12 @@ from PySide6.QtCore import QCoreApplication, QMimeData, QPoint, QPointF, Qt, QUr
 
 QCoreApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
 from PySide6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent, QImage, QMouseEvent
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
 app = QApplication.instance() or QApplication([])
 from lovi import widgets
-from lovi.dock import bar, faces, keeper, row, service, shelf, win
+from lovi.dock import bar, faces, keeper, looks, row, service, shelf, win
 from lovi.hotkey import system
 
 widgets._still = False           # на серверах анимации выключены
@@ -296,6 +297,55 @@ class Live(unittest.TestCase):
                         image = b.grab().toImage()
                         self.assertTrue(any(image.pixelColor(x, y).alpha() > 40 for x in range(0, image.width(), 9) for y in range(0, image.height(), 9)), (style, pos))
 
+    def test_wild(self):
+        """Необычные доки: рисуются все, ловят мышь и щелчок, живут снизу, лава любого цвета, значки читаются на ней."""
+        from lovi.dock import wild
+        d = self.dock
+        for name in ("a.exe", "b.exe", "c.exe", "d.txt"):
+            d.pin_paths([self.file(name)])
+        d.set(on=True, clock=True, media=True, pos="l")
+        b, first = d.bar, d.state["items"][0]["id"]
+        for name in wild.SCENES:
+            d.set(wild=name)
+            self.assertEqual((d.state["pos"], type(b.odd())), ("b", wild.SCENES[name]))
+            b.row.settle(d.state, b.length())
+            b.run = {first: [(1, "(3) x")]}
+            for _ in range(12):
+                b.clock += .016
+                b.grab()
+            self.assertEqual(set(b.places), {k for k in b.row.keys if k[0] != "|"}, name)
+            for key in b.places:
+                box = b.cell_box(key)
+                self.assertTrue(QPointF(b.rect().center()).x() - 900 < box.center().x() and b.rect().contains(box.center().toPoint()), (name, key))
+                self.assertEqual(b.under(box.center().x()), key, name)
+            b.press(first, True)
+            b.row.hot, b.dwell = 1.0, first
+            b.mouse_ = b.cell_box(first).center()
+            image = b.grab().toImage()
+            self.assertGreater(sum(image.pixelColor(x, y).alpha() > 40 for x in range(0, image.width(), 9) for y in range(0, image.height(), 9)), 20, name)
+        for tone, ink in (("#000000", "#FFFFFF"), ("#FFFFFF", "#1B1512"), ("#F2D632", "#1B1512"), ("#2F2FE8", "#FFFFFF")):
+            self.assertEqual(wild.ink_on(tone), ink)
+        d.set(pos="r")
+        self.assertEqual(d.state["wild"], "")                    # сбоку необычных нет: вернулся обычный
+        d.set(wild="lava")
+        d.set(style="black")
+        self.assertEqual((d.state["wild"], b.odd()), ("", None))
+        self.assertEqual(shelf.tidy({"wild": "lava", "pos": "l", "lava": "red", "tint": "#12345"})["lava"], shelf.TONES["lava"])
+        for theme in ("dark", "light", "auto"):
+            for tint in ("", "#2F7DE8"):
+                d.set(theme=theme, tint=tint, shade=60, edge=70, clear=20, round=100, pad=20, style="glass")
+                b.row.settle(d.state, b.length())
+                b.grab()
+        self.assertGreater(shelf.slab({**d.state, "theme": "light", "tint": ""}).lightnessF(), .9)
+
+    def test_ink(self):
+        """Знак вырезается из плитки: фон уходит, буква остаётся."""
+        sheet = faces.signed("", "#5A7BFF", "P")
+        mark = faces.ink(sheet)
+        solid = lambda image: sum(image.pixelColor(x, y).alpha() > 120 for x in range(0, 192, 6) for y in range(0, 192, 6)) / 1024
+        self.assertGreater(solid(sheet), .6)
+        self.assertTrue(.05 < solid(mark) < .5)
+
     def test_hides(self):
         d = self.dock
         d.pin_paths([self.file("a.exe")])
@@ -311,6 +361,73 @@ class Live(unittest.TestCase):
                 d.bar.last -= .03
                 d.bar.tick()
         self.assertGreater(d.bar.row.shown, .9)
+
+    def test_when_shown(self):
+        """Всегда, кроме развёрнутых окон или только на столе. Мышь у края зовёт док, если разрешили."""
+        screen = 0, 0, 1920, 1080
+        small, big, film, other = (200, 100, 900, 700, False, True), (-8, -8, 1936, 1056, True, True), (0, 0, 1920, 1080, False, False), (1920, 0, 1920, 1080, True, True)
+        for front, rows, wanted in (("", [], "desk"), ("desk", [big], "desk"), ("", [small, big], "window"), ("", [big, small], "big"), ("", [film], "full"), ("", [other], "desk"), ("", [other, small], "window")):
+            self.assertEqual(win.sight(front, rows, screen), wanted, (front, rows))
+        d = self.dock
+        d.pin_paths([self.file("a.exe")])
+        d.set(on=True)
+        b, now = d.bar, ["desk"]
+
+        def lives(at=QPoint(10, 10)):
+            with mock.patch.object(win, "look", lambda *_: now[0]), mock.patch.object(bar.QCursor, "pos", return_value=at):
+                for _ in range(80):
+                    b.last -= .03
+                    b.tick()
+            return b.row.shown > .5
+        table = {"always": (True, True, True), "big": (True, True, False), "desk": (True, False, False)}
+        for show, answers in table.items():
+            d.set(show=show)
+            for now[0], wanted in zip(("desk", "window", "big"), answers):
+                self.assertEqual(lives(), wanted, (show, now[0]))
+        edge = b.mapToGlobal(QPoint(b.width() // 2, b.height() - 1))
+        self.assertTrue(lives(edge))                                             # спрятан, но мышь позвала
+        d.set(peek=False)
+        self.assertFalse(lives(edge))
+        now[0] = None                                                            # открыли «Пуск»: остаётся как было
+        self.assertFalse(lives())
+        d.set(show="always", peek=True, top=False)
+        now[0] = "window"
+        self.assertTrue(lives())
+        self.assertFalse(b.over)
+        lives(edge)
+        self.assertTrue(b.over)
+        d.set(on=False)
+
+    def test_place(self):
+        """Высота над краем, сдвиг вдоль края и панель задач: док стоит где просили и весь на экране."""
+        d = self.dock
+        d.pin_paths([self.file(n) for n in ("a.exe", "b.exe", "c.exe")])
+        d.set(on=True, name=False)
+        b, area = d.bar, d.bar.screen_().geometry()
+
+        def slab():
+            b.row.settle(b.state, b.length())
+            box = b.slabs()[0]
+            return box.translated(b.geometry().topLeft())
+        for pos in "lbr":
+            for rise in (0, 10, 160, 300):
+                for along in (0, 50, 100):
+                    d.set(pos=pos, rise=rise, along=along)
+                    box = slab()
+                    gap = {"b": area.bottom() + 1 - box.bottom(), "l": box.left() - area.left(), "r": area.right() + 1 - box.right()}[pos]
+                    self.assertAlmostEqual(gap, rise, delta=1.5)
+                    self.assertTrue(area.adjusted(-1, -1, 1, 1).contains(box.toAlignedRect()), (pos, rise, along, box))
+                    a, z, whole = (box.left() - area.left(), box.right() - area.left(), area.width()) if pos == "b" else (box.top() - area.top(), box.bottom() - area.top(), area.height())
+                    if along == 50:
+                        self.assertAlmostEqual(a, whole - z, delta=3)
+                    else:
+                        self.assertLess(a if along == 0 else whole - z, 45)
+        d.set(pos="b", rise=10, along=50)
+        with mock.patch.object(win, "panel", return_value=48):                   # панель задач на месте: док над ней
+            b.clock += 5
+            b.slow()
+            self.assertAlmostEqual(area.bottom() + 1 - slab().bottom(), 58, delta=1.5)
+        d.set(on=False)
 
     def test_taskbar(self):
         """Панель прячем только со сторожем и всегда возвращаем: выключили, закрыли, прошлый раз упали."""
@@ -341,6 +458,50 @@ class Live(unittest.TestCase):
             self.dock.set(on=False)
 
 
+class Icons(unittest.TestCase):
+    """Значки чужих программ: окно их не ждёт, сначала то, что видно."""
+
+    def test_scrolled_list(self):
+        order = []
+
+        def slow(item):
+            order.append(item["id"])
+            time.sleep(.03)
+            image = faces.blank()
+            image.fill(0xFFAA3311)
+            return image
+        items = [{**shelf.one("app", f"/нет/{n}", f"Программа {n}"), "id": f"m:{n}"} for n in range(300)]
+        with mock.patch.object(faces, "picture", slow), mock.patch.object(faces.Album, "file", lambda self, item: None):
+            album = faces.Album(True)
+            for item in items:                                          # пролистали всё разом
+                album.get(item)
+            self.assertLessEqual(len(album.queue), album.LINE)
+            seen = {i["id"] for i in items[-12:]}
+            album.only(seen)
+            worst, end = 0.0, time.time() + 5
+            while album.waits() and time.time() < end:
+                began = time.perf_counter()
+                album.work()
+                worst = max(worst, time.perf_counter() - began)
+                time.sleep(.004)
+            self.assertEqual({k for k, mono in album.kept if not mono}, seen)
+            self.assertLessEqual(len(order), 13)
+            self.assertLess(worst, .02)                                 # шаг в окне короче кадра, хотя один значок делается 30 мс
+
+    def test_one_bad_program(self):
+        def bad(item):
+            raise OSError("нет доступа")
+        with mock.patch.object(faces, "picture", bad), mock.patch.object(faces.Album, "file", lambda self, item: None):
+            album = faces.Album(True)
+            item = shelf.one("app", "/нет", "Кривая")
+            album.get(item)
+            end = time.time() + 3
+            while album.waits() and time.time() < end:
+                album.work()
+                time.sleep(.01)
+            self.assertIsNotNone(album.get(item))
+
+
 class Page(unittest.TestCase):
     def test_page(self):
         from lovi.dock.page import DockPage
@@ -359,13 +520,23 @@ class Page(unittest.TestCase):
         for name in ("Макет.exe", "Смета.pdf", "Заметки.txt"):
             open(os.path.join(folder, name), "wb").write(b"1")
             page.add([os.path.join(folder, name)])
-        for where in ("look", "move", "act", "mix"):
+        for where in ("look", "wild", "move", "act", "mix"):
             page.tabs.select(where)
             page.turn(where)
             spin(.6)
             if os.environ.get("SHOT"):
                 page.grab().save(os.environ["SHOT"] + where + ".png")
             self.assertGreater(page.area.height(), 200)
+        page.turn("wild")
+        tones = next(t for t in page.body_.findChildren(looks.Tones))
+        QTest.mouseClick(tones, Qt.LeftButton, Qt.NoModifier, tones.strip(1).topLeft().toPoint() + QPoint(4, 12))
+        self.assertEqual((page.dock.state["lava"], page.dock.state["wild"]), ("#000000", "lava"))      # до чисто чёрного
+        grid = page.body_.findChildren(looks.Wilds)[1]
+        grid.mouseMoveEvent(QMouseEvent(QMouseEvent.MouseMove, grid.cell(2).center(), grid.cell(2).center(), Qt.NoButton, Qt.NoButton, Qt.NoModifier))
+        QTest.mouseClick(grid, Qt.LeftButton, Qt.NoModifier, grid.cell(2).center().toPoint())
+        self.assertEqual(page.dock.state["wild"], "lens")
+        spin(.3)
+        page.turn("mix")
         item = next(i for i in page.library.rows if i["path"] == "timer")
         page.toggle(item)
         self.assertTrue(page.has(item))
