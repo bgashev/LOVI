@@ -2,8 +2,12 @@
 // Совсем тихая установка (/VERYSILENT: копия, которую запускает окно, и проверка сборки) — мимо него.
 function HalfShow(Setup, Version, Dir, Data: String; Need, Test: Integer): Integer;
   external 'HalfShow@files:half.dll stdcall delayload setuponly';
+// Именно Post, не Send: окно отвечает раз в кадр, и с ожиданием ответа на каждом файле установка шла в восемь раз дольше
 function TellHalf(Wnd: LongWord; Msg, WParam, LParam: LongInt): LongInt;
-  external 'SendMessageW@user32.dll stdcall setuponly';
+  external 'PostMessageW@user32.dll stdcall setuponly';
+
+var
+  ToldHalf: LongInt;
 
 function InitializeSetup: Boolean;
 var
@@ -32,6 +36,9 @@ procedure CurInstallProgressChanged(CurProgress, MaxProgress: Integer);
 var
   Wnd: Integer;
 begin
+  if (MaxProgress <= 0) or ((CurProgress < MaxProgress) and (CurProgress - ToldHalf < MaxProgress div 400)) then
+    Exit;
+  ToldHalf := CurProgress;
   Wnd := StrToIntDef(ExpandConstant('{param:LOVIWND|0}'), 0);
   if Wnd <> 0 then
     TellHalf(Wnd, $8001, CurProgress, MaxProgress);

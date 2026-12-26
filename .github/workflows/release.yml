@@ -173,8 +173,10 @@ jobs:
           if ($setup.ExitCode) { throw "setup: $($setup.ExitCode)" }
           $app = "$env:LOCALAPPDATA\Programs\LOVI\LOVI.exe"
           # обновление из программы: то же своё окно, само от начала до конца
+          $clock = [Diagnostics.Stopwatch]::StartNew()
           $again = Start-Process release/LOVI-Setup.exe -ArgumentList '/SILENT','/SUPPRESSMSGBOXES','/NORESTART','/CLOSEAPPLICATIONS','/FORCECLOSEAPPLICATIONS','/HALFTEST=-2' -PassThru
-          if (-not $again.WaitForExit(900000)) { $again.Kill(); throw 'update window timeout' }
+          if (-not $again.WaitForExit(300000)) { $again.Kill(); throw 'update window timeout' }
+          "обновление через окно: $([int]$clock.Elapsed.TotalSeconds) с"
           foreach ($n in 'update', 'updated') { if (-not (Test-Path "$shots\half-$n.png")) { throw "update window: no $n" }; "SHOT$n " + [Convert]::ToBase64String([IO.File]::ReadAllBytes("$shots\half-$n.png")) }
           Remove-Item "$shots\half-*.png"
           if (-not (Test-Path $app)) { throw 'update left no program' }
