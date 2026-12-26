@@ -1,11 +1,12 @@
 """Dock: настройки. Слева живой экран с твоим доком, справа вид, движение, поведение и состав."""
+import hashlib
 import math
 import os
 import threading
 import time
 
 from PySide6.QtCore import QEasingCurve, QPoint, QRect, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QGuiApplication, QLinearGradient, QPainterPath, QPen
+from PySide6.QtGui import QColor, QGuiApplication, QLinearGradient, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QFileDialog, QVBoxLayout, QWidget
 
 from .. import clip, glide, voiceparts
@@ -49,7 +50,7 @@ class Choice(QWidget):
         self.setFixedHeight(self.HIGH)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.TabFocus)
-        self.setAccessibleName({"style": "Стиль", "pos": "Где стоит", "hover": "Под мышью", "launch": "Запуск", "mark": "Что открыто"}[kind])
+        self.setAccessibleName({"style": "Стиль", "pos": "Где стоит", "hover": "Под мышью", "launch": "Запуск", "mark": "Что открыто", "show": "Когда показывать"}[kind])
         self.timer = QTimer(self)
         tune(self.timer)
         self.timer.timeout.connect(self.live)
@@ -62,7 +63,7 @@ class Choice(QWidget):
             self.update()
 
     def showEvent(self, _):
-        if self.kind in ("hover", "launch") and not reduced_motion():
+        if self.kind in ("hover", "launch", "show") and not reduced_motion():
             self.timer.start()
 
     def hideEvent(self, _):
@@ -154,6 +155,28 @@ class Choice(QWidget):
                 q = QRectF(bar.left() + 3, bar.top() + 4 + n * 9.2, 5, 5) if key != "b" else QRectF(bar.left() + 5 + n * 12.4, bar.top() + 3, 5, 5)
                 p.drawRoundedRect(q, 1.5, 1.5)
             return
+        if self.kind == "show":                               # окно то обычное, то на весь экран, то свёрнуто: видно, что делает док
+            turn = 0.0 if reduced_motion() else t / 2.1 % 3
+            step = lambda x: (x := max(0.0, min(1.0, x))) * x * (3 - 2 * x)
+            n, go = int(turn), step((turn % 1) / .3)
+            force = {0: go, 1: 1.0, 2: 1 - go}[n]             # насколько окно есть
+            grow = {0: 0.0, 1: go, 2: 1.0}[n]                 # насколько развёрнуто
+            small = QRectF(c.x() - 36, pane.top() + 9, 72, 30)
+            box = QRectF(*(a + (b - a) * grow for a, b in zip((small.x(), small.y(), small.width(), small.height()), (pane.x(), pane.y(), pane.width(), pane.height()))))
+            away = {"always": 0.0, "big": grow * force, "desk": force}[key]
+            p.setOpacity(force)
+            p.setBrush(QColor("#F6F2EC"))
+            p.drawRoundedRect(box, 6, 6)
+            p.setBrush(QColor(0, 0, 0, 40))
+            for i in range(3):
+                p.drawEllipse(QRectF(box.left() + 6 + i * 6, box.top() + 5, 3.6, 3.6))
+            for i, part in enumerate((.6, .8, .5)):
+                p.drawRoundedRect(QRectF(box.left() + 8, box.top() + 14 + i * 6, (box.width() - 16) * part, 2.6), 1.3, 1.3)
+            p.setOpacity(1)
+            p.translate(0, away * 24)
+            p.setBrush(QColor(12, 11, 14, 215))
+            p.drawRoundedRect(QRectF(c.x() - 30, pane.bottom() - 18, 60, 14), 5, 5)
+            return dots(pane.bottom() - 7.5, 7, 10.5)
         ground = QRectF(c.x() - 46, pane.bottom() - 30, 92, 24)
         low = ground.bottom() - 5
         if self.kind == "style":
@@ -374,9 +397,38 @@ class Shelf(QWidget):
 
     def __init__(self, page):
         super().__init__()
-        self.page, self.rows, self.hot = page, [], None
+        self.page, self.rows, self.hot, self.drawn = page, [], None, {}
+        self.later = QTimer(self)                             # пока значки едут из стороннего потока
+        self.later.setInterval(24)
+        self.later.timeout.connect(self.bring)
         self.setMouseTracking(True)
         self.setAccessibleName("Что поставить в док")
+
+    def seen(self):
+        """Кого видно сейчас."""
+        port = QRectF(self.visibleRegion().boundingRect())
+        if port.isEmpty() or not self.rows:
+            return []
+        c, step = self.columns(), self.HIGH + 6
+        first = max(0, int(port.top() // step)) * c
+        return range(first, min(len(self.rows), (int(port.bottom() // step) + 1) * c))
+
+    def bring(self):
+        """Готовые значки на места: перерисовываем только их плашки."""
+        album, seen = self.page.album, list(self.seen())
+        if not seen:
+            return self.later.stop()
+        names = {self.rows[n]["id"]: n for n in seen}
+        album.only(names)
+        fresh = album.work()
+        for name in fresh:
+            if name in names:
+                self.update(self.cell(names[name]).toAlignedRect())
+        missing = [n for n in seen if (self.rows[n]["id"], False) not in album.kept]
+        for n in reversed(missing):                           # верхние в списке — первыми
+            album.get(self.rows[n])
+        if not missing:
+            self.later.stop()
 
     def fill(self, rows):
         self.rows = rows
@@ -421,26 +473,40 @@ class Shelf(QWidget):
         if not self.rows:
             return text(p, QRectF(self.rect()), "Ничего не нашлось", 13, T["mu"], 500)
         drew = False
-        for n, item in enumerate(self.rows):
-            box = self.cell(n)
-            if not box.intersects(seen):
+        c, step = self.columns(), self.HIGH + 6
+        for n in range(max(0, int(seen.top() // step)) * c, min(len(self.rows), (int(seen.bottom() // step) + 1) * c)):
+            item, spot = self.rows[n], self.cell(n)
+            on, box = self.page.has(item), QRectF(0, 0, spot.width(), spot.height())
+            pix, k = self.page.album.get(item), self.devicePixelRatioF()
+            name = item["id"], on, self.hot == n, pix is None, round(spot.width()), k, T["bg"], T["ac"]
+            ready = self.drawn.get(name)
+            drew |= pix is None
+            if ready is not None:
+                p.drawPixmap(spot.topLeft(), ready)
                 continue
-            on = self.page.has(item)
+            ready = QPixmap(math.ceil(spot.width() * k), math.ceil(spot.height() * k))
+            ready.setDevicePixelRatio(k)
+            ready.fill(Qt.transparent)
+            screen, p = p, painter(ready)
             p.setPen(Qt.NoPen)
             p.setBrush(blend(cool(), T["ac"], .16) if on else blend(cool(), T["fg"], .07 if self.hot == n else 0))
             p.drawRoundedRect(box, 16, 16)
             icon = QRectF(box.left() + 9, box.top() + 8, 34, 34)
-            pix = self.page.album.get(item)
             if pix is not None:
                 p.drawPixmap(icon, pix, QRectF(pix.rect()))
             else:
                 p.setBrush(blend(cool(), T["fg"], .08))
                 p.drawRoundedRect(icon, 9, 9)
-                drew = True
             text(p, QRectF(icon.right() + 10, box.top(), box.width() - 86, box.height()), item["name"], 13, T["fg"], 600, align=LEFT, elide=True)
             art.sign(p, "ok" if on else "plus", QRectF(box.right() - 28, box.center().y() - 7.5, 15, 15), T["ac"] if on else T["mu"], 2.2)
-        if drew:                                              # значки готовим по одному: список открывается сразу
-            QTimer.singleShot(12, self, lambda: (self.page.album.work(), self.update()))
+            p.end()
+            p = screen
+            if len(self.drawn) > 260:
+                self.drawn.clear()
+            self.drawn[name] = ready
+            p.drawPixmap(spot.topLeft(), ready)
+        if drew and not self.later.isActive():
+            self.later.start()
 
 
 class DockPage(FullPage):
@@ -536,12 +602,14 @@ class DockPage(FullPage):
         if self.where == "move":
             return [Card("Под мышью", "d:mouse", self.choice("hover"), self.slider("power", "Сила", "%")), Card("Запуск программы", "d:go", self.choice("launch")), Card("Что открыто", "d:open", self.choice("mark"))]
         if self.where == "act":
-            screen = [s("hide", "d:hide", "Прятать, пока не нужен", "Подведи мышь к краю, и он выедет"), s("room", "d:room", "Не пускать окна под док", "Развёрнутые окна останавливаются у его края"),
+            screen = [s("hide", "d:hide", "Прятать, пока не нужен", "Подведи мышь к краю, и он выедет"), s("room", "d:room", "Не пускать окна под док", "Развёрнутые окна встают у его края. Нужно, чтобы док был виден всегда"),
                       s("bar", "d:b", "Убрать панель задач Windows", "Вернётся, как только выключишь это или закроешь LOVI")]
             names = [x.name() for x in QGuiApplication.screens()]
             if len(names) > 1:
                 screen.append(Flat("Перенести на другой экран", "pc", slot=self.next_screen, high=40))
-            return [Card("Экран", "pc", *screen),
+            return [Card("Когда показывать", "d:eye", self.choice("show"), s("peek", "d:mouse", "Звать мышью к краю", "Спрятался, а нужен: подведи мышь к краю экрана"),
+                         s("top", "wins", "Поверх окон", "Выключи, и окна будут ложиться на док, а не под него")),
+                    Card("Экран", "pc", *screen),
                     Card("Подсказки", "d:tips", s("prev", "d:win", "Окна при наведении", "Живые миниатюры: видно, что внутри, лишнее закрывается"), s("name", "d:text", "Названия"), s("badge", "bell", "Счётчики сообщений", "Берём число из заголовка окна, если программа его пишет")),
                     Card("Быстрее", "bolt", s("keys", "key", "Alt и цифра", "Alt+1 открывает первый значок, Alt+2 второй"), s("file", "wand", "Действия для файлов", "Потяни файл к доку: над ним появится кнопка «Действия»"))]
         self.find = SmoothLine(self)
@@ -736,7 +804,7 @@ class DockPage(FullPage):
             from .. import toolbox
             hidden = (*toolbox.HIDDEN, *toolbox.INSIDE_PHOTO, *toolbox.SOON, "dock")
             tools = [{**shelf.one("tool", t[0], t[1]), "id": "t:" + t[0]} for t in toolbox.TOOLS if t[0] not in hidden]
-            apps = [{**shelf.one("app", path, name, goal), "id": f"m:{n}"} for n, (name, path, goal) in enumerate(self.apps or [])]
+            apps = [{**shelf.one("app", path, name, goal), "id": "m:" + hashlib.md5(path.lower().encode()).hexdigest()[:12]} for name, path, goal in self.apps or []]
             self.all_ = apps + tools
         return self.all_
 

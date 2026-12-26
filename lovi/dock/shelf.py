@@ -13,11 +13,12 @@ PLACES = (("l", "Слева"), ("b", "Снизу"), ("r", "Справа"))
 HOVERS = (("zoom", "Лупа"), ("lift", "Волна"), ("glow", "Свет"), ("calm", "Спокойно"))
 STARTS = (("hop", "Прыжок"), ("drop", "Капля"), ("ring", "Кольцо"))
 MARKS = (("dot", "Точка"), ("bar", "Черта"), ("glow", "Свечение"))
-CHOICE = {"style": STYLES, "pos": PLACES, "hover": HOVERS, "launch": STARTS, "mark": MARKS}
+SHOWS = (("always", "Всегда"), ("big", "Кроме развёрнутых окон"), ("desk", "Только на рабочем столе"))
+CHOICE = {"show": SHOWS, "style": STYLES, "pos": PLACES, "hover": HOVERS, "launch": STARTS, "mark": MARKS}
 RANGE = {"size": (34, 80, 52), "gap": (2, 24, 9), "power": (10, 100, 60), "rise": (0, 300, 10), "along": (0, 100, 50)}
 # по умолчанию: ничего чужого не прячем и ничего не делаем с файлами
 FLAGS = {"on": False, "hide": False, "bar": False, "room": True, "prev": True, "name": True, "badge": True, "keys": False, "file": False, "mono": False, "others": True,
-         "media": False, "down": True, "clock": False, "bin": True}
+         "peek": True, "top": True, "media": False, "down": True, "clock": False, "bin": True}
 BLOCKS = ("media", "down", "clock", "bin")
 KINDS = ("app", "file", "folder", "site", "tool", "gap")
 

@@ -3,6 +3,7 @@ import ctypes
 import os
 import re
 import sys
+import uuid
 
 from ..hotkey import system
 
@@ -82,6 +83,71 @@ def resolve(link):
     return os.path.normpath(QFileInfo(link).symLinkTarget()) if QFileInfo(link).symLinkTarget() else ""
 
 
+class _About(ctypes.Structure):
+    """SHFILEINFOW."""
+    _fields_ = [("icon", ctypes.c_void_p), ("index", ctypes.c_int), ("traits", ctypes.c_uint32), ("name", ctypes.c_wchar * 260), ("kind", ctypes.c_wchar * 80)]
+
+
+class _Sheet(ctypes.Structure):
+    """BITMAPINFOHEADER."""
+    _fields_ = [("size", ctypes.c_uint32), ("wide", ctypes.c_int32), ("high", ctypes.c_int32), ("planes", ctypes.c_uint16), ("bits", ctypes.c_uint16), ("pack", ctypes.c_uint32),
+                ("bytes", ctypes.c_uint32), ("dx", ctypes.c_int32), ("dy", ctypes.c_int32), ("used", ctypes.c_uint32), ("vital", ctypes.c_uint32)]
+
+
+def file_icon(path, side=256):
+    """Значок файла картинкой side×side или None. Можно звать из любого потока: окно программы в это время живёт."""
+    import numpy as np
+    from PySide6.QtGui import QImage
+    void, num = ctypes.c_void_p, ctypes.c_int
+    shell, lists, user, gdi = ctypes.WinDLL("shell32"), ctypes.WinDLL("comctl32"), ctypes.WinDLL("user32"), ctypes.WinDLL("gdi32")
+    about, room = _About(), void()
+    shell.SHGetFileInfoW.argtypes, shell.SHGetFileInfoW.restype = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.POINTER(_About), ctypes.c_uint, ctypes.c_uint], ctypes.c_size_t
+    if not shell.SHGetFileInfoW(path, 0, ctypes.byref(about), ctypes.sizeof(about), 0x4000):              # номер в общем списке значков
+        return None
+    kind = (ctypes.c_ubyte * 16)(*uuid.UUID("46EB5926-582E-4017-9FDF-E8998DAA0950").bytes_le)       # IImageList
+    if shell.SHGetImageList(4, ctypes.byref(kind), ctypes.byref(room)) or not room:                        # 4 — самый крупный, 256
+        return None
+    lists.ImageList_GetIcon.argtypes, lists.ImageList_GetIcon.restype = [void, num, ctypes.c_uint], void
+    icon = lists.ImageList_GetIcon(room, about.index & 0xFFFFFF, 1)
+    if not icon:
+        return None
+    gdi.CreateCompatibleDC.argtypes, gdi.CreateCompatibleDC.restype = [void], void
+    gdi.CreateDIBSection.argtypes, gdi.CreateDIBSection.restype = [void, void, ctypes.c_uint, ctypes.POINTER(void), void, ctypes.c_uint32], void
+    gdi.SelectObject.argtypes, gdi.SelectObject.restype = [void, void], void
+    gdi.DeleteObject.argtypes = gdi.DeleteDC.argtypes = user.DestroyIcon.argtypes = [void]
+    user.DrawIconEx.argtypes = [void, num, num, void, num, num, ctypes.c_uint, void, ctypes.c_uint]
+    desk, bits = gdi.CreateCompatibleDC(None), void()
+    head = _Sheet(size=ctypes.sizeof(_Sheet), wide=side, high=-side, planes=1, bits=32)
+    page = gdi.CreateDIBSection(desk, ctypes.byref(head), 0, ctypes.byref(bits), None, 0)
+    try:
+        if not page or not bits:
+            return None
+        old = gdi.SelectObject(desk, page)
+
+        def draw(how):
+            ctypes.memset(bits, 0, side * side * 4)
+            user.DrawIconEx(desk, 0, 0, icon, side, side, 0, None, how)
+            gdi.GdiFlush()
+            return np.frombuffer(ctypes.string_at(bits, side * side * 4), np.uint8).reshape(side, side, 4).copy()
+        dots = draw(3)
+        if not dots[..., 3].any():                                  # старый значок без прозрачности: берём его маску
+            dots[..., 3] = np.where(draw(1)[..., 0] > 127, 0, 255)
+            dots[dots[..., 3] == 0] = 0
+        gdi.SelectObject(desk, old)
+        return QImage(dots.tobytes(), side, side, side * 4, QImage.Format_ARGB32_Premultiplied).copy() if dots[..., 3].any() else None
+    finally:
+        if page:
+            gdi.DeleteObject(page)
+        gdi.DeleteDC(desk)
+        user.DestroyIcon(icon)
+
+
+def quiet_com():
+    """Потоку, который спрашивает у Проводника, нужен свой COM."""
+    if WINDOWS:
+        ctypes.WinDLL("ole32").CoInitializeEx(None, 0)
+
+
 def panel(screen):
     """Сколько точек снизу этого экрана занимает панель задач Windows. 0 — её нет, спрятана или прячется сама."""
     if not WINDOWS:
@@ -111,6 +177,63 @@ def covered(screen):
     x, y, wide, high = system.rect(window)
     a, b, c, d = screen
     return not system.user.GetWindowLongW(window, -16) & 0x00C00000 and x <= a and y <= b and x + wide >= a + c and y + high >= b + d
+
+
+def sight(front, windows, screen):
+    """Что сейчас на этом экране: desk — рабочий стол, window — обычное окно, big — развёрнутое на весь экран, full — фильм или игра.
+
+    front — что впереди: "desk", "shell" (панель задач, «Пуск», сам док) или "". windows — [(x, y, ширина, высота, развёрнуто, с рамкой)] сверху вниз, без свёрнутых."""
+    if front == "desk":
+        return "desk"
+    a, b, c, d = screen
+    for x, y, wide, high, zoomed, framed in windows:
+        over = max(0, min(x + wide, a + c) - max(x, a)) * max(0, min(y + high, b + d) - max(y, b))
+        if over < min(wide * high, c * d) * .4 or wide < 60 or high < 60:       # на другом мониторе или пустышка
+            continue
+        covers = x <= a and y <= b and x + wide >= a + c and y + high >= b + d
+        return "big" if zoomed else "full" if covers and not framed else "big" if covers else "window"
+    return "desk"
+
+
+def look(screen, tops):
+    """То же для настоящего экрана. tops — номера окон сверху вниз. None — впереди наша мелочь или «Пуск»: оставить как было."""
+    if not WINDOWS:
+        return None
+    user = system.user
+    front = user.GetForegroundWindow()
+    name = ctypes.create_unicode_buffer(64)
+    user.GetClassNameW(front, name, 64)
+    if not front or name.value in ("Progman", "WorkerW"):
+        return "desk" if front else None
+    style = user.GetWindowLongW(front, -20)
+    if name.value.startswith(("Shell_", "Windows.UI.Core", "XamlExplorer", "TaskSwitcher", "MultitaskingView")) or style & 0x80 and system.owner(front) in ("", *QUIET) or style & 0x08000000:
+        return None
+    rows = []
+    for window in dict.fromkeys((int(front), *tops)):
+        if user.IsWindow(window) and user.IsWindowVisible(window) and not user.IsIconic(window):
+            rows.append((*system.rect(window), bool(user.IsZoomed(window)), bool(user.GetWindowLongW(window, -16) & 0x00C00000)))
+    return sight("", rows, screen)
+
+
+def low(widget):
+    """Под все окна: док виден там, где его ничто не закрывает."""
+    if WINDOWS:
+        from ctypes import wintypes
+        own = wintypes.HWND(int(widget.winId()))
+        for place in (-2, 1):
+            system.user.SetWindowPos(own, wintypes.HWND(place), 0, 0, 0, 0, 0x0013)
+
+
+def under_hand(widget):
+    """Под мышью сам док, а не окно поверх него."""
+    if not WINDOWS:
+        return True
+    from ctypes import wintypes
+    spot = wintypes.POINT()
+    system.user.GetCursorPos(ctypes.byref(spot))
+    call = ctypes.WinDLL("user32").WindowFromPoint
+    call.argtypes, call.restype = [wintypes.POINT], wintypes.HWND
+    return call(spot) == int(widget.winId())
 
 
 def top(widget):

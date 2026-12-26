@@ -73,7 +73,7 @@ class Dock(QObject):
 
     def reserve(self):
         """Развёрнутые окна не заходят под док. Если док прячется, место ему не нужно."""
-        if self.bar is None or self.state["hide"] or not self.state["room"]:
+        if self.bar is None or self.state["hide"] or not self.state["room"] or self.state["show"] != "always" or not self.state["top"]:
             return self.room.give()
         from .bar import PAD
         screen = self.bar.screen_()
