@@ -42,7 +42,7 @@ def fix(bar, staff, kind, notes=(), was="", now="", why=""):
 
 
 HEAVY = {"gone": 5, "open": 5, "cut": 4, "pitch": 4, "grace": 2, "length": 3}
-SHAKY, ASK = .70, 2.0           # ниже этой уверенности такт правда шаткий; с такого веса беспокоим человека
+SHAKY, ASK = .70, 1.5           # ниже этой уверенности такт правда шаткий; с такого веса беспокоим человека
 
 
 def weight(one):
@@ -60,7 +60,7 @@ def bare(words):
 def worry(sure, own):
     """Вес сомнений такта: 0 — спрашивать не о чем."""
     marks = sorted((weight(one) for one in own), reverse=True)
-    return (marks[0] + .3 * sum(marks[1:]) if marks else 0) + max(0.0, SHAKY - sure) * 14
+    return (marks[0] + .3 * sum(marks[1:]) if marks else 0) + max(0.0, SHAKY - sure) * 10
 
 
 def say(one):

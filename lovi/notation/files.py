@@ -331,11 +331,12 @@ def _write_part(part, score, staves):
                 items = one.voices[staff, voice]
                 if not items:
                     continue
+                hush = voice in derive.silent(one.voices, staff)
                 if wrote:
                     _sub(_sub(node, "backup"), "duration", size)
                 wrote = True
                 for n, item in enumerate(items):
-                    _note(node, score, bar, starts, items, n, item, staff, voice, slurs, links)
+                    _note(node, score, bar, starts, items, n, item, staff, voice, slurs, links, hush)
         if signs - {"start"} == {"dbl"} and not any(v[1] == bar for v in volta):
             _sub(_sub(node, "barline", location="right"), "bar-style", "light-light")
         elif signs - {"start"} or any(v[1] == bar for v in volta):
@@ -436,7 +437,7 @@ def _written(pitches, score, staff):
     return tuple(edit.moved(p, midi=p.midi + 12) for p in pitches) if score.drop(staff) else pitches
 
 
-def _note(node, score, bar, starts, items, n, item, staff, voice, slurs, links):
+def _note(node, score, bar, starts, items, n, item, staff, voice, slurs, links, hush=False):
     x = item.tuplet
     said = item.event and item.part == 0 and voice == 0 and {t: m.text for t, m in score.words(staff).items()}
     length = item.d * x.den // x.num if x else item.d
@@ -444,15 +445,17 @@ def _note(node, score, bar, starts, items, n, item, staff, voice, slurs, links):
     if item.whole:
         length = score.size(bar)
     if event and item.part == 0:
-        for p in _written(event.grace, score, staff):
+        for k, p in enumerate(_written(event.grace, score, staff)):
             own = _sub(node, "note")
             _sub(own, "grace", slash="yes")
+            if k and "gch" in event.arts:
+                _sub(own, "chord")
             _pitch(own, p)
             _sub(own, "voice", (staff if staff < 2 else 0) * 4 + voice + 1)
             _sub(own, "type", "eighth")
             _sub(own, "staff", staff + 1 if staff < 2 else 1)
     for k, p in enumerate(_written(event.pitches, score, staff) if event else (None,)):
-        own = _sub(node, "note")
+        own = _sub(node, "note", **({"print_object": "no"} if hush and p is None else {}))
         if p is None:
             _sub(own, "rest", **({"measure": "yes"} if item.whole else {}))
         else:
@@ -751,7 +754,9 @@ def _part(out, part, only, first, lost):
                 staff = only if only is not None else int(node.findtext("staff") or 1) - 1
                 if node.find("grace") is not None:
                     if node.find("pitch") is not None:
-                        waiting.setdefault("grace", {}).setdefault((staff, node.findtext("voice") or "1"), [bar, []])[1].append(_height(node))
+                        own = waiting.setdefault("grace", {}).setdefault((staff, node.findtext("voice") or "1"), [bar, [], 0])
+                        own[1].append(_height(node))
+                        own[2] += node.find("chord") is not None
                     continue
                 chord = node.find("chord") is not None
                 if not chord:                                  # считаем точно: 13 нот вместо 8 в целые тики не ложатся
@@ -832,8 +837,13 @@ def _small(waiting, staff, voice, bar):
     """Форшлаги этой ноты: своего голоса, а с прошлого такта — любого голоса того же стана. Мелкие ноты после трели
     стоят перед самой чертой и принадлежат первой ноте следующего такта, но никак не другой руке."""
     ready = waiting.get("grace", {})
-    lane = (staff, voice) if (staff, voice) in ready else next((k for k, (was, _) in ready.items() if k[0] == staff and was < bar), None)
-    return tuple(ready.pop(lane)[1]) if lane else ()
+    lane = (staff, voice) if (staff, voice) in ready else next((k for k, (was, *_) in ready.items() if k[0] == staff and was < bar), None)
+    if not lane:
+        return (), ()
+    _, small, joined = ready.pop(lane)
+    if len(small) > 1 and joined == len(small) - 1:            # все на одном штиле: форшлаг-аккорд
+        return tuple(sorted(small, key=lambda p: p.midi)), ("gch",)
+    return tuple(small), ()
 
 
 def _fuse(out):
@@ -883,7 +893,8 @@ def _put(out, node, t, d, staff, voice, chord, waiting, slurs, bar=0):
         arts = [known[x.tag] for box in ("articulations", "ornaments") for x in marks.findall(box + "/*") if x.tag in known]
         arts += ["breath"] * (marks.find("articulations/breath-mark") is not None) + ["trem"] * (marks.find("ornaments/tremolo") is not None)
         arts += ["ferm"] * (marks.find("fermata") is not None) + ["arp"] * (marks.find("arpeggiate") is not None)
-    event = Event(out.fresh(), t, d, staff, voice, (pitch,), 0.0, tuple(dict.fromkeys(arts)), _small(waiting, staff, node.findtext("voice") or "1", bar), held)
+    small, joined = _small(waiting, staff, node.findtext("voice") or "1", bar)
+    event = Event(out.fresh(), t, d, staff, voice, (pitch,), 0.0, tuple(dict.fromkeys((*arts, *joined))), small, held)
     out.events.append(event)
     word = node.find("lyric")
     if word is not None and (staff == out.sung or out.kind(staff) in SUNG) and voice == 0 and (word.findtext("text") or "").strip():

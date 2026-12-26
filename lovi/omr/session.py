@@ -492,6 +492,9 @@ class Session(QObject):
                     raise                           # на листе правда нет нот: второй раз не поможет
                 except Exception:                   # сбой на ровном месте (память, упал помощник): пробуем ещё раз сами
                     page.result = reading.page(page.clean, progress, halted)
+                if page.result.get("turned"):       # лежал вверх ногами: на экране и в сверке он тоже встаёт как надо
+                    page.flat = page.flat.transpose(Image.ROTATE_180)
+                    page.measure()
                 page.state, page.share = "done", 1.0
             except toolwork.Cancelled:
                 page.state = "wait"

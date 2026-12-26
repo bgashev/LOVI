@@ -9,7 +9,7 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 
 from PySide6.QtCore import QByteArray, QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPolygonF, QPen, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 
 from ..analysis.score import engrave
@@ -412,15 +412,27 @@ def brace(p, row, ink):
         return
     top, low = row.bars[0][1].top(), row.bars[0][1].bottom()
     middle, half, x = (top + low) / 2, (low - top) / 2, row.bars[0][1].left() - 6
-    path = QPainterPath(QPointF(x, top))
+    # одна сплошная линия с нажимом: тонкая на концах и у острия, толстая посередине каждой половины
+    def spine(way):
+        ends = [(x, middle + way * half), (x - 25, middle + way * half * .62), (x + 9, middle + way * half * .025), (x - 23, middle)]
+        left, right = [], []
+        for n in range(49):
+            t = n / 48
+            k = ((1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t * t * (1 - t), t ** 3)
+            at = [sum(w * q[i] for w, q in zip(k, ends)) for i in (0, 1)]
+            go = [3 * ((1 - t) ** 2 * (ends[1][i] - ends[0][i]) + 2 * t * (1 - t) * (ends[2][i] - ends[1][i]) + t * t * (ends[3][i] - ends[2][i])) for i in (0, 1)]
+            size = math.hypot(*go) or 1
+            wide = .7 + 4.4 * math.sin(math.pi * t ** .8) ** 1.5
+            nx, ny = -go[1] / size * wide * way, go[0] / size * wide * way
+            left.append(QPointF(at[0] - nx, at[1] - ny))
+            right.append(QPointF(at[0] + nx, at[1] + ny))
+        return left, right
+    path = QPainterPath()
+    path.setFillRule(Qt.WindingFill)
     for way in (-1, 1):
-        a, b = middle + way * half, middle
-        if way < 0:
-            path.cubicTo(x - 30, a + half * .35, x + 4, a + half * .68, x - 24, b)
-        else:
-            path.cubicTo(x + 4, b + half * .32, x - 30, b + half * .65, x, a)
-    path.cubicTo(x - 21, middle + half * .62, x + 13, middle + half * .3, x - 24, middle)
-    path.cubicTo(x + 13, middle - half * .3, x - 21, middle - half * .62, x, top)
+        left, right = spine(way)
+        path.addPolygon(QPolygonF([*left, *reversed(right)]))
+        path.closeSubpath()
     p.fillPath(path, QColor(ink))
 
 

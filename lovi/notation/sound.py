@@ -8,7 +8,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtMultimedia import QAudioFormat, QAudioSink, QMediaDevices
 
 from ..analysis.score import bows, piano
-from .model import LEFT, Q, STRINGS, at_place
+from .model import LEFT, Q, STRINGS, Span, at_place
 from . import voices
 
 RATE = piano.RATE
@@ -246,8 +246,9 @@ def _sounds(score, e, line, loud, begin, seconds, after=None):
     top = e.pitches[-1]
     if e.grace:
         begin = max(begin, .07)                            # перед самой первой нотой форшлагу тоже нужно место
-        for g in e.grace:
-            out.append((max(0.0, begin - .07), .09, g.midi, loud * .8))
+        step = 0 if "gch" in arts else min(.07, .28 / len(e.grace))        # подряд — друг за другом, аккордом — разом
+        for n, g in enumerate(e.grace):
+            out.append((max(0.0, begin - .07 - step * (len(e.grace) - 1 - n)), max(.09, step), g.midi, loud * .8))
     wave = None
     fifths, _ = score.key_at(e.t)
     if arts & {"trill", "mord", "prall", "turn"}:
@@ -290,7 +291,7 @@ def feet(score):
         tops = [max(p.midi for p in e.pitches) for e in some]
         return tuple((e.t - a, e.d) for e in some), tuple((y > x) - (y < x) for x, y in zip(tops, tops[1:]))
     out, edge = list(spans), 0
-    for n, s in enumerate(spans):
+    for n, s in enumerate([*spans, Span(score.end, score.end, "pedal", LEFT)]):      # последний — конец пьесы
         long, a, b = s.end - s.t, edge, s.t
         edge = max(edge, s.end)
         want = figure(s.t, s.end) if long > 0 and b - a >= long else None

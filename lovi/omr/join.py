@@ -53,6 +53,8 @@ def together(pages):
             out.title = head["title"]
         if head.get("author") and not out.author:
             out.author = head["author"]
+        if head.get("subtitle") and not out.credits.get("subtitle"):
+            out.credits["subtitle"] = head["subtitle"]
     edit.tidy(out)
     out.paceless = not any(re.search(r"<sound[^>]*\btempo=", page["xml"]) for page in pages[:1])      # темп спросим у человека
     return out, [(page, box, min(sure, .4) if odd(out, bar) else sure, own) for bar, (page, box, sure, own) in enumerate(places)]
