@@ -67,14 +67,17 @@ class Life(unittest.TestCase):
         d = self.dock
         d.set(on=True, clock=True)
         b = d.bar
-        spin(.6)
+        end = time.time() + 15
+        while len(b.turner.now) < 8 and time.time() < end:                               # все значки уже загружены, как в жизни
+            spin(.05)
+        self.assertEqual(len(b.turner.now), 8)
         self.assertFalse(b.turner.busy())
         d.set(sign="line", mono=False)
         met, end = {}, time.time() + 9                                                   # на медленной машине первые успевают закончить до последних
-        while len(met) < 5 and time.time() < end:
+        while len(met) < 8 and time.time() < end:
             spin(.02)
             met.update({k: turn[0] for k, turn in b.turner.turns.items()})
-        self.assertGreater(len(met), 4)
+        self.assertEqual(len(met), 8)
         starts = sorted(met.values())
         self.assertTrue(all(y - x > .1 for x, y in zip(starts, starts[1:])))            # один за другим
         if os.environ.get("SHOT"):
