@@ -148,19 +148,19 @@ def quiet_com():
         ctypes.WinDLL("ole32").CoInitializeEx(None, 0)
 
 
-def panel(screen):
-    """Сколько точек снизу этого экрана занимает панель задач Windows. 0 — её нет, спрятана или прячется сама."""
+def panel(screen, top=False):
+    """Сколько точек снизу (top — сверху) этого экрана занимает панель задач Windows. 0 — её нет, спрятана или прячется сама."""
     if not WINDOWS:
         return 0
     from . import keeper
     try:
         area, k = screen.geometry(), screen.devicePixelRatio()
-        low, left, right = area.top() + area.height() * k, area.left(), area.left() + area.width() * k
+        low, left, right = area.top() if top else area.top() + area.height() * k, area.left(), area.left() + area.width() * k
         if keeper.state() == 1:
             return 0
         for window in keeper.bars():
             x, y, wide, high = system.rect(window)
-            if system.user.IsWindowVisible(window) and wide > high and left - 4 <= x < right and abs(y + high - low) < 4:
+            if system.user.IsWindowVisible(window) and wide > high and left - 4 <= x < right and abs(y + (0 if top else high) - low) < 4:
                 return round(high / k)
     except (OSError, AttributeError):
         pass
@@ -313,8 +313,8 @@ class Room:
             call(0, ctypes.byref(one))
         one, call = self.data()
         x, y, wide, high = screen
-        one.edge = {"l": 0, "r": 2, "b": 3}[pos]
-        one.rect.left, one.rect.top, one.rect.right, one.rect.bottom = {"l": (x, y, x + deep, y + high), "r": (x + wide - deep, y, x + wide, y + high), "b": (x, y + high - deep, x + wide, y + high)}[pos]
+        one.edge = {"l": 0, "t": 1, "r": 2, "b": 3}[pos]
+        one.rect.left, one.rect.top, one.rect.right, one.rect.bottom = {"l": (x, y, x + deep, y + high), "r": (x + wide - deep, y, x + wide, y + high), "t": (x, y, x + wide, y + deep), "b": (x, y + high - deep, x + wide, y + high)}[pos]
         call(3, ctypes.byref(one))
         self.kept = asked
 

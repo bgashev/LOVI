@@ -2,8 +2,8 @@
 import math
 import time
 
-from PySide6.QtCore import QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QLinearGradient, QPainterPath, QPen
+from PySide6.QtCore import QEvent, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QLinearGradient, QPainterPath, QPen, QRegion
 from PySide6.QtWidgets import QWidget
 
 from ..hotkey import art
@@ -46,8 +46,8 @@ class Demo:
         self.was = self.at
         self.row.step(dt, {"size": size, "gap": gap, "hover": "zoom", "power": power * self.scene.zoom}, wide, self.at, True)
 
-    def paint(self, p, ground, pic, lava, shift=0.0):
-        row, v = self.row, wild.View(self.wide, ground, self.row.size, self.row.gap)
+    def paint(self, p, high, edge, pic, lava, shift=0.0, top=False):
+        row, v = self.row, wild.View(self.wide, 0, self.row.size, self.row.gap)
         for key in row.keys:
             cell = row.cells[key]
             if cell.at is not None:
@@ -55,11 +55,11 @@ class Demo:
                 v.x[key], v.big[key], v.near[key] = cell.at + cell.size / 2, cell.size, cell.near
         v.hot, v.t, v.dt, v.speed, v.lava, v.pic = row.hot, self.t, max(.001, min(.05, self.dt)), self.speed, lava, pic
         if self.at is not None:
-            v.mouse = self.at, ground - row.size * .8
+            v.mouse = self.at, edge + row.size * .8 if top else high - edge - row.size * .8
         v.hits, v.open = {k: self.t - t for k, t in self.hits.items()}, set(v.keys[::2])
         p.save()
         p.translate(shift, 0)
-        self.scene.paint(p, v)
+        wild.stage(p, self.name, self.scene, v, high, edge, row.size * self.scene.tall + 14, top)
         p.restore()
 
 
@@ -143,12 +143,15 @@ class Wilds(QWidget):
 
     def paintEvent(self, event):
         p, seen, titles = painter(self), QRectF(event.rect()), dict(shelf.WILDS)
+        rest = event.region()                                    # что просят кроме самих картинок: подписи каждый кадр не трогаем
+        for n in range(len(self.names)):
+            rest = rest.subtracted(QRegion(self.pane(n).toAlignedRect()))
         for n, (name, demo) in enumerate(zip(self.names, self.demos)):
             box = self.cell(n)
             if not box.intersects(seen):
                 continue
             on, pane = name == self.value, self.pane(n)
-            if not pane.contains(seen):                          # когда шевелится только картинка, плитку и подписи не трогаем
+            if rest.intersects(box.toAlignedRect()):
                 p.setPen(QPen(QColor(T["ac"]), 1.8) if on else Qt.NoPen)
                 p.setBrush(blend(cool(), T["fg"], .07 if self.hot == n else 0))
                 p.drawRoundedRect(box.adjusted(1, 1, -1, -1), 22, 22)
@@ -163,8 +166,49 @@ class Wilds(QWidget):
             desk(p, pane, self.page.clear_paper(), 16)
             if demo.wide:
                 p.translate(pane.topLeft())
-                demo.paint(p, pane.height() - 8, self.page.portrait, self.page.dock.state["lava"])
+                demo.paint(p, pane.height(), 8, self.page.portrait, self.page.dock.state["lava"])
             p.restore()
+
+
+class Fade(QWidget):
+    """Мягкий край прокрутки: две полоски цвета фона поверх. Рисуются только они, раздел под ними не переснимаем."""
+
+    def __init__(self, area, deep):
+        super().__init__(area)
+        self.area, self.deep, self.bar = area, deep, area.verticalScrollBar()
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.bar.valueChanged.connect(self.touch)
+        self.bar.rangeChanged.connect(self.touch)
+        area.viewport().installEventFilter(self)
+        self.fit()
+
+    def eventFilter(self, _, event):
+        if event.type() == QEvent.Resize:
+            self.fit()
+        return False
+
+    def fit(self):
+        port = self.area.viewport().geometry()
+        self.setGeometry(port)
+        self.setMask(QRegion(0, 0, port.width(), self.deep).united(QRegion(0, port.height() - self.deep, port.width(), self.deep)))
+        self.raise_()
+
+    def touch(self, *_):
+        self.update()
+
+    def paintEvent(self, _):
+        p = painter(self)
+        for much, first, last in ((self.bar.value() - self.bar.minimum(), 0, self.deep), (self.bar.maximum() - self.bar.value(), self.height(), self.height() - self.deep)):
+            share = min(1.0, max(0, much) / 40)
+            if share <= 0:
+                continue
+            fill = QLinearGradient(0, first, 0, last)
+            for k in range(7):
+                t = k / 6
+                c = QColor(T["bg"])
+                c.setAlphaF(share * (1 - t * t * (3 - 2 * t)))
+                fill.setColorAt(t, c)
+            p.fillRect(QRectF(0, min(first, last), self.width(), self.deep), fill)
 
 
 class Tones(QWidget):

@@ -13,7 +13,6 @@ from .. import clip, pageturn, voiceparts
 from ..hotkey import art, system
 from ..hotkey.board import blend
 from ..hotkey.panel import LEFT, Flat, scroller
-from ..llm.edges import Edges
 from ..llm.smooth import SmoothLine
 from ..pace import tune
 from ..prefs.kit import glass_switch
@@ -33,7 +32,7 @@ TABS = (("look", "Вид", "image"), ("wild", "Необычные", "star"), ("m
 art.PATHS.update({"d:l": "M3 4h18v16H3zM6 7v10", "d:b": "M3 4h18v16H3zM8 17h8", "d:r": "M3 4h18v16H3zM18 7v10", "d:hide": "M4 5h16M12 9v9M8 14l4 4l4-4", "d:room": "M3 4h18v16H3zM3 16h18M8 7h8v6H8z",
                   "d:win": "M3 5h18v14H3zM3 9h18", "d:text": "M5 6h14M12 6v13", "d:style": "M12 3a9 9 0 1 0 0 18c1.500 0 2-1 1.500-2c-.8-1.800 .3-3 2-3h2.500a3 3 0 0 0 3-3c0-5.500-4-10-9-10M7.500 12h.1M9.500 7.500h.1M14.500 7.500h.1",
                   "d:size": "M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7", "d:icon": "M5 5h14v14H5z", "d:gap": "M4 5v14M20 5v14M8 12h8M10 9.500L7.500 12l2.500 2.500M14 9.500l2.500 2.500L14 14.500",
-                  "d:rise": "M4 20h16M12 16V4M8 8l4-4l4 4", "d:inset": "M4 4v16M8 12h12M16 8l4 4l-4 4", "d:side": "M4 12h16M7 9l-3 3l3 3M17 9l3 3l-3 3", "d:tall": "M12 4v16M9 7l3-3l3 3M9 17l3 3l3-3",
+                  "d:rise": "M4 20h16M12 16V4M8 8l4-4l4 4", "d:inset": "M4 4v16M8 12h12M16 8l4 4l-4 4", "d:drop": "M4 4h16M12 8v12M8 16l4 4l4-4", "d:side": "M4 12h16M7 9l-3 3l3 3M17 9l3 3l-3 3", "d:tall": "M12 4v16M9 7l3-3l3 3M9 17l3 3l3-3",
                   "d:place": "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5M12 9v6M9 12h6", "d:mouse": "M6 4l12 7l-5 1.500L10.500 18z", "d:go": "M8 5l10 7l-10 7z", "d:open": "M5 5h14v10H5zM12 19.500h.1", "d:force": "M4 17a8 8 0 0 1 16 0M12 17l4-5",
                   "d:tips": "M4 5h16v11H12l-4 4v-4H4zM8 10.500h8", "d:live": "M5 14v-4M9 17V7M13 20V4M17 16V8M21 13v-2", "d:eye": "M3 12s3-6 9-6 9 6 9 6-3 6-9 6-9-6-9-6M12 10a2 2 0 1 0 0 4a2 2 0 0 0 0-4",
                   "d:round": "M4 20v-7a9 9 0 0 1 9-9h7", "d:clear": "M12 3s6.500 7 6.500 11.500a6.500 6.500 0 0 1-13 0C5.500 10 12 3 12 3M12 8v13", "d:edge": "M4 4h16v16H4zM8 8h8v8H8z", "d:shade": "M4 4h12v12H4zM8 20h12V8", "d:pad": "M3 3h18v18H3zM12 6.500v3M12 14.500v3M6.500 12h3M14.500 12h3",
@@ -149,11 +148,11 @@ class Choice(QWidget):
         p.setPen(Qt.NoPen)
         if self.kind == "pos":
             p.setBrush(QColor(12, 11, 14, 190))
-            bar = {"l": QRectF(pane.left() + 6, c.y() - 21, 11, 42), "r": QRectF(pane.right() - 17, c.y() - 21, 11, 42), "b": QRectF(c.x() - 27, pane.bottom() - 16, 54, 11)}[key]
+            bar = {"l": QRectF(pane.left() + 6, c.y() - 21, 11, 42), "r": QRectF(pane.right() - 17, c.y() - 21, 11, 42), "b": QRectF(c.x() - 27, pane.bottom() - 16, 54, 11), "t": QRectF(c.x() - 27, pane.top() + 6, 54, 11)}[key]
             p.drawRoundedRect(bar, 5.5, 5.5)
             p.setBrush(QColor("#FFFFFF"))
             for n in range(4):
-                q = QRectF(bar.left() + 3, bar.top() + 4 + n * 9.2, 5, 5) if key != "b" else QRectF(bar.left() + 5 + n * 12.4, bar.top() + 3, 5, 5)
+                q = QRectF(bar.left() + 3, bar.top() + 4 + n * 9.2, 5, 5) if key in ("l", "r") else QRectF(bar.left() + 5 + n * 12.4, bar.top() + 3, 5, 5)
                 p.drawRoundedRect(q, 1.5, 1.5)
             return
         if self.kind == "show":                               # окно то обычное, то на весь экран, то свёрнуто: видно, что делает док
@@ -345,7 +344,7 @@ class Show(QWidget):
         return .52
 
     def upright(self):
-        return self.page.dock.state["pos"] != "b"
+        return self.page.dock.state["pos"] in ("l", "r")
 
     def live(self):
         now = time.monotonic()
@@ -377,6 +376,8 @@ class Show(QWidget):
     def spot(self, along, depth, size, other=None):
         w, h, tall, pos = self.width(), self.height(), size if other is None else other, self.page.dock.state["pos"]
         along += self.aside
+        if pos == "t":
+            return QRectF(along, depth, size, tall)
         return QRectF(along, h - depth - tall, size, tall) if pos == "b" else QRectF(depth if pos == "l" else w - depth - tall, along, tall, size)
 
     def paintEvent(self, _):
@@ -386,12 +387,12 @@ class Show(QWidget):
         path = QPainterPath()
         path.addRoundedRect(box, 22, 22)
         p.setClipPath(path)
-        if not state["bar"] and state["pos"] == "b":
+        if not state["bar"]:
             p.fillRect(QRectF(0, box.height() - 13, box.width(), 13), QColor(20, 20, 24, 170))
         low = 3 + state["rise"] * self.k() + (13 if not state["bar"] and state["pos"] == "b" else 0)
         if state["wild"]:
             if self.demo is not None and self.demo.wide:
-                self.demo.paint(p, box.height() - low, page.portrait, state["lava"], self.aside)
+                self.demo.paint(p, box.height(), low, page.portrait, state["lava"], self.aside, state["pos"] == "t")
             return
         pad = state["pad"] * self.k()
         slab = self.spot(row.start - pad, low + 7 - pad, row.end - row.start + 2 * pad, row.size + 2 * pad)
@@ -421,6 +422,7 @@ class Show(QWidget):
             if key in table:
                 pix = page.album.get(table[key], state["mono"])
                 if pix is not None:
+                    pix = wild.fit(pix, place.width() * self.devicePixelRatioF())
                     p.drawPixmap(place, pix, QRectF(pix.rect()))
                     continue
             faces.tile(p, place.adjusted(1, 1, -1, -1), "#8A8A90" if state["mono"] else TILES[n % len(TILES)])
@@ -435,8 +437,9 @@ class Shelf(QWidget):
     def __init__(self, page):
         super().__init__()
         self.page, self.rows, self.hot, self.drawn = page, [], None, {}
+        self.born, self.wait, self.t0 = {}, [], time.monotonic()   # когда пришёл значок; кто ещё ждёт
         self.later = QTimer(self)                             # пока значки едут из стороннего потока
-        self.later.setInterval(24)
+        tune(self.later)
         self.later.timeout.connect(self.bring)
         self.setMouseTracking(True)
         self.setAccessibleName("Что поставить в док")
@@ -457,15 +460,40 @@ class Shelf(QWidget):
             return self.later.stop()
         names = {self.rows[n]["id"]: n for n in seen}
         album.only(names)
-        fresh = album.work()
+        fresh, now = album.work(), time.monotonic()
         for name in fresh:
             if name in names:
+                self.born[name] = now
                 self.update(self.cell(names[name]).toAlignedRect())
         missing = [n for n in seen if (self.rows[n]["id"], False) not in album.kept]
         for n in reversed(missing):                           # верхние в списке — первыми
             album.get(self.rows[n])
-        if not missing:
+        for n in missing:                                     # ждут: дышат только сами места под значки
+            self.update(self.socket(n))
+        grows = [name for name, since in self.born.items() if now - since < self.GROW]
+        for name in grows:
+            if name in names:
+                self.update(self.socket(names[name]))
+        if not missing and not grows:
+            self.born.clear()
             self.later.stop()
+
+    GROW = .26
+
+    def socket(self, n):
+        box = self.cell(n)
+        return QRect(round(box.left()) + 6, round(box.top()) + 5, 42, 42)
+
+    def waiting(self, p, n, box):
+        """Место, куда едет значок: по списку наискосок проходит мягкий свет."""
+        icon = QRectF(box.left() + 9, box.top() + 8, 34, 34)
+        t = 0.0 if reduced_motion() else time.monotonic() - self.t0
+        wave = (t * .62 - n // self.columns() * .055 - n % self.columns() * .09) % 1.0
+        glow = max(0.0, math.cos((wave - .5) * math.pi * 1.6)) ** 2 if .19 < wave < .81 else 0.0
+        size = 30 + 2.4 * glow
+        p.setPen(Qt.NoPen)
+        p.setBrush(blend(cool(), T["fg"], .055 + .085 * glow))
+        p.drawRoundedRect(QRectF(icon.center().x() - size / 2, icon.center().y() - size / 2, size, size), 9.5, 9.5)
 
     def fill(self, rows):
         self.rows = rows
@@ -505,6 +533,19 @@ class Shelf(QWidget):
         if n is not None:
             self.toggled.emit(self.rows[n])
 
+    def icon(self, p, n, spot, pix):
+        """Значок поверх плитки: пришёл — мягко проявился и чуть подрос."""
+        if pix is None:
+            return self.waiting(p, n, spot)
+        since = time.monotonic() - self.born.get(self.rows[n]["id"], -9)
+        v = 1.0 if since >= self.GROW or reduced_motion() else 1 - (1 - since / self.GROW) ** 3
+        size = 34 * (.82 + .18 * v)
+        box = QRectF(spot.left() + 26 - size / 2, spot.top() + 25 - size / 2, size, size)
+        p.setOpacity(v)
+        pix = wild.fit(pix, 34 * self.devicePixelRatioF())
+        p.drawPixmap(box, pix, QRectF(pix.rect()))
+        p.setOpacity(1)
+
     def paintEvent(self, event):
         p, seen = painter(self), QRectF(event.rect())
         if not self.rows:
@@ -515,11 +556,12 @@ class Shelf(QWidget):
             item, spot = self.rows[n], self.cell(n)
             on, box = self.page.has(item), QRectF(0, 0, spot.width(), spot.height())
             pix, k = self.page.album.get(item), self.devicePixelRatioF()
-            name = item["id"], on, self.hot == n, pix is None, round(spot.width()), k, T["bg"], T["ac"]
+            name = item["id"], on, self.hot == n, round(spot.width()), k, T["bg"], T["ac"]
             ready = self.drawn.get(name)
             drew |= pix is None
             if ready is not None:
                 p.drawPixmap(spot.topLeft(), ready)
+                self.icon(p, n, spot, pix)
                 continue
             ready = QPixmap(math.ceil(spot.width() * k), math.ceil(spot.height() * k))
             ready.setDevicePixelRatio(k)
@@ -528,13 +570,7 @@ class Shelf(QWidget):
             p.setPen(Qt.NoPen)
             p.setBrush(blend(cool(), T["ac"], .16) if on else blend(cool(), T["fg"], .07 if self.hot == n else 0))
             p.drawRoundedRect(box, 16, 16)
-            icon = QRectF(box.left() + 9, box.top() + 8, 34, 34)
-            if pix is not None:
-                p.drawPixmap(icon, pix, QRectF(pix.rect()))
-            else:
-                p.setBrush(blend(cool(), T["fg"], .08))
-                p.drawRoundedRect(icon, 9, 9)
-            text(p, QRectF(icon.right() + 10, box.top(), box.width() - 86, box.height()), item["name"], 13, T["fg"], 600, align=LEFT, elide=True)
+            text(p, QRectF(box.left() + 53, box.top(), box.width() - 86, box.height()), item["name"], 13, T["fg"], 600, align=LEFT, elide=True)
             art.sign(p, "ok" if on else "plus", QRectF(box.right() - 28, box.center().y() - 7.5, 15, 15), T["ac"] if on else T["mu"], 2.2)
             p.end()
             p = screen
@@ -542,6 +578,7 @@ class Shelf(QWidget):
                 self.drawn.clear()
             self.drawn[name] = ready
             p.drawPixmap(spot.topLeft(), ready)
+            self.icon(p, n, spot, pix)
         if drew and not self.later.isActive():
             self.later.start()
 
@@ -595,8 +632,7 @@ class DockPage(FullPage):
     def slider(self, key, name, unit=""):
         low, high, _ = shelf.RANGE[key]
         line = Fader(name, low, high, self.dock.state[key], lambda v: f"{v}{unit}", lambda v, key=key: self.slide(key, v))
-        side = self.dock.state["pos"] != "b"
-        line.key, line.mark = key, {"size": "d:icon", "gap": "d:gap", "power": "d:force", "rise": "d:inset" if side else "d:rise", "round": "d:round", "clear": "d:clear", "edge": "d:edge", "shade": "d:shade", "pad": "d:pad"}[key]
+        line.key, line.mark = key, {"size": "d:icon", "gap": "d:gap", "power": "d:force", "rise": {"b": "d:rise", "t": "d:drop"}.get(self.dock.state["pos"], "d:inset"), "round": "d:round", "clear": "d:clear", "edge": "d:edge", "shade": "d:shade", "pad": "d:pad"}[key]
         return line
 
     def slide(self, key, value):
@@ -611,12 +647,12 @@ class DockPage(FullPage):
         self.dock.keep()
 
     def along_words(self):
-        return ("Отступ от края", "Выше или ниже") if self.dock.state["pos"] != "b" else ("Высота над краем", "Левее или правее")
+        return {"b": ("Высота над краем", "Левее или правее"), "t": ("Отступ от верха", "Левее или правее")}.get(self.dock.state["pos"], ("Отступ от края", "Выше или ниже"))
 
     def where_along(self):
         low, high, _ = shelf.RANGE["along"]
         line = Fader(self.along_words()[1], low, high, self.dock.state["along"], lambda v: "По центру" if v == 50 else f"{v}%", lambda v: self.slide("along", v))
-        line.home, line.key, line.mark = 50, "along", "d:tall" if self.dock.state["pos"] != "b" else "d:side"
+        line.home, line.key, line.mark = 50, "along", "d:tall" if self.dock.state["pos"] in ("l", "r") else "d:side"
         return line
 
     def choice(self, key):
@@ -660,7 +696,7 @@ class DockPage(FullPage):
             for line in self.body_.findChildren(Fader):
                 n = {"rise": 0, "along": 1}.get(line.key)
                 if n is not None:
-                    line.title, line.mark = self.along_words()[n], (("d:rise", "d:side") if key == "b" else ("d:inset", "d:tall"))[n]
+                    line.title, line.mark = self.along_words()[n], {"b": ("d:rise", "d:side"), "t": ("d:drop", "d:side")}.get(key, ("d:inset", "d:tall"))[n]
                     line.setAccessibleName(line.title)
                     line.update()
 
@@ -733,11 +769,7 @@ class DockPage(FullPage):
         rows.addStretch()
         area = scroller(body, self)
         area.hide()
-        soft = Edges(area, 34)
-        area.viewport().setGraphicsEffect(soft)
-        bar = area.verticalScrollBar()                  # всё помещается: мягкий край не нужен, а каждый кадр он стоил бы целого экрана
-        soft.setEnabled(bar.maximum() > 0)
-        bar.rangeChanged.connect(lambda _, high: soft.setEnabled(high > 0))
+        looks.Fade(area, 34)                            # размытие краёв переснимало бы раздел каждый кадр, а здесь всё живое
         self.kept[where] = area, body
         self.where = now
 

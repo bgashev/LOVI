@@ -48,6 +48,44 @@ def ink_on(colour):
     return "#FFFFFF" if v < .38 else "#1B1512"
 
 
+_fits = {}
+
+
+def fit(pix, points):
+    """Картинка значка почти того размера, в каком её нарисуют. Ужимать 192 точки до 40 прямо в кадре нельзя: край рябит."""
+    side, want = pix.width(), pix.width()
+    while want * .75 >= points and want > 24:
+        want = round(want * .75)
+    if want == side:
+        return pix
+    name = pix.cacheKey(), want
+    made = _fits.get(name)
+    if made is None:
+        if len(_fits) > 700:
+            _fits.clear()
+        made = _fits[name] = pix.scaled(want, want, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+    return made
+
+
+MIRROR = ("lava", "space", "horizon", "dots", "string", "arc")        # сверху экрана эти отражаются, остальные просто висят
+
+
+def stage(p, name, scene, v, high, edge, thick, top=False):
+    """Сцена на своём месте. high — высота окна, edge — отступ от края, thick — высота сцены. Отдаёт места значков в окне."""
+    scene.flip = top and name in MIRROR
+    v.ground, v.top = edge + thick if top and not scene.flip else high - edge, top
+    if not scene.flip:
+        return scene.paint(p, v)
+    p.save()
+    p.translate(0, high)
+    p.scale(1, -1)
+    if v.mouse is not None:
+        v.mouse = v.mouse[0], high - v.mouse[1]
+    places = scene.paint(p, v)
+    p.restore()
+    return {key: (QPointF(place.x(), high - place.y()), size) for key, (place, size) in places.items()}
+
+
 class View:
     """Что сцене надо знать о доке в этом кадре. Нижний край сцены — ground, середины значков идут по x."""
 
@@ -57,6 +95,7 @@ class View:
         self.mouse, self.hot, self.speed = None, 0.0, 0.0            # где мышь, насколько она внутри, как быстро едет
         self.hits, self.t, self.dt = {}, 0.0, .016                   # сколько секунд назад щёлкнули; время; шаг
         self.lava = "#F0703F"
+        self.top = False                                             # док сверху: висеть можно прямо на краю экрана
         self.open = set()                                            # что сейчас запущено
         self.pic = lambda key, kind: None                            # картинка значка: False — как есть, "ink" — один знак
 
@@ -73,6 +112,7 @@ class View:
 
 
 class Scene:
+    flip = False            # рисуем отражённой: значки при этом не переворачиваем
     tall = 1.6              # высота сцены в размерах значка
     zoom = .35              # насколько растут значки под мышью: доля от настройки
     speed = 1.0
@@ -106,6 +146,8 @@ class Scene:
         p.translate(place)
         if turn:
             p.rotate(math.degrees(turn))
+        if self.flip:
+            p.scale(1, -1)
         box = QRectF(-size / 2, -size / 2, size, size)
         if pix is None:
             p.setPen(Qt.NoPen)
@@ -114,6 +156,7 @@ class Scene:
         else:
             if colour:
                 pix = self.dyed(pix, colour)
+            pix = fit(pix, size * p.device().devicePixelRatioF())
             p.drawPixmap(box, pix, QRectF(pix.rect()))
         p.restore()
 
@@ -177,70 +220,110 @@ def line(p, points, wide, colour):
     p.drawPath(path)
 
 
-class Lava(Scene):
-    """Капли сливаются и тянутся к мыши. Цвет любой, значки сами становятся светлыми или тёмными."""
-    tall, zoom, K = 2.2, .26, .75                                     # K — во сколько раз поле мельче экрана
-    BALLS = {}
+class Contour:
+    """Граница капель линиями, а не точками экрана: шагаем по редкой сетке, место перехода считаем дробным.
+    Поэтому край ровный на любом экране, а медленная капля плывёт, а не перескакивает с точки на точку."""
+    # какие углы клетки внутри → откуда и куда идёт граница; стороны: 0 верх, 1 право, 2 низ, 3 лево
+    WAYS = {1: ((3, 0),), 14: ((0, 3),), 2: ((0, 1),), 13: ((1, 0),), 4: ((1, 2),), 11: ((2, 1),), 8: ((2, 3),), 7: ((3, 2),),
+            3: ((3, 1),), 12: ((1, 3),), 6: ((0, 2),), 9: ((2, 0),), 5: ((3, 0), (1, 2)), 10: ((0, 1), (2, 3))}
 
     @classmethod
-    def ball(cls, r):
-        """Мягкая капля радиусом r на своём листке: чем ближе к середине, тем гуще."""
-        r = max(3, round(r))
-        if r not in cls.BALLS:
-            y, x = np.mgrid[-r:r + 1, -r:r + 1].astype(np.float32)
-            q = np.clip(1 - (x * x + y * y) / (r * r), 0, 1)
-            cls.BALLS[r] = q * q * (3 - 2 * q)
-        return cls.BALLS[r]
+    def path(cls, field, level, x0, y0, step):
+        """Поле высот → QPainterPath. По краям сетки поле должно быть ниже level."""
+        h, w = field.shape
+        full = field > level
+        code = full[:-1, :-1] + 2 * full[:-1, 1:] + 4 * full[1:, 1:] + 8 * full[1:, :-1]
+        begin, end = [], []
+        for name, ways in cls.WAYS.items():
+            rows, columns = np.nonzero(code == name)
+            if not len(rows):
+                continue
+            sides = rows * w + columns, h * w + rows * w + columns + 1, (rows + 1) * w + columns, h * w + rows * w + columns
+            for a, b in ways:
+                begin.append(sides[a])
+                end.append(sides[b])
+        out = QPainterPath()
+        if not begin:
+            return out
+        begin, end = np.concatenate(begin), np.concatenate(end)
+        flat, down = field.ravel(), begin >= h * w                     # где именно на стороне клетки проходит граница
+        at = np.where(down, begin - h * w, begin)
+        first, second = flat[at], flat[np.where(down, at + w, at + 1)]
+        share = (level - first) / (second - first)
+        xs = x0 + step * (at % w + np.where(down, 0, share))
+        ys = y0 + step * (at // w + np.where(down, share, 0))
+        spot = dict(zip(begin.tolist(), zip(xs.tolist(), ys.tolist())))
+        after = dict(zip(begin.tolist(), end.tolist()))
+        while after:
+            start, now = after.popitem()
+            loop = [spot[start]]
+            while now != start:
+                loop.append(spot[now])
+                now = after.pop(now)
+            if len(loop) < 3:
+                continue
+            ax, ay = loop[-1]
+            bx, by = loop[0]
+            out.moveTo((ax + bx) / 2, (ay + by) / 2)
+            for n, (x, y) in enumerate(loop):                          # точки соединяем дугами через середины: ни одного излома
+                nx, ny = loop[(n + 1) % len(loop)]
+                out.quadTo(x, y, (x + nx) / 2, (y + ny) / 2)
+            out.closeSubpath()
+        return out
+
+
+class Lava(Scene):
+    """Капли сливаются и тянутся к мыши. Цвет любой, значки сами становятся светлыми или тёмными."""
+    tall, zoom, LEVEL = 2.2, .26, .40
 
     def middle(self, v):
         return v.size * .74 + 8
 
     def paint(self, p, v):
-        s, k, out = v.size, self.K, {}
-        x0, wide, high = v.left - s, v.right - v.left + 2 * s, s * 3.1
-        top, y = v.ground - high, v.ground - self.middle(v)
-        w, h = max(8, round(wide * k)), max(8, round(high * k))
-        field = np.zeros((h, w), np.float32)
-
-        def blob(x, at, r):
-            one = self.ball(r * k * 1.75)
-            m = one.shape[0] // 2
-            cx, cy = round((x - x0) * k), round((at - top) * k)
-            a, b, c, d = max(0, cy - m), min(h, cy + m + 1), max(0, cx - m), min(w, cx + m + 1)
-            if a < b and c < d:
-                field[a:b, c:d] += one[a - cy + m:b - cy + m, c - cx + m:d - cx + m]
+        s, out = v.size, {}
+        if not v.keys:
+            return out
+        step = clamp(s / 13, 2.0, 5.0)
+        x0, wide, high = v.left - s * 1.3, v.right - v.left + 2.6 * s, s * 3.3
+        top, y = v.ground - high + s * .3, v.ground - self.middle(v)
+        balls = []
         for key in v.keys:
             since, near = v.since(key), v.near[key]
             wave = math.sin(since * 14) * s * .13 * (1 - since / .8) if since < .8 else 0.0
-            blob(v.x[key], y, max(s * .3, v.big[key] * .50 + near * s * .05 + wave))
-        for a, b in zip(v.keys, v.keys[1:]):                         # между значками перемычка: лужица не рвётся
-            blob((v.x[a] + v.x[b]) / 2, y + s * .04, s * .36)
+            balls.append((v.x[key], y, max(s * .3, v.big[key] * .50 + near * s * .05 + wave)))
+        for a, b in zip(v.keys, v.keys[1:]):                         # между значками перемычки: лужица не рвётся
+            gap = v.x[b] - v.x[a]
+            for n in range(1, max(2, round(gap / (s * .72)))):
+                balls.append((v.x[a] + gap * n / max(2, round(gap / (s * .72))), y + s * .03, s * .43))
         for j in range(3 + len(v.keys)):                             # пузыри поднимаются и тонут
             turn = (v.t * (.07 + chance(j) * .06) + chance(j + 5)) % 1
-            blob(mix(v.left, v.right, chance(j + 20)) + math.sin(v.t + j) * 8, y - math.sin(turn * math.pi) * s * 1.45, s * (.13 + chance(j + 8) * .13))
+            balls.append((mix(v.left, v.right, chance(j + 20)) + math.sin(v.t + j) * 8, y - math.sin(turn * math.pi) * s * 1.45, s * (.13 + chance(j + 8) * .13)))
         if v.mouse is not None and v.hot > .05:
-            blob(v.mouse[0], clamp(v.mouse[1], top + s * .5, y), s * .30 * v.hot)
-        cover = np.clip((field - .40) * 17, 0, 1)
+            balls.append((v.mouse[0], clamp(v.mouse[1], top + s * .5, y), max(1.0, s * .30 * v.hot)))
+        ball = np.float32(balls)
+        gx, gy = np.arange(0, wide + step, step, np.float32) + x0, np.arange(0, high + step, step, np.float32) + top
+        dx, dy = (gx[None] - ball[:, :1]) ** 2, (gy[None] - ball[:, 1:2]) ** 2
+        q = np.clip(1 - (dx[:, None, :] + dy[:, :, None]) / ((ball[:, 2] * 1.75) ** 2)[:, None, None], 0, None)
+        field = (q * q * (3 - 2 * q)).sum(0)
+        field[[0, -1]] = field[:, [0, -1]] = 0
+        body = Contour.path(field, self.LEVEL, x0, top, step)
         base = QColor(v.lava)
-        h_, l_, grey = max(0.0, base.hslHueF()), base.lightnessF(), base.hslSaturationF() < .08 or not .04 < base.lightnessF() < .96
-        up = QColor(base).lighter(104) if grey else QColor.fromHslF((h_ + .032) % 1, base.hslSaturationF(), min(.94, l_ + .06))     # сверху теплее, снизу гуще
-        low = QColor(base) if l_ < .5 else QColor(base).darker(108) if grey else None
-        if not grey:
-            low = QColor.fromHslF((h_ - .045) % 1, base.hslSaturationF(), max(.03, l_ - .07))
-        fall = np.linspace(-.35, 1.1, h, dtype=np.float32).clip(0, 1)[:, None, None]
-        three = lambda c: np.float32([c.blueF(), c.greenF(), c.redF()])
-        body = np.broadcast_to(three(up) * (1 - fall) + three(low) * fall, (h, w, 3))
-        rim = np.clip(1 - (field - .40) * 5, 0, 1)[..., None] * (.20 if l_ < .16 else .14)       # тонкий светлый край: объём виден даже у чёрной
-        body = (body + (1 - body) * rim) * cover[..., None]
-        sheet = np.empty((h, w, 4), np.uint8)
-        sheet[..., :3] = body * 255
-        sheet[..., 3] = cover * 255
-        self.sheet = sheet                                           # QImage смотрит прямо в эту память
-        p.drawImage(QRectF(x0, top, wide, high), QImage(sheet.data, w, h, w * 4, QImage.Format_ARGB32_Premultiplied))
+        hue, light, grey = max(0.0, base.hslHueF()), base.lightnessF(), base.hslSaturationF() < .08 or not .04 < base.lightnessF() < .96
+        up = QColor(base).lighter(104) if grey else QColor.fromHslF((hue + .032) % 1, base.hslSaturationF(), min(.94, light + .06))      # сверху теплее, снизу гуще
+        low = QColor.fromHslF((hue - .045) % 1, base.hslSaturationF(), max(.03, light - .07)) if not grey else QColor(base).darker(108) if light > .5 else QColor(base)
+        fill = QLinearGradient(0, top + high * .25, 0, v.ground)
+        fill.setColorAt(0, up)
+        fill.setColorAt(1, low)
+        p.fillPath(body, fill)
+        rim = QLinearGradient(0, top + high * .25, 0, v.ground)      # тонкий свет по краю: объём виден даже у чёрной
+        rim.setColorAt(0, QColor(255, 255, 255, 120))
+        rim.setColorAt(1, QColor(255, 255, 255, 34))
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(rim, 1.3))
+        p.drawPath(body)
         colour = ink_on(v.lava)
         for key in v.keys:
-            size = v.big[key] * .74
-            self.put(p, v, key, QPointF(v.x[key], y), size, 0, "ink", colour)
+            self.put(p, v, key, QPointF(v.x[key], y), v.big[key] * .74, 0, "ink", colour)
             out[key] = QPointF(v.x[key], y), v.big[key]
         return out
 
@@ -257,7 +340,12 @@ class Rope(Scene):
         y, a, b = v.ground - s * 1.62, v.left - s * .62, v.right + s * .62
         sag = lambda x: y + math.sin(clamp((x - a) / (b - a)) * math.pi) * s * .22
         p.setPen(Qt.NoPen)
-        for x in (a, b):
+        for x in (a, b) if v.top else ():
+            line(p, [QPointF(x, -4), QPointF(x, y)], 2.6, "#F3E3C8")
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor("#C08A5E"))
+            p.drawEllipse(QPointF(x, y), 5, 5)
+        for x in () if v.top else (a, b):
             shadow(p, x, v.ground - 1, 11, 2.6, .25)
             body = QLinearGradient(x - 4, 0, x + 4, 0)
             body.setColorAt(0, QColor("#A8734C"))
@@ -322,7 +410,7 @@ class Water(Scene):
         q = x
         while q <= x + wide + 6:
             water.lineTo(q, top(q))
-            q += 6
+            q += 4
         water.lineTo(x + wide + 6, y + high)
         fill = QLinearGradient(0, y, 0, y + high)
         fill.setColorAt(0, QColor(95, 208, 240, 190))
@@ -541,6 +629,7 @@ class Neon(Scene):
             else:
                 lamp = self.lamp(pix, i, v.pic(key, False))
                 p.setOpacity(p.opacity() * on)
+                lamp = fit(lamp, 2 * size * p.device().devicePixelRatioF())
                 p.drawPixmap(QRectF(place.x() - size, place.y() - size, 2 * size, 2 * size), lamp, QRectF(lamp.rect()))
                 p.setOpacity(p.opacity() / on)
             out[key] = place, v.big[key]
@@ -633,10 +722,12 @@ class Lens(Scene):
         if not v.keys:
             return out
         inside = v.mouse is not None and v.hot > .2
-        goal = clamp(v.mouse[0], v.x[v.keys[0]], v.x[v.keys[-1]]) if inside else v.x.get(self.o.get("last"), v.x[v.keys[0]])
+        there = clamp(self.spring("*", "there", 1.0 if inside else 0.0, 170, 24, v.dt))        # мыши нет — нет и линзы
+        goal = clamp(v.mouse[0], v.x[v.keys[0]], v.x[v.keys[-1]]) if inside else self.o.get(("*", "x"), (v.wide / 2, 0))[0]
+        if inside and there < .06:
+            self.o["*", "x"] = goal, 0.0                             # появляется прямо под рукой, а не едет издалека
         at = self.spring("*", "x", goal, 120, 17, v.dt)
         best = min(v.keys, key=lambda k: abs(v.x[k] - at))
-        self.o["last"] = best
         stretch = clamp(abs(self.o["*", "x"][1]) / 2600, 0, .30)
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(21, 20, 22, 168))
@@ -644,9 +735,13 @@ class Lens(Scene):
         for key in v.keys:
             self.put(p, v, key, QPointF(v.x[key], y), s * .60, 0, "ink", "#C9C5CC")
             out[key] = QPointF(v.x[key], y), s
+        if there < .02:
+            return out
         p.save()
         p.translate(at, y)
-        p.scale(1 + stretch, 1 - stretch * .7)
+        p.scale((1 + stretch) * there, (1 - stretch * .7) * there)
+        p.setOpacity(min(1.0, there * 1.6))
+        p.setPen(Qt.NoPen)
         for grow in range(9, 0, -2):
             p.setBrush(QColor(0, 0, 0, 13))
             p.drawEllipse(QPointF(0, 4), radius + grow, radius + grow)
