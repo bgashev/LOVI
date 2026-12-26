@@ -6,7 +6,7 @@ from PySide6.QtCore import QEasingCurve, QPointF, QRect, QRectF, Qt, QTimer, Sig
 from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QPlainTextEdit, QWidget
 
-from .. import pace
+from .. import haze, pace
 from ..hotkey import art
 from ..hotkey.board import blend
 from ..hotkey.panel import LEFT, Flat, Keys, Panel, scroller
@@ -778,6 +778,9 @@ class ClickerPage(FullPage):
             self.area.ensureVisible(10, int(y + HIGH / 2), 0, HIGH)
 
     def remove(self, n, inside=None):
+        row = next((r for r in self.list.rows if (r.n, r.inside) == (n, inside)), None)
+        if row is not None:                          # строки смыкаются сами, поэтому только дымок
+            haze.puff(self.list, self.list.box(row), quick=True)
         held = self.one["steps"] if inside is None else self.one["steps"][n]["steps"]
         k = n if inside is None else inside
         self.gone.append((self.one["id"], n, inside, held.pop(k)))
@@ -857,6 +860,7 @@ class ClickerPage(FullPage):
             self.all.insert(0, twin)
             return self.open_one(twin)
         elif what == "drop":
+            haze.puff(self.area, quick=True)
             self.all.remove(self.one)
             self.all = self.all or [self.blank()]
             self.gone = [g for g in self.gone if g[0] != self.one["id"]]

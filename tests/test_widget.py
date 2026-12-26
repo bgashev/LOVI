@@ -202,21 +202,21 @@ class Desktop(unittest.TestCase):
 
     def test_removed_tile_melts(self):
         """Со стола виджет уходит дымком: окно с дымом не ловит мышь и само себя убирает."""
-        from lovi.widget import dust
+        from lovi import haze
         shot = QImage(300, 200, QImage.Format_ARGB32_Premultiplied)
         shot.fill(0xff336699)
-        cloud = dust.Cloud(shot, 1.0)
+        cloud = haze.Cloud(shot, 1.0)
         whole = cloud.frame(0.0)
-        self.assertEqual(whole.pixel(dust.SIDE + 150, dust.UP + 100), 0xff336699)        # в первый миг это та же картинка
-        middle = cloud.frame(dust.SPAN)
-        self.assertEqual(middle.pixel(dust.SIDE + 150, dust.UP + 199) >> 24, 0)          # низ уже растаял
+        self.assertEqual(whole.pixel(haze.SIDE + 150, haze.UP + 100), 0xff336699)        # в первый миг это та же картинка
+        middle = cloud.frame(haze.SPAN)
+        self.assertEqual(middle.pixel(haze.SIDE + 150, haze.UP + 199) >> 24, 0)          # низ уже растаял
         self.assertIsNone(cloud.frame(cloud.long))
         d = self.desk
         d.add("clock", "S")
         tile = next(iter(d.tiles.values()))
         spin(.3)
         place = tile.geometry()
-        with mock.patch.object(dust, "reduced_motion", lambda: False):
+        with mock.patch.object(haze, "reduced_motion", lambda: False):
             d.remove(tile)
         self.assertFalse(d.tiles)
         smoke = d.dust
@@ -574,12 +574,12 @@ class Tabs(unittest.TestCase):
             QTest.mouseClick(one.gallery, Qt.LeftButton, pos=gone)                                    # случайный щелчок ничего не удаляет
             self.assertEqual(len(one.desk.state["mine"]), 1)
             [ask] = one.window().findChildren(Ask)
-            from lovi.widget import dust
-            with mock.patch("lovi.widget.page.reduced_motion", lambda: False), mock.patch("lovi.widget.dust.reduced_motion", lambda: False):
+            from lovi import haze
+            with mock.patch("lovi.widget.page.reduced_motion", lambda: False), mock.patch("lovi.haze.reduced_motion", lambda: False):
                 ask.on_yes()
         self.assertFalse(one.desk.state["mine"])
         ask.hide()
-        self.assertEqual(len(one.window().findChildren(dust.Dust)), 1)                                # карточка уходит дымком…
+        self.assertEqual(len(one.window().findChildren(haze.Haze)), 1)                                # карточка уходит дымком…
         was = one.gallery.cell(1).left()
         spin(.4)
         if os.environ.get("SHOT"):
@@ -588,7 +588,7 @@ class Tabs(unittest.TestCase):
         spin(2.6)
         self.assertIsNone(one.gallery.hole)                                                           # …соседи съехались, следов нет
         self.assertLess(one.gallery.cell(1).left() + one.gallery.cell(1).top() * 9, was + one.gallery.seat(2).top() * 9 + 1)
-        self.assertFalse(one.window().findChildren(dust.Dust))
+        self.assertFalse(one.window().findChildren(haze.Haze))
         ask.deleteLater()
         QTest.mouseClick(one.gallery, Qt.LeftButton, pos=one.gallery.cell(0).center().toPoint())      # первая карточка «Свой»
         spin(.6)

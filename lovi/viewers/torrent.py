@@ -13,6 +13,7 @@ from ..editor.controls import IconButton
 from ..screenrec.keys import Key, ModeSwitch
 from ..menusigns import dress
 from ..widgets import T, label, round_menu
+from .. import haze
 from . import kind_of
 from .archive import weight
 from .base import ViewerWindow
@@ -477,6 +478,10 @@ class Viewer(ViewerWindow):
         items = [i for i in self.service.items if i.key in keys]
         if not items:
             return
+        for item in items[:6]:
+            row = self.rows.rows.get(item.key)
+            if row is not None and haze.puff(self.rows, self.rows.box(row), quick=True):
+                self.rows.rows.pop(item.key)         # строка ушла дымом: гаснуть ей уже незачем, остальные подъедут
         self.service.put_away([i.key for i in items])
         self.rows.current = ""
         self.details.open(False)

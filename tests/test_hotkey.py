@@ -31,7 +31,9 @@ class Text(unittest.TestCase):
     def test_numbers(self):
         self.assertEqual(textwork.count("1200*3+15%"), "4 140")
         self.assertIsNone(textwork.count("__import__('os')"))
-        self.assertEqual(textwork.money("Итого 1 122 001 тг"), "1\u00a0122\u00a0001 (один миллион сто двадцать две тысячи один) тенге 00 тиын")
+        for was, now in {"Итого 1 122 001 тг": "Итого один миллион сто двадцать две тысячи один тг", "125000": "сто двадцать пять тысяч", "0": "ноль", "-12,50": "минус двенадцать целых пять десятых",
+                         "21,02": "двадцать одна целая две сотых", "нет цифр": ""}.items():
+            self.assertEqual(textwork.money(was), now)
         self.assertEqual(textwork.phones("8 (705) 123-45-67, +7 705 123 45 67"), "+7 705 123-45-67")
 
     def test_every_tool_survives_any_text(self):

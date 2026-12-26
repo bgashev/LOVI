@@ -3452,7 +3452,9 @@ class Window(QWidget):
     def cancel_task(self, task):
         task.stop()
 
-    def forget(self, task):
+    def forget(self, task, smoke=True):
+        if smoke:
+            self.drawer.melt([task])
         task.stop()
         if task in self.tasks:
             self.tasks.remove(task)
@@ -3466,8 +3468,10 @@ class Window(QWidget):
         self.fill_drawer()
 
     def clear_history(self):
-        for task in [t for t in self.tasks if t.status != "run"]:
-            self.forget(task)
+        gone = [t for t in self.tasks if t.status != "run"]
+        self.drawer.melt(gone)
+        for task in gone:
+            self.forget(task, False)
 
     def open_caught(self, path):
         if os.path.exists(path):

@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QFileDialog, QFrame, QHBoxLayo
                                QStackedWidget, QStyledItemDelegate, QTreeWidgetItem, QVBoxLayout,
                                QWidget)
 
-from .. import convert, stats
+from .. import convert, haze, stats
 from ..cutoutparts import Go, Key, Soft
 from ..shutterpage import Dock
 from ..studio import SIDE, TOP, FullPage, text
@@ -696,6 +696,7 @@ QHeaderView {{ background: transparent; }}
         if not self.confirm(f"Убрать {what} в корзину? Это {scan.human(size)}.\n"
                             "Место освободится после очистки корзины."):
             return
+        spots = self.spots(allowed)
         done, failed = 0, 0
         for node in allowed:
             if QFile.moveToTrash(node.path):
@@ -709,9 +710,33 @@ QHeaderView {{ background: transparent; }}
                 failed += 1
         while self.node and self.node.parent and self.node not in self.node.parent.children:
             self.node = self.node.parent
+        if done:
+            self.smoke(spots)
         self.fill()
         self.box.say(f"В корзину: {scan.human(done)}"
                      + (f". Не получилось: {failed} (занято или нет прав)" if failed else ""))
+
+    def spots(self, nodes):
+        """Где на экране стоит то, что уходит: [(виджет, место, файл)]."""
+        if self.views.currentIndex() == 0:
+            return [(self.map, cell, node) for cell, node in self.map.cells if any(node is n for n in nodes)]
+        out, item = [], self.tree.itemAt(4, 4) or self.tree.topLevelItem(0)
+        while item is not None:
+            box = self.tree.visualItemRect(item)
+            if box.top() > self.tree.viewport().height():
+                break
+            node = item.data(0, NODE)
+            if any(node is n for n in nodes):
+                out.append((self.tree.viewport(), QRectF(0, box.top(), self.tree.viewport().width(), box.height()), node))
+            item = self.tree.itemBelow(item)
+        return out
+
+    @staticmethod
+    def smoke(spots):
+        """«Дымка» над каждым, но не больше шести разом: дальше глаз уже не различает."""
+        for widget, box, node in spots[:6]:
+            if not os.path.exists(node.path):
+                haze.puff(widget, box, quick=len(spots) > 1)
 
     def drop(self, gone):
         """Убрать из набора удалённое и всё, что лежало внутри него."""

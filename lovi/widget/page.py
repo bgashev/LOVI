@@ -71,7 +71,7 @@ class Gallery(QWidget):
 
     def melt(self, name):
         """Перед удалением своего: карточка тает дымком, потом соседи плавно занимают её место."""
-        from .dust import Dust
+        from ..haze import Haze
         n = next((n for n, (sort, one) in enumerate(self.items()) if sort == "mine" and one["id"] == name), None)
         seen = self.visibleRegion().boundingRect()
         box = self.cell(n).toAlignedRect().intersected(seen) if n is not None else seen
@@ -79,7 +79,7 @@ class Gallery(QWidget):
             return
         self.hot, self.warm = None, {}                 # крестик и подсветку в дым не берём
         shot, host = self.grab(box), self.window()
-        if Dust.over(host, shot, QRect(self.mapTo(host, box.topLeft()), box.size())) is None:
+        if Haze.over(host, shot, QRect(self.mapTo(host, box.topLeft()), box.size())) is None:
             return
         self.hole = n, 0.0
         phases = {k: v for k, v in self.phases.items() if k != n}

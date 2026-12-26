@@ -33,7 +33,7 @@ READY = (
     ("text", "layout", "Забыл раскладку", "ghbdtn станет «привет»", "swap", "ctrl+alt+L", [s("change", how="layout")]),
     ("text", "fix", "Сделай красиво", "Ошибки и стиль на месте", "ai", "ctrl+alt+E", [s("ai", how="fix", back=True)]),
     ("text", "answer", "Ответь за меня", "Черновик ответа на письмо", "ask", "ctrl+alt+Y", [s("take"), s("ai", how="reply", back=False), s("copy", text="{текст}"), s("say", text="Ответ в буфере, вставь его")]),
-    ("text", "money", "Сумма прописью", "Для договоров и счетов", "count", "ctrl+alt+U", [s("change", how="money")]),
+    ("text", "money", "Сумма прописью", "125 000 станет словами", "count", "ctrl+alt+U", [s("change", how="money")]),
     ("text", "pile", "Копилка", "Собрать куски из разных мест", "plus", "ctrl+alt+C", [s("collect")]),
     ("text", "contacts", "Достать телефоны", "Из любого текста в буфер", "phone", "ctrl+alt+K", [s("dig", what="phones")]),
     ("system", "work", "Рабочее место", "Программы и окна по местам", "wins", "ctrl+alt+W", [s("app", app=""), s("wait", seconds=3), s("place", spot="left", app=""), s("layout", saved=[]), s("notices", mode="off")]),

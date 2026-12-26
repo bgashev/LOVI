@@ -227,13 +227,26 @@ def words(n):
     return " ".join(out + triple(n % 1000))
 
 
+def spelled(text):
+    """Одно число словами: «-12,5» → «минус двенадцать целых пять десятых»."""
+    bare_ = re.sub(r"[ \u00a0]", "", text).replace(",", ".")
+    whole, _, rest = bare_.lstrip("-").partition(".")
+    rest = rest.rstrip("0")
+    if len(whole) > 12 or len(rest) > 3:
+        return text
+    n, out = int(whole), ["минус"] if bare_[0] == "-" else []
+    if not rest:
+        return " ".join([*out, words(n)])
+
+    def she(k):                                         # «двадцать одна целая», «две десятых»
+        return re.sub("два$", "две", re.sub("один$", "одна", words(k)))
+    name = ("десят", "сот", "тысячн")[len(rest) - 1]
+    return " ".join([*out, she(n), "целая" if plural(n, 1, 2, 3) == 1 else "целых", she(int(rest)), name + ("ая" if plural(int(rest), 1, 2, 3) == 1 else "ых")])
+
+
 def money(text):
-    """«125 000» → «125 000 (сто двадцать пять тысяч) тенге 00 тиын»: так пишут в договорах и счетах."""
-    found = NUMBER.search(text)
-    if not found or not 0 <= value(found[0]) < 1e12:
-        return ""
-    whole, rest = divmod(round(value(found[0]) * 100), 100)
-    return f"{pretty(whole)} ({words(whole)}) тенге {rest:02d} тиын"
+    """Цифры словами: «Итого 125 000» → «Итого сто двадцать пять тысяч». Без валюты, остальной текст на месте."""
+    return NUMBER.sub(lambda m: spelled(m[0]), text) if NUMBER.search(text) else ""
 
 
 # --- чистка ---
@@ -295,7 +308,7 @@ TOOLS = {
     "unique": ("Строки", "Без повторов", unique), "number": ("Строки", "Пронумеровать", number), "bullets": ("Строки", "Точки списка", bullets),
     "unlist": ("Строки", "Снять номера и точки", lambda t: "\n".join(bare(t))), "inline": ("Строки", "Столбик в строку", in_line),
     "column": ("Строки", "Строку в столбик", in_column), "flip": ("Строки", "Снизу вверх", lambda t: "\n".join(rows(t)[::-1])),
-    "money": ("Числа", "Сумма прописью, тенге", money), "spaced": ("Числа", "Разбить на разряды", spaced)}
+    "money": ("Числа", "Сумма прописью", money), "spaced": ("Числа", "Разбить на разряды", spaced)}
 DIG = {"phones": ("Телефоны", phones), "mails": ("Почты", lambda t: dug(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", t)),
        "links": ("Ссылки", lambda t: dug(r"https?://[^\s<>«»\"']+[^\s<>«»\"'.,;:!?)]", t)), "tags": ("Хэштеги", lambda t: " ".join(dict.fromkeys(re.findall(r"#\w+", t)))),
        "numbers": ("Числа", lambda t: "\n".join(NUMBER.findall(t))), "total": ("Сумму чисел", total)}

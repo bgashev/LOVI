@@ -7,7 +7,7 @@ from PySide6.QtGui import QColor, QFontMetricsF, QGuiApplication, QPainter, QPai
 from PySide6.QtWidgets import QFileDialog, QLineEdit, QWidget
 from shiboken6 import isValid
 
-from .. import pace
+from .. import haze, pace
 from .. import tips as captions
 from .. import widgets
 from ..hotkey import art
@@ -806,6 +806,8 @@ class DevicesPage(QWidget):
         elif key == "send":
             self.send()
         elif key in ("remove", "rouse"):
+            if key == "remove":
+                haze.puff(self, self.real(QRectF(X, 0, WIDE, H)))
             try:
                 getattr(self.service, key)(self.ident)
             except catalog.Wrong as problem:

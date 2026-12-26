@@ -1,19 +1,22 @@
-"""Удалённый виджет тает снизу вверх и уходит дымком.
+"""«Дымка»: удалённое тает снизу вверх и уходит дымком. Одна на всю программу.
+
+puff() — просто растворить кусок экрана, когда список сам умеет смыкаться. remove() — растворить и сомкнуть соседей за него.
 
 Приём тот же, что у сообщений в мессенджерах: снимок распадается на точки, у каждой своё время и свой путь. Всё, что
 можно, посчитано заранее, на кадр остаётся сложение массивов. Точки, до которых волна не дошла, стоят на своих местах,
-поэтому подмена карточки снимком не видна."""
+поэтому подмена живого снимком не видна."""
 import time
 
 import numpy as np
-from PySide6.QtCore import QPoint, QRect, QRectF, Qt, QTimer
-from PySide6.QtGui import QImage, QPainter
-from PySide6.QtWidgets import QWidget
+from PySide6.QtCore import QEasingCurve, QPoint, QRect, QRectF, Qt, QTimer
+from PySide6.QtGui import QColor, QImage, QPainter, QRegion
+from PySide6.QtWidgets import QAbstractScrollArea, QWidget
 
-from ..pace import tune
-from ..widgets import reduced_motion
+from .pace import tune
+from .widgets import animate, reduced_motion
 
 SPAN = .8                     # с: за сколько волна проходит снизу доверху
+QUICK = 1.9                   # в списках, где убирают часто, — вдвое быстрее
 SIDE, UP, LOW = 70, 150, 30   # сколько места дыму вокруг снимка
 MOST, AREA = 60_000, 400_000   # точек и пикселей; у большого виджета точка крупнее
 
@@ -89,18 +92,18 @@ class Cloud:
         return QImage(out.data, self.w, self.h, self.w * 4, QImage.Format_ARGB32_Premultiplied)
 
 
-class Dust(QWidget):
+class Haze(QWidget):
     """Дымок поверх окна (host) или прямо на рабочем столе (host=None). box — где стоял снимок."""
 
-    def __init__(self, host, shot, box, done=None):
-        flags = Qt.FramelessWindowHint | Qt.Tool | Qt.WindowStaysOnBottomHint | Qt.NoDropShadowWindowHint | Qt.WindowTransparentForInput
+    def __init__(self, host, shot, box, done=None, quick=False, above=False):
+        flags = Qt.FramelessWindowHint | Qt.Tool | (Qt.WindowStaysOnTopHint if above else Qt.WindowStaysOnBottomHint) | Qt.NoDropShadowWindowHint | Qt.WindowTransparentForInput
         super().__init__(host, Qt.Widget if host is not None else flags)
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
         if host is None:
             self.setAttribute(Qt.WA_TranslucentBackground)
             self.setAttribute(Qt.WA_ShowWithoutActivating)
         ratio = shot.devicePixelRatio()
-        self.cloud, self.done = Cloud(shot.toImage(), ratio), done
+        self.cloud, self.done, self.speed = Cloud(shot.toImage(), ratio), done, QUICK if quick else 1.0
         self.at, self.last = 0.0, time.perf_counter()
         self.picture = self.cloud.frame(0.0)
         self.setGeometry(QRect(box.topLeft() - QPoint(SIDE, UP), box.size()).adjusted(0, 0, 2 * SIDE, UP + LOW))
@@ -113,13 +116,13 @@ class Dust(QWidget):
         self.timer.start()
 
     @classmethod
-    def over(cls, host, shot, box, done=None):
+    def over(cls, host, shot, box, done=None, quick=False, above=False):
         """None — человек просил поменьше движения или снимать нечего."""
-        return None if reduced_motion() or shot.isNull() or shot.width() < 8 else cls(host, shot, box, done)
+        return None if reduced_motion() or shot.isNull() or shot.width() < 8 else cls(host, shot, box, done, quick, above)
 
     def step(self):
         now = time.perf_counter()
-        self.at, self.last = self.at + min(.04, now - self.last), now
+        self.at, self.last = self.at + min(.04, now - self.last) * self.speed, now
         self.picture = self.cloud.frame(self.at)
         if self.picture is None:
             self.timer.stop()
@@ -135,3 +138,104 @@ class Dust(QWidget):
         ratio = self.cloud.ratio
         p.drawImage(QRectF(0, 0, self.cloud.w / ratio, self.cloud.h / ratio), self.picture)
         p.end()
+
+
+def seen_part(widget, rect):
+    """Что из rect видно на самом деле: уехавшее за край списка не дымит."""
+    return QRectF(rect).toAlignedRect().intersected(widget.visibleRegion().boundingRect())
+
+
+def puff(widget, rect=None, quick=False, above=False):
+    """Растворить кусок widget. Звать до того, как он исчезнет. None — растворять нечего или движения не просили.
+
+    above — окошко тесное (Dock): дым идёт поверх экрана, а не внутри окна."""
+    if reduced_motion() or not widget.isVisible() or widget.window().isMinimized():
+        return None
+    box = seen_part(widget, widget.rect() if rect is None else rect)
+    if box.width() < 8 or box.height() < 8:
+        return None
+    host = widget.window()
+    if above:
+        return Haze.over(None, widget.grab(box), QRect(widget.mapToGlobal(box.topLeft()), box.size()), quick=quick, above=True)
+    return Haze.over(host, widget.grab(box), QRect(widget.mapTo(host, box.topLeft()), box.size()), quick=quick)
+
+
+class Cover(QWidget):
+    """Пока удалённое тает, список под ним уже перестроен. Прикрываем его прежним видом с пустым местом, а потом смыкаем."""
+
+    def __init__(self, area, region, hole, tone, rows, quick):
+        host = area.window()
+        super().__init__(host)
+        self.area, self.region, self.hole, self.tone, self.rows = area, region, hole.translated(-region.topLeft()), QColor(tone), rows
+        self.old, self.new, self.t, self.quick = area.grab(region), None, 0.0, quick
+        self.setGeometry(QRect(area.mapTo(host, region.topLeft()), region.size()))
+        self.show()
+        self.raise_()
+
+    def start(self, step):
+        """step — на сколько сомкнутся строки."""
+        self.step_ = step
+        QTimer.singleShot(150 if self.quick else 430, self, self.close_up)
+
+    def close_up(self):
+        if not self.area.isVisible():
+            return self.finish()
+        self.new = self.area.grab(self.region)
+        animate(self, 0.0, 1.0, 220 if self.quick else 340, self.go, QEasingCurve.InOutCubic, self.finish)
+
+    def go(self, t):
+        self.t = t
+        self.update()
+
+    def finish(self):
+        self.hide()
+        self.deleteLater()
+
+    def mousePressEvent(self, _):
+        self.finish()                        # человек не хочет ждать
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.fillRect(self.rect(), self.tone)
+        around = QRegion(self.rect()) - QRegion(self.hole)
+        if self.new is None:
+            p.setClipRegion(around)
+            p.drawPixmap(0, 0, self.old)
+        elif self.rows:                      # строки снизу подъезжают, верх стоит
+            top = self.hole.top()
+            p.setClipRect(QRect(0, 0, self.width(), top))
+            p.drawPixmap(0, 0, self.new)
+            p.setClipRect(QRect(0, top, self.width(), self.height() - top))
+            p.drawPixmap(0, round((1 - self.t) * self.step_), self.new)
+        else:                                # плитки: прежний порядок перетекает в новый
+            p.setOpacity(self.t)
+            p.drawPixmap(0, 0, self.new)
+            p.setOpacity(1 - self.t)
+            p.setClipRegion(around)
+            p.drawPixmap(0, 0, self.old)
+        p.end()
+
+
+def remove(widget, rect, act, rows=True, gap=6, quick=False, tone=None):
+    """Убрать строку или плитку: rect тает, act() меняет список, соседи занимают место. Работает и без движения — тогда просто act()."""
+    box = seen_part(widget, rect) if widget.isVisible() else QRect()
+    if reduced_motion() or box.width() < 8 or box.height() < 8:
+        return act()
+    area = widget
+    while area.parentWidget() is not None and not area.isWindow():
+        if isinstance(area.parentWidget(), QAbstractScrollArea):
+            break
+        area = area.parentWidget()
+    area = area if isinstance(area.parentWidget(), QAbstractScrollArea) else widget
+    hole = QRect(widget.mapTo(area, box.topLeft()), box.size())
+    bar = area.parentWidget().verticalScrollBar() if area is not widget else None
+    was = bar.value() if bar else 0
+    if tone is None:                         # фон — то, что видно между строками
+        spot = widget.mapTo(widget.window(), QPoint(box.center().x(), min(box.bottom() + max(1, gap // 2), widget.visibleRegion().boundingRect().bottom())))
+        tone = widget.window().grab(QRect(spot, spot)).toImage().pixelColor(0, 0)
+    cover = Cover(area, area.visibleRegion().boundingRect(), hole, tone, rows, quick)
+    puff(widget, rect, quick)
+    act()
+    if bar and bar.value() != was:           # список прокрутился сам: ехать на высоту строки уже неверно
+        cover.rows = False
+    cover.start(QRectF(rect).height() + gap)

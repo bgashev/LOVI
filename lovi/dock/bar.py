@@ -539,6 +539,9 @@ class Bar(QWidget):
 
     def remove(self, key):
         """Убрать из дока. Открытую программу убрать нельзя: её просто закрывают."""
+        from ..haze import puff
+        if not key.startswith("x:") and key in self.row.cells:
+            puff(self, self.cell_box(key), quick=True, above=True)
         if key[0] == "@":
             self.dock.set(**{key[1:]: False})
         elif not key.startswith("x:"):

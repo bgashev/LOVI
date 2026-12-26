@@ -149,19 +149,20 @@ class Pinned(unittest.TestCase):
         self.assertEqual(self.pins.names(), ["hotkey"])
 
     def test_last_one_melts(self):
-        """Последний закреплённый не исчезает рывком: капсула сжимается и тает, потом следов не остаётся."""
-        with mock.patch.object(pindock, "reduced_motion", lambda: False):
+        """Открепили: значок, а с последним и вся капсула, уходит «Дымкой», потом следов не остаётся."""
+        from lovi import haze
+        with mock.patch.object(pindock, "reduced_motion", lambda: False), mock.patch.object(haze, "reduced_motion", lambda: False):
             for key in ("viewpdf", "qr"):
                 self.pins.save([*self.pins.names(), key])
             self.spin(.4)
             for left in (1, 0):
                 self.pins.remove(self.pins.names()[-1])
-                [ghost] = self.box.findChildren(pindock.Leaving)
+                [ghost] = self.window.findChildren(haze.Haze)
                 self.assertEqual(self.dock.isVisible(), bool(left))
                 self.spin(.13)
-                self.assertTrue(0 < ghost.t < 1)
-                self.spin(.5)
-                self.assertFalse(self.box.findChildren(pindock.Leaving))
+                self.assertGreater(ghost.at, 0)
+                self.spin(1.8)
+                self.assertFalse(self.window.findChildren(haze.Haze))
 
     def test_title_moves_with_folders_and_leaves_no_scraps(self):
         """Полка опустела на главном экране: заголовок, подсказка и папки едут вместе, обрывков старого текста нет."""

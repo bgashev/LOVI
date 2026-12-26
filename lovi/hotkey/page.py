@@ -5,7 +5,7 @@ from PySide6.QtCore import QPoint, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QCursor, QPen
 from PySide6.QtWidgets import QLineEdit
 
-from .. import voiceparts
+from .. import haze, voiceparts
 from ..llm.edges import Edges
 from ..sidegrip import SideGrip
 from ..studio import TOP, FullPage, menu, text
@@ -341,12 +341,14 @@ class HotKeyPage(FullPage):
             return
         same = self.now is not None and self.now["id"] == name
         after = lambda: self.open(self.service.all[0]["id"] if self.service.all else None) if same else self.sync()
+        def melt(act):
+            box = next((self.shelf.place(b) for kind, key, b, _ in self.shelf.rows if kind == "mine" and key == name), None)
+            act() if box is None else haze.remove(self.shelf, box, act)
         if self.together.on and not one["local"] and len(self.together.devices()) > 1:
-            self.choice = menu(self, [("Убрать только отсюда", lambda: (self.together.hide(name), self.shelf.refresh(), after()), lambda p, box, ink: art.sign(p, "pc", box, ink)),
-                                      ("Удалить на всех компьютерах", lambda: (self.service.drop(name), after()), lambda p, box, ink: art.sign(p, "bin", box, ink))])
+            self.choice = menu(self, [("Убрать только отсюда", lambda: melt(lambda: (self.together.hide(name), self.shelf.refresh(), after())), lambda p, box, ink: art.sign(p, "pc", box, ink)),
+                                      ("Удалить на всех компьютерах", lambda: melt(lambda: (self.service.drop(name), after())), lambda p, box, ink: art.sign(p, "bin", box, ink))])
             return self.choice.popup(QCursor.pos())
-        self.service.drop(name)
-        after()
+        melt(lambda: (self.service.drop(name), after()))
 
     # --- проба ---
     def trial(self):

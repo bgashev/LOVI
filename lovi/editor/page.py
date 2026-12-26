@@ -7,7 +7,7 @@ from PySide6.QtCore import QEasingCurve, QObject, QPoint, QPointF, QRectF, Qt, Q
 from PySide6.QtGui import QColor, QFontMetricsF, QImage, QPainterPath, QPen
 from PySide6.QtWidgets import QFileDialog, QWidget
 
-from .. import convert, pdfmaker, stats, toolwork, voiceparts
+from .. import convert, haze, pdfmaker, stats, toolwork, voiceparts
 from ..hotkey import art
 from ..hotkey.board import blend
 from ..hotkey.panel import LEFT, Flat
@@ -17,6 +17,7 @@ from ..toolparts import painter
 from ..voiceparts import cool, header, place_header
 from ..widgets import T, animate, reduced_motion
 from . import captions, colour, export, media, shelfstore, titles
+from .bin import Bin
 from .keys import letter
 from .model import FPS, FORMATS, LAYERS, History, Project, q, sort
 from .playback import Engine
@@ -576,7 +577,11 @@ class CutPage(FullPage):
     def forget(self, ident):
         from ..llm.sure import Ask
         name = next((r[1] for r in self.start.rows if r[0] == ident), "проект")
-        Ask(self.window(), f"Удалить «{name}»?", ["Сами видео и фото останутся на месте"], on_yes=lambda: (shelfstore.drop(ident), self.start.refresh()))
+        Ask(self.window(), f"Удалить «{name}»?", ["Сами видео и фото останутся на месте"], on_yes=lambda: self.melt_project(ident))
+
+    def melt_project(self, ident):
+        box, act = self.start.cards().get("p:" + ident), lambda: (shelfstore.drop(ident), self.start.refresh())
+        act() if box is None else haze.remove(self.start, box, act, rows=False, gap=12)
 
     def store(self):
         try:
@@ -720,10 +725,14 @@ class CutPage(FullPage):
 
     def throw(self, paths):
         busy = {c.path for c in self.project.clips} & set(paths)
-        for path in paths:
-            if path not in busy:
-                self.library.pop(path, None)
-                self.held.discard(path)
+        going = [path for path in paths if path not in busy]
+        grid = next((g for g in self.shelf.findChildren(Bin) if g.isVisible()), None)
+        for n, row in enumerate(grid.rows if grid else ()):
+            if row["key"] in going:
+                haze.puff(grid, grid.cell(n), quick=True)
+        for path in going:
+            self.library.pop(path, None)
+            self.held.discard(path)
         if busy:
             self.say("Этот файл стоит на ленте: сначала убери клип" if len(paths) == 1 else f"Стоят на ленте, оставил: {len(busy)}")
         self.shelf.build()

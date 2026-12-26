@@ -149,6 +149,7 @@ class Guard(QObject):
     learned = Signal(str)               # незнакомое слово набрали трижды: похоже, оно своё
     TWICE, USUAL = .35, 3               # секунд между двумя Shift; сколько раз набрать слово, чтобы оно стало своим
     ENDS = {0x20: " ", 0x0D: "\n", 0x09: "\t"}
+    TAIL = 4                            # короче этого набранное после щелчка или стирания само не правим: вдруг это конец слова
     LONG = .7                           # дольше этого клавиши не держим ни при каких обстоятельствах
     LOCKS = (0x10, 0xA0, 0xA1, 0x14)    # Shift и Caps слово не рвут
     RUDE = (0x11, 0x12, 0x5B, 0x5C, 0xA2, 0xA3, 0xA4, 0xA5)
@@ -159,6 +160,7 @@ class Guard(QObject):
         self.word, self.window, self.last = "", None, None      # last: (было, стало, чем кончилось, когда)
         self.leave = set()              # белый список
         self.trail = []                 # до шести слов подряд перед текущим
+        self.loose = False              # что стоит перед курсором, неизвестно: первое слово может быть хвостом чужого
         self.line, self.turn = [], None   # все слова с начала фразы, как они на экране; что сейчас переворачиваем
         self.flipkey, self.typos, self.learn = "shift", False, False
         self.apps, self.mode, self.seen = {}, "", {}               # программа → off или calm; незнакомые слова только в памяти
@@ -245,7 +247,7 @@ class Guard(QObject):
         if self.short and self.word:
             found = match(self.word, self.short)
             if found:
-                word, self.word = self.word, ""
+                word, self.word, self.line, self.loose = self.word, "", [], True
                 self.jobs.put(("grow", found, word, "", self.window))
 
     def ask(self):
@@ -257,6 +259,7 @@ class Guard(QObject):
     def end(self, sign, window):
         """Слово кончилось. True — есть что исправить, клавишу придержать."""
         word, self.word = self.word, ""
+        loose, self.loose = self.loose, False
         if sign == " " and word:
             self.line = [*self.line, word][-40:]
         elif sign != " ":
@@ -267,6 +270,7 @@ class Guard(QObject):
         found = match(word, self.short, True) if self.short and sign == " " else None
         trail, self.trail = self.trail, []
         if found:
+            self.line = []                              # на экране теперь не то, что печатали
             self.jobs.put(("grow", found, word, sign, window))
             return False
         if sign == " ":
@@ -275,13 +279,15 @@ class Guard(QObject):
             return False
         if self.known is not None and not self.known[0]:
             return False
+        if loose and sum(c.isalpha() for c in word) < self.TAIL:         # «циф|фв»: это не слово, а его конец
+            return False
         calm = self.mode == "calm"                      # «осторожно»: правим только то, в чём уверены
         made = correct(word, self.kazakh, trail[-1] if trail else "", (.5 if sign != " " else 0.0) + (1.6 if calm else 0))
-        if not made and self.typos and not calm and sign == " ":
+        if not made and self.typos and not calm and not loose and sign == " ":
             fixed = typo(word, self.kazakh)
             made, trail = (fixed, False) if fixed else None, [] if fixed else trail
         if not made:
-            if self.learn and sign == " " and self.known is not None and self.known[1]:
+            if self.learn and not loose and sign == " " and self.known is not None and self.known[1]:
                 self.meet(word)
             return False
         self.jobs.put(("fix", word, made, trail, sign, window))
@@ -302,7 +308,7 @@ class Guard(QObject):
 
     def forget(self):
         """Курсор в другом месте: что перед ним, больше не знаем."""
-        self.word, self.last, self.trail, self.line, self.turn = "", None, [], [], None
+        self.word, self.last, self.trail, self.line, self.turn, self.loose = "", None, [], [], None, True
 
     def listen(self):
         from ctypes import wintypes
@@ -385,9 +391,13 @@ class Guard(QObject):
             self.window, self.known = window, None
         if vk == 0x08:
             if self.last and not self.word and time.monotonic() - self.last[3] < 4:
+                was, now = self.last[:2]
                 self.jobs.put(("back", *self.last[:3]))
-            if not self.word:                           # стирают уже прошлые слова: что перед курсором, больше не знаем
-                self.trail, self.line = [], []
+                self.trail, self.line = [], [*self.line[:-len(now.split())], *was.split()]
+            elif not self.word and self.line:           # стёрли пробел: снова пишут прошлое слово, а не новое
+                self.word, self.line, self.trail = self.line[-1] + " ", self.line[:-1], self.trail[:-1]
+            elif not self.word:                         # стирают то, чего мы не видели
+                self.trail, self.loose = [], True
             self.turn = None
             self.last, self.word = None, self.word[:-1]
             return False

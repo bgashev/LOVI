@@ -5,7 +5,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QFontMetricsF, QImage, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
-from .. import pace, voiceparts
+from .. import haze, pace, voiceparts
 from ..hotkey import art
 from ..hotkey.board import blend
 from ..hotkey.panel import scroller
@@ -262,6 +262,12 @@ class Room(QWidget):
         Ask(self.window(), f"Удалить «{one.name}»?", ["Вместе с его рисунком и занятиями, вернуть не получится"], on_yes=lambda: self.gone(key))
 
     def gone(self, key):
+        place = next((k for k, n in enumerate(self.cast.order()) if n >= 0 and body.HEROES[n].key == key), None)
+        if place is None:
+            return self.drop(key)
+        haze.remove(self.cast, self.cast.cell(place), lambda: self.drop(key), rows=False, gap=GAP)
+
+    def drop(self, key):
         was = self.kept["who"]
         own.drop(key)
         self.cast.still.clear()

@@ -687,7 +687,7 @@ class Desk(QObject):
 
     def melt(self, tile):
         """Виджет уходит дымком. False — не вышло снять или движения не просили: пусть просто погаснет."""
-        from .dust import Dust
+        from ..haze import Haze
         if not tile.isVisible():
             return False
         shot = tile.grab()
@@ -699,7 +699,7 @@ class Desk(QObject):
             p.setClipPath(path)
             p.drawPixmap(tile.view.geometry(), tile.view.grab())
             p.end()
-        self.dust = Dust.over(None, shot, tile.geometry(), lambda: setattr(self, "dust", None))
+        self.dust = Haze.over(None, shot, tile.geometry(), lambda: setattr(self, "dust", None))
         return self.dust is not None
 
     def back(self):

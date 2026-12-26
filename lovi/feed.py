@@ -8,7 +8,7 @@ from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPointF, QRectF, Qt, QT
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import QAbstractButton, QApplication, QHBoxLayout, QLabel, QLineEdit, QMenu, QVBoxLayout, QWidget
 
-from . import engine, spill, store, voiceparts
+from . import engine, haze, spill, store, voiceparts
 from .catcher import count_word
 from .catchlist import Catch, tint
 from .llm import lens
@@ -534,6 +534,15 @@ class Feed(QWidget):
                 self.list.catch(task)
         self.ran = {t for t in self.window_.tasks if t.status == "run"}
         self.summary()
+
+    def melt(self, tasks):
+        """Строки, которые сейчас уберут, уходят «Дымкой»; остальные список подвинет сам."""
+        if not self.isVisible():
+            return
+        for task in tasks:
+            slot = self.list.slots.get(task)
+            if slot is not None and haze.puff(self.list, self.list.box(slot), quick=True):
+                del self.list.slots[task]
 
     def touch(self, task):
         if self.isVisible() and task in self.list.slots:
