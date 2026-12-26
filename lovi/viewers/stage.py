@@ -5,7 +5,7 @@ import time
 
 from PySide6.QtCore import QPointF, QRect, QRectF, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QLinearGradient, QPainterPath, QPixmap
-from PySide6.QtWidgets import (QAbstractButton, QHBoxLayout, QLabel, QStackedWidget, QVBoxLayout,
+from PySide6.QtWidgets import (QAbstractButton, QAbstractScrollArea, QHBoxLayout, QLabel, QStackedWidget, QVBoxLayout,
                                QWidget)
 
 from ..loader import card
@@ -100,6 +100,12 @@ class Fader(QWidget):
         self.setValue(self.home)
 
     def wheelEvent(self, event):
+        """В прокрутке колесо листает страницу, а не крутит настройку, мимо которой едет мышь."""
+        above = self.parentWidget()
+        while above is not None:
+            if isinstance(above, QAbstractScrollArea):
+                return event.ignore()
+            above = above.parentWidget()
         self.setValue(self.now + (1 if event.angleDelta().y() > 0 else -1))
 
     def paintEvent(self, _):

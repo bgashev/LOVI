@@ -112,6 +112,8 @@ class Preview(QWidget):
         wide, high = len(self.rows) * (self.CARD + self.PAD) + self.PAD, self.HIGH + 2 * self.PAD
         if pos == "b":
             x, y = around.center().x() - wide / 2, around.top() - high - 14
+        elif pos == "t":
+            x, y = around.center().x() - wide / 2, around.bottom() + 14
         else:
             x, y = (around.right() + 16 if pos == "l" else around.left() - wide - 16), around.center().y() - high / 2
         x, y = max(screen.left() + 8, min(screen.right() - wide - 8, x)), max(screen.top() + 8, min(screen.bottom() - high - 8, y))
@@ -249,6 +251,8 @@ class Fan(QWidget):
         wide = self.WIDE + 40
         if pos == "b":
             box = QRect(round(around.center().x() - wide + 44), round(around.top() - high - 4), wide, high)
+        elif pos == "t":
+            box = QRect(round(around.center().x() - wide + 44), round(around.bottom() + 4), wide, high)
         else:
             box = QRect(round(around.right() + 8 if pos == "l" else around.left() - wide - 8), round(around.bottom() - high + 10), wide, high)
         box.moveLeft(max(screen.left() + 6, min(screen.right() - wide - 6, box.left())))
@@ -276,10 +280,11 @@ class Fan(QWidget):
         v = 1 - (1 - v) ** 3
         side = -1 if self.pos_ != "l" else 1
         bend = n * n * 2.0
-        y = self.height() - 14 - self.HIGH - n * self.STEP
+        down = self.pos_ == "t"                               # док сверху: веер раскрывается вниз
+        y = 14 + n * self.STEP if down else self.height() - 14 - self.HIGH - n * self.STEP
         x = (self.width() - self.WIDE - 14 - bend) if side < 0 else 14 + bend
-        y += (1 - v) * (n * self.STEP + 30)
-        return QRectF(x, y, self.WIDE, self.HIGH), n * 1.0 * -side * -1 * .9, v
+        y += (1 - v) * (n * self.STEP + 30) * (-1 if down else 1)
+        return QRectF(x, y, self.WIDE, self.HIGH), n * 1.0 * -side * -1 * .9 * (-1 if down else 1), v
 
     def hit(self, at):
         return next((n for n in range(len(self.rows)) if self.place(n)[0].contains(at)), None)
