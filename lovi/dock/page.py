@@ -769,7 +769,7 @@ class DockPage(FullPage):
         if self.where == "wild":
             quiet = [k for k, _ in shelf.WILDS if k in wild.QUIET]
             cards = []
-            for title, icon, names in (("С характером", "bolt", [k for k, _ in shelf.WILDS if k and k not in quiet]), ("Минимализм", "d:edge", quiet)):
+            for title, icon, names in (("Креативные", "bolt", [k for k, _ in shelf.WILDS if k and k not in quiet]), ("Минимализм", "d:edge", quiet)):
                 item = looks.Wilds(self, names)
                 item.picked.connect(lambda name: self.dock.set(wild=name))
                 cards.append(Card(title, icon, item))
