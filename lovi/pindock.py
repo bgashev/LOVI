@@ -311,10 +311,10 @@ class Pins(QObject):
         old = {spot.key: spot for spot in self.dock.spots}
         if self.dock.isVisible():
             if old and not keys:                 # ушёл последний: тает вся капсула
-                puff(self.dock, quick=True)
+                puff(self.dock, quick=True, clear=True)
             elif keys:
                 for key in old.keys() - set(keys):
-                    puff(old[key], quick=True)
+                    puff(old[key], quick=True, clear=True)
         self.dock.spots = []
         for key in keys:
             spot = old.pop(key, None)

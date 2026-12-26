@@ -67,6 +67,7 @@ class ShareBar(QStyledItemDelegate):
 class DiskPage(FullPage):
     key, title, empty = "disk", "Память", "Папка"
     want, least = (1140, 780), (940, 660)
+    tab_cell = 92
 
     def __init__(self, box):
         super().__init__(box)
@@ -122,7 +123,7 @@ class DiskPage(FullPage):
 
         self.stack.addWidget(QWidget())      # карта и списки стоят прямо на странице
 
-        self.tabs = Segments(list(TABS), "map", 92, 36)
+        self.tabs = Segments(list(TABS), "map", self.tab_cell, 36)
         self.tabs.setParent(self)
         self.tabs.changed.connect(lambda _: self.fill())
         self.up_btn = Key("left", "Выше", self, (36, 36))

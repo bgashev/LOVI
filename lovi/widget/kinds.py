@@ -444,6 +444,8 @@ class Disk(Kind):
 
     def act(self, key):
         open_tool(self.host, "disk")
+        if hasattr(self.host.tools.page, "go"):
+            self.host.tools.page.go("disk")      # виджет «Память»: сразу её раздел в Analyzer
 
 
 def open_tool(host, key):

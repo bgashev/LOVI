@@ -4422,6 +4422,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if key in ("split", "join", "order"):  # бывшие PDF-инструменты: теперь PDF
             key = "viewpdf"
         host.open_target(key)
+        if key == "disk" and hasattr(host.tools.page, "go"):
+            host.tools.page.go("disk")           # звали «Память»: сразу её раздел в Analyzer
         if key == "disk" and args.get("path") and host.tools.page is not None:
             return host.tools.page.show_path(args["path"])   # уже посчитано: показываем сразу
         if host.tools.page is not None and host.tools.page is not self and files:
