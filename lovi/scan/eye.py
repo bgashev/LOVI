@@ -38,6 +38,42 @@ def sharpness(data):
     return float(np.median(marks)) if len(marks) >= 4 else None
 
 
+CELLS = 10, 7
+FOG = .22               # край букв мягче этого: слова уже читаются через одно
+
+
+def fog(data):
+    """Карта страницы CELLS: где буквы чёткие (GOOD), где смазаны (SOFT), где их нет (EMPTY). data — страница около 1100 точек.
+
+    Смаз от руки гасит края только в одну сторону, поэтому смотрим на худшую из двух; общая крутизна его не видит."""
+    across, along = np.abs(ndimage.sobel(data, 1)) / 8, np.abs(ndimage.sobel(data, 0)) / 8
+    steep = np.hypot(across, along)
+    out = np.full(CELLS, paper.EMPTY, np.uint8)
+    for r in range(CELLS[0]):
+        for c in range(CELLS[1]):
+            box = np.s_[data.shape[0] * r // CELLS[0]:data.shape[0] * (r + 1) // CELLS[0], data.shape[1] * c // CELLS[1]:data.shape[1] * (c + 1) // CELLS[1]]
+            light, mark = np.percentile(data[box], (95, 2))
+            deep = light - mark
+            # буквы — это много краёв и мало тёмного; у картинки, печати и крупной надписи свой рисунок, его не судим
+            if deep < max(28, .25 * light) or steep[box].mean() < .03 * deep or (data[box] < light - .5 * deep).mean() > .3:
+                continue
+            one, two = (np.percentile(part[box], 99) / deep for part in (across, along))
+            if min(one, two) < .06:             # одна линейка таблицы: про резкость молчит
+                continue
+            out[r, c] = paper.SOFT if min(one, two) < FOG else paper.GOOD
+    return out
+
+
+def foggy(cells):
+    """Мутные места: [(x0, y0, x1, y1 в долях, чем плохо)]. Одинокая клетка — не место, а случайность."""
+    marks, count = ndimage.label(cells == paper.SOFT, np.ones((3, 3)))
+    found = []
+    for n, (ys, xs) in enumerate(ndimage.find_objects(marks), 1):
+        if (marks[ys, xs] == n).sum() >= 2:
+            found.append((xs.start / CELLS[1], ys.start / CELLS[0], xs.stop / CELLS[1], ys.stop / CELLS[0], paper.WORDS[paper.SOFT]))
+    return found
+
+
 def face(data, quad=None):
     """Приметы страницы: сами буквы, приведённые к одному размеру."""
     image = Image.fromarray(data.clip(0, 255).astype(np.uint8))
@@ -114,6 +150,28 @@ class Watcher(paper.Watcher):
         if self.calm >= 3:
             share = max(share, (time.monotonic() - self.since) / self.ENOUGH)
         return {"quad": self.quad, "hint": hint, "share": min(1.0, share), "staves": 0}
+
+    def look_close(self, data, usual):
+        """Просили поднести телефон к мутному месту: ждём, пока лист перестанет помещаться целиком и буквы станут чёткими."""
+        self.spot(data)
+        thumb = np.asarray(Image.fromarray(data.clip(0, 255).astype(np.uint8)).resize((48, 48), Image.BOX), np.float32)
+        shake = 1.0 if self.last is None else float(np.abs(thumb - self.last).mean() / 40)
+        self.last = thumb
+        sharp = sharpness(data)
+        if float(np.percentile(data, 90)) < 62:
+            hint = "dark"
+        elif self.whole_quad is not None and paper.area(self.whole_quad) < .85 or sharp is None:
+            hint = "close"
+        elif sharp < .22:
+            hint = "blur"
+        else:
+            hint = "ok" if shake < self.STILL else "hold"
+        self.calm = self.calm + 1 if hint == "ok" else max(0, self.calm - 3) if hint == "hold" else 0
+        return {"quad": None, "hint": hint, "share": min(1.0, self.calm / self.HOLD), "staves": 0}
+
+    def spot(self, data):
+        self.whole_quad = super().spot(data)
+        return self.whole_quad
 
     def known(self, data):
         mine = face(data, self.quad)

@@ -14,9 +14,9 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from .. import store, toolwork
-from ..omr import leaf, paper
+from ..omr import paper, rows
 from ..omr import session as base
-from . import eye, flat, ink
+from . import eye, flat, ink, stack
 
 LOW, HIGH, TILE = 1000, 2300, 260        # предпросмотр: пока тянут ползунок, когда отпустили, плитка вида
 PHONE = {"Сканер нот": "Сканер", "<h1>Сканер нот</h1>": "<h1>Сканер</h1>",
@@ -45,13 +45,13 @@ def phone_words(html):
 class Page:
     """Лист: исходный снимок и расправленная страница на диске, вид — числами, на экране — предпросмотр."""
 
-    def __init__(self, home, image, quad=None, name="", look=None):
+    def __init__(self, home, image, quad=None, name="", look=None, bend=None):
         base.Page.top += 1
         self.id, self.name = base.Page.top, name
         self.home, self.stamp, self.turns = home, 0, 0
         self.look = look or ink.Look()
         self.state, self.share, self.caption, self.error = "done", 1.0, "", ""
-        self.spots, self.doubts, self.result = [], [], None
+        self.spots, self.doubts, self.result, self.tries, self.usual = [], [], None, 0, 0.0
         self.stop, self.lock = threading.Event(), threading.Lock()
         self.raw = os.path.join(home, f"{self.id}-raw.jpg")
         self.flat = os.path.join(home, f"{self.id}-flat.jpg")
@@ -62,16 +62,19 @@ class Page:
             image.thumbnail((4600, 4600), Image.LANCZOS)
         image.save(self.raw, "JPEG", quality=94, subsampling=0)
         self.size = image.size
-        self.lay(image, quad, own=False)
+        self.lay(image, quad, bend)
 
-    def lay(self, image, quad, own):
-        """Расправить лист заново: по найденным углам или по рамке человека."""
-        made, self.quad = flat.sheet(image, quad if own else None)
-        if self.quad is None and quad is not None and not own:      # на снимке край не нашёлся — берём из живого кадра
-            made, self.quad = flat.straighten(image, quad), np.asarray(quad, float)
-        if not own and flat.sideways(made):
-            self.turns = (self.turns + 1) % 4
+    def lay(self, image, quad=None, bend=None):
+        """Расправить лист заново. quad — углы: нашли сами (bend=True) или поставил человек; None — найти."""
+        made, self.quad = flat.sheet(image, quad, bend)
+        self.tries = 0
         self.settle(made)
+
+    def keep(self, made):
+        """Та же страница, только поправленная: на диске она уже повёрнута как надо."""
+        turns, self.turns = self.turns, 0
+        self.settle(made)
+        self.turns = turns
 
     def settle(self, made):
         if self.turns:
@@ -88,9 +91,12 @@ class Page:
         self.before = base.picture(small)
         grey = paper.grey(made, 1100)
         self.face, sharp = eye.face(grey), eye.sharpness(grey)
-        self.soft = sharp is not None and sharp < .30
+        cells = eye.fog(grey)
+        words = int((cells != paper.EMPTY).sum())
+        self.soft = sharp is not None and sharp < .30 or words > 3 and (cells == paper.SOFT).sum() > .5 * words     # мутно почти везде
+        self.wavy = rows.crooked(grey)
         dark = float(np.percentile(grey, 90)) < 70
-        self.spots = [(0, 0, 1, 1, "темно" if dark else "мутно")] if dark or self.soft else []
+        self.spots = [(0, 0, 1, 1, "темно" if dark else "размыто")] if dark or self.soft else eye.foggy(cells)
         self.tiles = {view: base.picture(ink.finish(self.sheets[TILE], ink.Look(dust=False).turned(view))) for view, _ in ink.VIEWS}
         self.wide = base.picture(ink.finish(self.sheets[LOW], self.look))
         self.drawn = self.look, LOW
@@ -146,33 +152,36 @@ class Session(base.Session):
         self.look, self.together = ink.Look(), True      # вид новых листов; менять сразу все
         self.coming = 0                         # листы, которые ещё расправляются
         self.want, self.wake = None, threading.Event()   # (лист, сторона) — что перерисовать
-        self.blurs = self.misses = 0
+        self.blurs = 0
         super().__init__()
 
     # --- новые листы -----------------------------------------------------------------
-    def add(self, image, quad=None, name=""):
+    def add(self, image, quad=None, name="", bend=None):
         self.coming += 1
         self.changed.emit()
         try:
-            return Page(self.home, image, quad, name, self.look)
+            return Page(self.home, image, quad, name, self.look, bend)
         finally:
             self.coming -= 1
 
     def take(self, image):
         by_hand, self.by_hand = self.by_hand, False
-        quad = self.live_quad()
-        if not by_hand and leaf.look(image)["quad"] is None and (quad is None or self.misses < 2):
-            self.misses += 1            # листа на снимке нет: стол и стену в скан не берём
+        quad, sure = self.corners(image)
+        again = "" if by_hand else "page" if quad is None else "hold" if not sure and self.misses < 2 \
+            else "back" if sure and self.misses < 2 and paper.cut(paper.grey(image, paper.LIVE), quad) else ""
+        if again:                       # листа на снимке нет, его дёрнули или край ушёл за кадр: в скан такое не берём
+            self.misses += 1
             self.watcher.rearm()
-            return self.tell({"t": "again", "hint": "music" if quad is None else "hold"})
+            return self.tell({"t": "again", "hint": again})
         self.misses = 0
-        page = self.add(image, None if quad is None else quad.copy())
+        page = self.add(image, quad, bend=sure)
         page.shot, page.corners = base.shot_of(image, page.quad)
-        if page.soft and not by_hand and self.blurs < 2:        # рука дрогнула: снимаем ещё, человек и не заметит
+        if (page.soft or page.wavy) and not by_hand and self.blurs < 2 and not self.resting:     # рука дрогнула: снимаем ещё, человек и не заметит
             self.blurs += 1
+            self.forget(page)
             self.watcher.rearm()
             self.changed.emit()
-            return self.tell({"t": "again", "hint": "blur"})
+            return self.tell({"t": "again", "hint": "blur" if page.soft else "hold"})
         self.blurs = 0
         same = next((p for p in self.pages if eye.alike(page.face, p.face) > eye.SAME), None)
         if same is not None and not by_hand:            # этот лист уже есть: второй раз его не кладём
@@ -185,10 +194,43 @@ class Session(base.Session):
             self.pages[self.pages.index(same)] = page
         else:
             self.pages.append(page)
-        self.watcher.taken([p.face for p in self.pages])
         self.tell({"t": "page", "n": len(self.pages), "img": page.card()})
+        self.follow_up(page)
         self.ask_paint(page, LOW)
         self.landed.emit(page)
+        self.changed.emit()
+
+    # --- мутный кусок поближе -----------------------------------------------------------
+    def follow_up(self, page):
+        """Лист снят. Мутно в одном месте — просим поднести телефон ближе, а не переснимать всё."""
+        if page.spots and not page.soft and page.spots[0][4] == "размыто" and page.tries < base.TRIES and not self.resting:
+            self.fixing = page
+            self.watcher.rearm()
+            return self.ask()
+        was, self.fixing = self.fixing, None
+        self.watcher.taken([p.face for p in self.pages])
+        if was is not None:
+            self.tell({"t": "fix", "spots": []})
+
+    def settle(self, page):
+        self.follow_up(page)
+
+    def mend(self, image):
+        page = self.fixing
+        with Image.open(page.flat) as now:
+            whole = now.convert("RGB")
+        worst = max(page.spots, key=lambda s: (s[2] - s[0]) * (s[3] - s[1]))
+        made = stack.close(whole, image, worst[:4])
+        page.tries += 1
+        if made is None:
+            self.said.emit("Не узнал этот кусок: захвати чуть больше вокруг")
+            if page.tries < base.TRIES and not self.resting:
+                self.watcher.rearm()
+                return self.tell({"t": "again", "hint": "close"})
+        else:
+            page.keep(made[0])
+            self.ask_paint(page, LOW)
+        self.follow_up(page)
         self.changed.emit()
 
     def bring(self, paths):
@@ -271,9 +313,7 @@ class Session(base.Session):
             page.turns = (page.turns + 1) % 4
             with Image.open(page.flat) as now:
                 made = now.convert("RGB").transpose(Image.ROTATE_270)
-            keep, page.turns = page.turns, 0        # на диске лист уже повёрнут
-            page.settle(made)
-            page.turns = keep
+            page.keep(made)
         self.redo_page(page, change)
 
     def frame(self, page, quad):
@@ -281,9 +321,9 @@ class Session(base.Session):
         def change(image):
             page.turns = 0
             if quad is None:
-                return page.lay(image, None, own=False)
+                return page.lay(image)
             whole = np.array([(0, 0), (1, 0), (1, 1), (0, 1)], float)
-            page.lay(image, whole if isinstance(quad, str) else np.asarray(quad, float), own=True)
+            page.lay(image, whole if isinstance(quad, str) else np.asarray(quad, float), bend=False)
         self.redo_page(page, change)
 
     def drop(self, page):
@@ -306,9 +346,6 @@ class Session(base.Session):
     @property
     def good(self):
         return [p for p in self.pages if p.state == "done"]
-
-    def ask(self):
-        pass                    # «снять кусок поближе» — только для нот
 
     def clear(self):
         for page in list(self.pages):

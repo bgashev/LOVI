@@ -4,7 +4,7 @@ import time
 
 from PySide6.QtCore import QEasingCurve, QEvent, QObject, QPoint, QPointF, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QImage, QImageReader, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QLineEdit, QPlainTextEdit, QWidget
+from PySide6.QtWidgets import QLineEdit, QWidget
 
 from ..hotkey import art
 from ..pace import tune
@@ -15,6 +15,7 @@ from .. import accent
 from ..widgets import T, THEMES, animate, reduced_motion
 from . import shelf
 from .kinds import KINDS, Look
+from .pad import LIMIT, WORDS as PADS, Pad
 from .stretch import Rim, Sizes, Stretch
 from .styles import inks
 
@@ -114,8 +115,17 @@ class Paper:
 PAPER = Paper()          # одни на всю программу: размыть обои — самое долгое в открытии виджетов
 
 
-def plate(p, box, look, paper=None, spot=None, radius=ROUND):
-    """Подложка виджета. paper и spot — размытые обои и место на них."""
+def plate(p, box, look, paper=None, spot=None, radius=ROUND, hidden=False):
+    """Подложка виджета. paper и spot — размытые обои и место на них.
+
+    hidden — сверху ляжет рисунок со своим фоном: подложку прячем под него, иначе её край просвечивает
+    вокруг тонким чужим контуром."""
+    if hidden:
+        inner = box.adjusted(1, 1, -1, -1)
+        if spot is not None:
+            x, y = spot.width() / max(1.0, box.width()), spot.height() / max(1.0, box.height())
+            spot = spot.adjusted(x, y, -x, -y)
+        box, radius = inner, max(0.0, radius - 1)
     path = QPainterPath()
     path.addRoundedRect(box, radius, radius)
     if look.name == "glass" and paper is not None:
@@ -137,7 +147,7 @@ def plate(p, box, look, paper=None, spot=None, radius=ROUND):
 class Handles(QWidget):
     """Капсула с кнопками. Стоит снаружи, над виджетом: содержимое под ней не прячется."""
     HIGH, AWAY = 34, 6
-    WORDS = {"x": "Убрать", "grip": "Передвинуть", "edit": "Изменить"}
+    WORDS = {"x": "Убрать", "grip": "Передвинуть", "edit": "Изменить", **PADS}
 
     def __init__(self, tile):
         super().__init__(tile, Qt.FramelessWindowHint | Qt.Tool | Qt.NoDropShadowWindowHint | Qt.WindowDoesNotAcceptFocus)
@@ -155,7 +165,9 @@ class Handles(QWidget):
     def cells(self):
         x, out = 3.0, {}
         wide = {"grip": 38, "size": {"": 48, "T": 62}.get(self.tile.preset(), 34)}
-        for key in ["grip"] + (["size"] if len(self.tile.sizes()) > 1 or not self.tile.preset() else []) + (["edit"] if self.tile.own else []) + ["x"]:
+        tools = list(PADS) if self.tile.pad() is not None else []
+        for key in ["grip"] + tools + (["size"] if len(self.tile.sizes()) > 1 or not self.tile.preset() else []) + (["edit"] if self.tile.own else []) + ["x"]:
+            x += 8 if tools and key in (tools[0], "size") else 0                # иконки заметки стоят своей группой
             out[key] = QRectF(x, 3, wide.get(key, 32), self.HIGH - 6)
             x = out[key].right() + 2
         return out
@@ -176,8 +188,9 @@ class Handles(QWidget):
 
     def check(self):
         at = self.cursor().pos()
-        if self.list.near(at):
-            return self.later.start()                  # выбирает размер
+        pad = self.tile.pad()
+        if self.list.near(at) or pad is not None and pad.days is not None:
+            return self.later.start()                  # выбирает размер или день
         if not self.geometry().contains(at):
             self.list.ask(False)
         if not self.tile.held and not self.tile.geometry().contains(at) and not self.geometry().contains(at):
@@ -200,6 +213,11 @@ class Handles(QWidget):
         self.t = value
         self.update()
 
+    def point(self):
+        """Заметка подсвечивает строку, которой коснётся иконка под мышью."""
+        if self.tile.pad() is not None:
+            self.tile.pad().point(self.hot in PADS)
+
     def under(self, event):
         return next((k for k, b in self.cells().items() if b.contains(event.position())), "")
 
@@ -213,6 +231,7 @@ class Handles(QWidget):
             self.list.ask(True)
         elif self.hot:
             self.list.ask(False)
+        self.point()
         self.update()
 
     def enterEvent(self, _):
@@ -220,6 +239,7 @@ class Handles(QWidget):
 
     def leaveEvent(self, _):
         self.hot = ""
+        self.point()
         self.update()
         self.later.start()
 
@@ -237,6 +257,9 @@ class Handles(QWidget):
             self.list.drop()
         elif key == "edit":
             desk.edit(self.tile)
+        elif key in PADS:
+            self.tile.pad().act(key)
+            self.update()
 
     def paintEvent(self, _):
         p = painter(self)
@@ -245,8 +268,13 @@ class Handles(QWidget):
         p.setPen(Qt.NoPen)
         p.setBrush(QColor("#0B0B0C"))
         p.drawRoundedRect(QRectF(self.rect()), self.HIGH / 2, self.HIGH / 2)
-        for key, box in self.cells().items():
-            if self.hot == key:
+        cells, now = self.cells(), self.tile.pad().here() if self.tile.pad() is not None else ()
+        if PADS.keys() & cells.keys():
+            p.setPen(QPen(QColor(255, 255, 255, 52), 1.5))
+            for x in (cells["todo"].left() - 5, cells["date"].right() + 5):
+                p.drawLine(QPointF(x, self.HIGH / 2 - 7), QPointF(x, self.HIGH / 2 + 7))
+        for key, box in cells.items():
+            if self.hot == key or key in now:
                 p.setPen(Qt.NoPen)
                 p.setBrush(QColor(255, 255, 255, 36))
                 p.drawRoundedRect(box, 14, 14)
@@ -258,7 +286,7 @@ class Handles(QWidget):
                 for n in range(6):
                     p.drawEllipse(QRectF(box.center().x() - 7.6 + n % 3 * 6, box.center().y() - 4.6 + n // 3 * 6, 3.2, 3.2))
             else:
-                side = 14 if key == "edit" else 12
+                side = 17 if key in PADS else 14 if key == "edit" else 12
                 at = box.center()
                 art.sign(p, key, QRectF(at.x() - side / 2, at.y() - side / 2, side, side), "#FFFFFF")
 
@@ -293,6 +321,10 @@ class Tile(QWidget):
         tune(self.alive)
         self.alive.timeout.connect(self.live)
         self.fit()
+
+    def pad(self):
+        """Поле «Заметки» или None."""
+        return self.inputs.get("note")
 
     def title(self):
         return self.one["data"].get("name") or "Свой виджет" if self.own else self.kind.name
@@ -357,11 +389,12 @@ class Tile(QWidget):
             for name, place_, hint, many in wanted:
                 item = self.inputs.get(name)
                 if item is None:
-                    item = self.inputs[name] = QPlainTextEdit(self) if many else QLineEdit(self)
+                    data = self.one["data"]
+                    item = self.inputs[name] = Pad(self, str(data.get("text", "")), data.get("rows")) if many else QLineEdit(self)
                     item.setAccessibleName(hint)
                     if many:
-                        item.setPlainText(str(self.one["data"].get("text", "")))
-                        item.textChanged.connect(lambda item=item: self.note(item.toPlainText()))
+                        item.textChanged.connect(lambda item=item: item.busy or self.note(item))
+                        item.cursorPositionChanged.connect(self.handles.update)
                     else:
                         item.returnPressed.connect(lambda name=name: self.enter(name))
                 item.setPlaceholderText(hint)
@@ -372,6 +405,9 @@ class Tile(QWidget):
                 palette.setColor(palette.ColorRole.PlaceholderText, mute)
                 item.setPalette(palette)
                 item.setStyleSheet(f"background: transparent; border: 0; color: {ink}; font-size: {round(14 * self.k)}px; font-weight: 600; padding: 0 {0 if many else round(12 * self.k)}px; selection-background-color: {T["ac"]};")
+                if many:
+                    vivid = look.vivid()
+                    item.tint(self.k, ink, mute, *(("#B9501A", "#FFFFFF") if style == "scene" else (vivid.accent, vivid.on_accent)))
                 item.show()
         if self.handles.isVisible():
             self.handles.place()
@@ -391,8 +427,13 @@ class Tile(QWidget):
         self.one["data"]["kept"] = kept
         self.desk.later.start()
 
-    def note(self, words):
-        self.one["data"]["text"] = words[:4000]
+    def note(self, pad):
+        """Текст отдельно, приметы строк отдельно: прежние версии откроют заметку как простой текст."""
+        data, words = self.one["data"], pad.toPlainText()[:LIMIT]
+        data["text"], rows = words, pad.rows()[:words.count("\n") + 1]
+        data.pop("rows", None)
+        if any(rows):
+            data["rows"] = rows
         self.desk.later.start()
 
     def enter(self, name):
@@ -507,6 +548,8 @@ class Tile(QWidget):
     # --- вид ---
     def beat(self, now):
         """Раз в секунду: перерисовываемся, только если что-то поменялось."""
+        if self.pad() is not None:
+            self.pad().turn_day()
         if self.kind is None or now - self.asked < self.kind.every - .1:
             return
         self.asked = now
@@ -541,7 +584,7 @@ class Tile(QWidget):
             if paper is not None:
                 at, k = at - QPointF(screen.geometry().topLeft()), paper.width() / max(1, screen.geometry().width())
                 spot = QRectF(at.x() * k, at.y() * k, box.width() * k, box.height() * k)
-        plate(p, box, look, paper, spot, self.corner_of(box))
+        plate(p, box, look, paper, spot, self.corner_of(box), self.own or look.style == "scene")
 
 
 class Desk(QObject):

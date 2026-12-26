@@ -16,6 +16,7 @@ from PySide6.QtGui import QImage
 
 from .. import bridge, store, toolwork
 from ..phonecam import cert, pipe, server
+from ..scan import flat, stack
 from . import join, leaf, paper, reading, revive
 from .reader import trace
 
@@ -152,14 +153,23 @@ def steady(rows, high, least=5):
     return [r for r in rows if len({o[0] for o in rows if abs(o[1] - r[1]) < near}) >= least]
 
 
-def straight(image, quad=None):
-    """Фото или скан → ровный лист. Без углов ищем их сами; не нашлись — лист и так во весь кадр."""
+def straight(image, quad=None, sure=True):
+    """Фото или скан → ровный лист: по краю бумаги и по самим линейкам. Без углов ищем их сами; не нашлись — лист и так
+    во весь кадр. sure=False — рамка осталась от живого кадра, край по ней не уточнить."""
     if quad is None:
         quad = leaf.find(image)
         if quad is not None and (paper.area(quad) > .96 or cut(image, quad)):
             quad = None
-    flat = paper.flatten(image, quad) if quad is not None else image
-    return paper.level(paper.upright(flat))
+    if quad is None:
+        image = paper.upright(image.convert("RGB"))
+        lay = flat.settle(image, flat.WHOLE, image.size, bend=False)
+        made = image if lay.move is None and lay.lean is None and not lay.turn else lay.draw(image)
+    else:
+        around = np.asarray(quad, float)
+        if paper.upright(paper.flatten(image, around, 1400)).width != paper.flatten(image, around, 1400).width:
+            around = np.roll(around, 1, 0)              # лежал боком
+        made = flat.straighten(image, around, bend=sure)
+    return paper.level(made)
 
 
 def holes(pages):
@@ -201,6 +211,8 @@ class Session(QObject):
         self.closed = threading.Event()
         self.by_hand = False
         self.shakes = 0             # сколько раз подряд снимок смазался
+        self.misses = 0             # и сколько раз лист ушёл из кадра
+        self.spare = None           # ещё один кадр той же серии: где-то он резче главного
         self.own, self.given = False, None      # телефон ищет лист и снимает сам; его контур к снимку
         self.resting = False        # на телефоне нажали «Готово»: камера погашена, связь ещё держим
         self.waiting = 0.0          # снимок заказан и ещё не пришёл
@@ -221,7 +233,7 @@ class Session(QObject):
         try:
             pair = cert.ensure(store.data_dir() / "phonecam", self.ip)
             self.hub = server.Hub(self.ip, {"mode": "video"}, self.got_frame, None, pair, page=PAGE,
-                                  photo=self.got_photo, heard=self.heard, limit=PHOTO)
+                                  photo=self.got_photo, spare=self.got_spare, heard=self.heard, limit=PHOTO)
             self.hub.accent = accent
             words = self.words
             self.hub.words = lambda page: leaf.embed(words(page) if words else page)
@@ -274,8 +286,12 @@ class Session(QObject):
         self.latest = data
         self.fresh.set()
 
+    def got_spare(self, data):
+        self.spare = data
+
     def got_photo(self, data):
-        self.photos.put(data)
+        spare, self.spare = self.spare, None
+        self.photos.put((data, spare))
         self.tell({"t": "got"})     # дошёл: телефон может его забыть
 
     def heard(self, message):
@@ -290,6 +306,7 @@ class Session(QObject):
             if self.fixing:
                 self.ask()
         elif kind == "quad":
+            self.spare = None               # началась передача нового снимка: чужой запасной кадр ему не нужен
             try:
                 quad = np.asarray(message.get("q"), float)
                 self.given = quad if quad.shape == (4, 2) and np.isfinite(quad).all() and np.abs(quad).max() < 2 else None
@@ -342,11 +359,13 @@ class Session(QObject):
     def develop(self):
         while not self.closed.is_set():
             try:
-                data = self.photos.get(timeout=.3)
+                data, spare = self.photos.get(timeout=.3)
             except queue.Empty:
                 continue
             try:
                 image = ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert("RGB")
+                if spare:
+                    image = self.sharper(image, spare)
                 self.mend(image) if self.fixing else self.take(image)
             except Exception:
                 self.tell({"t": "again", "hint": "blur"})
@@ -357,6 +376,14 @@ class Session(QObject):
             self.waiting = 0.0
             self.changed.emit()
 
+    @staticmethod
+    def sharper(image, spare):
+        """Главный кадр серии, а где он смазан — куски второго."""
+        try:
+            return stack.merge([image, ImageOps.exif_transpose(Image.open(io.BytesIO(spare))).convert("RGB")])[0]
+        except Exception:
+            return image                    # не сложилось: лучший кадр и сам по себе годится
+
     def tell(self, message):
         if self.hub:
             self.hub.tell(message)
@@ -366,11 +393,25 @@ class Session(QObject):
         quad, self.given = self.given, None
         return self.seen["quad"] if quad is None else quad
 
-    def take(self, image):
-        quad, live = leaf.find(image), self.live_quad()
+    def corners(self, image):
+        """Углы листа на снимке: (рамка или None, можно ли ей верить). Живой кадр снят на миг раньше, и рука могла уйти:
+        его рамка только подсказывает, где искать, а верим ей, лишь когда на снимке там правда край бумаги."""
+        live, quad = self.live_quad(), leaf.find(image)
         if quad is None and live is not None:
-            quad = live            # на снимке край не нашёлся — берём из живого кадра
-        page = Page(straight(image, quad))
+            quad = leaf.near(image, live)
+        if quad is not None:
+            return quad, True
+        return (None, False) if live is None else (np.asarray(live, float), flat.holds(image, live))
+
+    def take(self, image):
+        quad, sure = self.corners(image)
+        by_hand, self.by_hand = self.by_hand, False
+        if not by_hand and not self.resting and self.misses < 2 and quad is not None and (not sure or paper.cut(paper.grey(image, paper.LIVE), quad)):
+            self.misses += 1            # камеру дёрнули: лист ушёл из рамки или за край снимка
+            self.watcher.rearm()
+            return self.tell({"t": "again", "hint": "back" if sure else "hold"})
+        self.misses = 0
+        page = Page(straight(image, quad, sure))
         page.shot, page.corners = shot_of(image, quad)
         if len(paper.staves(paper.grey(page.flat, 1800))) < 3:
             self.watcher.rearm()
@@ -381,7 +422,6 @@ class Session(QObject):
             return self.tell({"t": "again", "hint": "shake"})
         self.shakes = 0
         again = next((p for p in self.pages if paper.alike(p.face, page.face) > paper.SAME), None)
-        by_hand, self.by_hand = self.by_hand, False
         if again is not None and not by_hand:
             self.watcher.taken([p.face for p in self.pages])
             return self.tell({"t": "again", "hint": "next"})

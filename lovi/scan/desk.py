@@ -370,7 +370,7 @@ class Desk(base.Desk):
         body = QRectF(stage.center().x() - wide / 2, stage.bottom() - 46, wide, 46)
         soft = bool(page.spots)
         if soft or page.error:
-            line = page.error or f"Снимок {page.spots[0][4]}: лучше переснять"
+            line = page.error or ("Темно: лучше переснять" if page.spots[0][4] == "темно" else "Размыто: лучше переснять" if page.soft else "Местами размыто")
             p.setFont(face(12, 700))
             long = p.fontMetrics().horizontalAdvance(line) + 48
             note = QRectF(stage.center().x() - long / 2, stage.top() + 10, long, 32)

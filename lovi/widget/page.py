@@ -20,9 +20,9 @@ from ..widgets import T, animate, reduced_motion
 from . import ask, shelf
 from ..pet import signs  # noqa: F401  значки вкладок и стилей
 from .desk import plate, shared
+from .create import Sketch
 from .kinds import KINDS, Look
 from .shop import Shop, scene
-from .steps import invite
 from .styles import inks
 
 SIDE, GAP = 22, 14
@@ -46,8 +46,15 @@ class Gallery(QWidget):
         self.alive = QTimer(self)            # карточка под мышью живёт, остальные стоят
         tune(self.alive)
         self.alive.timeout.connect(self.live)
+        self.sketch = Sketch(self, lambda: self.cell(0), lambda: bool(self.hot) and self.hot[0] == 0)      # плашка «Создать» живёт сама
         self.setMouseTracking(True)
         self.setAccessibleName("Галерея виджетов")
+
+    def showEvent(self, _):
+        self.sketch.run(True)
+
+    def hideEvent(self, _):
+        self.sketch.run(False)
 
     def items(self):
         return [("new", None)] + [("mine", m) for m in self.page.desk.state["mine"]] + [("kind", KINDS[k]) for k in KINDS]
@@ -104,7 +111,7 @@ class Gallery(QWidget):
         sort, one = item
         if sort == "new":
             return "M"
-        return one["s"] if sort == "mine" else self.pick.get(one.key, one.sizes[0] if one.key in ("clock", "mic") else one.sizes[-1] if one.key == "pcs" else one.sizes[0])
+        return one["s"] if sort == "mine" else self.pick.get(one.key, one.sizes[0] if one.key in ("clock", "mic") else one.sizes[-1] if one.key == "pcs" else "M" if one.key == "note" else one.sizes[0])
 
     def zones(self, n, item):
         """Размеры и кнопка «поставить» внутри карточки."""
@@ -132,6 +139,7 @@ class Gallery(QWidget):
         hot = self.hit(event.position())
         if hot != self.hot:
             self.hot = hot
+            self.sketch.wake()
             self.stir()
             self.setCursor(Qt.PointingHandCursor if hot else Qt.ArrowCursor)
             self.setToolTip({"add": "Поставить на стол", "gone": "Удалить из своих"}.get(hot[1], "") if hot else "")
@@ -235,7 +243,7 @@ class Gallery(QWidget):
                 continue
             (sort, one), size = item, self.size_of(item)
             if sort == "new":
-                invite(p, box, self.warm.get(n, 0.0), self.phases.get(n, 0.0))
+                self.sketch.paint(p, box, "widget")
                 continue
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(T["card"]))
@@ -253,7 +261,7 @@ class Gallery(QWidget):
             if paper is not None:
                 s = max(stage.width() / paper.width(), stage.height() / paper.height())
                 spot = QRectF(paper.width() / 2 - w * k / s / 2, paper.height() / 2 - h * k / s / 2, w * k / s, h * k / s)
-            plate(p, inner, look, paper, spot if paper is not None else None)
+            plate(p, inner, look, paper, spot if paper is not None else None, hidden=sort == "mine" or look.style == "scene")
             if sort == "mine":
                 shot = self.shot(one)
                 if shot is not None:

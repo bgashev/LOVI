@@ -18,7 +18,6 @@ from .store import MARKER, libs_dir
 
 PACKAGES = ["yt-dlp", "yt-dlp-ejs", "gallery-dl"]
 MODULES = ("yt_dlp", "yt_dlp_ejs", "gallery_dl")
-ENTRY = Path(__file__).resolve().parent.parent / "main.py"
 
 
 def _get(url) -> bytes:
@@ -87,11 +86,9 @@ def fetch(report=lambda text: None) -> str:
 
 def verify(folder) -> None:
     """Запускает отдельную копию LOVI на новом наборе: сломанный не пройдёт."""
-    command = [sys.executable]
-    if not getattr(sys, "frozen", False):
-        command.append(str(ENTRY))
+    from . import roles
     result = subprocess.run(
-        command + ["--engine-check", str(folder)], stdin=subprocess.DEVNULL,
+        roles.command("loader", "--engine-check", str(folder)), stdin=subprocess.DEVNULL,
         capture_output=True, timeout=180,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     if result.returncode:

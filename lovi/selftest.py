@@ -574,6 +574,20 @@ def run_selftest(report_path) -> int:
             raise RuntimeError(f"озвучка не загрузилась: {out.returncode}")
         return "озвучка на месте"
 
+    def helpers():
+        """Помощники со своими именами в диспетчере задач: каждый запускается своим файлом."""
+        from . import roles
+        if os.name != "nt" or not getattr(sys, "frozen", False):
+            return "только в сборке для Windows"
+        for role, (file, _) in roles.ROLES.items():
+            out = subprocess.run(roles.command(role, "--role-check"), capture_output=True, timeout=90, creationflags=0x08000000)
+            said = out.stdout.decode("utf-8", "replace").strip()
+            if said != file:
+                raise RuntimeError(f"{file}: код {out.returncode}, ответ {said!r} {out.stderr.decode('utf-8', 'replace')[-300:]}")
+        return f"{len(roles.ROLES)} на месте"
+
+    check("helpers", helpers)
+
     def desk_side():  # Dock и «Чинить раскладку»: всё, что просит у Windows, отвечает на настоящей системе
         from .hotkey import spell
         if spell.judge("ghbdtn/") != "привет.":
@@ -632,8 +646,8 @@ def run_selftest(report_path) -> int:
         if keeper.bars():                                           # панель спрятали, «программа» умерла — сторож вернул
             was = keeper.state()
             dummy = subprocess.Popen(["ping", "-n", "60", "127.0.0.1"], stdout=subprocess.DEVNULL, creationflags=0x08000000)
-            own = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "main.py"]
-            dog = subprocess.Popen([*own, "--dock-keeper", str(dummy.pid), str(was)], creationflags=0x08000000)
+            from . import roles
+            dog = subprocess.Popen(roles.command("dock", "--dock-keeper", str(dummy.pid), str(was)), creationflags=0x08000000)
             quiet = 0
             for _ in range(24):                                     # как в программе: Проводник показал снова — прячем снова
                 if keeper.seen():

@@ -744,15 +744,9 @@ def cookie_options(settings) -> dict:
     return {}
 
 
-ENTRY = Path(__file__).resolve().parent.parent / "main.py"
-
-
 def gallery_command(settings, extra, url) -> list:
-    if getattr(sys, "frozen", False):
-        cmd = [sys.executable, "--gallery-dl"]
-    else:
-        cmd = [sys.executable, str(ENTRY), "--gallery-dl"]
-    cmd += ["--config-ignore", *extra]
+    from . import roles
+    cmd = roles.command("loader", "--gallery-dl", "--config-ignore", *extra)
     mode = settings.get("cookies_mode")
     if mode == "firefox":
         cmd += ["--cookies-from-browser", "firefox"]

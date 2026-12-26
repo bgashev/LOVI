@@ -23,7 +23,7 @@ from ..touchpad.server import MAGIC, frame
 
 PAGE = Path(__file__).with_name("page.html")
 LIMIT = 3 * 1024 * 1024  # самый большой кадр
-VIDEO, AUDIO, PHOTO = 1, 2, 3
+VIDEO, AUDIO, PHOTO, SPARE = 1, 2, 3, 4      # SPARE — запасной кадр той же серии, идёт перед PHOTO
 SILENT = 5.0  # телефон в режиме POST молчит дольше — ушёл
 
 CHOICES = {"mode": ("both", "video", "audio"), "facing": ("user", "environment"),
@@ -126,11 +126,11 @@ class Hub:
     """Что пришло с телефона. video(jpeg) и audio(pcm, частота) зовутся из потоков сети."""
 
     def __init__(self, host="127.0.0.1", settings=None, video=None, audio=None, certificate=None,
-                 port=0, page=PAGE, photo=None, heard=None, limit=LIMIT):
+                 port=0, page=PAGE, photo=None, heard=None, limit=LIMIT, spare=None):
         """page — какую страницу открыть телефону, photo(jpeg) — крупный снимок, heard(сообщение) —
         слова страницы, которых мы не знаем: ими пользуется сканер нот."""
         self.host = host
-        self.page, self.photo, self.heard, self.limit = Path(page), photo, heard, limit
+        self.page, self.photo, self.spare, self.heard, self.limit = Path(page), photo, spare, heard, limit
         self.words = lambda page: page      # своя надпись на общей странице (сканер нот и просто «Сканер»)
         self.settings = clean_settings(settings or {})
         self.video, self.audio = video, audio
@@ -256,6 +256,8 @@ class Hub:
                 self.video(body)
         elif kind == PHOTO and self.photo and body[:2] == b"\xff\xd8":
             self.photo(body)
+        elif kind == SPARE and self.spare and body[:2] == b"\xff\xd8":
+            self.spare(body)
         elif kind == AUDIO and self.audio and len(body) % 2 == 0:
             self.audio(body, self.rate)
 

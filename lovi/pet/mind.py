@@ -41,6 +41,8 @@ class Mind:
         self.goal, self.look, self.wall, self.tx = None, None, None, 0.0
         self.flip, self.spin, self.fly, self.dur, self.par, self.open, self.may = 0.0, 0, 0.0, 1.0, 0.0, False, False
         self.mouse, self.rush, self.puffs, self.rested = None, 0.0, [], False
+        self.age = 0.0                          # сколько уже занят этим делом
+        self.belly, self.slip, self.rise = False, 0.0, False    # собрался ехать на пузе; насколько уже лёг; встаёт
         # сценки: что играет, куда идёт ради неё, рост и полуширина героя, где человек тащит файл
         self.scene, self.errand, self.words, self.tall, self.half = None, None, None, 42.0, 17.0
         self.let = False                 # стряхнули: этот файл ему не отдадут, пока его не отпустят
@@ -84,7 +86,7 @@ class Mind:
         return self.rnd.uniform(a, b) if b > a else (a + b) / 2
 
     def go(self, st, t):
-        self.st, self.t = st, t
+        self.st, self.t, self.age = st, t, 0.0
 
     def fall(self):
         self.on, self.vx, self.vy, self.may = None, 0.0, 0.0, False
@@ -126,7 +128,7 @@ class Mind:
         others = [s for s in self.stands() if s is not here]
         if self.errand and self.run() or self.fun <= 0 and self.errand is None and self.rnd.random() < .4 and self.trick():
             return
-        rested, self.rested = self.rested, False
+        rested, self.rested, self.belly = self.rested, False, False
         if rested and self.rnd.random() < STROLL[self.mood] and (self.down() or self.stroll()):
             return
         if r < (.18 if here is self.floor else .34):    # на полу больше гуляет, чем скачет
@@ -145,7 +147,8 @@ class Mind:
             self.dir = 1 if self.look.x + self.look.w / 2 > self.x else -1
             return self.go("sit", self.between(1.2, 2.6) / quick)
         if r < .91:
-            return self.go(f"own{self.rnd.randrange(5)}", self.between(3, 4.4))
+            n, data = self.rnd.randrange(5), body.HEROES[self.hero].data or {}
+            return self.go(f"own{n}", data["acts"][n]["loop"] if data.get("story") else self.between(3, 4.4))
         if r < .935:
             return self.go("dance", self.between(2.5, 4))
         if r < .96 or self.mood == "quick":
@@ -242,8 +245,35 @@ class Mind:
         if abs(self.tx - self.x) <= 14:
             return False
         self.dir = 1 if self.tx > self.x else -1
+        self.belly = abs(self.tx - self.x) > 130 and self.slick() and self.rnd.random() < .7
         self.go("walk", 12)
         return True
+
+    def slick(self):
+        """Умеет ли герой кататься на пузе."""
+        return bool((body.HEROES[self.hero].data or {}).get("slide"))
+
+    def glide(self, d, pace):
+        """Плюхнулся, едет, у цели тормозит и встаёт. Врезался в виджет — отскочил и смотрит на него."""
+        if self.rise:
+            self.slip -= d / .26
+            if self.slip <= 0:
+                self.slip, self.sq, self.sv = 0.0, .84, 3.0
+                self.go("gaze" if self.wall else "idle", .7)
+            return
+        was, self.slip = self.slip, min(1.0, self.slip + d / .3)
+        if was < .5 <= self.slip:
+            self.sq = .8
+            for _ in range(6):
+                self.puffs.append([self.x + self.dir * 20, self.y - 2, self.dir * self.between(20, 90), self.between(-70, -20), 0.0, self.between(2, 5)])
+        left = (self.tx - self.x) * self.dir
+        self.x += self.dir * min(pace * 3.3, 34 + max(0.0, left) * 2.6) * d
+        for w in self.walls:
+            if w is not self.on and w.y + 8 < self.y and self.y - 22 < w.y + w.h and w.x < self.x + self.dir * 30 < w.x + w.w:
+                self.x, self.wall, self.look = w.x - 30 if self.dir > 0 else w.x + w.w + 30, w, "up"
+                self.sq, self.rise = .62, True
+                return
+        self.rise = left <= 3 or self.t < 0
 
     # --- зажали ---
     def squeeze(self):
@@ -304,12 +334,15 @@ class Mind:
     # --- шаг ---
     def step(self, d):
         self.t -= d
+        self.age += d
         self.blink -= d
         if self.blink < -.13:
             self.blink = self.between(1.5, 4.5)
         self.par += ((1.0 if self.open else 0.0) - self.par) * min(1, d * (9 if self.open else 6))
         if self.par < .02:
             self.par = 0.0
+        if self.st != "slide":
+            self.slip, self.rise = 0.0, False
         if self.st not in ("air", "crouch"):
             self.open, self.spin, self.flip, self.may = False, 0, 0.0, False
         self.sv += (1 - self.sq) * 260 * d - self.sv * 13 * d
@@ -392,8 +425,13 @@ class Mind:
                 if w is not self.on and w.y + 8 < self.y and self.y - 30 < w.y + w.h and w.x < self.x + self.dir * 17 < w.x + w.w:
                     self.x, self.wall = w.x - 17 if self.dir > 0 else w.x + w.w + 17, w
                     return self.go("push", self.between(1, 1.8))
+            if self.belly and self.t < 12 - 46 / pace:              # короткий разбег, и на пузо
+                self.belly = False
+                return self.go("slide", 6)
             if (self.tx - self.x) * self.dir <= 0 or self.t < 0:
                 self.go("idle", self.between(.2, .8) / quick)
+        elif self.st == "slide":
+            self.glide(d, pace)
         elif self.st == "push":
             self.ph += d * 7
             if self.t < 0:
@@ -472,4 +510,4 @@ class Mind:
         if s is not None:
             return body.Hero(st=s.st, t=1.0, sq=s.sq, dir=s.dir, ph=s.ph, blink=self.blink, vx=0.0, look=True, gz=s.gz, flip=0.0, par=0.0, x=x, y=y)
         return body.Hero(st=self.st, t=max(0.0, self.t), sq=self.sq, dir=self.dir, ph=self.ph, blink=self.blink, vx=self.vx, look=bool(self.look), gz=self.gaze(),
-                         flip=self.flip, par=self.par, x=x, y=y)
+                         flip=self.flip, par=self.par, slip=self.slip, age=self.age, x=x, y=y)

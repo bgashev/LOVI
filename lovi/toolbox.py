@@ -91,6 +91,7 @@ TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr
          ("viewtorrent", "Торрент", "Загрузки", "tool.view_torrent"))
 INSIDE_PHOTO = ("photo", "cutout", "upscale")  # режимы «Photo», отдельных карточек нет
 SOON = ()  # капсула «В разработке»: сейчас таких нет
+FRESH = ("widget", "dock", "hotkey", "qwerty", "clicker")  # «NEW» в углу, пока инструмент не открыли
 PDF_OLD = {"split": 1, "join": 1, "order": 1}  # бывшие инструменты: теперь режим «Страницы»
 VIEWERS = {"viewphoto": "photo", "viewplayer": "player", "viewpdf": "pdf", "viewcdr": "cdr",
            "viewarchive": "archive", "viewtorrent": "torrent"}
@@ -3815,6 +3816,7 @@ class Toolbox(QWidget):
             if key in INSIDE_PHOTO:
                 continue
             card = Row(key, name, note, self, soon=key in SOON)
+            card.set_fresh(key in FRESH and key not in self.met())
             card.clicked.connect(lambda _=False, key=key: self.press_card(key))
             card.pin_asked.connect(lambda card=card: self.pins.toggle(card))
             card.carried.connect(lambda at, card=card: self.pins.carry(card, at))
@@ -4145,6 +4147,7 @@ class Toolbox(QWidget):
         self.waiting = []
         self.page = page
         self.pins.visited(key)
+        self.meet(key)
         if self.group and key not in next(c[4] for c in CATEGORIES if c[0] == self.group):
             self.group = None
         self.arrange()
@@ -4160,6 +4163,19 @@ class Toolbox(QWidget):
         self.moved.emit()
         if cover is not None:
             cover.go(page, lambda cost: self.opened(key, page, cost))
+
+    def met(self):
+        """Какие новинки уже открывали: им «NEW» больше не нужна."""
+        kept = self.host.settings.get("met")
+        return kept if isinstance(kept, list) else []
+
+    def meet(self, key):
+        if key in FRESH and key not in self.met():
+            self.host.settings["met"] = [*self.met(), key]
+            appstore.save_settings(self.host.settings)
+            for card in self.cards:
+                if card.key == key:
+                    card.set_fresh(False)
 
     def costs(self):
         """Сколько собирался каждый инструмент на этом компьютере, мс."""

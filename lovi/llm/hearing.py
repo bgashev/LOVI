@@ -20,8 +20,8 @@ live = set()
 
 
 def command(folder):
-    from ..analysis import apart
-    return [*apart.command("")[:-2], "--listen", str(folder)]
+    from .. import roles
+    return roles.command("speech", "--listen", str(folder))
 
 
 class Gone(Exception):

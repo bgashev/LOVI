@@ -46,6 +46,23 @@ class Behaviour(unittest.TestCase):
             self.assertLessEqual({"walk", "sit", "air", "dance", "ball", "own0", "own4"} | ({"sleep"} if mood != "quick" else set()), seen)
             self.assertGreater(len(places), 9)
 
+    def test_penguin_slides_on_belly(self):
+        """Далеко едет на пузе и встаёт, прежде чем пойти дальше. Занятия играет целиком, а кто не умеет ездить, ходит пешком."""
+        hero = next(n for n, h in enumerate(body.HEROES) if h.key == "penguin")
+        one, slid, played = born(3, hero), 0, []
+        for _ in range(60 * 900):
+            was, age, slip = one.st, one.age, one.slip
+            one.step(1 / 60)
+            slid += was != "slide" and one.st == "slide"
+            self.assertTrue(one.st == "slide" or not one.slip, one.st)
+            if was == "slide" and one.st in ("idle", "gaze"):
+                self.assertLess(slip, .2)                       # встал, а не прыгнул из лежачего в стоячее
+            if was.startswith("own") and one.st != was and one.on is not None:
+                played.append(age - body.HEROES[hero].data["acts"][int(was[3])]["loop"])
+        self.assertGreater(slid, 20)
+        self.assertTrue(played and all(abs(v) < .1 for v in played), played)
+        self.assertFalse(born(3, 1).slick())
+
     def test_parachute_only_when_meant(self):
         """Купол — только если сам спрыгнул с высоты или его бросили сверху."""
         opened = 0

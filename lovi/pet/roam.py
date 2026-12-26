@@ -14,7 +14,7 @@ from ..studio import menu
 from . import body, looks, mind, own, props, scenes, signs, things  # noqa: F401  own добавляет своих
 
 SIZE = 1.25                     # точек экрана в единице рисунка, если размер обычный
-BUSY = ("walk", "air", "push", "crouch", "held", "squish", "poof", "pop", "scene")
+BUSY = ("walk", "slide", "air", "push", "crouch", "held", "squish", "poof", "pop", "scene")
 
 
 def index(key):
@@ -367,7 +367,7 @@ class Roam(QWidget):
             if m.on is not None and m.st not in ("poof", "squish"):
                 p.setPen(Qt.NoPen)
                 p.setBrush(QColor(0, 0, 0, 70))
-                p.drawEllipse(QPointF(0, 1), 17, 3.4)
+                p.drawEllipse(QPointF(0, 1), 17 + 12 * m.slip, 3.4)
             p.save()
             looks.draw(p, m.hero, m.pose(), self.clock, look, k)
             p.restore()

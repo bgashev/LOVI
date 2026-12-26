@@ -1346,9 +1346,9 @@ def after(x, o, t, high, hearts=False, i=-1):
 
 def fresh():
     """Добавить к десяти тех, кто описан деталями."""
-    from . import five, kin
+    from . import five, kin, penguin
     del HEROES[FIRST:]
-    HEROES.extend(kin.hero(key, kin.check(data)) for key, data in five.ALL)
+    HEROES.extend(kin.hero(key, kin.check(data)) for key, data in (*five.ALL, ("penguin", penguin.PENGUIN)))
 
 
 FIRST = len(HEROES)

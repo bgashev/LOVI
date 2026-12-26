@@ -18,7 +18,7 @@ import wave
 
 import numpy as np
 
-from .. import engine as downloader, toolwork
+from .. import roles, toolwork
 from ..neural import device
 from . import dsp
 
@@ -98,11 +98,8 @@ JOBS = {"read": read, "hear": hear}
 
 
 # --- со стороны окна -----------------------------------------------------------------
-def command(folder):
-    base = [sys.executable]
-    if not getattr(sys, "frozen", False):
-        base.append(str(downloader.ENTRY))
-    return base + ["--analysis", folder]
+def command(folder, role="sound"):
+    return roles.command(role, "--analysis", folder)
 
 
 LINGER = 240.0      # с: столько процесс с открытой нейросетью ждёт следующего дела
@@ -122,14 +119,16 @@ def _listen(process):
     return process
 
 
-def _sitter():
-    """Процесс, который не выходит после дела: нейросеть в нём уже открыта."""
+def _sitter(role):
+    """Процесс, который не выходит после дела: нейросеть в нём уже открыта. Чужую роль не берём: имя в диспетчере было бы не то."""
     with _pool:
-        while resting:
-            process, _ = resting.pop()
-            if process.poll() is None:
-                return process
-    return _listen(_spawn(None))
+        for item in [item for item in reversed(resting) if item[0].role == role]:
+            resting.remove(item)
+            if item[0].poll() is None:
+                return item[0]
+    process = _listen(_spawn(None, role))
+    process.role = role
+    return process
 
 
 def _rest(process):
@@ -148,10 +147,10 @@ def _rest(process):
     timer.start()
 
 
-def _spawn(folder):
+def _spawn(folder, role):
     env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
     quiet = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
-    line = command(folder) if folder else [*command("")[:-2], "--analysis-stay"]
+    line = command(folder, role) if folder else roles.command(role, "--analysis-stay")
     return subprocess.Popen(line, stdin=subprocess.DEVNULL if folder else subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.DEVNULL, env=env, encoding="utf-8", errors="replace",
                             creationflags=quiet)
@@ -164,7 +163,7 @@ def run(job, ask, audio=None, progress=lambda *_: None, cancelled=lambda: False,
     работы готова; litter — файлы, которые не должны остаться, если дело не доведено до конца.
     stay — процесс не выходит, а ждёт следующего такого же дела."""
     folder = tempfile.mkdtemp(prefix="lovi-apart-")
-    process, whole = None, False
+    process, whole, role = None, False, roles.JOBS.get(job, "sound")
     try:
         try:
             with open(os.path.join(folder, "ask.pkl"), "wb") as file:
@@ -174,11 +173,11 @@ def run(job, ask, audio=None, progress=lambda *_: None, cancelled=lambda: False,
             for name, value in (arrays or {}).items():
                 np.save(os.path.join(folder, name + ".npy"), value)
             if stay:
-                process = _sitter()
+                process = _sitter(role)
                 process.stdin.write(folder + "\n")
                 process.stdin.flush()
             else:
-                process = _spawn(folder)
+                process = _spawn(folder, role)
         except OSError as problem:
             raise Unavailable(str(problem)) from None
         live.add(process)

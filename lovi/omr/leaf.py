@@ -128,8 +128,26 @@ def find(image):
     first = look(image)["quad"]
     if first is None:
         return None
+    again = closer(image, first, 14)
+    return np.clip(order(first if again is None else again), 0, 1)
+
+
+def near(image, quad):
+    """Лист там, где его видел живой кадр, или чуть в стороне: рука дёрнулась. None — рядом листа нет."""
+    first = np.asarray(quad, float)
+    for far in (34, 14):
+        again = closer(image, first, far)
+        if again is None:
+            return None
+        first = again
+    return np.clip(order(first), 0, 1)
+
+
+def closer(image, first, far):
+    """Второй взгляд, крупнее: лист из рамки first занимает почти весь вход сети. far — на сколько точек входа рамка могла ошибиться."""
     size = np.array(image.size, float)
-    at = np.array([[24, 28], [168, 28], [168, 228], [24, 228]], float)      # сюда ляжет лист во втором взгляде
+    pad = max(0, far - 14) * .5
+    at = np.array([[24 + pad, 28 + pad], [168 - pad, 28 + pad], [168 - pad, 228 - pad], [24 + pad, 228 - pad]], float)      # сюда ляжет лист
     side = np.linalg.norm((np.roll(first, -1, 0) - first) * size, axis=1)
     if side[0] + side[2] > side[1] + side[3]:
         first = np.roll(first, 1, 0)                 # лежачий лист кладём стоя: точек на него придётся больше
@@ -139,7 +157,7 @@ def find(image):
     way = across(at, points)
     room = small.transform((WIDE, HIGH), Image.PERSPECTIVE, tuple(way.ravel()[:8]), Image.BICUBIC, fillcolor=(114, 114, 114))
     again = think(room)[0]
-    if again is not None and np.abs(again - at).max() < 14:
-        back = np.c_[again + .5, np.ones(4)] @ way.T
-        first = back[:, :2] / back[:, 2:] / [small.width, small.height]
-    return np.clip(order(first), 0, 1)
+    if again is None or np.abs(again - at).max() >= far:
+        return None
+    back = np.c_[again + .5, np.ones(4)] @ way.T
+    return back[:, :2] / back[:, 2:] / [small.width, small.height]
