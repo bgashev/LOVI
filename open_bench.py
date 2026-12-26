@@ -24,16 +24,14 @@ for k in keys:
     if k in toolbox.FULL: warmup.read(k)
 print('модули прочитаны',flush=True)
 from lovi import curtain
-marks=[]
-real=curtain.Curtain.paintEvent
-def paint(self,e): marks.append((time.perf_counter(),self.t)); real(self,e)
-curtain.Curtain.paintEvent=paint
-for k in keys:
-    w.tools.back(False); spin(.6); w.tools.awoken.add(k); z0=w.size(); marks.clear(); T0=time.perf_counter()
-    try: w.tools.open(k)
-    except Exception as e: print(k,'ОШИБКА',e); continue
-    spin(1.4)
-    m=[t for t,v in marks if v>0]; g=[(b-a)*1000 for a,b in zip(m,m[1:])]
-    cost=(m[0]-T0)*1000 if m else -1
-    print(f"ОТК {k:12} до движения {cost:4.0f} мс, кадров {len(m)}, самый долгий {max(g,default=0):3.0f} мс, средний {sum(g)/max(1,len(g)):3.0f} мс, окно {z0.width()}x{z0.height()}→{w.width()}x{w.height()}",flush=True)
+import cProfile,pstats,io
+real=curtain.Curtain.begin
+def begin(self): real(self); pr.disable()
+curtain.Curtain.begin=begin
+for k in ('timer','qr','touchpad','scanner','notes','record'):
+    w.tools.back(False); spin(.8); w.tools.awoken.add(k); T0=time.perf_counter()
+    pr=cProfile.Profile(); pr.enable(); w.tools.open(k); e=time.perf_counter()+9
+    while time.perf_counter()<e and (w.tools.curtain is None or w.tools.curtain.anim is None): a.processEvents()
+    pr.disable(); t=time.perf_counter()-T0; spin(.8)
+    o=io.StringIO(); pstats.Stats(pr,stream=o).sort_stats('cumtime').print_stats(38); print('ПРОФИЛЬ',k,round(t*1000)); print(chr(10).join(l[20:170] for l in o.getvalue().splitlines()[5:]),flush=True)
 os._exit(0)
