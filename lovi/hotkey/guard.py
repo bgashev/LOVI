@@ -12,7 +12,7 @@ from PySide6.QtCore import QObject, Signal
 from ..dictate import typer
 from . import spell, system
 from .short import match, typed
-from .spell import correct, judge, look_back, often, plain, tongue  # noqa: F401  отсюда их берут страница и проверки
+from .spell import correct, flip, judge, look_back, often, plain, stranger, tongue, typo  # noqa: F401  отсюда их берут страница и проверки
 
 SKIP = ("windowsterminal", "cmd", "powershell", "pwsh", "conhost", "code", "pycharm", "idea", "devenv", "sublime_text", "putty", "mstsc", "keepass", "bitwarden", "1password", "notepad++")
 VAULTS = ("keepass", "bitwarden", "1password", "lastpass")    # здесь молчат и сокращения
@@ -145,6 +145,8 @@ class Guard(QObject):
     fixed = Signal(str, str)            # было, стало
     grown = Signal(str)                 # развернули сокращение
     spared = Signal(str)                # человек вернул слово: больше не трогаем
+    learned = Signal(str)               # незнакомое слово набрали трижды: похоже, оно своё
+    TWICE, USUAL = .35, 3               # секунд между двумя Shift; сколько раз набрать слово, чтобы оно стало своим
     ENDS = {0x20: " ", 0x0D: "\n", 0x09: "\t"}
     LONG = .7                           # дольше этого клавиши не держим ни при каких обстоятельствах
     LOCKS = (0x10, 0xA0, 0xA1, 0x14)    # Shift и Caps слово не рвут
@@ -156,6 +158,10 @@ class Guard(QObject):
         self.word, self.window, self.last = "", None, None      # last: (было, стало, чем кончилось, когда)
         self.leave = set()              # белый список
         self.trail = []                 # до шести слов подряд перед текущим
+        self.line, self.turn = [], None   # все слова с начала фразы, как они на экране; что сейчас переворачиваем
+        self.flipkey, self.typos, self.learn = "shift", False, False
+        self.apps, self.mode, self.seen = {}, "", {}               # программа → off или calm; незнакомые слова только в памяти
+        self.choose, self.tapped, self.clean = None, 0.0, False    # кто перевернёт выделенное; когда отпустили Shift; был ли он один
         self.jobs = queue.Queue()
         self.layout, self.short, self.expand = True, [], None       # чинить ли раскладку; сокращения и кто их вставляет
         self.busy = False               # печатаем сами: себя не слушаем (Mac своих нажатий не помечает)
@@ -249,6 +255,10 @@ class Guard(QObject):
     def end(self, sign, window):
         """Слово кончилось. True — есть что исправить, клавишу придержать."""
         word, self.word = self.word, ""
+        if sign == " " and word:
+            self.line = [*self.line, word][-40:]
+        elif sign != " ":
+            self.line = []
         if not word:
             self.trail = []
             return False
@@ -263,11 +273,34 @@ class Guard(QObject):
             return False
         if self.known is not None and not self.known[0]:
             return False
-        made = correct(word, self.kazakh, trail[-1] if trail else "", .5 if sign != " " else 0.0)
+        calm = self.mode == "calm"                      # «осторожно»: правим только то, в чём уверены
+        made = correct(word, self.kazakh, trail[-1] if trail else "", (.5 if sign != " " else 0.0) + (1.6 if calm else 0))
+        if not made and self.typos and not calm and sign == " ":
+            fixed = typo(word, self.kazakh)
+            made, trail = (fixed, False) if fixed else None, [] if fixed else trail
         if not made:
+            if self.learn and sign == " " and self.known is not None and self.known[1]:
+                self.meet(word)
             return False
         self.jobs.put(("fix", word, made, trail, sign, window))
         return True
+
+    def meet(self, word):
+        """Незнакомое слово. На диск не пишем ничего: третий раз — и оно уходит в белый список, где его видно."""
+        low = stranger(word)
+        if not low or low in self.leave:
+            return
+        self.seen[low] = self.seen.get(low, 0) + 1
+        if len(self.seen) > 300:
+            del self.seen[next(iter(self.seen))]
+        if self.seen.get(low, 0) >= self.USUAL:
+            del self.seen[low]
+            self.leave.add(low)
+            self.learned.emit(low)
+
+    def forget(self):
+        """Курсор в другом месте: что перед ним, больше не знаем."""
+        self.word, self.last, self.trail, self.line, self.turn = "", None, [], [], None
 
     def listen(self):
         from ctypes import wintypes
@@ -296,7 +329,8 @@ class Guard(QObject):
 
         def mouse(code, w, l):
             if code >= 0 and w in (0x201, 0x204):       # щелчок: курсор уже в другом месте
-                self.word, self.last, self.trail, self.known = "", None, [], None
+                self.forget()
+                self.known, self.clean = None, False
             return user.CallNextHookEx(None, code, w, l)
         self.kept = kind(key), kind(mouse)
         hooks = [user.SetWindowsHookExW(13, self.kept[0], None, 0), user.SetWindowsHookExW(14, self.kept[1], None, 0)]
@@ -309,6 +343,14 @@ class Guard(QObject):
 
     def lifted(self, vk):
         """Клавишу отпустили. Нажатие придержали — и отпускание не пропускаем."""
+        if vk in (0x10, 0xA0, 0xA1):
+            now, alone = time.monotonic(), self.clean
+            self.clean = False
+            if alone and self.flipkey == "shift" and now - self.tapped < self.TWICE:
+                self.tapped = 0.0
+                self.ask_flip()
+            else:
+                self.tapped = now if alone else 0.0
         if vk in self.eaten:
             self.eaten.discard(vk)
             return True
@@ -318,7 +360,13 @@ class Guard(QObject):
         """Нажали клавишу. True — придержать: её напечатаем сами, когда исправим слово."""
         board = self.board
         if vk in self.LOCKS:
+            self.clean = vk != 0x14
             return False
+        self.clean, self.tapped = False, 0.0
+        if vk == 0x13 and self.flipkey == "pause" and self.layout and not any(board.down(k) for k in (0x11, 0x12, 0x5B, 0x5C)):
+            self.eaten.add(vk)
+            self.ask_flip()
+            return True
         rude = any(board.down(k) for k in (0x11, 0x12, 0x5B, 0x5C))
         if self.hold and vk not in self.RUDE:
             if time.monotonic() - self.since < self.LONG:
@@ -327,19 +375,21 @@ class Guard(QObject):
                 return True
             self.hold = False
         if rude or vk in self.RUDE:
-            self.word, self.last, self.trail = "", None, []
+            self.forget()
             return False
         window = board.front()
         if window != self.window:
-            self.window, self.word, self.last, self.trail, self.known = window, "", None, [], None
+            self.forget()
+            self.window, self.known = window, None
         if vk == 0x08:
             if self.last and not self.word and time.monotonic() - self.last[3] < 4:
                 self.jobs.put(("back", *self.last[:3]))
             if not self.word:                           # стирают уже прошлые слова: что перед курсором, больше не знаем
-                self.trail = []
+                self.trail, self.line = [], []
+            self.turn = None
             self.last, self.word = None, self.word[:-1]
             return False
-        self.last = None
+        self.last = self.turn = None
         if vk in self.ENDS:
             if not self.end(self.ENDS[vk], window):
                 if vk == 0x09:
@@ -353,8 +403,54 @@ class Guard(QObject):
         if sign:
             self.letter(sign)
         else:
-            self.word, self.trail = "", []
+            self.forget()
         return False
+
+    # --- перевернуть самому ---
+    def ask_flip(self):
+        """Нажали клавишу «Перевернуть»: слово, ещё раз — вся фраза, ещё раз — как было."""
+        if not self.layout or self.hold or not system.WINDOWS or getattr(self.parent(), "trying", False):
+            return
+        self.hold, self.since, self.held = True, time.monotonic(), []
+        self.jobs.put(("flip", self.window))
+
+    @staticmethod
+    def whole(line, word):
+        return "".join(w + " " for w in line) + word
+
+    def do_flip(self, window):
+        full = self.whole(self.line, self.word)
+        if not full.strip() or self.board.front() != window:
+            self.release(None)
+            if self.choose:                             # перед курсором ничего не знаем: может, текст выделен
+                self.choose()
+            return
+        if self.known is not None and not self.known[0] and self.mode != "off":      # поле пароля и прочие закрытые места
+            return
+        turn = self.turn
+        if turn is None or turn["now"] != full or time.monotonic() - turn["at"] > 5:
+            turn = {"was": full, "step": 0}
+        words, tail = turn["was"].split(), " " if turn["was"].endswith(" ") else ""
+        ways = [" ".join([*words[:-1], flip(words[-1], self.kazakh)]) + tail, flip(turn["was"], self.kazakh), turn["was"]]
+        if len(words) == 1:
+            del ways[1]
+        made = ways[turn["step"] % len(ways)]
+        same = 0
+        while same < min(len(made), len(full)) and made[same] == full[same]:
+            same += 1
+        self.board.erase(len(full) - same)
+        time.sleep(.012)
+        self.board.put(made[same:])
+        lang = tongue(made.split()[-1]) or "en"
+        self.board.switch(lang)
+        limit = time.monotonic() + .25
+        while self.board.current() != lang and time.monotonic() < limit:
+            time.sleep(.004)
+        parts = made.split(" ")
+        self.line, self.word, self.trail, self.last = parts[:-1], parts[-1], [], None
+        self.turn = {"was": turn["was"], "step": turn["step"] + 1, "now": made, "at": time.monotonic()}
+        self.release(lang)
+        self.fixed.emit(full[same:].strip() or words[-1], made[same:].strip() or made.split()[-1])
 
     def allowed(self, window, short=False):
         if system.MAC:
@@ -387,12 +483,13 @@ class Guard(QObject):
             except Exception:
                 continue                                # чужое окно закрылось на полпути: просто не исправили
             finally:
-                if self.hold and job[0] == "fix":
+                if self.hold and job[0] in ("fix", "flip"):
                     self.release(None)
 
     def do_peek(self, window):
         self.kazakh = self.board.of("kk") is not None
-        self.known = self.look(window)
+        self.mode = self.apps.get(system.owner(window), "") if self.apps else ""
+        self.known = (False, False) if self.mode == "off" else self.look(window)
         self.ready.set()
 
     def do_grow(self, *job):
@@ -432,6 +529,9 @@ class Guard(QObject):
                 time.sleep(.004)
         if caps and self.board.held()[1]:
             self.board.tap(0x14)
+        many = len(was.split())
+        if end == " " and len(self.line) >= many:
+            self.line = [*self.line[:-many], *now.split()]
         alone = self.release(lang, caps)
         self.trail = []
         if alone and end == " ":

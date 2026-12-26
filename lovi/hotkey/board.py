@@ -3,7 +3,7 @@ import math
 import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QWidget
 
 from .. import pace
@@ -13,6 +13,8 @@ from . import art, ready, steps as nodes, system
 from .hud import tinted
 
 W, H, GAPX, GAPY = 178, 100, 58, 44
+NEAR, OUT, BIG = 54, 36, 21        # с какого расстояния плашка зовёт плюс; как далеко он от края; его радиус
+STEP, PACE = 46.0, 17.0            # точки на нити: расстояние между ними и сколько проходят за секунду
 
 
 def blend(a, b, t):
@@ -23,7 +25,7 @@ def blend(a, b, t):
 class Board(QWidget):
     chosen = Signal(int)            # -1 — чем запускать, 0… — шаг, None не бывает
     moved = Signal(int, int)        # шаг перетащили на другое место
-    add = Signal(int)               # плюс после шага
+    add = Signal(int)               # плюс: каким по счёту встанет новый шаг
     remove = Signal(int)
 
     def __init__(self, service, parent=None):
@@ -33,6 +35,7 @@ class Board(QWidget):
         self.over, self.held, self.grab = None, None, QPointF()
         self.live, self.done, self.bad, self.share = None, set(), None, 0.0
         self.scroll, self.pressed = 0.0, None
+        self.plus, self.spot, self.grid = None, None, None      # где просится новый шаг: (каким встанет, место); где плюс сейчас
         self.setMouseTracking(True)
         self.clock = QTimer(self)
         pace.tune(self.clock)
@@ -51,6 +54,7 @@ class Board(QWidget):
             self.pick, self.live, self.bad, self.done, self.scroll = None, None, None, set(), 0.0
             if fresh:
                 self.at = {}
+            self.plus = self.spot = None
             self.changed_at = time.monotonic()
         self.wake()
 
@@ -100,7 +104,7 @@ class Board(QWidget):
         return max(1, min(4, int((self.width() - 60 + GAPX) // (W + GAPX))))
 
     def slot(self, number):
-        """Место узла: 0 — запуск, дальше шаги, последним — плюс."""
+        """Место узла: 0 — запуск, дальше шаги."""
         cols = self.columns()
         row, col = divmod(number, cols)
         col = cols - 1 - col if row % 2 else col
@@ -108,10 +112,10 @@ class Board(QWidget):
         return QPointF(left + col * (W + GAPX), 34 + row * (H + GAPY) - self.scroll)
 
     def count(self):
-        return 0 if self.one is None else len(self.one["steps"]) + 2
+        return 0 if self.one is None else len(self.one["steps"]) + 1
 
     def tall(self):
-        return 34 + math.ceil(self.count() / self.columns()) * (H + GAPY) + 60
+        return 34 + math.ceil(self.count() / self.columns()) * (H + GAPY) + 70
 
     def box(self, number):
         at = self.at.get(number, self.slot(number))
@@ -139,9 +143,82 @@ class Board(QWidget):
                 self.state[key] = goal
         if time.monotonic() - self.changed_at < .8:
             moving = True
-        if not moving:
+        if self.plus is not None:                                   # плюс не прыгает за мышью, а подплывает
+            goal = self.plus[1]
+            gap = goal - self.spot
+            self.spot = goal if reduced_motion() or gap.manhattanLength() < .4 else self.spot + gap * .2
+            moving = moving or gap.manhattanLength() > .4
+        if moving:
+            return self.update()
+        if self.count() < 2 or reduced_motion() or not self.window().isActiveWindow():
             self.clock.stop()
-        self.update()
+            return self.update()
+        for n in range(1, self.count()):                            # покой: дальше живут только точки на нитях
+            self.update(self.wire(self.box(n - 1), self.box(n)).boundingRect().adjusted(-6, -6, 6, 6).toAlignedRect())
+
+    def event(self, event):
+        if event.type() == event.Type.WindowActivate:
+            self.wake()
+        return super().event(event)
+
+    # --- плюс: появляется у того края плашки, к которому подвели мышь ---
+    def call(self, at):
+        """(каким по счёту встанет новый шаг, где показать плюс) или None."""
+        if self.one is None or self.held is not None or self.live is not None:
+            return None
+        if self.plus is not None and (at - self.plus[1]).manhattanLength() < BIG + 16:
+            return self.plus                                        # рука уже идёт к нему: не убегаем
+        best = None
+        for n in range(self.count()):
+            box = self.box(n)
+            dx, dy = max(box.left() - at.x(), 0, at.x() - box.right()), max(box.top() - at.y(), 0, at.y() - box.bottom())
+            far = math.hypot(dx, dy)
+            if far == 0:                                            # мышь на самой плашке: зовём только у кромки
+                rim = min(at.x() - box.left(), box.right() - at.x(), at.y() - box.top(), box.bottom() - at.y())
+                if rim > 12:
+                    return None
+            if far <= NEAR and (best is None or far < best[0]):
+                best = far, n, box
+        if best is None:
+            return None
+        _, n, box = best
+        away = {"r": at.x() - box.right(), "l": box.left() - at.x(), "b": at.y() - box.bottom(), "t": box.top() - at.y()}
+        side = max(away, key=away.get)
+        along = lambda v, a, b: max(a + 26, min(b - 26, v))
+        spot = {"r": QPointF(box.right() + OUT, along(at.y(), box.top(), box.bottom())), "l": QPointF(box.left() - OUT, along(at.y(), box.top(), box.bottom())),
+                "b": QPointF(along(at.x(), box.left(), box.right()), box.bottom() + OUT), "t": QPointF(along(at.x(), box.left(), box.right()), box.top() - OUT)}[side]
+        place = n                                                   # по умолчанию новый шаг встаёт после плашки
+        for other, new in ((n + 1, n), (n - 1, n - 1)):             # а с той стороны, где уже есть нить, вклинивается в неё
+            if 0 <= other < self.count():
+                there = self.box(other).center() - box.center()
+                if side == ("r" if there.x() > 0 else "l") if abs(there.y()) < H * .8 else side == ("b" if there.y() > 0 else "t"):
+                    place, spot = new, self.wire(self.box(min(n, other)), self.box(max(n, other))).pointAtPercent(.5)
+        if not QRectF(self.rect()).adjusted(BIG + 4, BIG + 4, -BIG - 4, -BIG - 4).contains(spot):
+            return None
+        return place, spot
+
+    def make_room(self, n):
+        """Встал новый узел: он вырастает из плюса, следующие отъезжают."""
+        self.at = {k + (k >= n): v for k, v in self.at.items()}
+        if self.spot is not None and self.state.get("plus", 0) > .3:
+            self.at[n] = self.spot - QPointF(W / 2, H / 2)
+        self.plus = None
+
+    def close_up(self, n):
+        """Узел убрали: остальные смыкаются."""
+        self.at = {k - (k > n): v for k, v in self.at.items() if k != n}
+        self.plus = None
+
+    def lure(self, at):
+        """Мышь двинулась: показать, переставить или спрятать плюс."""
+        fresh = self.call(at) if at is not None else None
+        if fresh is not None and (self.plus is None or self.spot is None or self.state.get("plus", 0) < .05):
+            self.spot = fresh[1] + (self.box(fresh[0]).center() - fresh[1]) * .18        # выплывает из-за плашки
+        if (fresh is None) != (self.plus is None) or fresh is not None and fresh != self.plus:
+            if fresh is not None:
+                self.shown_plus = fresh
+            self.plus = fresh
+            self.wake()
 
     def to(self, key, goal):
         """Плавная величина."""
@@ -155,12 +232,11 @@ class Board(QWidget):
     # --- мышь ---
     def hit(self, at):
         """(что, номер): "x" — убрать, "node", "plus", или (None, None)."""
+        if self.plus is not None and self.spot is not None and math.hypot(at.x() - self.spot.x(), at.y() - self.spot.y()) < BIG + 5:
+            return "plus", self.plus[0]
         for number in range(self.count() - 1, -1, -1):
             box = self.box(number)
-            if number == self.count() - 1:
-                if art.around(QRectF(box.center().x() - 26, box.center().y() - 26, 52, 52), 4).contains(at):
-                    return "plus", number
-            elif number and self.over == number and QRectF(box.right() - 30, box.top() + 4, 28, 28).contains(at):
+            if number and self.over == number and QRectF(box.right() - 30, box.top() + 4, 28, 28).contains(at):
                 return "x", number
             elif box.contains(at):
                 return "node", number
@@ -187,9 +263,11 @@ class Board(QWidget):
                 self.held = near
             self.wake()
             return
-        _, number = self.hit(at)
-        if number != self.over:
-            self.over = number
+        self.lure(at)
+        what, number = self.hit(at)
+        over = "plus" if what == "plus" else number
+        if over != self.over:
+            self.over = over
             self.wake()
         self.setCursor(Qt.PointingHandCursor if number is not None else Qt.ArrowCursor)
 
@@ -206,7 +284,7 @@ class Board(QWidget):
         if was is None or was != (what, number):
             return
         if what == "plus":
-            self.add.emit(len(self.one["steps"]))
+            self.add.emit(number)
         elif what == "x":
             self.remove.emit(number - 1)
         elif what == "node":
@@ -214,11 +292,13 @@ class Board(QWidget):
 
     def leaveEvent(self, _):
         self.over = None
+        self.lure(None)
         self.wake()
 
     def wheelEvent(self, event):
         most = max(0, self.tall() - self.height())
         self.scroll = max(0, min(most, self.scroll - event.angleDelta().y() * .6))
+        self.lure(None)
         self.wake()
 
     # --- рисование ---
@@ -247,12 +327,17 @@ class Board(QWidget):
         shape.addRoundedRect(field, 26, 26)
         p.fillPath(shape, QColor(T["card"]))
         p.setClipPath(shape)
-        p.setPen(Qt.NoPen)
-        p.setBrush(tinted(T["fg"], .07))
-        shift = self.scroll % 22
-        for y in range(int(field.height() // 22) + 2):
-            for x in range(int(field.width() // 22) + 1):
-                p.drawEllipse(QPointF(11 + x * 22, 11 + y * 22 - shift), 1.1, 1.1)
+        k, tone = self.devicePixelRatioF(), QColor(T["fg"]).name()
+        if self.grid is None or self.grid[0] != (k, tone):           # сетка из точек: одна плитка на всё полотно
+            tile = QPixmap(round(22 * k), round(22 * k))
+            tile.setDevicePixelRatio(k)
+            tile.fill(Qt.transparent)
+            q = QPainter(tile)
+            q.setRenderHint(QPainter.Antialiasing)
+            art.dot(q, 11, 11, 1.1, tinted(T["fg"], .07))
+            q.end()
+            self.grid = (k, tone), tile
+        p.drawTiledPixmap(field, self.grid[1], QPointF(0, self.scroll % 22))
         if self.one is None:
             from ..voiceparts import nothing
             return nothing(p, field, "art:threads", "Собери первую нить", "Возьми готовый сценарий слева, создай свой", "или опиши словами внизу: соберу за тебя")
@@ -262,12 +347,19 @@ class Board(QWidget):
             path = self.wire(self.box(n - 1), self.box(n))
             hot = self.to(("w", n), 1.0 if n - 1 in self.done or self.live == n - 1 else 0.0)
             pen = QPen(blend(blend(T["card"], T["mu"], .5), T["ac"], hot), 2.4 + .4 * hot, Qt.SolidLine, Qt.RoundCap)
-            if n == count - 1:
-                pen.setDashPattern([.1, 3.2])
             p.setOpacity(shown(n))
             p.setPen(pen)
             p.setBrush(Qt.NoBrush)
             p.drawPath(path)
+            if self.live is None and not reduced_motion():          # покой: точки не спеша плывут от плашки к плашке
+                long = path.length()
+                many = max(1, round(long / STEP))
+                for i in range(many):
+                    t = (now * PACE / long + i / many + n * .37) % 1.0
+                    force = math.sin(t * math.pi) ** .6              # рождаются и тают у самых плашек
+                    spot = path.pointAtPercent(path.percentAtLength(t * long))
+                    art.dot(p, spot.x(), spot.y(), 5.2 * force, tinted(T["ac"], .13 * force))
+                    art.dot(p, spot.x(), spot.y(), 2.5 * force, blend(T["card"], T["ac"], .35 + .65 * force))
             if self.live == n - 1 and not reduced_motion():         # сигнал бежит к узлу, который работает
                 for tail in range(7):
                     t = (now * .9 - tail * .022) % 1.0
@@ -282,16 +374,36 @@ class Board(QWidget):
             p.translate(box.center())
             p.scale(.92 + .08 * grow, .92 + .08 * grow)
             p.translate(-box.center())
-            (self.paint_plus if n == count - 1 else self.paint_node)(p, n, box, now)
+            self.paint_node(p, n, box, now)
             p.restore()
+        self.paint_plus(p)
+        if count < 3 and self.live is None:                         # первые шаги: подсказать, откуда берётся плюс
+            p.setOpacity(shown(count) * (1 - self.state.get("plus", 0.0)))
+            text(p, QRectF(0, field.bottom() - 46, field.width(), 24), "Подведи мышь к краю плашки, и там появится плюс", 12.5, T["mu"], 500)
+            p.setOpacity(1)
 
-    def paint_plus(self, p, n, box, _):
-        lit = self.to(("l", "plus"), 1.0 if self.over == n else 0.0)
-        r = 23 + 3 * lit
-        p.setPen(QPen(blend(T["mu"], T["ac"], lit), 2, Qt.DashLine if lit < .5 else Qt.SolidLine))
-        p.setBrush(tinted(T["ac"], .16 * lit))
-        p.drawEllipse(box.center(), r, r)
-        art.sign(p, "plus", QRectF(box.center().x() - 11, box.center().y() - 11, 22, 22), blend(T["mu"], T["ac"], lit))
+    def paint_plus(self, p):
+        seen = self.to("plus", 0.0 if self.plus is None else 1.0)
+        if seen < .02 or self.spot is None:
+            return
+        lit, c = self.to(("l", "plus"), 1.0 if self.over == "plus" else 0.0), self.spot
+        place = (self.plus or self.shown_plus)[0]
+        p.save()
+        p.setOpacity(seen)
+        if place == self.count() - 1 or self.plus is None:            # новый шаг будет последним: к плюсу тянется пунктир
+            box = self.box(min(place, self.count() - 1))
+            edge = QPointF(max(box.left(), min(box.right(), c.x())), max(box.top(), min(box.bottom(), c.y())))
+            pen = QPen(blend(T["card"], T["mu"], .6), 2.2, Qt.SolidLine, Qt.RoundCap)
+            pen.setDashPattern([.1, 2.6])
+            p.setPen(pen)
+            p.drawLine(edge, c)
+        p.translate(c)
+        p.scale(.6 + .4 * seen + .08 * lit, .6 + .4 * seen + .08 * lit)
+        p.setPen(QPen(blend(T["mu"], T["ac"], .35 + .65 * lit), 1.8))
+        p.setBrush(blend(T["card"], T["ac"], .10 + .16 * lit))
+        p.drawEllipse(QPointF(0, 0), BIG, BIG)
+        art.sign(p, "plus", QRectF(-10, -10, 20, 20), blend(T["fg"], T["ac"], lit))
+        p.restore()
 
     def paint_node(self, p, n, box, now):
         step = None if n == 0 else self.one["steps"][n - 1]

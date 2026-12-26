@@ -69,7 +69,7 @@ class HotKeyPage(FullPage):
         self.board.chosen.connect(self.pick)
         self.board.moved.connect(self.move_step)
         self.board.remove.connect(self.remove)
-        self.board.add.connect(lambda _: self.store.open())
+        self.board.add.connect(self.open_store)
         self.store.chosen.connect(self.append)
         self.panel.edited.connect(self.keep)
         self.panel.act.connect(self.scenario_act)
@@ -290,22 +290,32 @@ class HotKeyPage(FullPage):
 
     def remove(self, number):
         self.now["steps"].pop(number)
-        self.board.at.pop(len(self.now["steps"]) + 2, None)
+        self.board.close_up(number + 1)
         self.board.pick = None
         self.panel.show_what(self.now, None)
         self.keep()
         self.board.wake()
 
+    def open_store(self, place):
+        """Плюс у плашки: новый шаг встанет именно там."""
+        self.place = place
+        self.store.open()
+
     def append(self, key):
         if self.now is None or len(self.now["steps"]) >= 20:
             return
         first = not self.now["steps"] and self.now["name"] == "Мой сценарий"
-        self.now["steps"].append(nodes.STEPS[key].start())
+        steps, place = self.now["steps"], getattr(self, "place", None)
+        place = len(steps) if place is None or place > len(steps) else place
+        steps.insert(place, nodes.STEPS[key].start())
+        self.place = None
+        self.board.make_room(place + 1)
         if first:
             self.now["name"], self.now["icon"] = nodes.STEPS[key].title, nodes.STEPS[key].icon
         self.keep()
-        self.pick(len(self.now["steps"]) - 1)
-        self.board.scroll = max(0, self.board.tall() - self.board.height())
+        self.pick(place)
+        if place == len(steps) - 1:
+            self.board.scroll = max(0, self.board.tall() - self.board.height())
 
     def scenario_act(self, what):
         if what in ("here", "cloud"):
