@@ -151,5 +151,25 @@ class Llm(unittest.TestCase):
             engine.Server().start("x.gguf", lambda *_: None, lambda: False)
 
 
+
+class CodeInAnswer(unittest.TestCase):
+    def test_long_line_wraps_inside_plate(self):
+        """Длинная строка кода переносится: за правым краем ничего не прячется."""
+        from PySide6.QtWidgets import QApplication
+        app = QApplication.instance() or QApplication([])
+        from lovi.llm.page import Markdown
+        view = Markdown("fg")
+        view.resize(420, 300)
+        view.show()
+        app.processEvents()
+        view.set("Вот:\n\n```html\n<div class=\"sub-text\">" + "очень длинная строка " * 12 + "</div>\n\n<p>два</p>\n```\n\nКонец.")
+        self.assertEqual(len(view.codes), 1)
+        block = view.document().findBlockByNumber(view.codes[0][0])
+        self.assertGreater(block.layout().lineCount(), 2)
+        self.assertLessEqual(max(block.layout().lineAt(n).naturalTextWidth() for n in range(block.layout().lineCount())), 420)
+        self.assertLessEqual(view.document().idealWidth(), 424)
+        view.close()
+
+
 if __name__ == "__main__":
     unittest.main()

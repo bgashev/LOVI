@@ -324,6 +324,7 @@ class Markdown(QTextBrowser):
         self.document().setMarkdown(chatlook.airy("\n".join(pieces)), QTextDocument.MarkdownNoHTML
                                     | QTextDocument.MarkdownDialectGitHub)
         self.air()
+        self.dress_code()
         self.dress_tables()
         if self.color == "bg":  # в тёмной реплике синяя ссылка не читается
             self.lighten_links()
@@ -364,7 +365,7 @@ class Markdown(QTextBrowser):
         first, last_list = True, None
         while block.isValid():
             cursor = QTextCursor(block)
-            if cursor.currentTable() is None:
+            if cursor.currentTable() is None and not block.blockFormat().hasProperty(QTextFormat.BlockCodeFence):
                 look = block.blockFormat()
                 listed = block.textList()
                 if look.headingLevel():
@@ -380,6 +381,57 @@ class Markdown(QTextBrowser):
                 last_list = listed
                 first = first and not block.text().strip()
             block = block.next()
+
+    def dress_code(self):
+        """Код: своя плашка, ровный шрифт поменьше, строки вплотную. Длинная строка переносится, а не уходит за край."""
+        self.codes, block = [], self.document().firstBlock()
+        fence, size = QTextFormat.BlockCodeFence, max(11, round(chatlook.px() * .84))
+        while block.isValid():
+            look = block.blockFormat()
+            if look.hasProperty(fence) or look.hasProperty(QTextFormat.BlockCodeLanguage):
+                if not self.codes or self.codes[-1][1] != block.blockNumber() - 1:
+                    self.codes.append([block.blockNumber(), block.blockNumber()])
+                self.codes[-1][1] = block.blockNumber()
+            block = block.next()
+        if not self.codes:
+            return
+        ink = QTextCharFormat()
+        ink.setFontFamilies(["Cascadia Mono", "Consolas", "SF Mono", "Menlo", "DejaVu Sans Mono", "monospace"])
+        ink.setProperty(QTextFormat.FontPixelSize, size)
+        cursor = QTextCursor(self.document())
+        cursor.beginEditBlock()                     # всё одной правкой: длинный код иначе раскладывался бы заново на каждой строке
+        for first, last in self.codes:
+            head, tail = self.document().findBlockByNumber(first), self.document().findBlockByNumber(last)
+            cursor.setPosition(head.position())
+            cursor.setPosition(tail.position() + tail.length() - 1, QTextCursor.KeepAnchor)
+            look = QTextBlockFormat()
+            look.setNonBreakableLines(False)
+            look.setLeftMargin(16)
+            look.setRightMargin(16)
+            look.setTopMargin(0)
+            look.setBottomMargin(0)
+            look.setLineHeight(135, QTextBlockFormat.ProportionalHeight.value)
+            cursor.mergeBlockFormat(look)
+            cursor.mergeCharFormat(ink)
+            for block, edge in ((head, "setTopMargin"), (tail, "setBottomMargin")):
+                cursor.setPosition(block.position())
+                look = QTextBlockFormat()
+                getattr(look, edge)(18 if block == head and edge == "setTopMargin" else 26)
+                cursor.mergeBlockFormat(look)
+        cursor.endEditBlock()
+
+    def paint_code(self, p):
+        layout, wide = self.document().documentLayout(), self.viewport().width()
+        for first, last in self.codes:
+            a = layout.blockBoundingRect(self.document().findBlockByNumber(first))
+            b = layout.blockBoundingRect(self.document().findBlockByNumber(last))
+            box = QRectF(.5, a.top() - 12, wide - 1, b.bottom() - a.top() + 24)
+            ink = QColor(T[self.color])
+            ink.setAlphaF(.055)
+            p.setBrush(ink)
+            ink.setAlphaF(.10)
+            p.setPen(QPen(ink, 1))
+            p.drawRoundedRect(box, 14, 14)
 
     def dress_tables(self):
         """Таблица в стиле чата: «чернильная» шапка, полосы строк, без решётки.
@@ -429,6 +481,11 @@ class Markdown(QTextBrowser):
                 for i in range(len(tops))]
 
     def paintEvent(self, event):
+        if getattr(self, "codes", None):
+            p = QPainter(self.viewport())
+            p.setRenderHint(QPainter.Antialiasing)
+            self.paint_code(p)
+            p.end()
         if self.tables:
             p = QPainter(self.viewport())
             p.setRenderHint(QPainter.Antialiasing)
