@@ -9,7 +9,7 @@ from PySide6.QtGui import QColor, QFontMetricsF, QLinearGradient, QPainter, QPai
 from PySide6.QtWidgets import QFileDialog, QWidget
 
 from .. import pace
-from .. import layers
+from .. import layers, softcode
 from ..phonecam import guide
 from ..studio import TOP, card, face, text
 from ..toolparts import painter
@@ -422,19 +422,9 @@ class Desk(QWidget):
     picture = staticmethod(art.page)
 
     def paint_plate(self, p, box, now):
-        """Белая пластина с кодом; пока телефона нет, по ней проходит мягкий блик."""
+        """Светлая плашка с кодом."""
         plate, pad = self.plate(box)
         p.drawPixmap(QPointF(box.left() - pad, box.top() - pad), plate)
-        if not self.code:
-            return
-        p.save()
-        p.setClipPath(self.rounded(box, 30))
-        sweep = (now * .28) % 1.6 - .3
-        beam = QLinearGradient(box.left() + box.width() * (sweep - .2), box.top(), box.left() + box.width() * (sweep + .2), box.bottom())
-        for at, alpha in ((0, 0), (.5, .22), (1, 0)):
-            beam.setColorAt(at, tinted(T["ac"], alpha))
-        p.fillRect(box, beam)
-        p.restore()
 
     def plate(self, box):
         ratio, pad = self.devicePixelRatioF(), 30
@@ -450,19 +440,12 @@ class Desk(QWidget):
             p.setPen(Qt.NoPen)
             for grow, alpha in ((14, 8), (8, 14), (3, 22)):
                 p.setBrush(QColor(0, 0, 0, alpha))
-                p.drawRoundedRect(own.adjusted(-grow, -grow + 8, grow, grow + 8), 30 + grow, 30 + grow)
-            p.setBrush(QColor("#FFFFFF"))
-            p.drawRoundedRect(own, 30, 30)
+                p.drawRoundedRect(own.adjusted(-grow, -grow + 8, grow, grow + 8), 24 + grow, 24 + grow)
             if self.code:
-                cell = (own.width() - 26) / len(self.code)
-                path = QPainterPath()
-                path.setFillRule(Qt.WindingFill)
-                for y, row in enumerate(self.code):
-                    for x, dark in enumerate(row):
-                        if dark:        # чуть внахлёст: иначе между клетками видны волоски
-                            path.addRect(QRectF(own.left() + 13 + x * cell - .2, own.top() + 13 + y * cell - .2, cell + .4, cell + .4))
-                p.fillPath(path, QColor("#161412"))
+                softcode.plate(p, own, self.code, 24)
             else:
+                p.setBrush(QColor(softcode.PAPER))
+                p.drawRoundedRect(own, 24, 24)
                 art.sign(p, "wifi", QRectF(own.center().x() - 26, own.center().y() - 26, 52, 52), QColor("#C9C2B8"))
             p.end()
             self.plate_, self.plate_for = made, key

@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QAbstractButton, QFileDialog, QWidget
 
 from . import pace
 from . import bridge, stats, voiceparts
+from .softcode import PAPER, draw_code, spring
 from .mosaic import blend, clamp, frac, glow, mix, noise, smooth, tile
 from .parts import font
 from .toolparts import painter
@@ -100,77 +101,6 @@ ALLOW = "Не открывается? Разрешить доступ"
 
 REVEAL = 1.2  # секунд на появление кода
 HOLD = 1.4    # столько поток виден даже у крошечного файла
-
-
-def spring(t):
-    """0→1 с лёгким перелётом."""
-    t = min(max(t, 0.0), 1.0) - 1
-    return 1 + t * t * (2.7 * t + 1.7)
-
-
-def eye_colour():
-    """Глаза кода — в цвет программы; слишком светлый притемняем, иначе камера их не увидит."""
-    tone = QColor(T["ac"])
-    while 0.299 * tone.red() + 0.587 * tone.green() + 0.114 * tone.blue() > 140:
-        tone = tone.darker(112)
-    return tone
-
-
-def draw_code(p, matrix, cell, born=1.0):
-    """Мягкий QR: соседние точки сливаются в капли, три «глаза» — скруглённые."""
-    count = len(matrix)
-    eyes = ((0, 0), (count - 7, 0), (0, count - 7))
-    ink = QColor("#1B1715")
-
-    def dark(col, row):
-        return (0 <= col < count and 0 <= row < count and matrix[row][col]
-                and not any(x <= col < x + 7 and y <= row < y + 7 for x, y in eyes))
-
-    shape = QPainterPath()
-    shape.setFillRule(Qt.WindingFill)
-    thick = cell * .86
-    gap = (cell - thick) / 2
-    middle = (count - 1) / 2
-
-    def grown(col, row):  # точки всплывают волной от середины
-        far = math.hypot(col - middle, row - middle) / (middle * 1.42)
-        return min(max((born - .12 - far * .5) / .38, 0.0), 1.0)
-
-    for row in range(count):
-        for col in range(count):
-            if not dark(col, row):
-                continue
-            x, y = col * cell + gap, row * cell + gap
-            here = grown(col, row)
-            if here <= 0:
-                continue
-            size = thick * spring(here)
-            shift = (thick - size) / 2
-            shape.addRoundedRect(QRectF(x + shift, y + shift, size, size), size / 2, size / 2)
-            if here < 1:
-                continue
-            if dark(col + 1, row) and grown(col + 1, row) >= 1:  # перемычки к соседям
-                shape.addRect(QRectF(x + thick / 2, y, cell, thick))
-            if dark(col, row + 1) and grown(col, row + 1) >= 1:
-                shape.addRect(QRectF(x, y + thick / 2, thick, cell))
-    p.fillPath(shape, ink)
-    for n, (col, row) in enumerate(eyes):
-        at = QRectF(col * cell, row * cell, 7 * cell, 7 * cell)
-        pop = spring((born - n * .1) / .45)
-        if pop <= 0:
-            continue
-        p.save()
-        p.translate(at.center())
-        p.scale(pop, pop)
-        p.translate(-at.center())
-        p.setBrush(Qt.NoBrush)
-        p.setPen(QPen(ink, cell))
-        p.drawRoundedRect(at.adjusted(cell / 2, cell / 2, -cell / 2, -cell / 2),
-                          2 * cell, 2 * cell)
-        p.setPen(Qt.NoPen)
-        p.setBrush(eye_colour())
-        p.drawRoundedRect(at.adjusted(2 * cell, 2 * cell, -2 * cell, -2 * cell), cell, cell)
-        p.restore()
 
 
 def code_picture(matrix, side, ratio):
@@ -859,7 +789,7 @@ class BridgePage(QWidget):
         size = side * (1 - .65 * k) * (.72 + .28 * spring(min(1.0, born * 2)))
         box = QRectF(centre.x() - size / 2, y - size / 2, size, size)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor("#FFFDF9"))  # код всегда тёмный на светлом: так его читает камера
+        p.setBrush(QColor(PAPER))  # код всегда тёмный на светлом: так его читает камера
         p.drawRoundedRect(box, 18, 18)
         count = len(self.matrix)
         cell = size / (count + 6)
