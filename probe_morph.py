@@ -41,6 +41,9 @@ def run(name,title,kinds):
     if not w: print(name,"НЕТ ОКНА",flush=True); return
     h=w[0]
     user.SetForegroundWindow(ctypes.c_void_p(h)); system.focus(h); spin(1.2)
+    if name in ("edge","chrome"):
+        x,y,ww,hh=system.rect(h); u2.SetCursorPos(x+300,y+290); u2.mouse_event(2,0,0,0,0); u2.mouse_event(4,0,0,0,0); spin(.6); guard.field(); spin(1.5)
+    cls=ctypes.create_unicode_buffer(99); u2.GetClassNameW(ctypes.c_void_p(g.board.focus()),cls,99); print("класс",cls.value,"поле",guard.field())
     print(name,w[1],"front",user.GetForegroundWindow()==h,flush=True)
     full=morph.snap((0,0,1024,768)); print("SHOT"+name+"_full",png(full[::2,::2]),flush=True)
     for word,made,kind,film in kinds:
@@ -58,14 +61,14 @@ def run(name,title,kinds):
                 x,y,bw,bh=box; frames.append((time.monotonic()-veil.began,morph.snap((x-10,max(0,y-bh),bw+50,bh*3))))
             time.sleep(.004)
         good=veil.where(made+" ")
-        print(f"{name}|{word}>{made}|{kind}|где {box} {dt:.1f} мс|{veil.told}|показал {shown}|капля {len(bare)>n}|текст верный {bool(good)}|кадров {len(frames)} невидим {getattr(veil,'unseen',None)}",flush=True)
+        print(f"{name}|{word}>{made}|{kind}|где {box} {dt:.1f} мс|{veil.told}|{veil.finder.one.why}|показал {shown}|капля {len(bare)>n}|текст верный {bool(good)}|кадров {len(frames)} невидим {getattr(veil,'unseen',None)}",flush=True)
         if frames:
             pick=[min(frames,key=lambda f:abs(f[0]-t)) for t in (.03,.12,.22,.32,.42,.55,.7,.85,1.0)]
             print(f"SHOT{name}_{kind}",png(np.hstack([f[1] for f in pick])),flush=True)
 L=("ghbdtn","привет"); O=("првиет","привет"); W=("цщкв","word")
 all_=[(*L,k,True) for k in morph.LONG]+[(*O,"swap",True)]
 quick=[(*L,"wave",True),(*O,"swap",True),(*W,"drum",True),(*L,"wave",False),(*O,"dust",False),(*W,"ink",False)]
-subprocess.Popen(["notepad.exe"]); run("notepad",["Notepad","Untitled"],all_+quick)
+subprocess.Popen(["notepad.exe"]); run("notepad",["Notepad","Untitled"],quick)
 page=os.path.join(tempfile.gettempdir(),"p.html")
 open(page,"w",encoding="utf-8").write('<meta charset=utf-8><title>LOVITEST</title><body style="margin:0;background:#17212b"><div id=a contenteditable style="margin:150px 60px;padding:14px 18px;border-radius:18px;background:#242f3d;color:#fff;font:19px Segoe UI;outline:0;min-height:80px">&nbsp;</div><script>a.focus();getSelection().collapse(a,1);setInterval(()=>document.hasFocus()&&document.activeElement!==a&&a.focus(),200)</script>')
 for nm,exe in (("edge",r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"),("chrome",r"C:\Program Files\Google\Chrome\Application\chrome.exe")):
@@ -73,7 +76,7 @@ for nm,exe in (("edge",r"C:\Program Files (x86)\Microsoft\Edge\Application\msedg
         subprocess.Popen([exe,"--no-first-run","--no-default-browser-check","--new-window","--user-data-dir="+tempfile.mkdtemp(),"file:///"+page.replace("\\","/")]); spin(4); run(nm,["LOVITEST"],quick); subprocess.run(["taskkill","/f","/im",os.path.basename(exe)],capture_output=True); spin(1)
 qt=os.path.join(tempfile.gettempdir(),"q.py")
 open(qt,"w").write('from PySide6.QtWidgets import *\na=QApplication([]);w=QTextEdit();w.setWindowTitle("QTTEST");w.resize(600,300);w.setStyleSheet("font-size:22px");w.show();a.exec()')
-subprocess.Popen([sys.executable,qt]); run("qt",["QTTEST"],quick)
+subprocess.Popen([sys.executable,qt]); run("qt",["QTTEST"],all_)
 ps='Add-Type -AssemblyName PresentationFramework;$w=New-Object Windows.Window;$w.Title="WPFTEST";$w.Width=600;$w.Height=300;$t=New-Object Windows.Controls.TextBox;$t.FontSize=20;$t.AcceptsReturn=$true;$w.Content=$t;$w.Add_ContentRendered({$t.Focus()});$w.ShowDialog()'
 subprocess.Popen(["powershell","-STA","-NoProfile","-Command",ps]); run("wpf",["WPFTEST"],quick)
 code=r"C:\Program Files\Microsoft VS Code\Code.exe"

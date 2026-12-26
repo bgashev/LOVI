@@ -45,7 +45,7 @@ class Finder:
     """Место последних букв перед курсором. Своя на поток: COM не переносит чужих рук."""
 
     def __init__(self):
-        self.maker = None
+        self.maker, self.why = None, ""              # why — на чём остановились, для проверки
 
     def open(self):
         if self.maker is None:
@@ -75,11 +75,14 @@ class Finder:
             maker = self.open()
             if maker is None:
                 return None
+            self.why = "поле"
             field = ask(maker, 8)
+            self.why = "не текст"
             kind, pattern = system.Guid("32EBA289-3583-42C9-9C59-3B6D9A1E9B6A"), void()
             if system.method(field, 14, ctypes.c_int, void, ctypes.POINTER(void))(10014, ctypes.addressof(kind), ctypes.byref(pattern)) or not pattern:
                 return None
             bin_.append(pattern)
+            self.why = "выделение"
             part = ask(ask(ask(pattern, 5), 4, 0), 3)                       # выделение, первый кусок, его копия
             moved = ctypes.c_int()
             move = system.method(part, 14, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.POINTER(ctypes.c_int))
@@ -91,8 +94,10 @@ class Finder:
             oil.SysFreeString.argtypes = oil.SysStringLen.argtypes = [void]
             said = ctypes.wstring_at(line, oil.SysStringLen(line)) if line else ""
             oil.SysFreeString(line)
+            self.why = f"слышу {said!r}"
             if said != words:
                 return None
+            self.why = "прямоугольник"
             pack = void()
             if system.method(part, 10, ctypes.POINTER(void))(ctypes.byref(pack)) or not pack:
                 return None
