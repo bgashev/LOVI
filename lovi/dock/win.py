@@ -180,19 +180,22 @@ def covered(screen):
 
 
 def sight(front, windows, screen):
-    """Что сейчас на этом экране: desk — рабочий стол, window — обычное окно, big — развёрнутое на весь экран, full — фильм или игра.
+    """Что сейчас на этом экране: desk — рабочий стол, window — только обычные окна, big — где-то есть развёрнутое на весь экран, full — впереди фильм или игра.
 
     front — что впереди: "desk", "shell" (панель задач, «Пуск», сам док) или "". windows — [(x, y, ширина, высота, развёрнуто, с рамкой)] сверху вниз, без свёрнутых."""
     if front == "desk":
         return "desk"
     a, b, c, d = screen
+    found = "desk"
     for x, y, wide, high, zoomed, framed in windows:
         over = max(0, min(x + wide, a + c) - max(x, a)) * max(0, min(y + high, b + d) - max(y, b))
         if over < min(wide * high, c * d) * .4 or wide < 60 or high < 60:       # на другом мониторе или пустышка
             continue
         covers = x <= a and y <= b and x + wide >= a + c and y + high >= b + d
-        return "big" if zoomed else "full" if covers and not framed else "big" if covers else "window"
-    return "desk"
+        if zoomed or covers:     # развёрнутое считается, даже если лежит под другими окнами
+            return "full" if found == "desk" and not zoomed and not framed else "big"
+        found = "window"
+    return found
 
 
 def look(screen, tops):

@@ -488,7 +488,7 @@ class Live(unittest.TestCase):
         """Всегда, кроме развёрнутых окон или только на столе. Мышь у края зовёт док, если разрешили."""
         screen = 0, 0, 1920, 1080
         small, big, film, other = (200, 100, 900, 700, False, True), (-8, -8, 1936, 1056, True, True), (0, 0, 1920, 1080, False, False), (1920, 0, 1920, 1080, True, True)
-        for front, rows, wanted in (("", [], "desk"), ("desk", [big], "desk"), ("", [small, big], "window"), ("", [big, small], "big"), ("", [film], "full"), ("", [other], "desk"), ("", [other, small], "window")):
+        for front, rows, wanted in (("", [], "desk"), ("desk", [big], "desk"), ("", [small, big], "big"), ("", [small, film], "big"), ("", [big, small], "big"), ("", [film], "full"), ("", [other], "desk"), ("", [other, small], "window")):
             self.assertEqual(win.sight(front, rows, screen), wanted, (front, rows))
         d = self.dock
         d.pin_paths([self.file("a.exe")])
