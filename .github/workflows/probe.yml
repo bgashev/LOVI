@@ -5,12 +5,14 @@ on:
 jobs:
   dock:
     runs-on: windows-latest
-    timeout-minutes: 8
+    timeout-minutes: 14
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: '3.13'}
-      - run: pip install -q PySide6==6.* numpy pynput pillow requests
+      - run: pip install -q -r requirements.txt
       - shell: pwsh
         env: {PYTHONIOENCODING: utf-8, PYTHONUTF8: '1'}
-        run: python -W ignore probe_dock.py; exit 0
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction SilentlyContinue
+          python -W ignore open_bench.py; exit 0

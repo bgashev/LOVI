@@ -10,11 +10,11 @@ import time
 
 import numpy as np
 from PySide6.QtCore import QPointF, QRect, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QGuiApplication, QImage, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QGuiApplication, QImage, QLinearGradient, QPainter
 
 from ..widgets import T, reduced_motion
 from . import system
-from .hud import Over, back, ease, pill, tinted
+from .hud import Over, back, ease, tinted
 
 KINDS = (("drum", "Барабан"), ("ray", "Луч"), ("swap", "Местами"), ("ink", "Чернила"), ("wave", "Волна"), ("spark", "Искра"), ("spring", "Пружина"), ("dust", "Пыльца"), ("whisper", "Шёпот"),
          ("drop", "Капля"), ("", "Без анимации"))

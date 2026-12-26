@@ -73,7 +73,7 @@ class Keyboard(QWidget):
             one = self.service.find(self.row)
             return keys.label(one["when"]["combo"]), one["name"] + (". Нажми, чтобы открыть" if one["on"] else ". Сейчас выключен")
         if name is None:
-            return "", "Зажми Ctrl, Alt, Shift или Win прямо здесь, потом нажми свободную клавишу и выбери, что она сделает"
+            return "", f"Зажми {self.whose()} прямо здесь, потом нажми свободную клавишу и выбери, что она сделает"
         if name.rstrip("2") in NAMES:
             mod = name.rstrip("2")
             return NAMES[mod], "отпустить" if mod in self.held() else "зажать и посмотреть сочетания с ней"
@@ -81,10 +81,15 @@ class Keyboard(QWidget):
         if one:
             return self.combo(name), one["name"] + ". Нажми, чтобы открыть"
         if self.busy(name):
-            return self.combo(name), "занято самой Windows или программами, лучше не трогать"
+            return self.combo(name), "занято самой системой или программами, лучше не трогать"
         if not self.usable(name):
-            return self.combo(name), "просто буква. Сначала зажми Ctrl, Alt, Shift или Win"
+            return self.combo(name), f"просто буква. Сначала зажми {self.whose()}"
         return self.combo(name), "свободно. Нажми и выбери, что она сделает"
+
+    @staticmethod
+    def whose():
+        """Имена клавиш на этом компьютере: у Mac они свои."""
+        return "{}, {}, {} или {}".format(*(NAMES[m] for m in ("ctrl", "alt", "shift", "win")))
 
     def usable(self, name):
         return bool(keys.custom(f"custom:{self.layer()}:{name}"))
@@ -227,7 +232,7 @@ class Keyboard(QWidget):
             x += wide + 10
         text(p, QRectF(x, y, end - x, 28), words, 13.5, T["fg"] if combo else T["mu"], 600, align=left, elide=True)
         x, y = 28.0, self.height() - 38
-        for ink, words in ((blend(T["soft"], T["ac"], .30), "твой сценарий"), (blend(T["soft"], T["fg"], .10), "свободна"), (None, "держит Windows")):
+        for ink, words in ((blend(T["soft"], T["ac"], .30), "твой сценарий"), (blend(T["soft"], T["fg"], .10), "свободна"), (None, "занята системой")):
             p.setPen(Qt.NoPen if ink is not None else QPen(tinted(T["mu"], .6), 1.4))
             p.setBrush(ink if ink is not None else Qt.NoBrush)
             p.drawRoundedRect(QRectF(x, y + 2, 14, 14), 5, 5)

@@ -7,7 +7,7 @@ from PySide6.QtCore import QBuffer, QByteArray, QEasingCurve, QIODevice, QPoint,
 from PySide6.QtGui import QColor, QGuiApplication, QImage, QPixmap, QPainter, QLinearGradient, QPainterPath, QPen
 from PySide6.QtWidgets import QLineEdit, QPlainTextEdit, QWidget
 
-from .. import glide, voiceparts
+from .. import pageturn, voiceparts
 from ..hotkey import art
 from ..hotkey.board import blend
 from ..hotkey.panel import LEFT, Flat, Flip, scroller
@@ -323,7 +323,7 @@ class WidgetPage(FullPage):
         return "Поставь первый виджет" if not n else f"На столе: {n}" if self.desk.state["on"] else f"Спрятано: {n}"
 
     def retheme(self):
-        glide.stay(self)
+        pageturn.stay(self)
         super().retheme()
         if self.shop:
             self.shop.dress()
@@ -355,7 +355,7 @@ class WidgetPage(FullPage):
         order, move = ("ready", "pet", "own"), None
         if where != self.where:
             # вкладки остаются поверх, под ними едет всё остальное вместе со строкой настроек
-            move = glide.Glide.catch(self, QRect(0, TOP + 50, self.width(), self.height() - TOP - 50 - 4), 1 if order.index(where) > order.index(self.where) else -1, (self.tabs,))
+            move = pageturn.Glide.catch(self, QRect(0, TOP + 50, self.width(), self.height() - TOP - 50 - 4), 1 if order.index(where) > order.index(self.where) else -1, (self.tabs,))
         self.where, self.note = where, ""
         self.make(where)
         self.area.setVisible(where == "ready")
@@ -398,7 +398,7 @@ class WidgetPage(FullPage):
             QTimer.singleShot(500, self, lambda: self.ahead("own"))
 
     def resizeEvent(self, event):
-        glide.stay(self)
+        pageturn.stay(self)
         super().resizeEvent(event)
 
     def name_tone(self):
