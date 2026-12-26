@@ -1,5 +1,5 @@
 """Полка: капсула закреплённых инструментов над полем поиска. Закрепить можно булавкой, рукой или правой кнопкой."""
-from PySide6.QtCore import QEasingCurve, QObject, QPointF, QRect, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QEasingCurve, QObject, QPoint, QPointF, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPen
 from PySide6.QtWidgets import QWidget
 
@@ -133,6 +133,33 @@ class Dock(QWidget):
 def tidy(widget):
     from .toolparts import painter
     return painter(widget)
+
+
+class Leaving(QWidget):
+    """Снимок того, что открепили: сжимается к своей середине и тает. Сама полка в это время уже перестроена."""
+    ROOM = 6
+
+    def __init__(self, box, item, ms):
+        super().__init__(box)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.shot, self.t = item.grab(), 0.0
+        self.setGeometry(QRect(item.mapTo(box, QPoint(0, 0)), item.size()).adjusted(-self.ROOM, -self.ROOM, self.ROOM, self.ROOM))
+        self.show()
+        self.raise_()
+        animate(self, 0.0, 1.0, ms, self.step, QEasingCurve.InOutCubic, self.deleteLater)
+
+    def step(self, t):
+        self.t = t
+        self.update()
+
+    def paintEvent(self, _):
+        p = tidy(self)
+        size = self.rect().adjusted(self.ROOM, self.ROOM, -self.ROOM, -self.ROOM).size()
+        k = 1 - .28 * self.t
+        p.setOpacity(1 - self.t)
+        p.translate(self.width() / 2, self.height() / 2 + 5 * self.t)
+        p.scale(k, k)
+        p.drawPixmap(QRectF(-size.width() / 2, -size.height() / 2, size.width(), size.height()), self.shot, QRectF(self.shot.rect()))
 
 
 class Offer(QWidget):
@@ -274,6 +301,12 @@ class Pins(QObject):
         for key, card in cards.items():
             card.set_pinned(key in keys)
         old = {spot.key: spot for spot in self.dock.spots}
+        if self.dock.isVisible() and not reduced_motion():
+            if old and not keys:                 # ушёл последний: тает вся капсула
+                Leaving(self.box, self.dock, 340)
+            elif keys:
+                for key in old.keys() - set(keys):
+                    Leaving(self.box, old[key], 220)
         self.dock.spots = []
         for key in keys:
             spot = old.pop(key, None)
