@@ -3,14 +3,29 @@ on:
   push:
     branches: [probe]
 jobs:
-  morph:
+  half:
     runs-on: windows-latest
-    timeout-minutes: 12
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: {python-version: '3.13'}
-      - run: pip install -q PySide6==6.* numpy pynput pillow requests
       - shell: pwsh
-        env: {PYTHONIOENCODING: utf-8, PYTHONUTF8: '1'}
-        run: python -W ignore probe_morph.py; exit 0
+        run: |
+          New-Item -ItemType Directory -Force C:\t\dist, "$env:APPDATA\LOVI" | Out-Null
+          Copy-Item C:\Windows\System32\ping.exe C:\t\dist\LOVI.exe
+          $r = [Random]::new(1); foreach ($n in 1..9000) { $b = [byte[]]::new(9KB); $r.NextBytes($b); [IO.File]::WriteAllBytes("C:\t\dist\f$n.bin", $b) }
+          choco install innosetup -y --no-progress | Out-Null
+          $iscc = Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup*\ISCC.exe" | Select-Object -Last 1
+          $code = Get-Content installer/half/code.iss -Raw -Encoding utf8
+          $iss = "[Setup]`nAppId={{11111111-2222-3333-4444-555555555555}`nAppName=LOVI`nAppVersion=1`nDefaultDirName={localappdata}\Programs\LOVI`nPrivilegesRequired=lowest`nOutputDir=C:\t`nOutputBaseFilename=mini`nCompression=lzma2/fast`nCloseApplications=force`nShowLanguageDialog=no`n[Languages]`nName: `"ru`"; MessagesFile: `"compiler:Languages\Russian.isl`"`n[Tasks]`nName: `"desktopicon`"; Description: `"x`"`n[Files]`nSource: `"$pwd\installer\half\half.dll`"; Flags: dontcopy`nSource: `"C:\t\dist\*`"; DestDir: `"{app}`"; Flags: ignoreversion`n[Icons]`nName: `"{autodesktop}\LOVI`"; Filename: `"{app}\LOVI.exe`"; Tasks: desktopicon`n[Code]`n" + $code
+          $iss | Out-File -Encoding utf8BOM C:\t\mini.iss
+          & $iscc.FullName /Q /DVersion=3.149 /DNeed=1900 C:\t\mini.iss
+          $q = [Diagnostics.Stopwatch]::StartNew(); Start-Process C:\t\mini.exe -ArgumentList '/VERYSILENT','/NORUN=1' -Wait; "silent $($q.Elapsed.TotalSeconds)"
+          "installed $((Get-ChildItem "$env:LOCALAPPDATA\Programs\LOVI").Count) desk $(Test-Path "$([Environment]::GetFolderPath('Desktop'))\LOVI.lnk")"
+          foreach ($mode in @('/HALFTEST=-2')) {
+            $t = [Diagnostics.Stopwatch]::StartNew()
+            $p = Start-Process C:\t\mini.exe -ArgumentList '/SILENT','/SUPPRESSMSGBOXES','/NORESTART','/CLOSEAPPLICATIONS','/FORCECLOSEAPPLICATIONS',$mode -PassThru
+            $ran = $false; while (-not $p.HasExited -and $t.Elapsed.TotalSeconds -lt 120) { Start-Sleep -Milliseconds 200; $titles = (Get-Process mini* | Where-Object MainWindowTitle | ForEach-Object MainWindowTitle | Sort-Object -Unique) -join '|'; if ($titles -ne $was) { "$([int]$t.Elapsed.TotalSeconds)s [$titles]"; $was = $titles } }
+            "$mode done $($p.HasExited) $($t.Elapsed.TotalSeconds)s files $((Get-ChildItem "$env:LOCALAPPDATA\Programs\LOVI").Count) desk $(Test-Path "$([Environment]::GetFolderPath('Desktop'))\LOVI.lnk")"
+          }
+          "started: " + ((Get-WinEvent -FilterHashtable @{LogName='Security';Id=4688} -MaxEvents 1 -ErrorAction SilentlyContinue).Count) + " prefetch " + (Get-ChildItem C:\Windows\Prefetch\LOVI* -ErrorAction SilentlyContinue).Count
+          foreach ($n in 'update','updated') { $f = "$env:APPDATA\LOVI\half-$n.png"; if (Test-Path $f) { "SHOT$n " + [Convert]::ToBase64String([IO.File]::ReadAllBytes($f)) } }
