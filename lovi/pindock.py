@@ -359,6 +359,7 @@ class Pins(QObject):
 
     def place(self, smooth=False):
         """Капсула по центру над поиском; при правке плавно растёт, соседи расступаются."""
+        self.box.make_room(smooth)
         dock = self.dock
         dock.words = DROP
         dock.setVisible(self.box.showing() and bool(dock.spots or self.carried is not None))

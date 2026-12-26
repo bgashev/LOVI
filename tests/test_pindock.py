@@ -163,6 +163,22 @@ class Pinned(unittest.TestCase):
                 self.spin(.5)
                 self.assertFalse(self.box.findChildren(pindock.Leaving))
 
+    def test_title_moves_with_folders_and_leaves_no_scraps(self):
+        """Полка опустела на главном экране: заголовок, подсказка и папки едут вместе, обрывков старого текста нет."""
+        with mock.patch.object(pindock, "reduced_motion", lambda: False), mock.patch("lovi.toolbox.reduced_motion", lambda: False):
+            for keys in (["qr"], []):
+                self.pins.save(keys)
+                self.spin(1.0)
+                seen = self.box.grab().toImage()
+                self.assertEqual(self.box.shown()[0].y(), self.box.root_top() + 86)
+                self.assertEqual(self.box.shelf, float(bool(keys)))
+                self.assertLess(self.box.root_top() + 6 + 62, self.box.shown()[0].y())
+                self.assertFalse(seen.isNull())
+        painted = []
+        with mock.patch.object(type(self.box), "update", lambda box, *a: painted.append(a)), mock.patch("lovi.toolbox.reduced_motion", lambda: True):
+            self.pins.save(["qr"])
+        self.assertIn((), painted)                                 # перерисована вся витрина, а не только место полки
+
     def test_spot_opens_and_cross_unpins(self):
         self.pins.save(["timer", "audio"])
         self.spin(.4)

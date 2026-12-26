@@ -4413,7 +4413,31 @@ class Toolbox(QWidget):
 
     def root_top(self):
         """Верх блока «заголовок — папки», по центру между шапкой и полем поиска."""
-        return TOP + max(0, (self.height() - TOP - 96 - 256 - (pindock.HIGH + pindock.GAP if self.pins.dock.spots else 0)) // 2)
+        return TOP + max(0, (self.height() - TOP - 96 - 256 - round((pindock.HIGH + pindock.GAP) * self.shelf)) // 2)
+
+    shelf, shelf_anim = 0.0, None            # сколько места отдано полке: 0 — пустая, 1 — с инструментами
+
+    def make_room(self, smooth):
+        """Полка опустела или появилась: заголовок с папками плавно встаёт на новое место вместе со своими надписями."""
+        goal = float(bool(self.pins.dock.spots))
+        halt(self.shelf_anim)
+        self.shelf_anim = None
+        if self.shelf == goal:
+            return
+
+        def step(v):
+            self.shelf = v
+            top = self.root_top()
+            for card in self.shown() if root else ():
+                if card.home is not None:
+                    card.home = QPoint(card.home.x(), top + 86)
+                    card.move(card.home)
+            self.update()                    # заголовок и подсказку рисует сама витрина: без этого от них остаются обрывки
+        root = getattr(self, "sight", "") == "root" and not self.page
+        if smooth and root and self.isVisible() and not reduced_motion():
+            self.shelf_anim = animate(self, self.shelf, goal, 320, step, QEasingCurve.InOutCubic)
+        else:
+            step(goal)
 
     def hideEvent(self, event):
         self.land()
