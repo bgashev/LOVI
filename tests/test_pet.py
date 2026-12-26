@@ -290,6 +290,21 @@ class Scenes(unittest.TestCase):
             one.step(1 / 60)
             self.assertFalse(one.let)
 
+    def test_lasso_holds_the_icon_itself(self):
+        """Петля охватывает значок, а верёвка идёт от неё, а не из воздуха между значками."""
+        for x in (360, 900):
+            one = self.ready()
+            one.x, to = x, one.icons[4]
+            one.scene = scenes.Lasso(one, to)
+            for _ in range(60 * 5):
+                one.step(1 / 60)
+            cx, cy, a, b, _, half = one.scene.ring
+            self.assertEqual((cx, half), (to.x + to.w / 2, True))
+            self.assertTrue(to.x <= cx - a and cx + a <= to.x + to.w and to.y < cy < to.y + to.h)
+            tx, ty = one.scene.tie
+            self.assertTrue(to.x < tx < to.x + to.w)
+            self.assertAlmostEqual(((tx - cx) / a) ** 2 + ((ty - cy) / b) ** 2, 1, places=2)
+
     def test_target_gone_or_grabbed(self):
         one = self.ready()
         one.x = 360

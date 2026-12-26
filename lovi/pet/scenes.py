@@ -358,7 +358,14 @@ class Lasso(Scene):
         self.dir = 1 if target.x + target.w / 2 > m.x else -1
         side = target.x if self.dir > 0 else target.x + target.w
         self.wall = target.kind == "wall"
-        self.tie = side - self.dir * 5, target.y + (12 if self.wall else target.h * .55)
+        self.hoop = None                                # петля вокруг значка: (середина, высота, полуширина, полувысота)
+        if self.wall:
+            self.tie = side - self.dir * 5, target.y + 12
+        else:                                           # петля охватывает весь значок, верёвка тянется от её переднего края
+            wide = target.w / 2 - 1
+            self.hoop = target.x + target.w / 2, target.y + target.h * .66, wide, clamp(wide * .24, 4, 9)
+            away = -self.dir * .42
+            self.tie = self.hoop[0] + away * wide, self.hoop[1] + self.hoop[3] * math.sqrt(1 - away * away)
         self.grip = m.tall + 6
         hand = m.x + self.dir * self.arm, m.y - m.tall * .6
         self.full = clamp(math.hypot(hand[0] - self.tie[0], hand[1] - self.tie[1]), 20, max(24, self.base.y - self.tie[1] - self.grip - 4))
@@ -399,9 +406,10 @@ class Lasso(Scene):
             self.spin(t, 21)
         elif t < 4.6:
             f = seg(t, 4.2, 4.52)
-            lx, ly = mix(px, self.tie[0], ease(f)), mix(up, self.tie[1], f) + arc(f, 26)
-            self.line = [(px, py), ((px + lx) / 2, (py + ly) / 2 + 12 * (1 - f)), (lx, ly)]
-            self.ring = (lx, ly, 19, 6, 0, False) if f < 1 else self.tied()
+            goal = self.hoop or (*self.tie, 19, 6)
+            lx, ly = mix(px, goal[0], ease(f)), mix(up, goal[1], f) + arc(f, 26)
+            self.line = [(px, py), ((px + lx) / 2, (py + ly) / 2 + 12 * (1 - f)), (lx, ly) if f < 1 else self.tie]
+            self.ring = (lx, ly, mix(19, goal[2] + 7, f), mix(6, goal[3] + 2, f), 0, False) if f < 1 else self.tied()
             self.paws, self.gz = [(px, py)], (2, -2)
         elif t < 5.7:                                   # проверяет, держит ли
             tug = max(0.0, math.sin((t - 4.8) * 8)) if 4.8 < t < 5.6 else 0.0
@@ -416,6 +424,9 @@ class Lasso(Scene):
         return False
 
     def tied(self):
+        if self.hoop:                                   # после броска петля затягивается по значку
+            k = 1 - seg(self.t, 4.52, 4.78)
+            return self.hoop[0], self.hoop[1], self.hoop[2] + 7 * k, self.hoop[3] + 2 * k, 0, True
         return self.tie[0] + self.dir * 9, self.tie[1], 15, 5, 0, True
 
     def rise(self, t, d):
