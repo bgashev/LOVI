@@ -13,7 +13,7 @@ from PySide6.QtGui import QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QAbstractButton, QApplication, QWidget
 
-from lovi.hotkey import formats, guard, page, ready, service, steps, system, textwork, words
+from lovi.hotkey import formats, guard, page, qwerty, ready, service, steps, system, textwork, words
 from lovi.llm import skills
 
 
@@ -312,19 +312,17 @@ class Chain(unittest.TestCase):
         view.close()
 
     def test_layout_page(self):
-        """Вкладка «Раскладка»: проба правит вместе с прошлым словом, белый список живёт и сильнее всего."""
+        """QWERTY: проба правит вместе с прошлым словом, белый список живёт и сильнее всего."""
         self.host.set_option = self.host.settings.__setitem__
         self.host.settings["hotkey_layout"] = True
         box = QWidget(self.host)
         box.host, box.back = self.host, lambda: None
-        view = page.HotKeyPage(box)
-        view.resize(1240, 780)
+        view = qwerty.QwertyPage(box)
+        view.resize(1160, 760)
         box.resize(1240, 780)
         self.host.resize(1240, 780)
         self.host.show()
         view.show()
-        view.tabs.select("fix")
-        view.turn("fix")
         fix = view.fix
         shot = lambda name: view.grab().save(os.environ["SHOT"] + name) if os.environ.get("SHOT") else None
 
@@ -445,6 +443,7 @@ class Chain(unittest.TestCase):
         self.until(lambda: shelf.folds.get("text") == 1.0, 2)
         self.assertFalse(any(key == "game" for _, key, *_ in shelf.rows))                       # открыта всегда одна
         view.adopt("game")
+        self.assertEqual([one["do"] for one in view.now["steps"]], ["shut", "waitapp", "reopen"])
         self.assertEqual((view.now["when"], view.panel.what), ({"kind": "app", "app": ""}, -1))
         shot("game0.png")
         with mock.patch.object(programs, "running", lambda: items[:3]), mock.patch.object(programs, "installed", lambda: items), mock.patch.object(programs, "_found", items):
@@ -471,15 +470,50 @@ class Chain(unittest.TestCase):
             self.until(lambda: view.findChild(programs.Picker) is None, 1)
             shot("game1.png")
         self.assertEqual(sorted(view.now["steps"][0]["apps"]), ["discord", "steam", "telegram"])
-        asked = []
-        with mock.patch.object(system, "shut", lambda names, hard, sleep: asked.extend(names) or [(n, True) for n in names]):
-            self.mine.go(self.mine.find(view.now["id"]))
-            self.until(lambda: asked and not self.mine.running, 3)
-        self.assertEqual(sorted(asked), ["discord", "telegram"])                                # игру не трогаем
+        asked, woken, alive, quick = [], [], {"steam"}, steps.until_closed
+        roads = {"discord": "C:/Discord.exe", "telegram": "C:/Telegram.exe", "steam": "C:/Steam.exe"}
+        view.pick(0)
+        shot("game2.png")
+        name = view.now["id"]
+        with mock.patch.multiple(system, shut=lambda names, hard, sleep: asked.extend(names) or [(n, True) for n in names], roads=lambda: roads, processes=lambda: set(alive), wake=lambda road: woken.append(road) or True), \
+                mock.patch.object(steps, "until_closed", lambda app, sleep: quick(app, lambda _: sleep(.02))):
+            self.mine.go(self.mine.find(name))
+            self.until(lambda: name in steps.sleeping(), 3)
+            self.until(lambda: False, .4)
+            self.assertEqual(sorted(asked), ["discord", "telegram"])                            # игру не трогаем
+            self.assertTrue(name in self.mine.running and not woken)                             # игра идёт: ждём, сколько бы ни шла
+            self.assertEqual(self.mine.hud.state, "wait")
+            alive.clear()
+            self.until(lambda: not self.mine.running, 5)
+            self.assertEqual(sorted(woken), ["C:/Discord.exe", "C:/Telegram.exe"])               # закрылась: будим
+            self.assertEqual(steps.sleeping(), {})
+            woken.clear()                                                                        # LOVI перезапустили посреди игры: список пережил
+            steps.sleeping({name: {"app": "steam", "roads": [__file__]}})
+            steps.resume(lambda _: None)
+            self.assertEqual((woken, steps.sleeping()), ([__file__], {}))
+        view.scenario_act("sleep")
+        self.assertEqual([one["do"] for one in view.now["steps"]], ["shut"])
+        view.scenario_act("wake")
+        self.assertEqual([one["do"] for one in view.now["steps"]], ["shut", "waitapp", "reopen"])
         view.open_store(0)
         shot("store.png")
         view.store.back.click()
         self.assertFalse(view.store.isVisible())
+        words_ = [view.board.word(n) for n in range(view.board.count())]
+        self.assertEqual(words_, ["Если", "То", "Когда", "То"])
+        view.fresh()                                                                            # пустой: «То» зовёт выбрать действие
+        view.store.hide()
+        self.until(lambda: False, .6)
+        shot("ghost.png")
+        QTest.mouseClick(view.board, Qt.LeftButton, Qt.NoModifier, view.board.ghost().center().toPoint())
+        self.assertTrue(view.store.isVisible())
+        view.append("if")
+        view.append("mute")
+        view.append("say")
+        self.assertIsNone(view.board.ghost())
+        self.assertEqual([view.board.word(n) for n in range(4)], ["Если", "Если", "То", "Потом"])
+        self.until(lambda: False, .8)
+        shot("chain.png")
         self.host.hide()
 
     def test_list_drops_and_stretches(self):

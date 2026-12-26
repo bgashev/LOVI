@@ -312,21 +312,44 @@ def quit_app(name):
 
 def processes():
     """Имена запущенных программ без «.exe», строчными."""
+    return {name for _, name in _table()}
+
+
+def roads():
+    """{программа: путь к её файлу} для тех, кого Windows даёт рассмотреть: это программы человека, а не служебные."""
+    if not WINDOWS:
+        _, out = quiet(["ps", "-axo", "comm="])
+        return {os.path.basename(line.strip()).lower(): line.strip() for line in out.splitlines() if line.strip().startswith("/")}
+    found = {}
+    for pid, name in _table():
+        if name in found:
+            continue
+        handle = kernel.OpenProcess(0x1000, False, pid)
+        if handle:
+            road, size = ctypes.create_unicode_buffer(1024), wintypes.DWORD(1024)
+            if kernel.QueryFullProcessImageNameW(handle, 0, road, ctypes.byref(size)):
+                found[name] = road.value
+            kernel.CloseHandle(handle)
+    return found
+
+
+def _table():
+    """[(номер, имя)] всех процессов."""
     if WINDOWS:
         class Entry(ctypes.Structure):
             _fields_ = [("size", wintypes.DWORD), ("usage", wintypes.DWORD), ("pid", wintypes.DWORD), ("heap", ctypes.c_size_t), ("module", wintypes.DWORD),
                         ("threads", wintypes.DWORD), ("parent", wintypes.DWORD), ("base", wintypes.LONG), ("flags", wintypes.DWORD), ("name", wintypes.WCHAR * 260)]
         kernel.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
         kernel.Process32FirstW.argtypes = kernel.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(Entry)]
-        snap, entry, names = kernel.CreateToolhelp32Snapshot(2, 0), Entry(size=ctypes.sizeof(Entry)), set()
+        snap, entry, names = kernel.CreateToolhelp32Snapshot(2, 0), Entry(size=ctypes.sizeof(Entry)), []
         more = kernel.Process32FirstW(snap, ctypes.byref(entry))
         while more:
-            names.add(os.path.splitext(entry.name)[0].lower())
+            names.append((entry.pid, os.path.splitext(entry.name)[0].lower()))
             more = kernel.Process32NextW(snap, ctypes.byref(entry))
         kernel.CloseHandle(snap)
         return names
     _, out = quiet(["ps", "-axo", "comm="])
-    return {os.path.basename(line.strip()).lower() for line in out.splitlines() if line.strip()}
+    return [(0, os.path.basename(line.strip()).lower()) for line in out.splitlines() if line.strip()]
 
 
 SACRED = {"explorer", "csrss", "wininit", "winlogon", "services", "lsass", "smss", "svchost", "dwm", "system", "lovi"}
@@ -741,6 +764,18 @@ def launch(target, args="", app=False):
         return
     if quiet(["open", "-a", target, *([args] if args else [])] if MAC and app else ["open", target] if MAC else ["xdg-open", target])[0]:
         raise Trouble(f"не открылось: {os.path.basename(target) or target}")
+
+
+def wake(road):
+    """Снова открыть программу, свёрнутой: человек не просил её на экран."""
+    if WINDOWS:
+        try:
+            os.startfile(road, "open", "", os.path.dirname(road), 7)
+            return True
+        except OSError:
+            return False
+    app = road.split(".app/")[0] + ".app" if ".app/" in road else road
+    return not quiet(["open", "-g", app] if MAC else [road])[0]
 
 
 def reveal(path):

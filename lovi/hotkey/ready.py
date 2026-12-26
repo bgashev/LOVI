@@ -37,7 +37,7 @@ READY = (
     ("text", "pile", "Копилка", "Собрать куски из разных мест", "plus", "ctrl+alt+C", [s("collect")]),
     ("text", "contacts", "Достать телефоны", "Из любого текста в буфер", "phone", "ctrl+alt+K", [s("dig", what="phones")]),
     ("system", "work", "Рабочее место", "Программы и окна по местам", "wins", "ctrl+alt+W", [s("app", app=""), s("wait", seconds=3), s("place", spot="left", app=""), s("layout", saved=[]), s("notices", mode="off")]),
-    ("system", "game", "Перед игрой", "Открыл игру, лишнее закрылось", "game", "app", [s("shut", apps=[], hard=False)]),
+    ("system", "game", "Перед игрой", "Закроет лишнее, а после игры вернёт", "game", "app", [s("shut", apps=[], hard=False), s("waitapp", what="close", app=""), s("reopen")]),
     ("system", "hide", "Шапка-невидимка", "Спрятать всё, вторым нажатием вернуть", "eye", "ctrl+alt+H", [s("hide"), s("mute", what="sound", mode="on"), s("icons", mode="off"), s("second"), s("icons", mode="on"), s("mute", what="sound", mode="off"), s("show")]),
     ("system", "call", "Режим созвона", "Тишина, вторым нажатием обратно", "mic", "ctrl+alt+J", [s("notices", mode="off"), s("media", what="play"), s("volume", level=60), s("second"), s("notices", mode="on")]),
     ("system", "mic", "Микрофон", "Выключить в любой программе", "mic", "ctrl+alt+Q", [s("mute", what="mic", mode="switch")]),

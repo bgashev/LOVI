@@ -16,7 +16,6 @@ from . import art, ready, service, share, steps as nodes, system, words
 from .board import Board
 from .keyboard import Keyboard
 from .panel import Flat, Flip, Fresh, Panel, Shelf, Store, scroller
-from .fixpage import FixPage
 from .shortpage import Shorts
 
 SIDE, LIST, INFO = 22, 262, 276
@@ -48,10 +47,9 @@ class HotKeyPage(FullPage):
         self.back_btn.clicked.disconnect()                # стрелка в шапке тоже сначала закрывает витрину, а потом уже инструмент
         self.back_btn.clicked.connect(lambda _=False: self.store.hide() if self.store.isVisible() else self.box.back())
         self.together = share.wake(self.service)
-        self.tabs = voiceparts.Marked((("threads", "Нити", "threads"), ("keyboard", "Мои клавиши", "key"), ("shorts", "Сокращения", "short"), ("fix", "Раскладка", "swap")), "threads", 124)
+        self.tabs = voiceparts.Marked((("threads", "Нити", "threads"), ("keyboard", "Мои клавиши", "key"), ("shorts", "Сокращения", "short")), "threads", 124)
         self.tabs.setParent(self)
         self.tabs.changed.connect(self.turn)
-        self.fix = FixPage(self.service, self)
         self.new = Fresh("Новый сценарий", "plus", self.fresh, 42)
         self.try_ = Flat("Проба", "play", True, self.trial, 42)
         self.undo_ = Flat("Вернуть", "undo", slot=self.take_back, high=42)
@@ -108,7 +106,6 @@ class HotKeyPage(FullPage):
         self.panel.setGeometry(w - SIDE - INFO, top, INFO, low - top)
         self.keyboard.setGeometry(SIDE, top, w - 2 * SIDE, low - top)
         self.shorts.setGeometry(SIDE, top, w - 2 * SIDE, low - top)
-        self.fix.setGeometry(SIDE, top, w - 2 * SIDE, h - top - 22)
         self.everywhere.setGeometry(SIDE + 6, h - 60, wide_ - 6, 34)
         left = edge                     # строка просьбы стоит под полотном, справа от неё «Вернуть» и «Проба»
         right = w - SIDE - self.try_.width() - 8 - self.undo_.width() - 16
@@ -126,13 +123,12 @@ class HotKeyPage(FullPage):
         super().retheme()
         self.dress()
         self.shorts.dress()
-        self.fix.dress()
         self.panel.show_what(self.now, self.panel.what if self.now else None)
 
     def paintEvent(self, _):
         p = painter(self)
         header(p, self.title, self.status(), TOP, SIDE, max(120, self.tabs.x() - SIDE - 70))
-        if hasattr(self, "field") and self.where not in ("shorts", "fix"):
+        if hasattr(self, "field") and self.where != "shorts":
             p.setPen(QPen(QColor(T["line"]), 1.2))
             p.setBrush(QColor(T["card"]))
             p.drawRoundedRect(self.field, 25, 25)
@@ -142,8 +138,6 @@ class HotKeyPage(FullPage):
         if self.note:
             return self.note
         on = sum(one["on"] for one in self.service.all)
-        if self.where == "fix":
-            return "Слова под присмотром" if self.service.guarding else "Сейчас выключено"
         if self.where == "shorts":
             return "Пишешь коротко, вставляется целиком" if self.service.live_short() else "Клавиатуру сейчас никто не слушает"
         return f"Включено сценариев: {on}" if on else "Одно нажатие, цепочка дел"
@@ -160,10 +154,8 @@ class HotKeyPage(FullPage):
         self.panel.setVisible(threads and self.now is not None)
         self.keyboard.setVisible(self.where == "keyboard")
         self.shorts.setVisible(self.where == "shorts")
-        self.fix.setVisible(self.where == "fix")
-        self.everywhere.setVisible(self.where != "fix")
         for item in (self.ask, self.send):
-            item.setVisible(self.where not in ("shorts", "fix"))
+            item.setVisible(self.where != "shorts")
         self.sync_undo()
         running = self.now is not None and self.now["id"] in self.service.running
         self.try_.setVisible(threads and self.now is not None)
@@ -175,7 +167,7 @@ class HotKeyPage(FullPage):
 
     def sync_undo(self):
         run = self.service.journal.last()
-        self.undo_.setVisible(run is not None and self.where not in ("shorts", "fix"))
+        self.undo_.setVisible(run is not None and self.where != "shorts")
         self.undo_.setToolTip(f"Вернуть, что сделал «{run['name']}»" if run else "")
 
     def take_back(self):
@@ -302,7 +294,7 @@ class HotKeyPage(FullPage):
     def open_store(self, place):
         """Плюс у плашки: новый шаг встанет именно там."""
         self.place = place
-        self.store.open()
+        self.store.open(not place)
 
     def append(self, key):
         if self.now is None or len(self.now["steps"]) >= 20:
@@ -332,6 +324,12 @@ class HotKeyPage(FullPage):
             self.open(name)
             self.note = note
             return self.update()
+        if what in ("wake", "sleep"):                  # «Вернуть после игры»: дописать в конец ожидание и возврат или убрать их
+            steps = [s for s in self.now["steps"] if s["do"] != "reopen" and not (s["do"] == "waitapp" and s.get("what") == "close" and not s.get("app"))]
+            if what == "wake":
+                steps += [{**ready.nodes.STEPS["waitapp"].start(), "what": "close"}, ready.nodes.STEPS["reopen"].start()]
+            self.now["steps"][:] = steps
+            return self.keep()
         if what == "drop":
             return self.drop_one(self.now["id"])
         twin = ready.tidy({**self.now, "id": "", "from": "", "name": self.now["name"][:52] + " копия", "when": ready.by_keys("")})

@@ -376,7 +376,8 @@ class Panel(QWidget):
     # --- чем запускать ---
     def trigger(self):
         one, when = self.one, self.one["when"]
-        self.label("Когда запускать", 15, T["fg"], True)
+        self.label("Если", 15, T["ac"], True)
+        self.label("Что должно случиться, чтобы сценарий начался")
         kinds = (("keys", "Нажму клавиши"), ("time", "По времени"), ("file", "Файл появился в папке"), ("app", "Открылась программа"), ("words", "Только фразой в LOVI AI"))
 
         def switch(kind):
@@ -425,6 +426,7 @@ class Panel(QWidget):
     # --- шаг ---
     def step(self, step):
         kind = nodes.STEPS[step["do"]]
+        self.label(nodes.link(self.one["steps"], self.what + 1), 15, T["ac"], True)
         self.label(kind.title, 15, T["fg"], True)
         self.label(kind.about[0].upper() + kind.about[1:])
         if kind.windows and not system.WINDOWS:
@@ -463,6 +465,9 @@ class Panel(QWidget):
                 self.line(value, lambda v, name=name: self.set(step, name, v))
         if any(f[2] in ("text", "lines") for f in kind.fields) and step["do"] not in ("command", "swap", "keys", "if"):
             self.label("Можно вставлять: {дата}, {время}, {имя}, {ответ}, {текст}, {буфер}" + (", {номер}" if step["do"] == "rename" else ""))
+        if step["do"] == "shut" and self.one["when"]["kind"] == "app":
+            self.put(Flip("Вернуть после игры", any(s["do"] == "reopen" for s in self.one["steps"]), lambda on: self.act.emit("wake" if on else "sleep")))
+            self.label("Закроешь программу из «Если», и всё закрытое само запустится снова, свёрнутым.")
         if step["do"] == "command":
             sign = "%{}%" if step.get("shell") == "cmd" else "$env:{}" if os.name == "nt" else "${}"
             self.label(f"Окно не появляется. Вывод идёт в следующий шаг как текст. Текст сценария лежит в {sign.format('LOVI_TEXT')}, файл в {sign.format('LOVI_FILE')}.")
@@ -500,7 +505,7 @@ class Panel(QWidget):
     def app_field(self, place, name):
         """Одна программа: строка со значком, по ней открывается выбор с поиском."""
         starts = "kind" in place                       # это «Открылась программа»: ждём её в списке запущенных
-        empty = "Активное окно" if place.get("do") in ("place", "focus", "pin", "close", "kill") else "Выбрать программу"
+        empty = "Та, что в «Если»" if place.get("do") == "waitapp" and place.get("what") == "close" else "Активное окно" if place.get("do") in ("place", "focus", "pin", "close", "kill") else "Выбрать программу"
         row = self.put(programs.AppRow(place.get(name, ""), empty))
 
         def took(one):
@@ -854,7 +859,7 @@ class Store(QWidget):
 
     def __init__(self, parent):
         super().__init__(parent)
-        self.group, self.over = "text", None
+        self.group, self.over, self.asks = "text", None, "То: что сделать?"
         self.search = QLineEdit(self)
         self.search.setPlaceholderText("Найти действие")
         self.glass = Glass(self.search)
@@ -867,7 +872,8 @@ class Store(QWidget):
         self.setMouseTracking(True)
         self.hide()
 
-    def open(self):
+    def open(self, first=True):
+        self.asks = "То: что сделать?" if first else "Потом: что сделать?"
         self.search.setStyleSheet(f"background: {cool().name()}; color: {T['fg']}; border: 0; border-radius: 19px; padding: 0 16px 0 40px; font-size: 13px;")
         self.search.clear()
         self.setGeometry(self.parentWidget().rect())
@@ -919,7 +925,7 @@ class Store(QWidget):
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["card"]))
         p.drawRoundedRect(QRectF(self.rect()), 26, 26)
-        text(p, QRectF(258, 16, self.width() - 280, 40), "Что сделать дальше?", 16, T["fg"], 800, True, LEFT)
+        text(p, QRectF(258, 16, self.width() - 280, 40), self.asks, 16, T["fg"], 800, True, LEFT)
         for n, (key, name) in enumerate(nodes.GROUPS):
             box, on = self.tab(n), key == self.group and not self.search.text()
             if on or self.over == key:

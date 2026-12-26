@@ -1,5 +1,6 @@
 """Выбор программы: одно окно с поиском и значками. Сверху то, что открыто сейчас, ниже всё, что установлено."""
 import os
+import sys
 import threading
 
 from PySide6.QtCore import QEasingCurve, QEvent, QRectF, Qt, QTimer, Signal
@@ -68,6 +69,19 @@ def running():
         if one["who"] in now and not one["target"].lower().startswith(home):
             out.setdefault(one["who"], {**one, "open": True})
     return sorted((one for name, one in out.items() if name and name not in system.SACRED and name != "applicationframehost"), key=lambda one: one["title"].lower())
+
+
+def hidden(seen):
+    """Фоновые процессы: программы человека без окна. Служебные Windows сюда не попадают."""
+    home, own = os.environ.get("WINDIR", "\0").lower(), os.path.basename(sys.executable).lower().split(".exe")[0]
+    try:
+        found = system.roads()
+    except Exception:
+        found = {}
+    if not system.WINDOWS:
+        found = {name: road for name, road in found.items() if road.startswith("/Applications/")}
+    return sorted((entry(nice(road), road, "back") for name, road in found.items() if name not in seen and name not in system.SACRED and name != own and not road.lower().startswith(home)),
+                  key=lambda one: one["title"].lower())
 
 
 def known(value):
@@ -193,7 +207,7 @@ class Rows(QWidget, Icons):
         low = word.lower().strip()
         fits = [one for one in items if not low or low in one["title"].lower() or low in one["who"]]
         fits.sort(key=lambda one: (not one["title"].lower().startswith(low)) if low else 0)
-        for title, some in (("Сейчас открыты", [o for o in fits if o["open"]]), ("Все программы", [o for o in fits if not o["open"]])):
+        for title, some in (("Сейчас открыты", [o for o in fits if o["open"] is True]), ("Работают в фоне", [o for o in fits if o["open"] == "back"]), ("Все программы", [o for o in fits if not o["open"]])):
             if not some:
                 continue
             self.rows.append((title, QRectF(14, y, 300, HEAD)))
@@ -310,11 +324,14 @@ class Picker(QWidget):
         self.ok.setVisible(many)
         self.items, self.loading = [], True
         self.arrived.connect(self.fill)
+        def read():
+            now = running()
+            return now + (hidden({one["who"] for one in now}) if self.many else []), installed()
         if _found:
-            self.fill((running(), installed()))
+            self.fill(read())
         else:                                         # первый раз «Пуск» читаем в стороне
             def look():
-                made = running(), installed()
+                made = read()
                 try:
                     self.arrived.emit(made)
                 except RuntimeError:

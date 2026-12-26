@@ -91,6 +91,7 @@ class Hud(Over):
         service.stepped.connect(self.move_on)
         service.share.connect(self.portion)
         service.waits.connect(self.wait)
+        service.rests.connect(self.rest)
         service.said.connect(self.tell)
         service.ended.connect(self.finish)
 
@@ -114,6 +115,12 @@ class Hud(Over):
             self.state, self.line = "wait", "Нажми клавиши ещё раз, и верну как было"
             self.appear()
             self.gone = time.monotonic() + 2.6       # дальше ждём молча
+
+    def rest(self, name, line):
+        if name == self.name:
+            self.state, self.line = "wait", line
+            self.appear()
+            self.gone = time.monotonic() + 3.0       # игра во весь экран: не маячим
 
     def tell(self, name, line):
         if name == self.name:

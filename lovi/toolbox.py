@@ -78,6 +78,7 @@ TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr
          ("disk", "Память", "Что занимает диск", "tool.disk"),
          ("timer", "Timer", "Выключить, сон, не спать", "tool.timer"),
          ("hotkey", "HotKey", "Одно нажатие, цепочка дел", "tool.hotkey"),
+         ("qwerty", "QWERTY", "Чинит раскладку сама", "tool.qwerty"),
          ("clicker", "Clicker", "Нажимает вместо тебя", "tool.clicker"),
          ("widget", "Widget", "Виджеты на рабочем столе", "tool.widget"),
          ("dock", "Dock", "Программы под рукой", "tool.dock"),
@@ -100,7 +101,8 @@ WORDS = {"bridge": "мост дроп телефон передать отпра
          "disk": "память диск место занято анализ большие файлы дубликаты очистка windirstat",
          "scanner": "сканер отсканировать скан документ бумага договор чек паспорт телефон камера pdf пдф сфотографировать лист camscanner",
          "timer": "таймер выключение выключить сон спать перезагрузка перезагрузить отбой не спать бодрствование кофеин caffeine",
-         "hotkey": "горячие клавиши хоткей hot key сценарий автоматизация макрос сочетание шорткат раскладка punto пунто ударение жирный зачеркнуть цепочка",
+         "hotkey": "горячие клавиши хоткей hot key сценарий автоматизация макрос сочетание шорткат сокращения ударение жирный зачеркнуть цепочка",
+         "qwerty": "раскладка qwerty йцукен punto switcher пунто свитчер опечатки ghbdtn не тот язык переключить клавиатура исправить слово",
          "clicker": "кликер автокликер кликать нажимать повторять мышь запись действий макрос робот рутина автоматизация clicker",
          "widget": "виджет виджеты рабочий стол часы календарь заметка погода html свой виджет widget",
          "dock": "док панель запуска ярлыки программы игры закрепить панель задач лаунчер launcher taskbar mac",
@@ -134,7 +136,7 @@ CATEGORIES = (
     ("video", "Видео", "", "", ("loader", "editor", "video", "record", "webcam", "viewplayer", "voice", "convert", "compress")),
     ("audio", "Аудио", "", "", ("loader", "audio", "voice", "analysis", "metro", "tuner", "notes", "dictate", "viewplayer", "convert", "compress")),
     ("photo", "Фото", "", "", ("viewphoto", "scanner", "vector", "viewcdr", "convert", "compress")),
-    ("other", "Прочее", "", "", ("viewpdf", "scanner", "bridge", "qr", "viewarchive", "viewtorrent", "touchpad", "disk", "timer", "hotkey", "clicker", "widget", "dock")))
+    ("other", "Прочее", "", "", ("viewpdf", "scanner", "bridge", "qr", "viewarchive", "viewtorrent", "touchpad", "disk", "timer", "hotkey", "qwerty", "clicker", "widget", "dock")))
 # не инструменты, но лежат рядом с ними
 EXTRA = (("bridge", "Drop", "Файлы между устройствами"),)
 PHOTO = tuple(pdfmaker.TYPES)
@@ -142,7 +144,7 @@ PHOTO = tuple(pdfmaker.TYPES)
 
 def suits(key, path):
     ext = os.path.splitext(path)[1].lower()
-    if key in ("qr", "record", "llm", "touchpad", "webcam", "disk", "metro", "tuner", "dictate", "timer", "hotkey", "clicker", "widget", "dock"):  # файлы с витрины не берут
+    if key in ("qr", "record", "llm", "touchpad", "webcam", "disk", "metro", "tuner", "dictate", "timer", "hotkey", "qwerty", "clicker", "widget", "dock"):  # файлы с витрины не берут
         return False
     if key in SOON:   # инструмент в разработке: файлы ему не предлагаем
         return False
@@ -3754,7 +3756,7 @@ FULL = {"qr": ("qrscreen", "QrScreen"), "audio": ("soundlab.page", "SoundLab"), 
         "eraser": ("eraser", "EraserPage"), "record": ("screenrec.page", "RecordPage"),
         "llm": ("llm.page", "LlmPage"), "touchpad": ("touchpad.page", "TouchPadPage"),
         "webcam": ("phonecam.page", "PhoneCamPage"),
-        "disk": ("disk.page", "DiskPage"), "timer": ("timer.page", "TimerPage"), "hotkey": ("hotkey.page", "HotKeyPage"), "clicker": ("clicker.page", "ClickerPage"), "widget": ("widget.page", "WidgetPage"), "dock": ("dock.page", "DockPage"), "scanner": ("scan.page", "ScanPage"), "metro": ("metro.page", "MetroPage"), "tuner": ("tuner.page", "TunerPage"),
+        "disk": ("disk.page", "DiskPage"), "timer": ("timer.page", "TimerPage"), "hotkey": ("hotkey.page", "HotKeyPage"), "qwerty": ("hotkey.qwerty", "QwertyPage"), "clicker": ("clicker.page", "ClickerPage"), "widget": ("widget.page", "WidgetPage"), "dock": ("dock.page", "DockPage"), "scanner": ("scan.page", "ScanPage"), "metro": ("metro.page", "MetroPage"), "tuner": ("tuner.page", "TunerPage"),
         "dictate": ("dictate.page", "DictatePage"),
         "notes": ("notation.page", "NotesPage"),
         "viewpdf": ("office.pdfpage", "PdfPage"),
