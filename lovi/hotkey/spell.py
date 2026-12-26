@@ -168,7 +168,7 @@ def latin(core):
 def odd_case(word):
     """ПРИвет и iPhone: заглавные внутри слова пишут нарочно, а «пРИВЕТ» — забытый Caps Lock."""
     letters = [c for c in word if c.isalpha()]
-    return bool(re.search("[a-zа-яё][A-ZА-ЯЁ]", word)) and not (letters and letters[0].islower() and all(c.isupper() for c in letters[1:]))
+    return bool(re.search("[a-zа-яё][A-ZА-ЯЁ]", word)) and not (len(letters) > 2 and letters[0].islower() and all(c.isupper() for c in letters[1:]))
 
 
 def weigh(word, kazakh=False):

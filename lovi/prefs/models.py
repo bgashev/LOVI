@@ -130,7 +130,7 @@ class ModelsPage(QWidget):
         self.finished.connect(self.on_finished)
 
     def status(self):
-        return size_text(self.total_size) if self.total_size else "Пусто"
+        return size_text(self.total_size) if self.total_size else "Пусто" if self.nets else "Считаю"
 
     def build(self):
         nets = tools()

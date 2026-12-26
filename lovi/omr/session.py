@@ -16,7 +16,7 @@ from PySide6.QtGui import QImage
 
 from .. import bridge, store, toolwork
 from ..phonecam import cert, pipe, server
-from . import join, leaf, paper, reading
+from . import join, leaf, paper, reading, revive
 from .reader import trace
 
 PAGE = Path(__file__).with_name("camera.html")
@@ -502,13 +502,13 @@ class Session(QObject):
                 if not reading.ready():
                     reading.prepare(lambda s, _="": progress(s * .5, f"Качаю нейросеть · {s * 100:.0f}%"), halted)
                 try:
-                    page.result = reading.page(page.clean, progress, halted)
+                    page.result = self.read(page, progress, halted)
                 except toolwork.Cancelled:
                     raise
                 except toolwork.Failed:
                     raise                           # на листе правда нет нот: второй раз не поможет
                 except Exception:                   # сбой на ровном месте (память, упал помощник): пробуем ещё раз сами
-                    page.result = reading.page(page.clean, progress, halted)
+                    page.result = self.read(page, progress, halted)
                 if page.result.get("turned"):       # лежал вверх ногами: на экране и в сверке он тоже встаёт как надо
                     page.flat = page.flat.transpose(Image.ROTATE_180)
                     page.measure()
@@ -518,6 +518,32 @@ class Session(QObject):
             except Exception as problem:
                 page.state, page.error = "fail", str(problem)[:120] or "не получилось"
             self.changed.emit()
+
+    @staticmethod
+    def read(page, progress, halted):
+        """Обычный лист читаем как есть. Если сеть сама не уверена в прочитанном, лист, похоже, испорчен:
+        отделяем печать от пятен и карандаша и читаем ещё раз, а оставляем то, в чём уверенности больше."""
+        first = problem = None
+        try:
+            first = reading.page(page.clean, progress, halted)
+        except toolwork.Cancelled:
+            raise
+        except toolwork.Failed as error:
+            problem = error
+        if first is not None and revive.sure(first) >= revive.FINE:
+            return first
+        try:
+            made = revive.print_of(page.flat.convert("RGB"), halted)
+            if made is None:
+                raise toolwork.Cancelled()
+            second = reading.page(made, lambda share, _="": progress(share, "Лист испорчен, восстанавливаю печать"), halted)
+        except toolwork.Cancelled:
+            raise
+        except Exception:                           # не вышло восстановить: остаётся первое чтение
+            if first is None:
+                raise problem from None
+            return first
+        return second if first is None or revive.sure(second) > revive.sure(first) - revive.LEAN else first
 
     # --- итог ------------------------------------------------------------------------------
     @property

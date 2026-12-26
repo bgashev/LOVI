@@ -13,6 +13,7 @@ from scipy import ndimage
 NET = Path(__file__).with_name("revive.onnx")
 LONG = 2200                                       # длинная сторона, на которой сеть училась
 STRIP, EDGE, STEP = 512, 96, 8
+FINE, LEAN = .935, .03                            # уверенность чистого листа; насколько менее уверенное чтение восстановленного всё же лучше
 _lock = threading.Lock()
 _net = None
 
@@ -27,6 +28,12 @@ def net():
             options.add_session_config_entry("session.intra_op.allow_spinning", "0")
             _net = onnxruntime.InferenceSession(str(NET), options, providers=["CPUExecutionProvider"])
         return _net
+
+
+def sure(result):
+    """Насколько сеть уверена в прочитанном: среднее по тактам."""
+    bars = [share for _, share in result["bars"]]
+    return sum(bars) / len(bars) if bars else 0.0
 
 
 def sized(image):

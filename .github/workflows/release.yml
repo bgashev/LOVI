@@ -102,7 +102,7 @@ jobs:
             --collect-submodules lovi --collect-binaries onnxruntime --collect-all vtracer --collect-all soundcard `
             --collect-all tesserocr --collect-all zxingcpp --collect-all py7zr --collect-all pyzipper --collect-all libtorrent --collect-all verovio --collect-all sherpa_onnx --collect-all sentencepiece `
             --exclude-module imageio_ffmpeg --exclude-module deno `
-            --add-binary "$deno;." --add-data "lovi/fonts;lovi/fonts" --add-data "lovi/touchpad/page.html;lovi/touchpad" --add-data "lovi/phonecam/page.html;lovi/phonecam" --add-data "lovi/phonecam/pipe.js;lovi/phonecam" --add-data "lovi/piano;lovi/piano" --add-data "lovi/strings;lovi/strings" --add-data "lovi/neural/redraw.zip;lovi/neural" --add-data "lovi/neural/erase.zip;lovi/neural" --add-data "lovi/omr/camera.html;lovi/omr" --add-data "lovi/hotkey/spell.bin;lovi/hotkey" --add-data "lovi/dock/signs.bin;lovi/dock" --add-data "lovi/dock/LICENSE-signs.txt;lovi/dock" --add-data "lovi/omr/leaf.onnx;lovi/omr" --add-data "lovi/omr/leaf.bin;lovi/omr" --add-data "lovi/omr/reader/meta.json;lovi/omr/reader" --add-data "lovi/omr/reader/links.json;lovi/omr/reader" --add-data "lovi/omr/reader/instruments.json;lovi/omr/reader" --add-data "lovi/omr/reader/LICENSE;lovi/omr/reader" --add-data "lovi/omr/reader/NOTICE;lovi/omr/reader" --add-data "lovi/screentext/textspots.onnx;lovi/screentext" main.py
+            --add-binary "$deno;." --add-data "lovi/fonts;lovi/fonts" --add-data "lovi/touchpad/page.html;lovi/touchpad" --add-data "lovi/phonecam/page.html;lovi/phonecam" --add-data "lovi/phonecam/pipe.js;lovi/phonecam" --add-data "lovi/piano;lovi/piano" --add-data "lovi/strings;lovi/strings" --add-data "lovi/neural/redraw.zip;lovi/neural" --add-data "lovi/neural/erase.zip;lovi/neural" --add-data "lovi/omr/camera.html;lovi/omr" --add-data "lovi/hotkey/spell.bin;lovi/hotkey" --add-data "lovi/dock/signs.bin;lovi/dock" --add-data "lovi/dock/LICENSE-signs.txt;lovi/dock" --add-data "lovi/omr/leaf.onnx;lovi/omr" --add-data "lovi/omr/revive.onnx;lovi/omr" --add-data "lovi/omr/leaf.bin;lovi/omr" --add-data "lovi/omr/reader/meta.json;lovi/omr/reader" --add-data "lovi/omr/reader/links.json;lovi/omr/reader" --add-data "lovi/omr/reader/instruments.json;lovi/omr/reader" --add-data "lovi/omr/reader/LICENSE;lovi/omr/reader" --add-data "lovi/omr/reader/NOTICE;lovi/omr/reader" --add-data "lovi/screentext/textspots.onnx;lovi/screentext" main.py
           if ($LASTEXITCODE) { exit 1 }
           python installer/launchers.py build $env:VERSION
           if ($LASTEXITCODE) { exit 1 }
@@ -298,19 +298,19 @@ jobs:
           if gh release view "v$VERSION" >/dev/null 2>&1; then echo "v$VERSION уже вышла"; exit 0; fi
           printf '%s\n' "LOVI Studio $VERSION" "" \
             "Новое:" \
-            "- Dock: значки программ можно перерисовать в одном стиле, четыре вида." \
-            "- Widget: свой виджет собирается по шагам, с примерами и подсказками. Персонажи стали милее." \
-            "- Модели инструментов и LOVI AI можно перенести в другую папку или на другой диск." \
-            "- Ноты: настройка звучания с эквалайзером и плавная прокрутка." \
-            "- LOVI AI: живое кольцо памяти разговора, видно, как он сжимается." \
+            "- QWERTY: отдельный инструмент, который сам чинит слова, набранные не на том языке. Ложных срабатываний меньше." \
+            "- HotKey: сценарии читаются как «Если» и «То». «Перед игрой» закроет лишние программы и фоновые процессы, а после игры вернёт их." \
+            "- HotKey: выбор программы с поиском и значками, готовые сценарии разложены по категориям." \
+            "- Widget: размер меняется за край, сетка вдвое мельче, список размеров выпадает при наведении." \
+            "- Свои виджеты и персонажи: кнопка «Показать ИИ» отдаёт снимок результата, чтобы ИИ сам исправил огрехи. Три новых вида персонажей и три размера." \
+            "- Cut: поиск легальной музыки прямо в редакторе." \
             "" \
             "Стало лучше:" \
-            "- Плеер не хрипит на паузе и при растягивании окна, рамка тянется легче. Нажатие по музыке больше не ставит паузу." \
-            "- Сканер нот точнее читает фото, спрашивает только о важном." \
-            "- LOVI AI отвечает сразу после скачивания модели. Код больше не пишет: локальной модели он удаётся хуже." \
-            "- Прокрутка с мягким разгоном во всей программе, новые подсказки." \
-            "- HotKey: длинные объяснения помещаются целиком." \
-            "- После обновления LOVI открывается сама, без лишней кнопки." \
+            "- Сканер нот читает испорченные листы: с пятнами, карандашом, штампами и просвечивающей изнанкой." \
+            "- Сканер на телефоне: новый экран съёмки, несколько страниц подряд без рывков." \
+            "- Удаление фона: свечение во время разбора, а потом фон красиво разлетается." \
+            "- Диспетчер: открытые окна строками, при наведении предпросмотр." \
+            "- Удалённое уходит «Дымкой» во всей программе." \
             "" \
             "Windows: LOVI-Setup.exe" \
             "Mac (Apple Silicon): LOVI-mac.dmg, как открыть в первый раз написано внутри образа." > notes.md

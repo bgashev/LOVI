@@ -4165,6 +4165,7 @@ class Window(QWidget):
         self.models_page = prefs.ModelsPage(self.llm_folder, self.confirm_in_settings,
                                             self.forget_llm_model, self.llm_loading)
         self.models_page.changed.connect(sheet.refresh)
+        self.models_page.changed.connect(self.id_page.models_counted)
         page.addWidget(self.models_page)
 
         page = sheet.add_page("Система")
