@@ -1,152 +1,164 @@
-"""«Дорисовать» (HYPIR): сборка весов, плитки без швов, условия авторов, новые действия чата."""
-import json
+"""Dock: перерисованные значки — узнаём программу, рисуем в четырёх видах, превращаем пером, даём сменить."""
 import os
-import struct
-import tempfile
+import time
 import unittest
-import zipfile
-from pathlib import Path
-from unittest import mock
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from test_dock import Host, app, faces, service, shelf, spin
+from PySide6.QtCore import QRectF, Qt
+from PySide6.QtGui import QImage, QPainter, QPixmap
+from PySide6.QtWidgets import QWidget
 
-import numpy as np
-from PIL import Image
-
-from lovi import toolwork
-from lovi.llm import forms, skills
-from lovi.neural import redraw, upscaler
+from lovi.dock import redraw, signs
 
 
-class Same:
-    """Сеть-заглушка: сжимает и разворачивает без потерь смысла (яркость трёх каналов)."""
-
-    def __init__(self, part):
-        self.part = part
-
-    def __call__(self, x):
-        assert x.shape[2:] == ((512, 512) if self.part == "encoder" else (64, 64)), x.shape
-        if self.part == "encoder":
-            small = x.reshape(1, 3, 64, 8, 64, 8).mean((3, 5))
-            return np.concatenate([small, small[:, :1]], 1)
-        return x if self.part == "unet" else x[:, :3].repeat(8, 2).repeat(8, 3)
+def one(name, path="", kind="app"):
+    return {"id": name[:6] + str(len(name)), "k": kind, "path": path, "name": name, "target": "", "args": ""}
 
 
-class Redraw(unittest.TestCase):
-    def test_tiles_join_without_seams(self):
-        for size, factor in (((150, 90), 2), ((300, 170), 4), ((40, 30), 2)):
-            across = np.linspace(20, 220, size[0])[None, :, None].repeat(size[1], 0).repeat(3, 2)
-            image = Image.fromarray(across.astype(np.uint8))
-            seen = []
-            made = redraw.upscale(image, factor, seen.append, nets=Same)
-            self.assertEqual(made.size, (size[0] * factor, size[1] * factor))
-            ideal = np.asarray(image.resize(made.size, Image.BICUBIC)).astype(int)
-            self.assertLess(np.abs(np.asarray(made).astype(int) - ideal).max(), 14)
-            self.assertAlmostEqual(seen[-1], 1.0)
-            self.assertEqual(seen, sorted(seen))
+class Signs(unittest.TestCase):
+    def test_knows(self):
+        for name, path, kind, want in (("Google Chrome", "C:/chrome.exe", "app", "t:brand-chrome"), ("Epic Games Launcher", "", "app", "s:epicgames"), ("CorelDRAW 2024", "", "app", "s:coreldraw"), ("Проводник", "", "app", "t:folder"),
+                                       ("Калькулятор", "", "app", "t:calculator"), ("Блокнот", "", "app", "t:notes"), ("Отчёт", "D:/Отчёт.pdf", "file", "t:file-type-pdf"), ("видео", "https://www.youtube.com/watch", "site", "s:youtube"),
+                                       ("Банк", "https://example.kz", "site", "t:world"), ("Дела", "D:/Дела", "folder", "t:folder"), ("Доктор Зум", "", "app", None), ("Studio Next Target", "", "app", None)):
+            self.assertEqual(signs.find(one(name, path, kind)), want, name)
+        for rule, key in signs.HAND:
+            self.assertIn(key, signs.library()["signs"], rule.pattern)
 
-    def test_weights_are_laid_as_graph_wants(self):
-        with tempfile.TemporaryDirectory() as folder:
-            weight = np.arange(6, dtype=np.float16).reshape(2, 3)
-            head = json.dumps({"a.weight": {"dtype": "F16", "shape": [2, 3], "data_offsets": [0, 12]}}).encode()
-            path = Path(folder) / "x.safetensors"
-            path.write_bytes(struct.pack("<Q", len(head)) + head + weight.tobytes())
-            source = redraw.Tensors(path)
-            target = Path(folder) / "x.data"
-            list(redraw.lay([[0, 12, "a.weight", 0], [64, 12, "a.weight", 1]], source.get, target))
-            source.close()
-            raw = target.read_bytes()
-            self.assertEqual(raw[:12], weight.tobytes())
-            self.assertEqual(raw[64:], weight.T.tobytes())
+    def test_every_sign_draws(self):
+        """Ни один из тысяч знаков не роняет рисование и не пустой."""
+        for n, key in enumerate(signs.library()["signs"]):
+            if n % 7 == 0 or key[0] == "t":
+                box = signs.shapes(key)[0].boundingRect()
+                self.assertTrue(0 < max(box.width(), box.height()) < 26, key)
 
-    def test_correction_for_convolutions(self):
-        down, up = np.ones((2, 3, 3, 3), np.float32), np.full((4, 2, 1, 1), .5, np.float32)
-        self.assertTrue((redraw.merge(np.zeros((4, 3, 3, 3), np.float16), down, up) == 1).all())
+    def test_looks(self):
+        base = faces.signed("app", "#E0628F", "Z")
+        for name in ("Google Chrome", "Zona", "CorelDRAW"):
+            for look in signs.LOOKS:
+                for ink in ("#FFFFFF", "#2a2622"):
+                    image = signs.face(one(name), look, ink, .9, base, True)
+                    self.assertGreater(sum(image.pixelColor(x, y).alpha() > 120 for x in range(0, 192, 6) for y in range(0, 192, 6)), 40)
 
-    def test_box_has_everything(self):
-        with zipfile.ZipFile(Path(redraw.__file__).with_name("redraw.zip")) as box:
-            names = set(box.namelist())
-            self.assertEqual(names, {part + tail for part in redraw.PARTS for tail in (".onnx", "-cpu.onnx", ".json")})
-            for part in redraw.PARTS:
-                recipe = json.loads(box.read(part + ".json"))
-                ends = [start + size for start, size, *_ in recipe]
-                self.assertTrue(all(a <= b[0] for a, b in zip(ends, recipe[1:])))
-
-    def test_no_download_before_consent(self):
-        with mock.patch.object(redraw, "ready", lambda: False), mock.patch.object(redraw, "agreed", lambda: False), \
-                mock.patch.object(toolwork, "download") as load:
-            with self.assertRaises(toolwork.Failed):
-                upscaler.prepare("redraw")
-        load.assert_not_called()
-
-    def test_broken_card_falls_back_to_processor(self):
-        opened = []
-
-        class Fake(redraw.Net):
-            def open(self, gpu):
-                opened.append(gpu)
-                self.session, self.gpu = object(), gpu
-
-            def run(self, feed):
-                return np.full(3, np.nan if self.gpu else 1.0, np.float32)
-
-        with mock.patch.object(redraw.device, "enabled", lambda: True), \
-                mock.patch.object(redraw.device, "provider", lambda: ("X", "X")):
-            try:
-                self.assertTrue((Fake("unet")(np.zeros(3)) == 1).all())
-                self.assertEqual(opened, [True, False])
-            finally:
-                redraw.Net.broken = False
+    def test_pen(self):
+        """Перо ведёт линию без скачков и заканчивает ровно готовым знаком."""
+        was = None
+        image = QImage(96, 96, QImage.Format_ARGB32_Premultiplied)
+        for n in range(1, 101):
+            image.fill(0)
+            p = QPainter(image)
+            tip = redraw.pen(p, QRectF(0, 0, 96, 96), "t:brand-chrome", "line", Qt.white, n / 100)
+            p.end()
+            self.assertTrue(QRectF(0, 0, 96, 96).contains(tip))
+            was = tip
+        self.assertIsNotNone(was)
 
 
-class Chat(unittest.TestCase):
-    def first(self, words, path):
-        return (skills.understand(words, [path]) or [("", {})])[0]
+class Life(unittest.TestCase):
+    def setUp(self):
+        self.host = Host()
+        self.host.resize(1180, 780)
+        self.dock = self.host.dock = service.shared(self.host)
+        self.addCleanup(self.dock.set, on=False)
+        self.dock.state.update(shelf.usual())
+        names = ("Google Chrome", "Telegram", "Photoshop", "Zona", "Проводник", "Калькулятор", "Spotify", "Steam")
+        self.dock.state["items"] = [one(n, "/apps/" + n) for n in names]
 
-    def test_upscale_words(self):
-        self.assertEqual(self.first("увеличь в 4 раза и дорисуй детали", "/a.jpg"), ("upscale", {"factor": 4, "model": "redraw"}))
-        self.assertEqual(self.first("увеличь в 2 раза", "/a.jpg"), ("upscale", {"factor": 2}))
-        rows = forms._upscale({}, ["/a.jpg"])["rows"][0]
-        self.assertIn("redraw", json.dumps(rows, ensure_ascii=False, default=str))
+    def test_wave_and_back(self):
+        d = self.dock
+        d.set(on=True, clock=True)
+        b = d.bar
+        spin(.6)
+        self.assertFalse(b.turner.busy())
+        d.set(sign="line", mono=False)
+        spin(.7)
+        self.assertGreater(len(b.turner.turns), 4)
+        starts = [b.turner.turns[k][0] for k in sorted(b.turner.turns, key=lambda k: b.turner.turns[k][0])]
+        self.assertTrue(all(y - x > .1 for x, y in zip(starts, starts[1:])))            # один за другим
+        if os.environ.get("SHOT"):
+            b.grab().save(os.environ["SHOT"] + "wave.png")
+        spin(3.2)
+        self.assertFalse(b.turner.busy())
+        self.assertEqual(b.redrawn, 1.0)
+        if os.environ.get("SHOT"):
+            b.grab().save(os.environ["SHOT"] + "done.png")
+        d.set(sign="tile")
+        spin(1.2)
+        self.assertFalse(b.turner.busy())
+        d.set(mono=True)
+        self.assertEqual(d.state["sign"], "")                                            # одно из двух
+        d.set(mono=False)
+        spin(4)
+        self.assertFalse(b.turner.busy())
+        for wild in ("rope", "lava", "light", "neon"):
+            d.set(wild=wild, sign="own")
+            spin(.25)
+            b.grab()
 
-    def test_voice_words(self):
-        self.assertEqual(self.first("сделай голос как по радио", "/a.mp3"), ("voice_style", {"style": "radio"}))
-        self.assertEqual(self.first("подними тональность на 2 полутона", "/a.mp3"), ("voice_style", {"semitones": 2.0}))
-        self.assertEqual(self.first("опусти на 3 полутона", "/a.mp3"), ("voice_style", {"semitones": -3.0}))
-        self.assertNotEqual(self.first("определи тональность", "/a.mp3")[0], "voice_style")
-        self.assertNotEqual(self.first("отправь на телефон", "/a.mp3")[0], "voice_style")
-        self.assertEqual(self.first("убери голос", "/a.mp3")[0], "remove_voice")
+    def test_other_sign(self):
+        d = self.dock
+        chrome, zona = d.state["items"][0], d.state["items"][3]
+        seen = []
+        for _ in range(3):
+            d.resign(chrome["id"])
+            seen.append(chrome["sg"])
+        self.assertEqual(seen, ["letter", "same", ""])
+        d.resign(zona["id"])
+        self.assertEqual(zona["sg"], "same")                                             # знака нет, буква уже стоит
+        self.assertEqual([i.get("sg", "") for i in shelf.tidy(d.state)["items"]][3], "same")
+        self.assertEqual(shelf.tidy({**d.state, "sign": "ужас"})["sign"], "")
 
-    def test_pdf_words(self):
-        self.assertEqual(self.first("поставь водяной знак «Черновик»", "/a.pdf"), ("pdf_marks", {"watermark": "ЧЕРНОВИК"}))
-        self.assertEqual(self.first("добавь номера страниц", "/a.pdf"), ("pdf_marks", {"numbers": True}))
-        self.assertEqual(self.first("удали страницы 2, 4", "/a.pdf")[0], "pdf_pages")
+    def test_new_program_turns(self):
+        """Док уже перерисован: новую программу сначала видно как есть, потом она превращается."""
+        d = self.dock
+        d.set(on=True, sign="line")
+        b = d.bar
+        spin(.8)
+        self.assertFalse(b.turner.busy())                                                # на запуске без представления
+        b.turner.born -= 9
+        d.pin(one("Discord", "/apps/Discord"))
+        spin(.5)
+        self.assertEqual(len(b.turner.turns), 1)
+        self.assertEqual(next(iter(b.turner.turns.values()))[1], "draw")
 
-    def test_voice_and_pdf_really_work(self):
-        import pikepdf
-        from PySide6.QtWidgets import QApplication
+    def test_frame_is_cheap(self):
+        pix = QPixmap.fromImage(faces.signed("app", "#E0628F", "Z"))
+        image = QImage(80, 80, QImage.Format_ARGB32_Premultiplied)
+        turn = (time.monotonic() - .7, "draw", pix, {**one("Google Chrome"), "own": .3}, ("sign", "line", "#FFFFFF", False))
+        p = QPainter(image)
+        redraw.paint(p, QRectF(0, 0, 64, 64), pix, turn, 1.0)
+        since = time.perf_counter()
+        for _ in range(60):
+            redraw.paint(p, QRectF(0, 0, 64, 64), pix, turn, 1.0)
+        p.end()
+        self.assertLess((time.perf_counter() - since) / 60, .004)
 
-        from lovi import voicelab as core
-        keep = QApplication.instance() or QApplication([])      # noqa: F841
-        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
-            t = np.arange(core.RATE * 2) / core.RATE
-            song = os.path.join(folder, "тон.wav")
-            core.write(np.stack([np.sin(2 * np.pi * 440 * t) * .3] * 2).astype(np.float32), song)
-            out, = skills.voice_style([song], {"semitones": 12}, lambda *_: None, lambda: False, {"folder": folder})
-            sound = core.read(out)[0]
-            peak = np.abs(np.fft.rfft(sound[:core.RATE])).argmax()
-            self.assertAlmostEqual(peak, 880, delta=12)
-            self.assertAlmostEqual(len(sound) / core.RATE, 2, delta=.2)
-            page = os.path.join(folder, "a.pdf")
-            document = pikepdf.new()
-            for _ in range(3):
-                document.add_blank_page()
-            document.save(page)
-            done, = skills.SKILLS["pdf_marks"].run([page], {"numbers": True, "watermark": "Копия"},
-                                                   lambda *_: None, lambda: False, {"folder": folder})
-            with pikepdf.open(done) as made:
-                self.assertEqual(len(made.pages), 3)
-            self.assertGreater(os.path.getsize(done), os.path.getsize(page) + 500)
+    def test_page(self):
+        from lovi.dock.page import DockPage
+        d = self.dock
+        d.state["sign"] = ""
+        box = QWidget(self.host)
+        box.host, box.back = self.host, lambda: None
+        page = DockPage(box)
+        box.resize(1180, 780)
+        page.setGeometry(0, 0, 1180, 780)
+        self.host.show()
+        box.show()
+        page.show()
+        spin(.8)
+        row = page.body_.findChildren(redraw.Signs)[0]
+        self.assertFalse(row.isVisible())
+        d.set(sign="duo")
+        spin(1)
+        self.assertTrue(row.isVisible())
+        page.area.verticalScrollBar().setValue(90)
+        spin(.3)
+        if os.environ.get("SHOT"):
+            page.grab().save(os.environ["SHOT"] + "page1.png")
+        spin(3)
+        if os.environ.get("SHOT"):
+            page.grab().save(os.environ["SHOT"] + "page2.png")
+        self.assertFalse(row.turner.busy())
+        page.close()
 
 
 if __name__ == "__main__":

@@ -23,7 +23,7 @@ from ..viewers.stage import Fader
 from ..voiceparts import cool, header, place_header
 from ..widget.shop import scene
 from ..widgets import T, animate, reduced_motion
-from . import faces, looks, service, shelf, wild, win
+from . import faces, looks, redraw, service, shelf, signs, wild, win
 from .row import Row, drop, hop
 
 SIDE, GAP = 22, 14
@@ -52,7 +52,7 @@ class Choice(QWidget):
         self.setFixedHeight(self.HIGH)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.TabFocus)
-        self.setAccessibleName({"style": "Стиль", "pos": "Где стоит", "hover": "Под мышью", "launch": "Запуск", "mark": "Что открыто", "show": "Когда показывать", "theme": "Тема"}[kind])
+        self.setAccessibleName({"style": "Стиль", "pos": "Где стоит", "hover": "Под мышью", "launch": "Запуск", "mark": "Что открыто", "show": "Когда показывать", "theme": "Тема", "sign": "Какими рисовать значки"}[kind])
         self.timer = QTimer(self)
         tune(self.timer)
         self.timer.timeout.connect(self.live)
@@ -179,6 +179,19 @@ class Choice(QWidget):
             p.setBrush(QColor(12, 11, 14, 215))
             p.drawRoundedRect(QRectF(c.x() - 30, pane.bottom() - 18, 60, 14), 5, 5)
             return dots(pane.bottom() - 7.5, 7, 10.5)
+        if self.kind == "sign":
+            p.fillRect(pane, QColor(18, 16, 24, 120))
+            size = min(26.0, (pane.width() - 16) / 3.5)
+            for n, (name, own) in enumerate((("t:folder", .11), ("t:music", .93), ("t:brand-chrome", .37))):
+                box = QRectF(c.x() + (n - 1) * size * 1.22 - size / 2, c.y() - size / 2, size, size)
+                if key:
+                    signs.paint(p, box, name, key, own, "#FFFFFF")
+                else:
+                    p.setPen(Qt.NoPen)
+                    faces.tile(p, box.adjusted(1.5, 1.5, -1.5, -1.5), signs.tone(own, .55).name())
+                    q = size * .24
+                    art.sign(p, ("dir", "music", "globe")[n], box.adjusted(q, q, -q, -q), "#FFFFFF", 2.2)
+            return
         if self.kind == "theme":
             half = {"dark": (1, 1), "light": (0, 0), "auto": (0, 1)}[key]
             bar = QRectF(c.x() - 48, c.y() - 13, 96, 26)
@@ -421,13 +434,14 @@ class Show(QWidget):
             if cell.at is None:
                 continue
             place = self.spot(cell.at, low + 7 + cell.lift * self.k(), cell.size)
-            if key in table:
-                pix = page.album.get(table[key], state["mono"])
-                if pix is not None:
-                    pix = wild.fit(pix, place.width() * self.devicePixelRatioF())
-                    p.drawPixmap(place, pix, QRectF(pix.rect()))
-                    continue
-            faces.tile(p, place.adjusted(1, 1, -1, -1), "#8A8A90" if state["mono"] else TILES[n % len(TILES)])
+            pix, turn = page.turner.look(page.album, table.get(key) or page.demo_item(key), page.kind())
+            if turn is not None and pix is not None:
+                redraw.paint(p, place, pix, turn, self.devicePixelRatioF())
+            elif pix is not None:
+                pix = wild.fit(pix, place.width() * self.devicePixelRatioF())
+                p.drawPixmap(place, pix, QRectF(pix.rect()))
+            else:
+                faces.tile(p, place.adjusted(1, 1, -1, -1), "#8A8A90" if state["mono"] else TILES[n % len(TILES)])
         page.album.work()
 
 
@@ -595,6 +609,7 @@ class DockPage(FullPage):
         self.consent.hide()
         self.dock = service.shared(box.host)
         self.album = self.dock.bar.album if self.dock.bar else faces.Album()
+        self.turner = redraw.Turner()
         self.note, self.where, self.wall, self.looks_last = "", "look", None, "look"
         self.tabs = voiceparts.Marked(TABS, "look", 116)
         self.tabs.setParent(self)
@@ -685,15 +700,26 @@ class DockPage(FullPage):
         return items + [f"demo{n}" for n in range(6 - len(items))]
 
     def portrait(self, key, kind):
-        if key.startswith("demo"):
-            n = int(key[4:])
-            if key not in self.album.kept:
-                sign, tone = (("dir", "#4F8FF0"), ("globe", "#22A884"), ("music", "#E2457F"), ("image", "#F08A24"), ("chat", "#2F96E8"), ("play", "#7650E8"))[n]
-                sheet = faces.signed(sign, tone)
-                self.album.kept[key] = {False: QPixmap.fromImage(sheet), True: QPixmap.fromImage(faces.grey(sheet)), "ink": QPixmap.fromImage(faces.ink(sheet))}
-            return self.album.kept[key][kind or self.dock.state["mono"]]
-        item = next((i for i in self.dock.state["items"] if i["id"] == key), None)
-        return self.album.get(item, kind or self.dock.state["mono"]) if item else None
+        item = next((i for i in self.dock.state["items"] if i["id"] == key), None) or (self.demo_item(key) if key.startswith("demo") else None)
+        if item is None or kind == "real":
+            return self.album.get(item, False) if item else None
+        if kind == "ink":
+            return self.turner.flat(self.album, item, ("sign", "line", "#FFFFFF", False) if self.dock.state["sign"] else "ink", "ink")
+        return self.turner.flat(self.album, item, self.kind(True), "bare")
+
+    def kind(self, bare=False):
+        state = self.dock.state
+        if not state["sign"]:
+            return state["mono"]
+        return "sign", state["sign"], "#FFFFFF" if bare or state["style"] == "line" or not shelf.light(state) else "#2a2622", bare or state["style"] == "line"
+
+    def demo_item(self, key):
+        """Пример вместо программы, пока в доке пусто."""
+        n = int(key[4:])
+        sign, tone, name, kind = (("dir", "#4F8FF0", "Папка", "folder"), ("globe", "#22A884", "Сайт", "site"), ("music", "#E2457F", "Музыка", "app"), ("image", "#F08A24", "Фото", "app"), ("chat", "#2F96E8", "Почта", "app"), ("play", "#7650E8", "Плеер", "app"))[n]
+        if (key, False) not in self.album.kept:
+            self.album.kept[key, False] = QPixmap.fromImage(faces.signed(sign, tone))
+        return {"id": key, "k": kind, "path": "", "name": name, "target": ""}
 
     def move_to(self, key):
         self.dock.set(pos=key)
@@ -708,7 +734,7 @@ class DockPage(FullPage):
     def pages(self):
         s = self.switch
         if self.where == "look":
-            return [Card("Стиль", "d:style", self.choice("style")), Card("Светлый или тёмный", "d:theme", self.choice("theme"), self.tones("tint", looks.TINTS)),
+            return [Card("Стиль", "d:style", self.choice("style")), Card("Перерисовать значки", "edit", self.choice("sign"), redraw.Signs(self)), Card("Светлый или тёмный", "d:theme", self.choice("theme"), self.tones("tint", looks.TINTS)),
                     Card("Подложка", "d:edge", self.slider("round", "Скругление углов", "%"), self.slider("clear", "Прозрачность", "%"), self.slider("edge", "Кромка", "%"), self.slider("shade", "Тень", "%"), self.slider("pad", "Воздух внутри")),
                     Card("Размер", "d:size", self.slider("size", "Значки"), self.slider("gap", "Расстояние")),
                     Card("Положение", "d:place", self.slider("rise", *self.along_words()[:1]), self.where_along()),
@@ -860,6 +886,10 @@ class DockPage(FullPage):
             for item in body.findChildren(QWidget):
                 if getattr(item, "kind", None) == "plain":
                     item.setVisible(bool(self.dock.state["wild"]))
+                    continue
+                if isinstance(item, redraw.Signs):
+                    item.fit_()
+                    item.update()
                     continue
                 key = getattr(item, "key", None) or getattr(item, "kind", None)
                 value = self.dock.state.get(key) if isinstance(key, str) else None

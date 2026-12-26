@@ -133,7 +133,7 @@ struct App {
     PrivateFontCollection fonts; std::vector<FontFamily*> faces; std::vector<HANDLE> loaded;
     bool light = false, still = false, desk = true, llm = false, over = false, quit = false, stopping = false, small = false, fresh = false, cleaning = false, update = false;
     Str setup, version, dir, data; int need = 1536; std::vector<Place> places; bool picking = false;
-    int state = HELLO, from = -1, to = -1, idx = -1, orb = -1, tour = 0, hot = 0, down = 0, focus = 0; F k = 1, hold = 0, p = 0, goal = 0, born = 0, lmcap = 0; int step = -1; double left = 0; F began = 0;
+    int state = HELLO, from = -1, to = -1, idx = -1, orb = -1, tour = 0, hot = 0, down = 0, focus = 0; F k = 1, hold = 0, p = 0, goal = 0, born = 0, lmcap = 0; int step = -1; F began = 0;
     F mx = -999, my = -999; std::vector<F> waves; std::vector<Zone> zones; HANDLE child = 0; HANDLE job = 0; F knob = 1;
     const Theme& T() { return light ? LIGHT : DARK; }
 
@@ -356,7 +356,6 @@ static void ui(Graphics& g) {
         int mb = a.megabytes(); big(g, x, 440, 0, S_ok, mb ? L"Готово, " + size_of(mb) : Str(L"Готово, добавлю потом"), ID_BACK);
     } else if (a.state == WORK) {
         F y = 104; { Part p(g, 0); wchar_t b[20]; swprintf(b, 20, L"%d%%", (int)roundf(a.p * 100)); say(g, b, x, y + 16, HEAD, 28, tone(t.fg, p.a)); Str line = a.stopping ? L"Останавливаю и убираю за собой" : Str(STEPS[std::max(0, a.step)]);
-            if (!a.stopping && a.left > 0 && a.p < .985f) { wchar_t q[60]; if (a.left > 75) swprintf(q, 60, L". Осталось около %d мин", (int)ceil(a.left / 60)); else swprintf(q, 60, L". Осталось %d с", std::max(1, (int)ceil(a.left / 5) * 5)); line += q; }
             say(g, line, x, y + 48, MEDIUM, 14, tone(t.mu, p.a)); }
         y += 78; for (int i = 0; i < 4; i++) {
             Part p(g, .05f * i); F c = y + 22 + 44 * i; bool done = i < a.step, now = i == a.step; if (i) fill(g, RectF(x + 10, c - 33, 2, 22), 1, tone(i <= a.step ? t.ac : t.line, p.a)); RectF r(x, c - 11, 22, 22);
@@ -467,7 +466,7 @@ static void press(int id) {
     case ID_ALL: { bool v = a.count() != SMARTS; for (auto& s : SMART) s.on = v; break; }
     case ID_LLM: a.llm = !a.llm; if (a.llm) a.waves.push_back(g_clock); break;
     case ID_AGAIN: case ID_GO:
-        a.p = a.goal = 0; a.step = -1; a.left = 0; a.stopping = false; a.began = g_clock;
+        a.p = a.goal = 0; a.step = -1; a.stopping = false; a.began = g_clock;
         if (!start()) { a.go(SORRY); break; }
         a.go(WORK); a.idx = (a.idx + 1) % 6; a.shape(a.idx); break;
     case ID_CANCEL: stop_it(); break;
@@ -488,7 +487,6 @@ static void think(F d) {
     if (!a.goal) a.p = std::min(.05f, a.p + d * .02f);                    // установщик распаковывает сам себя: ход уже виден
     a.p += (std::max(a.p, a.goal) - a.p) * std::min(1.f, d * 5);
     int s = a.p < .06f ? 0 : a.p < .72f ? 1 : a.p < .95f ? 2 : 3; if (s != a.step) { if (a.step >= 0) a.waves.push_back(g_clock); a.step = s; }
-    F gone = g_clock - a.began; if (a.p > .08f && gone > 3) { double l = gone / a.p * (1 - a.p); a.left = a.left ? a.left + (l - a.left) * std::min(1.0, d * .8) : l; }
     if (a.child && WaitForSingleObject(a.child, 0) == WAIT_OBJECT_0) {
         DWORD code = 1; GetExitCodeProcess(a.child, &code); CloseHandle(a.child); a.child = 0;
         if (a.stopping && !a.cleaning && code) { a.cleaning = true; a.child = CreateThread(0, 0, clean, new Str(a.dir), 0, 0); if (!a.child) { a.go(HELLO); a.sphere(); } }

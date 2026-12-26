@@ -175,7 +175,7 @@ class Scene:
 
     def tint(self, v, key, n=0):
         """Цвет значка: свечение, точка."""
-        pix = v.pic(key, False)
+        pix = v.pic(key, "real")
         if pix is None:
             return QColor("#FFFFFF")
         name = "tint", pix.cacheKey()
