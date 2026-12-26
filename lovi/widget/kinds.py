@@ -414,7 +414,7 @@ class Computers(Kind):
 
 
 class Note(Kind):
-    key, name, note, icon, sizes = "note", "Заметка", "быстро записать", "quote", ("M", "L")
+    key, name, note, icon, sizes = "note", "Заметка", "быстро записать", "quote", ("S", "M", "L", "T", "X")
 
     def fields(self, box, size, style="thing"):
         return [("note", styles.STYLES[style].note_field(box, size), "Пиши прямо здесь", True)]

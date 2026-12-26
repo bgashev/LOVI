@@ -114,8 +114,17 @@ class Paper:
 PAPER = Paper()          # одни на всю программу: размыть обои — самое долгое в открытии виджетов
 
 
-def plate(p, box, look, paper=None, spot=None, radius=ROUND):
-    """Подложка виджета. paper и spot — размытые обои и место на них."""
+def plate(p, box, look, paper=None, spot=None, radius=ROUND, hidden=False):
+    """Подложка виджета. paper и spot — размытые обои и место на них.
+
+    hidden — сверху ляжет рисунок со своим фоном: подложку прячем под него, иначе её край просвечивает
+    вокруг тонким чужим контуром."""
+    if hidden:
+        inner = box.adjusted(1, 1, -1, -1)
+        if spot is not None:
+            x, y = spot.width() / max(1.0, box.width()), spot.height() / max(1.0, box.height())
+            spot = spot.adjusted(x, y, -x, -y)
+        box, radius = inner, max(0.0, radius - 1)
     path = QPainterPath()
     path.addRoundedRect(box, radius, radius)
     if look.name == "glass" and paper is not None:
@@ -541,7 +550,7 @@ class Tile(QWidget):
             if paper is not None:
                 at, k = at - QPointF(screen.geometry().topLeft()), paper.width() / max(1, screen.geometry().width())
                 spot = QRectF(at.x() * k, at.y() * k, box.width() * k, box.height() * k)
-        plate(p, box, look, paper, spot, self.corner_of(box))
+        plate(p, box, look, paper, spot, self.corner_of(box), self.own or look.style == "scene")
 
 
 class Desk(QObject):

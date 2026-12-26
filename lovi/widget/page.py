@@ -111,7 +111,7 @@ class Gallery(QWidget):
         sort, one = item
         if sort == "new":
             return "M"
-        return one["s"] if sort == "mine" else self.pick.get(one.key, one.sizes[0] if one.key in ("clock", "mic") else one.sizes[-1] if one.key == "pcs" else one.sizes[0])
+        return one["s"] if sort == "mine" else self.pick.get(one.key, one.sizes[0] if one.key in ("clock", "mic") else one.sizes[-1] if one.key == "pcs" else "M" if one.key == "note" else one.sizes[0])
 
     def zones(self, n, item):
         """Размеры и кнопка «поставить» внутри карточки."""
@@ -261,7 +261,7 @@ class Gallery(QWidget):
             if paper is not None:
                 s = max(stage.width() / paper.width(), stage.height() / paper.height())
                 spot = QRectF(paper.width() / 2 - w * k / s / 2, paper.height() / 2 - h * k / s / 2, w * k / s, h * k / s)
-            plate(p, inner, look, paper, spot if paper is not None else None)
+            plate(p, inner, look, paper, spot if paper is not None else None, hidden=sort == "mine" or look.style == "scene")
             if sort == "mine":
                 shot = self.shot(one)
                 if shot is not None:

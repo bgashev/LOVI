@@ -436,7 +436,7 @@ class Stage(QWidget):
             s = max(box.width() / paper.width(), box.height() / paper.height())
             spot = QRectF(paper.width() / 2 + (place.x() - box.center().x()) / s, paper.height() / 2 + (place.y() - box.center().y()) / s, place.width() / s, place.height() / s)
         look = Look(page.desk.state["look"], tones=page.desk.tones())
-        plate(p, place, look, paper, spot, 28)
+        plate(p, place, look, paper, spot, 28, hidden=self.view is not None)
         return place, look, paper, spot
 
     def paintEvent(self, _):

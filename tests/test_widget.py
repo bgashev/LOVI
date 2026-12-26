@@ -280,6 +280,19 @@ class Desktop(unittest.TestCase):
         self.assertEqual((d.effect, d.pulling, tile.windowOpacity()), (None, None, 1.0))
         self.assertAlmostEqual(tile.corner_of(QRectF(tile.rect())), desk.ROUND * tile.k)
 
+    def test_hidden_plate_leaves_no_rim(self):
+        """Под «Картиной» подложка не просвечивает: краска по краю не темнее самого рисунка."""
+        look = kinds.Look("card", style="scene", tones=dict(desk.THEMES["dark"]))
+        image = QImage(416, 204, QImage.Format_RGB32)
+        image.fill(Qt.white)
+        p = QPainter(image)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.scale(1.25, 1.25)
+        desk.plate(p, QRectF(0, 0, 330, 160), look, hidden=True)
+        kinds.Note(None, {"text": ""}).paint(p, QRectF(0, 0, 330, 160), "M", look)
+        p.end()
+        self.assertGreater(min(image.pixelColor(x, y).lightness() for x in range(38) for y in range(38)), 205)
+
     def test_size_list(self):
         d = self.desk
         d.add("clock", "S")
