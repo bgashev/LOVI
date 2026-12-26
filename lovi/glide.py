@@ -16,6 +16,8 @@ LONG = 240
 class Glide(Ticks):
     """Настройка на своей плашке: стеклянный значок, число и ползунок «Стекло»."""
 
+    KNOB = 46                   # ширина линзы
+
     def __init__(self, glyph, *args):
         super().__init__(*args)
         self.glyph = glyph
@@ -28,7 +30,7 @@ class Glide(Ticks):
 
     def at(self, x):
         area = self.track()
-        share = (x - area.x() - 23) / (area.width() - 46)
+        share = (x - area.x() - self.KNOB / 2) / (area.width() - self.KNOB)
         return self.low + min(max(share, 0.0), 1.0) * (self.high - self.low)
 
     def mousePressEvent(self, event):
@@ -45,7 +47,7 @@ class Glide(Ticks):
         x = event.position().x()
         fine = .1 if event.modifiers() & Qt.ShiftModifier else 1.0
         last, value = self.grab
-        value += (x - last) / (self.track().width() - 46) * (self.high - self.low) * fine
+        value += (x - last) / (self.track().width() - self.KNOB) * (self.high - self.low) * fine
         value = min(max(value, self.low), self.high)
         self.grab = (x, value)
         self.set(value)

@@ -34,8 +34,8 @@ def field(x, y, seed=0):
 class Cloud:
     """Точки одного снимка. frame(секунда) → QImage с полями вокруг или None, когда всё растаяло."""
 
-    def __init__(self, shot, ratio):
-        extra = (shot.width() * shot.height() / AREA) ** .5
+    def __init__(self, shot, ratio, area=AREA):
+        extra = (shot.width() * shot.height() / area) ** .5
         if extra > 1:                                              # огромный виджет: снимок чуть мельче, зато кадры не теряются
             shot, ratio = shot.scaled(round(shot.width() / extra), round(shot.height() / extra), Qt.IgnoreAspectRatio, Qt.SmoothTransformation), ratio / extra
         image = shot.convertToFormat(QImage.Format_ARGB32_Premultiplied)
@@ -65,13 +65,22 @@ class Cloud:
         bytes_ = source.view(np.uint8).reshape(h, w, 4) if source.flags["C_CONTIGUOUS"] else np.ascontiguousarray(source).view(np.uint8).reshape(h, w, 4)
         self.subs = [(i + j * self.w, i + j, bytes_[ys + j, xs + i].copy()) for j in range(cell) for i in range(cell)]
         self.long = float((wait + self.life).max())
+        # сверху долго стоит нетронутый кусок: его копируем целиком, а не по точкам. calm[n] — когда тронется что-то из первых n+1 рядов
+        row = np.full(max(1, h // cell), 99.0, np.float32)
+        np.minimum.at(row, ys // cell, wait)
+        self.calm, self.source = np.minimum.accumulate(row), bytes_.copy()
 
     def frame(self, t):
         if t >= self.long:
             return None
         out = np.zeros((self.h * self.w, 4), np.uint8)
         begun = int(np.searchsorted(self.wait, t))                 # дальше ещё никто не тронулся
-        still = self.y[begun:] * self.w + self.x[begun:]
+        rows = int(np.searchsorted(-self.calm, -t, "right"))                 # столько рядов сверху ещё целы
+        deep = rows * self.cell
+        if deep:
+            out.reshape(self.h, self.w, 4)[self.top:self.top + deep, self.left:self.left + self.source.shape[1]] = self.source[:deep]
+        rest = begun + np.flatnonzero(self.y[begun:] >= self.top + deep) if deep else slice(begun, None)
+        still = self.y[rest] * self.w + self.x[rest]
         p = np.minimum((t - self.wait[:begun]) / self.life[:begun], 1)
         some = np.flatnonzero(p < .98)
         p = p[some]
@@ -87,7 +96,7 @@ class Cloud:
         for shift, corner, colour in self.subs:
             pick = slice(None) if corner == 0 else ~small
             out[at[pick] + shift] = (colour[some[pick]] * fade[pick]) >> 8
-            out[still + shift] = colour[begun:]
+            out[still + shift] = colour[rest]
         self.kept = out                                             # картинка смотрит в этот массив
         return QImage(out.data, self.w, self.h, self.w * 4, QImage.Format_ARGB32_Premultiplied)
 
