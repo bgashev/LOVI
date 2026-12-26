@@ -31,6 +31,37 @@ INLINE = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".gi
           ".m4v": "video/mp4", ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".wav": "audio/wav"}
 
 
+class Names:
+    """Адреса по имени компьютера. Windows иногда ищет их по пять секунд, поэтому спрашиваем в стороне и помним ответ:
+    окно этого не ждёт, а главный адрес и так известен сразу."""
+    FRESH = 60.0
+
+    def __init__(self):
+        self.known, self.asked, self.done, self.lock = [], -1e9, threading.Event(), threading.Lock()
+
+    def ask(self):
+        with self.lock:
+            if time.monotonic() - self.asked < self.FRESH:
+                return
+            self.asked = time.monotonic()
+        threading.Thread(target=self.look, daemon=True).start()
+
+    def look(self):
+        try:
+            self.known = list(socket.gethostbyname_ex(socket.gethostname())[2])
+        except OSError:
+            self.known = []
+        self.done.set()
+
+    def get(self, patience):
+        self.ask()
+        self.done.wait(patience)
+        return self.known
+
+
+NAMES = Names()
+
+
 def addresses():
     """Адреса компьютера в домашней сети, самый вероятный первым."""
     found = []
@@ -42,10 +73,7 @@ def addresses():
         pass
     finally:
         probe.close()
-    try:
-        found += socket.gethostbyname_ex(socket.gethostname())[2]
-    except OSError:
-        pass
+    found += NAMES.get(.06 if rank(found) else .8)              # главного адреса нет — подождём второго подольше
     return rank(found)
 
 

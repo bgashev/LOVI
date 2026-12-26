@@ -64,6 +64,8 @@ def start():
 
     def work():
         paper()
+        from .bridge import NAMES
+        NAMES.ask()                          # адрес для телефона: к открытию TouchPad и камеры он уже известен
         for key in ORDER:
             if not ready(key):
                 read(key)
