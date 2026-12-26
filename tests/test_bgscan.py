@@ -1,4 +1,4 @@
-"""«Убрать фон»: линия сканера, потом фон улетает «Дымкой», а предмет стоит; остановка, ошибка и смена фото её не ломают."""
+"""«Убрать фон»: сияние вокруг фото, потом фон улетает «Дымкой», а предмет стоит; остановка, ошибка и смена фото её не ломают."""
 import os
 import sys
 import tempfile
@@ -54,7 +54,7 @@ class Fly(unittest.TestCase):
         self.assertEqual((page.edge.value, page.soft.value), (-1, -1))
         page.think(True)
         self.assertTrue(scan.playing and page.view.veiled)
-        self.spin(.6)
+        self.spin(3, lambda: scan.light == 1)
         self.assertEqual(scan.light, 1.0)
         page.masks[self.photo] = self.mask
         page.show_at(0, True)

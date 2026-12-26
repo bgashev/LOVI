@@ -1227,7 +1227,7 @@ class Cutout(Studio):
         self.view.touched.connect(self.hide_menus)
         self.view.bare = True
         self.handle = photoframe.Handle(self)
-        self.show_ = bgscan.Scan(self)         # линия сканера, пока нейросеть ищет человека, и «Дымка», когда фон уходит
+        self.show_ = bgscan.Scan(self)         # сияние, пока нейросеть ищет человека, и «Дымка», когда фон уходит
         self.show_.over.connect(self.view.unveil)
         self.brewed.connect(self.fly_away)
         self.brewing = None
@@ -1837,7 +1837,7 @@ class Cutout(Studio):
             image = self.small[1]
             after = subject = shape = None
             if reveal and path in self.masks and self.show_.state == "run":
-                return self.brew(path, image)               # склейка в стороне: линия сканера не запинается
+                return self.brew(path, image)               # склейка в стороне: сияние не запинается
             if path in self.masks:
                 after = qpixmap(toolwork.compose(image, self.masks[path], **self.look(),
                                                  edits=self.edits.get(path)))
@@ -1906,15 +1906,16 @@ class Cutout(Studio):
         self.update()
 
     def think(self, on):
-        """Пока нейросеть думает, по фото ходит линия сканера; если анимации выключены — прежнее сияние по кромке."""
+        """Пока нейросеть думает, вокруг фото переливается сияние; если анимации выключены — прежнее сияние по кромке."""
         if on and not self.show_.playing and self.view.before is not None and self.view.after is None:
             self.view.zoom, self.view.pan = 1.0, QPointF()
             photo = self.view.before.toImage()
             high = min(bgscan.UP, self.view.y())                # дыму есть куда подняться над фото
-            self.show_.setGeometry(self.view.geometry().adjusted(0, -high, 0, 0))
-            self.view.veiled = self.show_.start(photo, self.view.fitted().translated(0, high))
+            room = self.view.geometry().adjusted(-bgscan.MARGIN, -high, bgscan.MARGIN, bgscan.MARGIN).intersected(self.rect())
+            self.show_.setGeometry(room)
+            self.view.veiled = self.show_.start(photo, self.view.fitted().translated(QPointF(self.view.pos() - room.topLeft())))
         elif not on and self.show_.state == "run" and self.brewing is None:
-            self.show_.stop()           # остановили или не вышло: линия гаснет
+            self.show_.stop()           # остановили или не вышло: сияние гаснет
         self.view.think(on and not self.show_.playing)
 
     def unshow(self):

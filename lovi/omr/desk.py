@@ -154,7 +154,7 @@ class Desk(QWidget):
     def on_landed(self, page):
         self.scroll_to(page)
         if (self.session.phone or self.SHOW_FILES) and self.picked is None:      # снимок ложится на стёкла, а в ленту придёт уже прочитанным
-            self.flow.line = self.flow.line[-1:]            # PDF на полсотни страниц: на сцене только свежие, остальные уже в ленте
+            self.flow.line = self.flow.line[-2:]            # PDF на полсотни страниц: на сцене только свежие, остальные уже в ленте
             return self.flow.take(page, getattr(page, "shot", None), getattr(page, "corners", None))
         self.fly = (page, self.live_box(), time.monotonic())
         if not self.session.phone:

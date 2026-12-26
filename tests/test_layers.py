@@ -34,7 +34,9 @@ class Way(unittest.TestCase):
         self.page = QPixmap(800, 600)
 
     def run_for(self, seconds, share=lambda page: None):
-        seen = []
+        seen, end = [], time.time() + 5
+        while any(not one["set"] for one in self.flow.line) and time.time() < end:      # снимок готовят в стороне
+            time.sleep(.005)
         for n in range(int(seconds * 30)):
             self.flow.step(1 / 30, share, lambda page: page.state == "done")
             if self.flow.now and self.flow.now["split"] and not self.flow.now["split"].ready:
@@ -66,8 +68,10 @@ class Way(unittest.TestCase):
         a.state = b.state = "read"
         self.flow.take(a)
         self.flow.take(b)
-        self.run_for(5.5, lambda page: .1)
-        self.assertEqual(self.landed, [a])
+        self.run_for(3.6, lambda page: .1)
+        self.assertEqual(self.flow.now["page"], a)
+        self.run_for(2.4, lambda page: .1)
+        self.assertEqual(self.landed, [a])                      # свет прошёл лист до конца, а не оборвался на десятой части
         self.assertTrue(self.flow.holds(b))
 
     def test_forget(self):

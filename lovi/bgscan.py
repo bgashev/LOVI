@@ -1,24 +1,61 @@
-"""«Убрать фон»: пока нейросеть ищет человека, по фото ходит линия сканера и проявляет контуры, а потом фон уходит «Дымкой».
+"""«Убрать фон»: пока нейросеть ищет человека, вокруг фото переливается сияние, а потом фон уходит «Дымкой».
 
-Сама картинка всё это время стоит на своём месте: ни наклонов, ни стёкол. Работу делает инструмент, отсюда только вид."""
-import math
+Сияние — маленькая картинка (STEP точек экрана в одной её точке), посчитанная на кадр и растянутая: оно и должно быть мягким,
+а стоит долю миллисекунды на любом экране. Сама картинка всё это время стоит на своём месте: ни наклонов, ни стёкол. Работу делает инструмент, отсюда только вид."""
 import threading
 import time
 
 from PySide6.QtCore import QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPixmap
+from PySide6.QtGui import QColor, QConicalGradient, QImage, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QWidget
 
+import numpy as np
+
 from . import pace
-from .haze import LOW, SIDE, UP, Cloud
-from .layers import soft, tinted
-from .layershow import sketch
-from .widgets import T, reduced_motion
+from .haze import SIDE, UP, Cloud, field
+from .layers import soft
+from .widgets import reduced_motion
 
 ROUND = 16
-COURSE = 2.6                    # секунд на проход вниз и обратно
-OPEN, CLOSE = .45, .28          # линия проступает и гаснет
-SLICES = 14
+OPEN, CLOSE = .7, .42           # сияние разгорается и уходит вспышкой
+STEP, MARGIN = 9, 72            # точек экрана в одной точке сияния; на сколько оно выходит за фото
+TONES = ("#5AC8FA", "#6E7BFF", "#B06CFF", "#FF5FA8", "#FF8A5C", "#FFC46B", "#FF6FB5", "#8C7BFF", "#5AC8FA")
+
+
+def ramp():
+    """Круг цветов: 512 оттенков без стыка."""
+    marks = np.array([QColor(tone).getRgb()[:3] for tone in TONES], np.float32)
+    at = np.linspace(0, len(marks) - 1, 513)[:-1]
+    low = at.astype(int)
+    return marks[low] + (marks[low + 1] - marks[low]) * (at - low)[:, None]
+
+
+class Glow:
+    """Поле сияния вокруг прямоугольника wide×high."""
+
+    def __init__(self, wide, high):
+        self.w, self.h = int((wide + 2 * MARGIN) / STEP) + 1, int((high + 2 * MARGIN) / STEP) + 1
+        y, x = np.mgrid[0:self.h, 0:self.w].astype(np.float32) * STEP - MARGIN + STEP / 2
+        a, b = np.abs(x - wide / 2) - wide / 2 + ROUND, np.abs(y - high / 2) - high / 2 + ROUND
+        self.gap = np.hypot(np.maximum(a, 0), np.maximum(b, 0)) + np.minimum(np.maximum(a, b), 0) - ROUND      # до края: внутри минус
+        self.turn = np.arctan2((y - high / 2) / high, (x - wide / 2) / wide) / 6.2832
+        self.x, self.y, self.ramp = x / 150, y / 150, ramp()
+        self.deep = np.clip(-self.gap / (min(wide, high) * .5), 0, 1)
+
+    def frame(self, t, light, flash):
+        """t — секунды, light — насколько горит, flash — вспышка на прощание."""
+        one = field(self.x + t * .22, self.y - t * .31, 3)
+        two = field(self.x * 1.7 - t * .34, self.y * 1.7 + t * .2, 4)
+        reach = 20 + 46 * one + 60 * flash                          # свет заходит внутрь языками
+        rim = np.where(self.gap < 0, np.exp(-(self.gap / reach) ** 2), np.exp(-(self.gap / (15 + 14 * two + 12 * flash)) ** 2))
+        veil = (.05 + .17 * np.clip(two * 1.6 - .5, 0, 1)) * (self.gap < 0) * (1 - .35 * self.deep)       # и ходит волнами по всему фото
+        alpha = np.clip((rim * (.62 + .38 * two) + veil + .30 * flash * (self.gap < 0)) * light, 0, 1)
+        tone = self.ramp[((self.turn + t * .11 + one * .22 + two * .07) * 512).astype(int) & 511]
+        out = np.empty((self.h, self.w, 4), np.uint8)
+        out[..., :3] = (tone + (255 - tone) * .45 * flash)[..., ::-1] * alpha[..., None]
+        out[..., 3] = alpha * 255
+        self.kept = out
+        return QImage(out.data, self.w, self.h, self.w * 4, QImage.Format_ARGB32_Premultiplied)
 
 
 class Scan(QWidget):
@@ -47,20 +84,11 @@ class Scan(QWidget):
         if picture is None or picture.isNull() or reduced_motion():
             return False
         self.flat = QRectF(flat)
-        self.photo, self.lines = self.fit(picture), None
+        self.photo, self.glow = self.fit(picture), Glow(self.flat.width(), self.flat.height())
         self.t = self.at = 0.0
         self.light, self.goal, self.leaving = 0.0, 1.0, False
         self.floor = self.front = self.cloud = self.dust = None
         self.state, self.last, self.run_ = "run", time.perf_counter(), object()
-        self.drawn = None
-        token = self.run_
-
-        def work():
-            try:
-                self.made.emit(token, ("lines", sketch(picture, (255, 255, 255))))
-            except Exception:               # без контуров обойдёмся
-                pass
-        threading.Thread(target=work, daemon=True).start()
         self.show()
         self.raise_()
         self.clock.start()
@@ -90,16 +118,14 @@ class Scan(QWidget):
     def take(self, token, what):
         if token is not self.run_:
             return
-        name, thing = what
-        if name == "lines":
-            self.lines = self.fit(thing)
-        elif thing is None:
+        _, thing = what
+        if thing is None:
             self.end()
         else:
             self.cloud = thing
 
     def stop(self):
-        """Остановили или не вышло: линия гаснет, фото остаётся."""
+        """Остановили или не вышло: сияние гаснет, фото остаётся."""
         if self.state == "run" and not self.leaving:
             self.leaving, self.goal, self.cloud = True, 0.0, False
 
@@ -120,7 +146,7 @@ class Scan(QWidget):
     # --- кадры ---
     def beat(self):
         now = time.perf_counter()
-        dt, self.last = min(.04, now - self.last), now         # программа задумалась — линия не прыгает, а продолжает с того же места
+        dt, self.last = min(.04, now - self.last), now         # программа задумалась — свет не прыгает, а продолжает с того же места
         self.t += dt
         if self.state == "haze":
             self.dust = self.cloud.frame(self.t)
@@ -134,20 +160,7 @@ class Scan(QWidget):
             if self.cloud is not None:
                 self.state, self.t, self.dust = "haze", 0.0, self.cloud.frame(0.0)
                 return self.update()
-        if self.light < 1 or self.drawn is None:
-            return self.update()
-        spot = self.band()                                      # дальше меняется только полоса у линии
-        self.update(spot.united(self.drawn).toAlignedRect())
-
-    def course(self):
-        """Где линия (0…1) и куда идёт (−1…1). На разворотах замедляется сама."""
-        turn = self.at / COURSE * math.tau
-        return .5 - .5 * math.cos(turn), math.sin(turn)
-
-    def band(self):
-        y, way = self.course()
-        line, tail = self.flat.top() + self.flat.height() * y, self.flat.height() * .30 * way
-        return QRectF(self.flat.left() - 2, min(line, line - tail) - 14, self.flat.width() + 4, abs(tail) + 28)
+        self.update(self.flat.adjusted(-MARGIN, -MARGIN, MARGIN, MARGIN).toAlignedRect())
 
     def fit(self, image):
         """Картинка в точках экрана с теми же скруглениями, что у фото: каждый кадр её не сжимаем."""
@@ -179,33 +192,23 @@ class Scan(QWidget):
             p.drawPixmap(spot, self.front)                      # предмет стоит впереди дыма
             return p.end()
         p.drawPixmap(spot, self.photo)
-        self.sweep(p, soft(self.light))
+        self.shine(p)
         p.end()
 
-    def sweep(self, p, light):
-        """Линия, за ней хвост света, а в хвосте — найденные контуры."""
-        self.drawn = self.band()
-        y, way = self.course()
-        flat, accent = self.flat, QColor(T["ac"])
-        line, tail = flat.top() + flat.height() * y, flat.height() * .30 * way
-        shape = QPainterPath()
-        shape.addRoundedRect(flat, ROUND, ROUND)
-        p.save()
-        p.setClipPath(shape, Qt.IntersectClip)
-        if abs(tail) > 1:
-            glow = QLinearGradient(0, line - tail, 0, line)
-            glow.setColorAt(0, tinted(accent, 0))
-            glow.setColorAt(1, tinted(accent, .42 * light))
-            p.fillRect(QRectF(flat.left(), min(line, line - tail), flat.width(), abs(tail)), glow)
-            if self.lines is not None:
-                ratio, wide = self.lines.devicePixelRatio(), self.lines.width()
-                for n in range(SLICES):
-                    a, b = line - tail * (1 - n / SLICES), line - tail * (1 - (n + 1) / SLICES)
-                    top, low = round(min(a, b) * ratio) / ratio, round(max(a, b) * ratio) / ratio
-                    if low > top:
-                        p.setOpacity(light * ((n + 1) / SLICES) ** 1.4)
-                        p.drawPixmap(QRectF(flat.left(), top, flat.width(), low - top), self.lines, QRectF(0, (top - flat.top()) * ratio, wide, (low - top) * ratio))
-                p.setOpacity(1)
-        for grow, strong in ((11, .10), (5, .22), (1, 1.0)):     # свечение и сама линия
-            p.fillRect(QRectF(flat.left(), line - grow, flat.width(), 2 * grow), tinted(QColor("#FFFFFF") if grow == 1 else accent, strong * light))
-        p.restore()
+    def shine(self, p):
+        """Мягкое сияние и поверх него тонкая яркая кромка тех же цветов."""
+        done = self.leaving and self.cloud is not False
+        flash = soft(1 - self.light) * soft(self.light * 3) if done else 0.0
+        light = soft(self.light * 1.8) if done else soft(self.light)
+        flat = self.flat
+        image = self.glow.frame(self.at, light, flash)
+        p.drawImage(QRectF(flat.left() - MARGIN, flat.top() - MARGIN, image.width() * STEP, image.height() * STEP), image)
+        wheel = QConicalGradient(flat.center(), -self.at * 40)
+        for n, tone in enumerate(TONES):
+            wheel.setColorAt(n / (len(TONES) - 1), QColor(tone).lighter(118))
+        p.setBrush(Qt.NoBrush)
+        for wide, strong in ((5.0, .28), (2.0, .95)):
+            p.setOpacity(light * strong)
+            p.setPen(QPen(wheel, wide))
+            p.drawRoundedRect(flat.adjusted(.5, .5, -.5, -.5), ROUND, ROUND)
+        p.setOpacity(1)
