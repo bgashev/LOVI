@@ -30,6 +30,7 @@ SolidCompression=yes
 LZMAUseSeparateProcess=yes
 LZMANumBlockThreads=4
 WizardStyle=modern
+ShowLanguageDialog=no
 CloseApplications=force
 RestartApplications=no
 ChangesAssociations=yes
