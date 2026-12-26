@@ -18,6 +18,7 @@ from ..smart import halt
 from . import catalog, fitness, lens
 
 COLUMN = 392           # уже этого окно не бывает
+MOST = 720             # и шире тоже: таблице больше не нужно
 WIDE = 640             # уже — ползунок встаёт под заголовок, шкалы прячутся
 GAP, SIDE = 8, 14
 STEP, TIGHT = 46, 38   # шаг строк: обычный и для невысокого окна
@@ -828,10 +829,18 @@ class ModelPop(QWidget):
         self.pick(self.chosen if self.chosen in known else busy or self.best or self.mine(), True)
 
     def dock_width(self):
-        """Окно моделей шириной с нижнюю панель LOVI AI."""
+        """Ширина по содержимому: пустоты посередине нет. Шире нижней панели LOVI AI не бывает."""
         dock = getattr(self.page, "dock", None)
-        wide = dock.width() if dock is not None and dock.width() > 100 else 760
-        return max(COLUMN + 24, min(wide, self.width() - 16))
+        room = dock.width() if dock is not None and dock.width() > 100 else MOST
+        return max(COLUMN + 24, min(room, self.need() if self.simple else MOST, self.width() - 16))
+
+    def need(self):
+        """Сколько места просят слова обычного выбора."""
+        long = lambda size, bold, words: QFontMetricsF(font(size, bold)).horizontalAdvance(words)
+        rows = [63 + max(long(15, True, self.simple[k][2]) + 90, long(13, False, self.simple[k][3])) + 34 + 62 for k in self.simple]
+        head = QFontMetricsF(heading(19)).horizontalAdvance("Какую модель поставить?") + self.modes.width() + 48
+        facts = [28 + long(13, False, words) + 40 + 210 for row in self.rows for words in (self.words(row.row)[2], row.row["name"])]
+        return round(max([head, *rows, *facts]) + 2 * SIDE)
 
     def sync(self):
         if not self.isVisible():
@@ -849,7 +858,7 @@ class ModelPop(QWidget):
         top = dock.mapTo(self.page, QPoint(0, 0)) - self.pos()
         wide = self.dock_width()
         inner = wide - 2 * SIDE
-        self.narrow = wide < WIDE
+        self.narrow = wide < (min(self.need(), WIDE) if self.simple else WIDE)
         count = max(1, len(self.rows))
         plain = bool(self.simple)
         fixed = 20 + HEAD + (BAR + GAP if self.narrow else 0) + (0 if plain else BAR + GAP + TITLES) + 4 + FOOT + 12
@@ -860,7 +869,8 @@ class ModelPop(QWidget):
         self.step = step
         high = fixed + tall
         now = round(self.was + (high - self.was) * self.k) if self.k < 1 else high
-        self.body.setGeometry(max(8, min(top.x(), self.width() - wide - 8)), max(8, top.y() - now - 10),
+        middle = top.x() + dock.width() // 2                 # над серединой нижней панели
+        self.body.setGeometry(max(8, min(middle - wide // 2, self.width() - wide - 8)), max(8, top.y() - now - 10),
                               wide, now)
         y = 20 + HEAD
         if self.narrow:                        # узкое окно: переключатель под заголовком

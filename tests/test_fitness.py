@@ -27,7 +27,7 @@ class Fitness(unittest.TestCase):
         self.assertEqual(best(32, 1), "gemma4-26b")   # на 16 ГБ она не влезает
 
     def test_plain_choice(self):
-        """Обычный выбор: немного, без повторов, влезает в память, казахский есть."""
+        """Обычный выбор: немного, без повторов, влезает в память."""
         keys = [m["key"] for m in catalog.models() if m["key"] not in catalog.OLD]
         for ram in (6, 8, 16, 32, 64):
             room = lambda k, ram=ram: store.fit(catalog.find(k)["gb"], ram)

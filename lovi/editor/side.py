@@ -471,7 +471,7 @@ class Shelf(QWidget):
         page = self.page
         if not page.project.words():
             return stack(Heading("Монтаж текстом", "Программа расслышит речь, стёр слово, и его нет в видео"), wide(Flat("Расслышать речь", "mic", True, page.listen, 42)),
-                         Heading("Всё считается на этом компьютере", "Русский, казахский и английский"))
+                         Heading("Всё считается на этом компьютере", "Интернет не нужен"))
         self.script = Script(page)
         self.script.seeked.connect(page.seek)
         self.script.cut.connect(page.cut_words)

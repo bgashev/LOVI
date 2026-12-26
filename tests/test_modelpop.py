@@ -38,6 +38,7 @@ class Pop(unittest.TestCase):
         self.assertIn("На каждый день", [v[2] for v in pop.simple.values()])
         self.assertFalse(pop.balance.isVisible() or pop.titles.isVisible())
         low = pop.body.height()
+        self.assertLessEqual(pop.body.width(), 640)                     # по словам, а не во всю нижнюю панель
         pop.grab().save(os.environ.get("SHOT", "") + "plain.png") if os.environ.get("SHOT") else None
         pop.modes.select("full")
         pop.turn("full")
