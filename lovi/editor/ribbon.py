@@ -78,6 +78,50 @@ class Ribbon(QWidget):
     def bar(self):
         return QRectF(self.side, 7, self.width() - self.side - 14, 12)
 
+    # --- окошко на полосе: какой участок ленты перед глазами ---
+    def pane(self):
+        """Окошко на полосе обзора."""
+        bar, total = self.bar(), max(self.project.duration(), .1)
+        k = bar.width() / total
+        a, b = max(0.0, min(total, self.offset)), max(0.0, min(total, self.time(self.width() - 10)))
+        wide = max(16.0, (b - a) * k)
+        left = min(bar.left() + a * k, bar.right() - wide)
+        return QRectF(left, bar.top() - 1, wide, bar.height() + 2)
+
+    def grip(self, at):
+        """За что взялись: "a" и "b" — края, "pan" — само окошко, "jump" — мимо него; None — не полоса."""
+        if not self.over_bar or at.y() >= 22 or not self.project.clips:
+            return None
+        pane = self.pane()
+        near = 5 if pane.width() > 30 else 2                 # у узкого окошка края цепляются снаружи, иначе не за что тащить
+        if pane.left() - 8 <= at.x() <= pane.left() + near:
+            return "a"
+        if pane.right() - near <= at.x() <= pane.right() + 8:
+            return "b"
+        return "pan" if pane.contains(QPointF(at.x(), pane.center().y())) else "jump"
+
+    def show_span(self, a, b, keep="a"):
+        """Показать участок от a до b во всю ленту. keep — какой край стоит на месте, если мельче или крупнее уже нельзя."""
+        room = self.width() - self.side - 10
+        self.scale = max(SLOW, min(FAST, room / max(.01, b - a)))
+        self.offset = max(0.0, a if keep == "a" else b - room / self.scale)
+        self.fitted = False
+        self.update()
+
+    def pull_pane(self, at):
+        hold, total = self.hold, max(self.project.duration(), .1)
+        go = (at.x() - hold["x"]) * total / self.bar().width()
+        a, b = hold["span"]
+        least = (self.width() - self.side - 10) / FAST
+        if hold["grip"] == "a":
+            self.show_span(max(0.0, min(b - least, a + go)), b, "b")
+        elif hold["grip"] == "b":
+            self.show_span(a, min(total, max(a + least, b + go)))
+        else:
+            self.offset = max(0.0, min(max(0.0, total - (b - a)), a + go))
+            self.fitted = False
+            self.update()
+
     def clip_at(self, at):
         for clip in sorted(self.project.clips, key=lambda c: c.id == self.selected, reverse=True):
             if clip.track in self.lanes() and self.box(clip).adjusted(-2, 0, 2, 0).contains(at):
@@ -124,8 +168,17 @@ class Ribbon(QWidget):
         if event.button() != Qt.LeftButton:
             return
         if self.over_bar and at.y() < 22:
-            self.hold = {"mode": "bar"}
-            return self.mouseMoveEvent(event)
+            grip, total = self.grip(at), max(self.project.duration(), .1)
+            if grip is None:
+                return
+            a, b = self.offset, min(total, self.time(self.width() - 10))
+            if grip == "jump":                               # щёлкнули мимо: окошко встаёт серединой под мышь и дальше едет за ней
+                middle, half = (at.x() - self.bar().left()) / self.bar().width() * total, (b - a) / 2
+                a = max(0.0, min(max(0.0, total - 2 * half), middle - half))
+                b, self.offset, self.fitted = a + 2 * half, a, False
+            self.hold = {"mode": "bar", "grip": grip, "x": at.x(), "span": (a, b)}
+            self.setCursor(Qt.SizeHorCursor if grip in ("a", "b") else Qt.ClosedHandCursor)
+            return self.update()
         joint = self.joint_at(at)
         if joint is not None:
             return self.joined.emit(joint.id)
@@ -161,8 +214,7 @@ class Ribbon(QWidget):
         if hold is None:
             return self.hover(at)
         if hold["mode"] == "bar":
-            total = max(self.project.duration(), .1)
-            return self.seeked.emit(max(0.0, min(1.0, (at.x() - self.bar().left()) / self.bar().width())) * total)
+            return self.pull_pane(at)
         if hold["mode"] == "seek":
             return self.seeked.emit(self.snap(self.time(at.x())))
         if not hold["moved"] and (at - hold["at"]).manhattanLength() < 5:
@@ -192,6 +244,16 @@ class Ribbon(QWidget):
         self.update()
 
     def hover(self, at):
+        grip = self.grip(at)
+        if grip is not None or self.hot and self.hot[0] == "bar":
+            hot = ("bar", grip) if grip else None
+            if hot != self.hot:
+                self.hot = hot
+                self.setCursor({"a": Qt.SizeHorCursor, "b": Qt.SizeHorCursor, "pan": Qt.OpenHandCursor, "jump": Qt.PointingHandCursor}.get(grip, Qt.ArrowCursor))
+                self.setToolTip({"a": "Тяни край: крупнее или мельче", "b": "Тяни край: крупнее или мельче", "pan": "Тащи: лента поедет. Двойной щелчок покажет весь ролик"}.get(grip, ""))
+                self.update()
+            if grip is not None:
+                return
         clip, joint = self.clip_at(at), self.joint_at(at)
         hot = ("joint", joint.id) if joint is not None else ("clip", clip.id) if clip is not None else None
         shape = Qt.PointingHandCursor if joint is not None else Qt.ArrowCursor
@@ -220,7 +282,7 @@ class Ribbon(QWidget):
         self.update()
 
     def mouseDoubleClickEvent(self, event):
-        if self.clip_at(event.position()) is None and event.position().y() > 22:
+        if self.clip_at(event.position()) is None:
             self.fit()
 
     def contextMenuEvent(self, event):
@@ -368,11 +430,17 @@ class Ribbon(QWidget):
         for clip in self.project.on("main"):
             p.setBrush(QColor(T["ac"]) if clip.id == self.selected else blend(cool(), T["fg"], .16))
             p.drawRoundedRect(QRectF(bar.left() + clip.start * k + .7, bar.top() + 2.5, max(1.5, clip.dur * k - 1.4), 7), 2.5, 2.5)
-        a, b = max(0.0, self.offset), min(total, self.time(self.width() - 10))
-        if b - a < total - .05:
-            p.setPen(QPen(QColor(T["fg"]), 1.5))
-            p.setBrush(Qt.NoBrush)
-            p.drawRoundedRect(QRectF(bar.left() + a * k, bar.top(), max(8.0, (b - a) * k), bar.height()), 6, 6)
+        pane, held = self.pane(), self.hold["grip"] if self.hold and self.hold["mode"] == "bar" else ""
+        lit = held or (self.hot[1] if self.hot and self.hot[0] == "bar" else "")
+        tone = QColor(T["fg"])
+        tone.setAlpha(46 if lit in ("pan", "jump") else 26)
+        p.setBrush(tone)
+        p.setPen(QPen(QColor(T["fg"]), 1.5))
+        p.drawRoundedRect(pane, 7, 7)
+        p.setPen(Qt.NoPen)
+        for side, x in (("a", pane.left()), ("b", pane.right())):      # ручки на краях: видно, что за них тянут
+            p.setBrush(QColor(T["ac"] if lit == side else T["fg"]))
+            p.drawRoundedRect(QRectF(x - 2.5, pane.top() - 1, 5, pane.height() + 2), 2.5, 2.5)
         x = bar.left() + min(total, self.page.engine.t) * k
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["ac"]))

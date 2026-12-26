@@ -293,6 +293,18 @@ class Script(QWidget):
             text(p, box, word, 14.5, T["on"] if now and not chosen else T["mu"] if n < 0 else T["fg"], 500)
 
 
+def stay(area, at):
+    """Перерисованная панель остаётся там, где её оставили. Плитки узнают свою высоту не сразу, поэтому досматриваем."""
+    bar, over = area.verticalScrollBar(), []
+
+    def settle(*_):
+        if not over:
+            bar.setValue(at)
+    bar.rangeChanged.connect(settle)
+    QTimer.singleShot(0, area, settle)
+    QTimer.singleShot(250, area, lambda: over.append(1))
+
+
 class Heading(QWidget):
     def __init__(self, words, under=""):
         super().__init__()
@@ -374,7 +386,7 @@ class Shelf(QWidget):
         self.area.viewport().setGraphicsEffect(Edges(self.area, 26))
         self.place()
         if same:
-            QTimer.singleShot(0, self.area, lambda area=self.area: area.verticalScrollBar().setValue(at))
+            stay(self.area, at)
 
     # --- разделы ---
     def tab_film(self):
@@ -546,7 +558,8 @@ class Fold(QWidget):
         for item in items if open_ else ():
             rows.addWidget(item)
         self.setCursor(Qt.PointingHandCursor)
-        self.setMinimumHeight(42)
+        if not open_:
+            self.setFixedHeight(42)                # открытому высоту задаёт содержимое: иначе в низком окне ползунки наезжали на кнопки
         self.setAccessibleName(name)
 
     def mousePressEvent(self, event):
@@ -660,7 +673,7 @@ class Props(QWidget):
         self.place()
         self.area.show()
         if same:
-            QTimer.singleShot(0, self.area, lambda area=self.area: area.verticalScrollBar().setValue(at))
+            stay(self.area, at)
 
     def fold(self, key, icon, name, value, *items):
         one = Fold(key, icon, name, value, self.open_ == key, *items)
