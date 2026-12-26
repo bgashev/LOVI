@@ -5,7 +5,7 @@ import os
 import threading
 import time
 
-from PySide6.QtCore import QEasingCurve, QPoint, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEasingCurve, QPoint, QRect, QRectF, QSize, Qt, QTimer, Signal, QVariantAnimation
 from PySide6.QtGui import QColor, QGuiApplication, QLinearGradient, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QFileDialog, QVBoxLayout, QWidget
 
@@ -23,6 +23,7 @@ from ..viewers.stage import Fader
 from ..voiceparts import cool, header, place_header
 from ..widget.shop import scene
 from ..widgets import T, animate, reduced_motion
+from ..showcase import glass_lens
 from . import faces, looks, redraw, service, shelf, signs, wild, win
 from .bar import echoes
 from .row import Row, drop, hop
@@ -30,9 +31,10 @@ from .row import Row, drop, hop
 SIDE, GAP = 22, 14
 TILES = ("#5A7BFF", "#3FB37F", "#E0628F", "#E9A23B", "#7B6CF0", "#E5604D", "#2FA8B8")
 TABS = (("look", "Вид", "image"), ("move", "Движение", "wavy"), ("act", "Поведение", "gear"), ("mix", "Состав", "grid"))
-LOOKS = (("look", "Настройки", "d:style"), ("wild", "Темы", "bolt"))        # два подраздела внутри «Вида»
+LOOKS = (("look", "Настройки", "d:style"), ("wild", "Темы", "d:swatch"))    # два подраздела внутри «Вида»
 ORDER = ("look", "wild", "move", "act", "mix")
-art.PATHS.update({"d:l": "M3 4h18v16H3zM6 7v10", "d:b": "M3 4h18v16H3zM8 17h8", "d:r": "M3 4h18v16H3zM18 7v10", "d:hide": "M4 5h16M12 9v9M8 14l4 4l4-4", "d:room": "M3 4h18v16H3zM3 16h18M8 7h8v6H8z",
+art.PATHS.update({"d:swatch": "M11 17a4 4 0 0 1-8 0V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2zM16.700 13H19a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H7M7 17h.01M11 8l2.300-2.300a2.400 2.400 0 0 1 3.400 0l1.900 1.900a2.400 2.400 0 0 1 0 3.400L9.900 19.700",
+                  "d:l": "M3 4h18v16H3zM6 7v10", "d:b": "M3 4h18v16H3zM8 17h8", "d:r": "M3 4h18v16H3zM18 7v10", "d:hide": "M4 5h16M12 9v9M8 14l4 4l4-4", "d:room": "M3 4h18v16H3zM3 16h18M8 7h8v6H8z",
                   "d:win": "M3 5h18v14H3zM3 9h18", "d:text": "M5 6h14M12 6v13", "d:style": "M12 3a9 9 0 1 0 0 18c1.500 0 2-1 1.500-2c-.8-1.800 .3-3 2-3h2.500a3 3 0 0 0 3-3c0-5.500-4-10-9-10M7.500 12h.1M9.500 7.500h.1M14.500 7.500h.1",
                   "d:size": "M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7", "d:icon": "M5 5h14v14H5z", "d:gap": "M4 5v14M20 5v14M8 12h8M10 9.500L7.500 12l2.500 2.500M14 9.500l2.500 2.500L14 14.500",
                   "d:rise": "M4 20h16M12 16V4M8 8l4-4l4 4", "d:inset": "M4 4v16M8 12h12M16 8l4 4l-4 4", "d:drop": "M4 4h16M12 8v12M8 16l4 4l4-4", "d:side": "M4 12h16M7 9l-3 3l3 3M17 9l3 3l-3 3", "d:tall": "M12 4v16M9 7l3-3l3 3M9 17l3 3l3-3",
@@ -40,6 +42,120 @@ art.PATHS.update({"d:l": "M3 4h18v16H3zM6 7v10", "d:b": "M3 4h18v16H3zM8 17h8", 
                   "d:tips": "M4 5h16v11H12l-4 4v-4H4zM8 10.500h8", "d:live": "M5 14v-4M9 17V7M13 20V4M17 16V8M21 13v-2", "d:eye": "M3 12s3-6 9-6 9 6 9 6-3 6-9 6-9-6-9-6M12 10a2 2 0 1 0 0 4a2 2 0 0 0 0-4",
                   "d:round": "M4 20v-7a9 9 0 0 1 9-9h7", "d:clear": "M12 3s6.500 7 6.500 11.500a6.500 6.500 0 0 1-13 0C5.500 10 12 3 12 3M12 8v13", "d:edge": "M4 4h16v16H4zM8 8h8v8H8z", "d:shade": "M4 4h12v12H4zM8 20h12V8", "d:pad": "M3 3h18v18H3zM12 6.500v3M12 14.500v3M6.500 12h3M14.500 12h3",
                   "d:theme": "M12 4a8 8 0 1 0 0 16zM12 4a8 8 0 0 1 0 16M12 4v16", "d:mono": "M12 3a9 9 0 1 0 0 18zM12 3a9 9 0 0 1 0 18"})
+
+
+class Subtabs(QWidget):
+    """«Настройки» и «Темы» в одной строке с вкладками. Мало места — плавно сжимаются в две круглые кнопки."""
+    changed = Signal(str)
+    moved = Signal()
+    WIDE, HIGH, ROUND, BETWEEN = 122, 38, 38, 8
+
+    def __init__(self, options, current, parent):
+        super().__init__(parent)
+        self.options, self.current, self.tight, self.t, self.hot = options, current, False, 0.0, None
+        self.at = float(self.index(current))
+        self.setMouseTracking(True)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setAccessibleName("Настройки или темы")
+        self.fold, self.slide = QVariantAnimation(self), QVariantAnimation(self)
+        for anim, take in ((self.fold, self.folded), (self.slide, self.slid)):
+            anim.setDuration(320)
+            anim.setEasingCurve(QEasingCurve.OutCubic)
+            anim.valueChanged.connect(take)
+        self.folded(0.0)
+
+    def index(self, key):
+        return next(n for n, (k, _, _) in enumerate(self.options) if k == key)
+
+    def full(self):
+        return self.WIDE * len(self.options)
+
+    def small(self):
+        return self.ROUND * len(self.options) + self.BETWEEN * (len(self.options) - 1)
+
+    def run(self, anim, start, end, take):
+        anim.stop()
+        if reduced_motion() or not self.isVisible():
+            return take(end)
+        anim.setStartValue(start)
+        anim.setEndValue(end)
+        anim.start()
+
+    def squeeze(self, tight):
+        if tight != self.tight:
+            self.tight = tight
+            self.run(self.fold, self.t, float(tight), self.folded)
+
+    def folded(self, t):
+        self.t = float(t)
+        self.setFixedSize(round(self.full() + (self.small() - self.full()) * self.t), self.HIGH)
+        self.moved.emit()
+        self.update()
+
+    def slid(self, at):
+        self.at = float(at)
+        self.update()
+
+    def select(self, key):
+        if key == self.current:
+            return
+        self.current = key
+        self.run(self.slide, self.at, float(self.index(key)), self.slid)
+        self.changed.emit(key)
+
+    def cell(self, n):
+        wide = self.WIDE + (self.ROUND - self.WIDE) * self.t
+        return QRectF(n * (wide + self.BETWEEN * self.t), 0, wide, self.HIGH)
+
+    def under(self, at):
+        return next((n for n in range(len(self.options)) if self.cell(n).contains(at)), None)
+
+    def mouseMoveEvent(self, event):
+        hot = self.under(event.position())
+        if hot != self.hot:
+            self.hot = hot
+            self.setToolTip(self.options[hot][1] if hot is not None and self.tight else "")
+            self.update()
+
+    def leaveEvent(self, _):
+        self.hot = None
+        self.update()
+
+    def mousePressEvent(self, event):
+        n = self.under(event.position())
+        if n is not None and event.button() == Qt.LeftButton:
+            self.select(self.options[n][0])
+
+    def paintEvent(self, _):
+        p, t = painter(self), self.t
+        tint = lambda alpha: QColor(*QColor(T["ac"]).getRgb()[:3], round(alpha))
+        p.setPen(Qt.NoPen)
+        p.setBrush(tint(38 * (1 - t)))                                  # общая подложка тает, у кнопок появляются свои
+        p.drawRoundedRect(QRectF(self.rect()), self.HIGH / 2, self.HIGH / 2)
+        for n in range(len(self.options)):
+            p.setBrush(tint(38 * t + (26 if n == self.hot else 0)))
+            p.drawEllipse(self.cell(n)) if t > .99 else p.drawRoundedRect(self.cell(n), self.HIGH / 2, self.HIGH / 2)
+        a, b = self.cell(int(self.at)), self.cell(min(len(self.options) - 1, int(self.at) + 1))
+        share, inset = self.at - int(self.at), 4 * (1 - t)
+        lens = QRectF(a.x() + (b.x() - a.x()) * share, 0, a.width(), self.HIGH).adjusted(inset, inset, -inset, -inset)
+        p.setBrush(QColor(T["ac"]))
+        p.drawRoundedRect(lens, lens.height() / 2, lens.height() / 2)
+        font = p.font()
+        font.setPixelSize(13)
+        font.setWeight(font.Weight.DemiBold)
+        p.setFont(font)
+        for n, (key, word, mark) in enumerate(self.options):
+            box, colour = self.cell(n), T["on" if key == self.current else "fg"]
+            long = p.fontMetrics().horizontalAdvance(word)
+            left = box.center().x() - (16 + (8 + long) * (1 - t)) / 2
+            art.sign(p, mark, QRectF(left, (self.HIGH - 16) / 2, 16, 16), colour, 2)
+            words = max(0.0, 1 - t * 1.8)
+            if words:
+                p.setOpacity(words)
+                p.setPen(QColor(colour))
+                p.drawText(QRectF(left + 24, 0, long + 4, self.HIGH), Qt.AlignLeft | Qt.AlignVCenter, word)
+                p.setOpacity(1)
+                p.setPen(Qt.NoPen)
 
 
 class Choice(QWidget):
@@ -278,6 +394,42 @@ class Choice(QWidget):
                 return
             wide = {"dot": 4, "bar": 11, "glow": 13}[key]
             p.drawRoundedRect(QRectF(c.x() - wide / 2, y, wide, 4 if key == "dot" else 2.6), 2, 2)
+
+
+class Strip(Fader):
+    """Ползунок Dock: строка того же роста, что и строки с тумблерами. Значок, название со значением под ним и дорожка на всё остальное."""
+    WORDS = 196
+
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.setFixedHeight(58)
+
+    def groove(self):
+        left = min(self.WORDS, self.width() * .45)
+        return QRectF(left, 16, self.width() - left, 26)
+
+    def paintEvent(self, _):
+        p, lane = painter(self), self.groove()
+        plate = QRectF(0, 12, 34, 34)
+        p.setPen(Qt.NoPen)
+        p.setBrush(blend(cool(), T["ac"], .18 if self.held or self.underMouse() else 0))
+        p.drawRoundedRect(plate, 11, 11)
+        art.sign(p, self.mark, QRectF(8.5, 20.5, 17, 17), T["ac" if self.held or self.underMouse() else "mu"], 2)
+        room = lane.left() - 46 - 10
+        text(p, QRectF(46, 9, room, 21), self.title, 14, T["fg"], 600, align=LEFT, elide=True)
+        text(p, QRectF(46, 30, room, 18), self.show_(self.now), 12, T["ac"], 700, align=LEFT, elide=True)
+        x = lane.left() + 22 + (lane.width() - 44) * (self.now - self.low) / max(1, self.high - self.low)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["soft"]))
+        p.drawRoundedRect(lane, 13, 13)
+        p.setBrush(QColor(T["ac"]))
+        if self.now > self.low:
+            p.drawRoundedRect(QRectF(lane.left() + 13, lane.top() + 11, x - lane.left() - 13, 4), 2, 2)
+        glass_lens(p, QRectF(x - 19, lane.top() + 3, 38, 20), 10)
+
+    def mouseReleaseEvent(self, _):
+        self.held = False
+        self.update()
 
 
 class Line(clip.Toggle):
@@ -641,9 +793,14 @@ class DockPage(FullPage):
         self.tabs = voiceparts.Marked(TABS, "look", 116)
         self.tabs.setParent(self)
         self.tabs.changed.connect(self.turn)
-        self.looks = voiceparts.Marked(LOOKS, "look", 122, 34)
-        self.looks.setParent(self)
+        self.looks = Subtabs(LOOKS, "look", self)
         self.looks.changed.connect(self.turn)
+        self.looks.moved.connect(self.head_row)
+        self.paired = 1.0                                  # 0 — вкладки стоят по центру одни, 1 — вместе с переключателем
+        self.pairing = QVariantAnimation(self)
+        self.pairing.setDuration(320)
+        self.pairing.setEasingCurve(QEasingCurve.OutCubic)
+        self.pairing.valueChanged.connect(self.paired_to)
         self.show_ = Show(self)
         self.show_.setParent(self)
         self.power = Line(("eye", "d:eye"), "Показывать Dock", "Встанет у края экрана", self.dock.state["on"], self.flip)
@@ -678,7 +835,7 @@ class DockPage(FullPage):
 
     def slider(self, key, name, unit=""):
         low, high, _ = shelf.RANGE[key]
-        line = Fader(name, low, high, self.dock.state[key], lambda v: f"{v}{unit}", lambda v, key=key: self.slide(key, v))
+        line = Strip(name, low, high, self.dock.state[key], lambda v: f"{v}{unit}", lambda v, key=key: self.slide(key, v))
         line.key, line.mark = key, {"size": "d:icon", "gap": "d:gap", "power": "d:force", "rise": {"b": "d:rise", "t": "d:drop"}.get(self.dock.state["pos"], "d:inset"), "round": "d:round", "clear": "d:clear", "edge": "d:edge", "shade": "d:shade", "pad": "d:pad"}[key]
         return line
 
@@ -698,7 +855,7 @@ class DockPage(FullPage):
 
     def where_along(self):
         low, high, _ = shelf.RANGE["along"]
-        line = Fader(self.along_words()[1], low, high, self.dock.state["along"], lambda v: "По центру" if v == 50 else f"{v}%", lambda v: self.slide("along", v))
+        line = Strip(self.along_words()[1], low, high, self.dock.state["along"], lambda v: "По центру" if v == 50 else f"{v}%", lambda v: self.slide("along", v))
         line.home, line.key, line.mark = 50, "along", "d:tall" if self.dock.state["pos"] in ("l", "r") else "d:side"
         return line
 
@@ -769,7 +926,7 @@ class DockPage(FullPage):
         if self.where == "wild":
             quiet = [k for k, _ in shelf.WILDS if k in wild.QUIET]
             cards = []
-            for title, icon, names in (("С характером", "bolt", [k for k, _ in shelf.WILDS if k and k not in quiet]), ("Минимализм", "d:edge", quiet)):
+            for title, icon, names in (("Креативные", "bolt", [k for k, _ in shelf.WILDS if k and k not in quiet]), ("Минимализм", "d:edge", quiet)):
                 item = looks.Wilds(self, names)
                 item.picked.connect(lambda name: self.dock.set(wild=name))
                 cards.append(Card(title, icon, item))
@@ -779,7 +936,7 @@ class DockPage(FullPage):
             cards[0].rows.insertWidget(0, back)
             return [cards[0], Card("Цвет лавы", "d:style", self.tones("lava", looks.LAVAS, True)), cards[1]]
         if self.where == "move":
-            return [Card("Под мышью", "d:mouse", self.choice("hover"), self.slider("power", "Сила", "%")), Card("Запуск программы", "d:go", self.choice("launch")), Card("Что открыто", "d:open", self.choice("mark"))]
+            return [Card("Под мышью", "d:mouse", self.choice("hover"), self.slider("power", "Сила эффекта", "%")), Card("Запуск программы", "d:go", self.choice("launch")), Card("Что открыто", "d:open", self.choice("mark"))]
         if self.where == "act":
             screen = [s("hide", "d:hide", "Прятать, пока не нужен", "Подведи мышь к краю, и он выедет"), s("room", "d:room", "Не пускать окна под док", "Развёрнутые окна встают у его края. Нужно, чтобы док был виден всегда"),
                       s("bar", "d:b", "Убрать панель задач Windows", "Вернётся, как только выключишь это или закроешь LOVI")]
@@ -855,10 +1012,9 @@ class DockPage(FullPage):
             self.looks.select(where)
             self.looks.blockSignals(False)
         if where != self.where:
-            inner = where in ("look", "wild") and self.where in ("look", "wild")
             area = self.area.geometry()
-            area.setTop(TOP + 56 + 46)                          # вместе с переключателем подразделов: он тоже приезжает и уезжает
-            move = pageturn.Glide.catch(self, area, 1 if order.index(where) > order.index(self.where) else -1, (self.looks,) if inner else ())
+            area.setTop(TOP + 56 + 50)
+            move = pageturn.Glide.catch(self, area, 1 if order.index(where) > order.index(self.where) else -1)
         self.where = where
         self.build()
         if move is not None:
@@ -953,11 +1109,35 @@ class DockPage(FullPage):
         self.place.setGeometry(SIDE + 20, low, inner, Choice.HIGH)
         self.show_.setGeometry(SIDE + 14, top + 82, left - 28, max(80, low - 40 - top - 82))
         x = SIDE + left + GAP
-        self.tabs.move(x + (w - SIDE - x - self.tabs.width()) // 2, line)
-        deep = 46 if self.where in ("look", "wild") else 0          # у «Вида» под вкладками ещё переключатель подразделов
-        self.looks.setVisible(bool(deep))
-        self.looks.move(x + (w - SIDE - x - self.looks.width()) // 2, line + 48)
-        self.area.setGeometry(x, line + 52 + deep, w - SIDE - x + 8, h - line - 52 - deep - 14)
+        deep = self.where in ("look", "wild")               # подразделы есть только у «Вида»
+        self.looks.setVisible(deep)
+        self.looks.squeeze(w - SIDE - x < self.tabs.width() + 12 + self.looks.full())
+        goal = float(deep)
+        if goal != self.pairing.endValue():
+            self.pairing.stop()
+            self.pairing.setStartValue(self.paired)
+            self.pairing.setEndValue(goal)
+            if reduced_motion() or not self.isVisible():
+                self.paired = goal
+            else:
+                self.pairing.start()
+        self.head_row()
+        self.area.setGeometry(x, line + 52, w - SIDE - x + 8, h - line - 52 - 14)
+
+    def paired_to(self, value):
+        self.paired = float(value)
+        self.head_row()
+
+    def head_row(self):
+        """Вкладки и переключатель подразделов одной строкой, по центру правой части."""
+        if not hasattr(self, "pairing"):
+            return
+        left = min(380, round((self.width() - 2 * SIDE) * .36))
+        x = SIDE + left + GAP
+        whole = self.tabs.width() + round((12 + self.looks.width()) * self.paired)
+        at = x + max(0, (self.width() - SIDE - x - whole) // 2)
+        self.tabs.move(at, TOP + 56)
+        self.looks.move(at + self.tabs.width() + 12, TOP + 56)
 
     def paintEvent(self, _):
         p = painter(self)

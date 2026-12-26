@@ -43,6 +43,7 @@ class Board(QWidget):
         pace.tune(self.clock)
         self.clock.timeout.connect(self.beat)
         self.changed_at = 0.0
+        self.flowed = {}                                        # нить → (где сейчас точки, когда считали)
         service.began.connect(lambda name: self.run(name, None))
         service.stepped.connect(self.run)
         service.share.connect(self.portion)
@@ -387,6 +388,14 @@ class Board(QWidget):
             path.cubicTo(one + QPointF(0, pull), two - QPointF(0, pull), two)
         return path
 
+    def flow(self, n, long, now):
+        """Путь точек копим шагами. Считать от общего времени нельзя: чуть изменилась длина нити (плашку тянут),
+        и точки перескакивают на полнити за кадр, будто замелькали."""
+        at, was = self.flowed.get(n, (0.0, now))
+        at = (at + min(.1, max(0.0, now - was)) * PACE / max(1.0, long)) % 1.0
+        self.flowed[n] = at, now
+        return at
+
     def paintEvent(self, _):
         p, now = QPainter(self), time.monotonic()
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
@@ -422,8 +431,9 @@ class Board(QWidget):
             if self.live is None and not reduced_motion():          # покой: точки не спеша плывут от плашки к плашке
                 long = path.length()
                 many = max(1, round(long / STEP))
+                flow = self.flow(n, long, now)
                 for i in range(many):
-                    t = (now * PACE / long + i / many + n * .37) % 1.0
+                    t = (flow + i / many + n * .37) % 1.0
                     force = math.sin(t * math.pi) ** .6              # рождаются и тают у самых плашек
                     spot = path.pointAtPercent(path.percentAtLength(t * long))
                     art.dot(p, spot.x(), spot.y(), 5.2 * force, tinted(T["ac"], .13 * force))

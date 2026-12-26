@@ -23,6 +23,12 @@ def words(idea, size, look="glass", dark=True, accent="#8A5CF6", card="#24211F")
     small = h <= 160
     return f"""{START}, motion designer and front-end engineer. Build one desktop widget that people would want to keep on their desktop.
 
+OUTPUT CONTRACT (read first: a program reads your answer, not a person)
+Your whole reply is ONE code block holding ONE complete HTML file: it starts with <!DOCTYPE html> and ends with </html>. CSS and JavaScript are inside that same file.
+- Never split it into separate HTML, CSS and JS blocks or files. A stylesheet or a script sent on its own is rejected.
+- Do not generate, draw or attach any images, mockups, previews or vector files. Do not use an image tool, a canvas or document editor, or a preview mode: write the code as plain text in the chat.
+- No greeting, no plan, no explanation, no list of features, before or after the block.
+
 THE USER'S REQUEST (their own words, any language)
 <<<
 {idea.strip() or "[describe the widget here: what it shows and what can be pressed]"}
@@ -124,7 +130,7 @@ STYLE
 - All visible text is in the language of the user's request, short and informal (in Russian use «ты»). Write captions in sentence case: capitals with letter spacing take a third more room.
 
 BEFORE YOU ANSWER
-Write a first version, then review it as a strict art director and fix what you find. Do this twice.
+Silently (do not print drafts or notes) write a first version, then review it as a strict art director and fix what you find. Do this twice.
 - Does it do what the request says, including the mood and the amount of motion?
 - Would a person show it to a friend? If not, strengthen the metaphor, not the decoration.
 - Are there invented or random numbers where real ones belong?
@@ -134,8 +140,8 @@ Write a first version, then review it as a strict art director and fix what you 
 - What happens with empty data, with no connection, on the first launch?
 - Are there external addresses other than those passed to lovi.get?
 
-ANSWER
-Return only the finished code in one block, from <!DOCTYPE html> to </html>, with no text before or after it.
+ANSWER (check the shape once more before sending)
+Exactly one code block that starts with ```html, then <!DOCTYPE html> … </html> with <style> and <script> inside. Nothing else: no images, no second block, no words around it. If the reply would be too long, make the code shorter, never cut it or split it.
 If I later send a picture titled "HOW IT LOOKS IN THE APP", it is a screenshot of your work: look at it carefully, fix what is weak and send the whole file again.
 When I ask for changes later, send the whole file again, not a fragment."""
 

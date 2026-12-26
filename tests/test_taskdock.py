@@ -202,7 +202,7 @@ class Tools(unittest.TestCase):
         self.assertIsNone(self.box.page)
 
     def test_rows_in_groups_and_window_by_the_row(self):
-        """Текущий сверху, остальные узкими строками; под мышью рядом появляется экран инструмента и сам уходит."""
+        """Текущий сверху, остальные под ним; под мышью рядом появляется экран инструмента и сам уходит."""
         self.visit("timer", "metro")
         self.box.open("disk")
         self.spin(.4)
@@ -211,7 +211,7 @@ class Tools(unittest.TestCase):
         self.spin(.5)
         self.assertEqual([one.entry.name for one in self.dock.living if one.entry.sort == "title"], ["Сейчас", "Ещё открыто"])
         self.assertEqual(self.dock.living[1].entry.key, ("tool", "disk"))
-        self.assertLess(self.dock.high(self.dock.living[3]), self.dock.high(self.dock.living[1]))
+        self.assertEqual(self.dock.high(self.dock.living[3]), self.dock.high(self.dock.living[1]))     # все строки — одинаковые ленты
         self.assertNotIn("Открыт", [one.entry.note for one in self.dock.living])
         self.dock.look_at(self.entry("timer"))
         self.spin(.8)

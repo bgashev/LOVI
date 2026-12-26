@@ -15,7 +15,7 @@ HOVERS = (("zoom", "Лупа"), ("lift", "Волна"), ("glow", "Свет"), ("
 STARTS = (("hop", "Прыжок"), ("drop", "Капля"), ("ring", "Кольцо"), ("echo", "Эхо"))
 MARKS = (("dot", "Точка"), ("bar", "Черта"), ("glow", "Свечение"), ("frame", "Рамка"))
 WILDS = (("", "Обычный"), ("lava", "Лава"), ("rope", "Верёвка"), ("water", "Аквариум"), ("space", "Невесомость"), ("neon", "Неон"),
-         ("horizon", "Горизонт"), ("dots", "Точки"), ("lens", "Линза"), ("string", "Струна"), ("light", "Свет"), ("fold", "Складка"), ("arc", "Дуга"))      # живут снизу и сверху
+         ("horizon", "Горизонт"), ("dots", "Точки"), ("lens", "Линза"), ("string", "Струна"), ("light", "Свет"), ("fold", "Складка"), ("arc", "Дуга"), ("focus", "Фокус"))      # живут снизу и сверху
 THEMES = (("dark", "Тёмный"), ("light", "Светлый"), ("auto", "Как в Windows"))
 SHOWS = (("always", "Всегда"), ("big", "Кроме развёрнутых окон"), ("desk", "Только на рабочем столе"))
 SIGNS = (("", "Как есть"), ("line", "Линия"), ("duo", "Два тона"), ("own", "Свой цвет"), ("tile", "Плитка"))      # перерисованные значки
@@ -31,7 +31,7 @@ KINDS = ("app", "file", "folder", "site", "tool", "gap")
 
 
 def usual():
-    return {**{k: v[0][0] for k, v in CHOICE.items()}, "pos": "b", **{k: v[2] for k, v in RANGE.items()}, **FLAGS, **TONES, "screen": "", "items": []}
+    return {**{k: v[0][0] for k, v in CHOICE.items()}, "pos": "b", "show": "big", **{k: v[2] for k, v in RANGE.items()}, **FLAGS, **TONES, "screen": "", "items": []}
 
 
 def light(state):

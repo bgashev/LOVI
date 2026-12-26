@@ -256,6 +256,22 @@ class Bar(QWidget):
             return QRectF(along, depth, size, tall)
         return QRectF(depth if pos == "l" else w - depth - tall, along, tall, size)
 
+    def footprint(self):
+        """Где на экране стоит сам док (точки Qt) или None, если его не видно. Нужно персонажу на столе."""
+        if not self.isVisible() or self.row.shown < .9 or self.state["pos"] == "t":
+            return None
+        boxes = [self.cell_box(key) for key in self.row.keys if self.row.cells[key].at is not None]
+        if not boxes:
+            return None
+        all_, pos, deep = boxes[0], self.state["pos"], self.base() + self.thick()
+        for box in boxes[1:]:
+            all_ = all_.united(box)
+        if pos == "b":
+            slab = QRectF(all_.left() - self.pad, self.height() - deep, all_.width() + 2 * self.pad, self.thick())
+        else:
+            slab = QRectF(deep - self.thick() if pos == "l" else self.width() - deep, all_.top() - self.pad, self.thick(), all_.height() + 2 * self.pad)
+        return slab.translated(QPointF(self.pos()))
+
     def cell_box(self, key):
         cell = self.row.cells[key]
         if self.scene and not cell.gap and key in self.places:

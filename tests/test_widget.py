@@ -261,6 +261,25 @@ class Desktop(unittest.TestCase):
         d.let_go(tile)
         self.assertIsNotNone(rim)
 
+    def test_lost_release_and_corners(self):
+        """Отпускание кнопки потерялось: виджет всё равно садится. Углы подложки круглятся вместе с виджетом."""
+        from lovi.pet import things
+        d = self.desk
+        d.add("note", "M")
+        tile = next(iter(d.tiles.values()))
+        spin(.4)
+        d.pull(tile, "lb", QPointF(0, 0))
+        d.pulled(tile, QPointF(-200, 100))
+        show = d.effect
+        self.assertTrue(show.held)
+        held = [True]
+        with mock.patch.object(things, "WINDOWS", True), mock.patch.object(things, "pressed", lambda: held[0]):
+            spin(.2)
+            held[0] = False                                    # отпустили, а события не пришло
+            spin(3, lambda: d.effect is None)
+        self.assertEqual((d.effect, d.pulling, tile.windowOpacity()), (None, None, 1.0))
+        self.assertAlmostEqual(tile.corner_of(QRectF(tile.rect())), desk.ROUND * tile.k)
+
     def test_size_list(self):
         d = self.desk
         d.add("clock", "S")

@@ -74,6 +74,7 @@ def stage(p, name, scene, v, high, edge, thick, top=False):
     """Сцена на своём месте. high — высота окна, edge — отступ от края, thick — высота сцены. Отдаёт места значков в окне."""
     scene.flip = top and name in MIRROR
     v.ground, v.top = edge + thick if top and not scene.flip else high - edge, top
+    v.high = high
     if not scene.flip:
         return scene.paint(p, v)
     p.save()
@@ -91,6 +92,7 @@ class View:
 
     def __init__(self, wide, ground, size, gap):
         self.wide, self.ground, self.size, self.gap = wide, ground, size, gap
+        self.high = 0                                                 # высота окна
         self.keys, self.x, self.big, self.near = [], {}, {}, {}      # порядок; середина; размер под мышью; близость мыши 0…1
         self.mouse, self.hot, self.speed = None, 0.0, 0.0            # где мышь, насколько она внутри, как быстро едет
         self.hits, self.t, self.dt = {}, 0.0, .016                   # сколько секунд назад щёлкнули; время; шаг
@@ -820,16 +822,41 @@ class Light(Scene):
     def middle(self, v):
         return v.size * .5 + 16
 
+    def glow(self, p, v, mx, my):
+        """Свет гаснет сам, не доходя до краёв окна: иначе видно ровный прямоугольный срез."""
+        s, k = v.size, 4                                              # вчетверо мельче: свет мягкий, разницы не видно
+        wide, high = math.ceil(v.wide / k), math.ceil((v.high or v.ground + s) / k)
+        spot = QImage(wide, high, QImage.Format_ARGB32_Premultiplied)
+        spot.fill(Qt.transparent)
+        q = QPainter(spot)
+        q.scale(1 / k, 1 / k)
+        light = QRadialGradient(QPointF(mx, my), s * 3.2)
+        for at, alpha in ((0, 92), (.35, 40), (.65, 13), (1, 0)):
+            light.setColorAt(at, QColor(255, 236, 205, round(alpha * v.hot)))
+        q.fillRect(QRectF(0, 0, wide * k, high * k), light)
+        q.resetTransform()
+        q.setCompositionMode(QPainter.CompositionMode_DestinationIn)
+        near, far = (s * .5 / k, s * 1.5 / k)                          # у края экрана гасим чуть-чуть, в воздухе длинно
+        top, low = (near, far) if v.top else (far, near)
+        for size, first, last, across in ((wide, s * 1.6 / k, s * 1.6 / k, True), (high, top, low, False)):
+            fade = QLinearGradient(0, 0, size if across else 0, 0 if across else size)
+            a, b = min(.49, first / size), min(.49, last / size)
+            for at, alpha in ((0, 0), (a * .5, 70), (a, 255), (1 - b, 255), (1 - b * .5, 70), (1, 0)):
+                fade.setColorAt(at, QColor(0, 0, 0, alpha))
+            q.fillRect(spot.rect(), fade)
+        q.end()
+        p.save()
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        p.drawImage(QRectF(0, 0, wide * k, high * k), spot)
+        p.restore()
+
     def paint(self, p, v):
         s, out = v.size, {}
         y = v.ground - self.middle(v)
         mx, my = v.mouse if v.mouse is not None else (v.wide / 2, y - s * 2)
         my = min(my, y - s * 1.1)
         if v.hot > .01:
-            glow = QRadialGradient(QPointF(mx, my), s * 3.2)
-            for at, alpha in ((0, 92), (.35, 40), (1, 0)):
-                glow.setColorAt(at, QColor(255, 236, 205, round(alpha * v.hot)))
-            p.fillRect(QRectF(mx - s * 3.2, my - s * 3.2, s * 6.4, s * 6.4), glow)
+            self.glow(p, v, mx, my)
         p.setPen(Qt.NoPen)
         for key in v.keys:
             dx, dy = clamp((v.x[key] - mx) / s, -3, 3) * 7 * v.hot, clamp((y - my) / s, .4, 3) * 5
@@ -926,9 +953,52 @@ class Arc(Scene):
         return out
 
 
-SCENES = {"lava": Lava, "rope": Rope, "water": Water, "space": Space, "neon": Neon,
+class Focus(Scene):
+    """Видоискатель: четыре уголка обнимают весь ряд, а под мышью съезжаются на одном значке."""
+    tall, zoom = 1.55, 0.0
+
+    def middle(self, v):
+        return v.size * .5 + 20
+
+    def paint(self, p, v):
+        s, out = v.size, {}
+        if not v.keys:
+            return out
+        y = v.ground - self.middle(v)
+        inside = v.mouse is not None and v.hot > .2
+        best = min(v.keys, key=lambda k: abs(v.x[k] - v.mouse[0])) if inside else None
+        squeeze = max((math.sin(v.since(k) / .3 * math.pi) for k in v.keys if v.since(k) < .3), default=0.0)
+        left = v.x[best] - s * .62 if best else v.left - s * .34
+        right = v.x[best] + s * .62 if best else v.right + s * .34
+        tall = s * (.62 if best else .72) - squeeze * s * .12
+        a = self.spring("*", "a", left + squeeze * s * .12, 190, 21, v.dt)
+        b = self.spring("*", "b", right - squeeze * s * .12, 190, 21, v.dt)
+        h = self.spring("*", "h", tall, 190, 21, v.dt)
+        if ("*", "born") not in self.o:                                 # первый кадр: уголки сразу на месте
+            self.o["*", "born"] = 1
+            self.o["*", "a"], self.o["*", "b"], self.o["*", "h"] = (left, 0.0), (right, 0.0), (tall, 0.0)
+            a, b, h = left, right, tall
+        for key in v.keys:
+            u = clamp(self.spring(key, "u", 1.0 if key == best else 0.0, 200, 22, v.dt))
+            place = QPointF(v.x[key], y - leap(v.since(key), s * .18))
+            size = s * (.64 + u * .2)
+            shade = p.opacity()
+            p.setOpacity(shade * .45 * (1 - u))
+            self.put(p, v, key, place + QPointF(0, 1.6), size * .9, 0, "ink", "#000000")
+            p.setOpacity(shade)
+            self.blend(p, v, key, place, size, u, 0, PAPER, .9)
+            out[key] = place, s * .9
+        arm = min(s * .24, (b - a) / 3)
+        for colour, wide, dy in ((QColor(0, 0, 0, 80), 4.2, 1.2), (QColor(PAPER), 2.2, 0.0)):
+            for x, sx in ((a, 1), (b, -1)):
+                for edge, sy in ((y - h, 1), (y + h, -1)):
+                    line(p, [QPointF(x, edge + sy * arm + dy), QPointF(x, edge + dy), QPointF(x + sx * arm, edge + dy)], wide, colour)
+        return out
+
+
+SCENES = {"focus": Focus, "lava": Lava, "rope": Rope, "water": Water, "space": Space, "neon": Neon,
           "horizon": Horizon, "dots": Dots, "lens": Lens, "string": String, "light": Light, "fold": Fold, "arc": Arc}
-QUIET = ("horizon", "dots", "lens", "string", "light", "fold", "arc")          # минималистичные
+QUIET = ("horizon", "dots", "lens", "string", "light", "fold", "arc", "focus")          # минималистичные
 
 
 def block(key):

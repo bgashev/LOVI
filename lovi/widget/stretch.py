@@ -8,6 +8,7 @@ from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
 from ..pace import tune
+from ..pet import things
 from ..smart import halt
 from ..toolparts import painter
 from ..widgets import animate
@@ -74,7 +75,8 @@ class Rim(QWidget):
         ink.setAlphaF(.75 * self.t)
         p.setPen(QPen(ink, 3, Qt.SolidLine, Qt.RoundCap))
         if len(e) == 2:                                # дуга вдоль скругления
-            r, gap = 23.0, 5.0
+            gap = 5.0
+            r = max(14.0, self.tile.corner_of(QRectF(self.tile.rect())) - gap)
             spot = QRectF(gap if "l" in e else CORNER - gap - 2 * r, gap if "t" in e else CORNER - gap - 2 * r, 2 * r, 2 * r)
             start = {"lt": 90, "rt": 0, "rb": 270, "lb": 180}[e]
             p.drawArc(spot, round((start + 45 - 34 * self.t) * 16), round(68 * self.t * 16))
@@ -101,6 +103,8 @@ class Stretch(QWidget):
         self.now = [start.left(), start.top(), start.right(), start.bottom()]
         self.goal, self.speed, self.pull = list(self.now), [0.0] * 4, list(self.now)
         self.asked, self.more = tile.size(), 0
+        self.lost = 0                                   # сколько кадров подряд кнопка уже не нажата, а край всё «в руке»
+        self.felt = False                               # система хоть раз подтвердила нажатие: только тогда ей и верим
         self.shots = []                                 # свой виджет: снимки страницы [(снимок, когда)]
         self.plans = []                                 # готовый: раскладки [(имя, когда)]
         self.fields = {name: item.grab() for name, item in tile.inputs.items()}
@@ -119,9 +123,26 @@ class Stretch(QWidget):
     def start(self):
         self.show()
         self.repaint()
-        self.tile.setWindowOpacity(0.0)
+        QTimer.singleShot(34, self, self.hide_tile)     # Windows показывает новое окно не мигом: спрячь виджет сразу, и он мигнёт
         self.last = time.monotonic()
         self.timer.start()
+
+    def hide_tile(self):
+        if self.done is not None:
+            try:
+                self.tile.setWindowOpacity(0.0)
+            except RuntimeError:
+                pass
+
+    def dropped(self):
+        """Кнопку уже отпустили, а программа об этом не узнала (переключили окно, увело захват мыши)."""
+        down = (things.WINDOWS or things.MAC) and things.pressed()
+        if down:
+            self.felt, self.lost = True, 0
+        if down or not self.felt:
+            return False
+        self.lost += 1
+        return self.lost > 12
 
     # --- куда ---
     def box(self):
@@ -156,6 +177,9 @@ class Stretch(QWidget):
         passed, self.last = min(.05, now - self.last), now
         steps = max(1, math.ceil(passed / .008))
         dt = passed / steps
+        if self.held and self.dropped():               # иначе сетка и виджет так и застынут на столе
+            self.tile.desk.let_go(self.tile)
+            self.held = ""
         for n, side in enumerate("ltrb"):
             if side in self.held:                       # край под рукой: идёт ровно за мышью
                 self.now[n], self.speed[n] = self.pull[n], 0.0
@@ -199,7 +223,7 @@ class Stretch(QWidget):
         look = tile.look()
         tile.plate(p, box, look, box.topLeft() + self.shift)
         clip = QPainterPath()
-        clip.addRoundedRect(box, tile.ROUND, tile.ROUND)
+        clip.addRoundedRect(box, tile.corner_of(box), tile.corner_of(box))
         p.setClipPath(clip)
         if tile.view is not None:
             for n, (shot, at) in enumerate(self.shots):

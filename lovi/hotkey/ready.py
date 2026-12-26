@@ -50,6 +50,15 @@ READY = (
     ("lovi", "minus", "Ссылка в минус", "Из буфера сразу в минусовку", "mic", "ctrl+alt+M", [s("download", what="audio"), s("minus", keep="minus"), s("reveal", folder="")]),
     ("text", "translate", "Переведи", "Выделенное на русский, в буфер", "globe", "ctrl+alt+T", [s("take"), s("ai", how="to:ru", back=False), s("copy", text="{текст}"), s("say", text="Перевод в буфере")]),
     ("lovi", "send", "На телефон", "Выделенные файлы в Drop", "phone", "ctrl+alt+V", [s("picked"), s("phone")]),
+    ("lovi", "video", "Скачать видео", "Ссылка из буфера, в папку", "down", "ctrl+alt+G", [s("download", what="video"), s("reveal", folder="")]),
+    ("lovi", "mp3", "Ссылка в MP3", "Только звук из ролика", "mic", "ctrl+alt+O", [s("download", what="audio"), s("reveal", folder="")]),
+    ("lovi", "cutout", "Убрать фон", "У выделенной картинки", "image", "ctrl+alt+F", [s("picked"), s("bg"), s("reveal", folder="")]),
+    ("lovi", "bigger", "Увеличить фото", "Нейросетью, без каши", "image", "ctrl+alt+I", [s("picked"), s("up"), s("reveal", folder="")]),
+    ("lovi", "speech", "Речь в текст", "Аудио или видео в документ", "text", "ctrl+alt+1", [s("picked"), s("transcribe"), s("reveal", folder="")]),
+    ("lovi", "onepdf", "Всё в один PDF", "Выделенные файлы склеить", "file", "ctrl+alt+2", [s("picked"), s("glue"), s("reveal", folder="")]),
+    ("lovi", "tojpg", "Сделать JPG", "Картинки в нужный формат", "swap", "ctrl+alt+3", [s("picked"), s("convert", format="JPG"), s("reveal", folder="")]),
+    ("lovi", "shrink", "Сжать файлы", "Легче для отправки", "press", "ctrl+alt+4", [s("picked"), s("press"), s("reveal", folder="")]),
+    ("lovi", "zip", "Архив в один клик", "Выделенное в ZIP", "dir", "ctrl+alt+5", [s("picked"), s("pack"), s("reveal", folder="")]),
 )
 SHELVES = (("text", "Текст", "text"), ("system", "Компьютер", "pc"), ("file", "Файлы", "dir"), ("lovi", "С LOVI", "bolt"))
 

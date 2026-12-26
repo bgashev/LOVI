@@ -9,7 +9,7 @@ import time
 
 import numpy as np
 from PySide6.QtCore import QEasingCurve, QPoint, QRect, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QImage, QPainter, QRegion
+from PySide6.QtGui import QColor, QImage, QPainter, QRegion, QPixmap
 from PySide6.QtWidgets import QAbstractScrollArea, QWidget
 
 from .pace import tune
@@ -156,7 +156,17 @@ def seen_part(widget, rect):
     return QRectF(rect).toAlignedRect().intersected(widget.visibleRegion().boundingRect())
 
 
-def puff(widget, rect=None, quick=False, above=False):
+def clear_shot(widget, box):
+    """Снимок без подложки: только то, что виджет нарисовал сам. Обычный grab заливает фон, и круглое тает квадратом."""
+    ratio = widget.devicePixelRatioF()
+    shot = QPixmap(round(box.width() * ratio), round(box.height() * ratio))
+    shot.setDevicePixelRatio(ratio)
+    shot.fill(Qt.transparent)
+    widget.render(shot, QPoint(), QRegion(box), QWidget.DrawChildren)
+    return shot
+
+
+def puff(widget, rect=None, quick=False, above=False, clear=False):
     """Растворить кусок widget. Звать до того, как он исчезнет. None — растворять нечего или движения не просили.
 
     above — окошко тесное (Dock): дым идёт поверх экрана, а не внутри окна."""
@@ -166,9 +176,10 @@ def puff(widget, rect=None, quick=False, above=False):
     if box.width() < 8 or box.height() < 8:
         return None
     host = widget.window()
+    shot = clear_shot(widget, box) if clear else widget.grab(box)
     if above:
-        return Haze.over(None, widget.grab(box), QRect(widget.mapToGlobal(box.topLeft()), box.size()), quick=quick, above=True)
-    return Haze.over(host, widget.grab(box), QRect(widget.mapTo(host, box.topLeft()), box.size()), quick=quick)
+        return Haze.over(None, shot, QRect(widget.mapToGlobal(box.topLeft()), box.size()), quick=quick, above=True)
+    return Haze.over(host, shot, QRect(widget.mapTo(host, box.topLeft()), box.size()), quick=quick)
 
 
 class Cover(QWidget):
