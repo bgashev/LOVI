@@ -577,7 +577,8 @@ class Pad(QTextEdit):
             return None
         wide, at = self.chip_wide(day_words(day)), self.place(block)
         if self.narrow:
-            return day, QRectF(at.left(), at.bottom() + 2 * k, wide, 18 * k)
+            left = max(0.0, min(at.left(), self.viewport().width() - wide))         # не влезает под словами: встаёт левее, а не режется краем
+            return day, QRectF(left, at.bottom() + 2 * k, wide, 18 * k)
         return day, QRectF(self.viewport().width() - 2 * k - wide, self.line(block) - 9 * k, wide, 18 * k)
 
     def spots(self):

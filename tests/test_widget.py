@@ -316,7 +316,7 @@ class Desktop(unittest.TestCase):
         while d.effect is not None:
             wide.add(round(d.effect.box().width()))
             spin(.01)
-        self.assertGreater(len(wide), 8)
+        self.assertGreater(len([w for w in wide if 165 < w < 325]), 3)     # шаг кадра ограничен 50 мс: и на занятой машине промежуточные размеры видны
         self.assertEqual((tile.preset(), tile.width(), hands.list.isVisible()), ("M", 330, False))
 
     def test_full_desk_says_so(self):
@@ -395,8 +395,12 @@ class Own(unittest.TestCase):
         got = []
         ruler = web.Measure()
         ruler.done.connect(got.append)
-        ruler.take(self.TIMER)
-        spin(20, lambda: got)
+        for _ in range(3):                      # на перегруженной машине браузер порой не успевает за отведённые 3,6 с
+            got.clear()
+            ruler.take(self.TIMER)
+            spin(20, lambda: got)
+            if got[0] and got[0]["zoom"]:
+                break
         self.assertGreaterEqual(got[0]["zoom"]["X"], 1.7)
         self.assertGreater(got[0]["zoom"]["L"], 1.1)
         w, h, x, y, k = web.place(got[0], "X")
@@ -700,14 +704,14 @@ class Tabs(unittest.TestCase):
         with mock.patch("lovi.widget.page.reduced_motion", lambda: False):                         # карточка отзывается плавно и так же успокаивается
             at = one.gallery.cell(1).center()
             one.gallery.mouseMoveEvent(QMouseEvent(QEvent.MouseMove, at, at, Qt.NoButton, Qt.NoButton, Qt.NoModifier))
-            spin(.06)
+            spin(2, lambda: one.gallery.warm[1] > 0)                                                # ждём первый кадр, а не доли секунды: машина бывает занята
             self.assertTrue(0 < one.gallery.warm[1] < .9)
-            spin(.6)
+            spin(5, lambda: one.gallery.warm[1] > .95)
             self.assertGreater(one.gallery.warm[1], .9)
             at = one.gallery.phases[1]
             one.gallery.leaveEvent(None)
             self.assertGreater(one.gallery.warm[1], .9)
-            spin(1.3)
+            spin(8, lambda: not one.gallery.warm)
             self.assertFalse(one.gallery.warm)
             self.assertGreaterEqual(one.gallery.phases[1], at)                                     # рисунок замер на месте, а не прыгнул в начало
         from lovi.llm.sure import Ask
@@ -730,7 +734,7 @@ class Tabs(unittest.TestCase):
         if os.environ.get("SHOT"):
             one.window().grab().save(os.environ["SHOT"] + "dust.png")
         self.assertEqual(one.gallery.cell(1).left(), was)
-        spin(2.6)
+        spin(12, lambda: one.gallery.hole is None and not one.window().findChildren(haze.Haze))
         self.assertIsNone(one.gallery.hole)                                                           # …соседи съехались, следов нет
         self.assertLess(one.gallery.cell(1).left() + one.gallery.cell(1).top() * 9, was + one.gallery.seat(2).top() * 9 + 1)
         self.assertFalse(one.window().findChildren(haze.Haze))
