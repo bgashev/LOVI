@@ -1,12 +1,14 @@
 """Dock: настройки. Слева живой экран с твоим доком, справа вид, движение, поведение и состав."""
 import math
 import os
+import threading
+import time
 
-from PySide6.QtCore import QEasingCurve, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEasingCurve, QPoint, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QLinearGradient, QPainterPath, QPen
 from PySide6.QtWidgets import QFileDialog, QVBoxLayout, QWidget
 
-from .. import clip, voiceparts
+from .. import clip, glide, voiceparts
 from ..hotkey import art, system
 from ..hotkey.board import blend
 from ..hotkey.panel import LEFT, Flat, scroller
@@ -26,9 +28,14 @@ from .row import Row, drop, hop
 
 SIDE, GAP = 22, 14
 TILES = ("#5A7BFF", "#3FB37F", "#E0628F", "#E9A23B", "#7B6CF0", "#E5604D", "#2FA8B8")
-TABS = (("look", "Вид", "image"), ("move", "Движение", "wavy"), ("act", "Поведение", "press"), ("mix", "Состав", "grid"))
+TABS = (("look", "Вид", "image"), ("move", "Движение", "wavy"), ("act", "Поведение", "gear"), ("mix", "Состав", "grid"))
 art.PATHS.update({"d:l": "M3 4h18v16H3zM6 7v10", "d:b": "M3 4h18v16H3zM8 17h8", "d:r": "M3 4h18v16H3zM18 7v10", "d:hide": "M4 5h16M12 9v9M8 14l4 4l4-4", "d:room": "M3 4h18v16H3zM3 16h18M8 7h8v6H8z",
-                  "d:win": "M3 5h18v14H3zM3 9h18", "d:text": "M5 6h14M12 6v13", "d:mono": "M12 3a9 9 0 1 0 0 18zM12 3a9 9 0 0 1 0 18"})
+                  "d:win": "M3 5h18v14H3zM3 9h18", "d:text": "M5 6h14M12 6v13", "d:style": "M12 3a9 9 0 1 0 0 18c1.500 0 2-1 1.500-2c-.8-1.800 .3-3 2-3h2.500a3 3 0 0 0 3-3c0-5.500-4-10-9-10M7.500 12h.1M9.500 7.500h.1M14.500 7.500h.1",
+                  "d:size": "M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7", "d:icon": "M5 5h14v14H5z", "d:gap": "M4 5v14M20 5v14M8 12h8M10 9.500L7.500 12l2.500 2.500M14 9.500l2.500 2.500L14 14.500",
+                  "d:rise": "M4 20h16M12 16V4M8 8l4-4l4 4", "d:inset": "M4 4v16M8 12h12M16 8l4 4l-4 4", "d:side": "M4 12h16M7 9l-3 3l3 3M17 9l3 3l-3 3", "d:tall": "M12 4v16M9 7l3-3l3 3M9 17l3 3l3-3",
+                  "d:place": "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5M12 9v6M9 12h6", "d:mouse": "M6 4l12 7l-5 1.500L10.500 18z", "d:go": "M8 5l10 7l-10 7z", "d:open": "M5 5h14v10H5zM12 19.500h.1", "d:force": "M4 17a8 8 0 0 1 16 0M12 17l4-5",
+                  "d:tips": "M4 5h16v11H12l-4 4v-4H4zM8 10.500h8", "d:live": "M5 14v-4M9 17V7M13 20V4M17 16V8M21 13v-2", "d:eye": "M3 12s3-6 9-6 9 6 9 6-3 6-9 6-9-6-9-6M12 10a2 2 0 1 0 0 4a2 2 0 0 0 0-4",
+                  "d:mono": "M12 3a9 9 0 1 0 0 18zM12 3a9 9 0 0 1 0 18"})
 
 
 class Choice(QWidget):
@@ -38,7 +45,7 @@ class Choice(QWidget):
 
     def __init__(self, kind, options, value):
         super().__init__()
-        self.kind, self.options, self.value, self.hot, self.clock = kind, options, value, None, 0.0
+        self.kind, self.options, self.value, self.hot, self.clock, self.beat = kind, options, value, None, 0.0, 0.0
         self.setFixedHeight(self.HIGH)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.TabFocus)
@@ -48,8 +55,10 @@ class Choice(QWidget):
         self.timer.timeout.connect(self.live)
 
     def live(self):
+        now = time.monotonic()                          # по настоящему времени: пропал кадр — движение не споткнулось
+        dt, self.beat = min(.05, now - self.beat), now
         if not self.window().isMinimized() and self.visibleRegion().isEmpty() is False:
-            self.clock += self.timer.interval() / 1000
+            self.clock += dt
             self.update()
 
     def showEvent(self, _):
@@ -112,6 +121,19 @@ class Choice(QWidget):
             p.restore()
             text(p, QRectF(box.left(), box.bottom() - 32, box.width(), 24), name, 12.5, T["fg" if on else "mu"], 700)
 
+    @staticmethod
+    def arrow(p, x, y):
+        """Стрелка мыши."""
+        path = QPainterPath()
+        path.moveTo(x, y)
+        for a, b in ((0, 12), (2.9, 9.4), (4.8, 13.4), (6.8, 12.5), (5, 8.600), (8.8, 8.4)):
+            path.lineTo(x + a, y + b)
+        path.closeSubpath()
+        p.setPen(QPen(QColor(20, 18, 24, 190), 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setBrush(QColor("#FFFFFF"))
+        p.drawPath(path)
+        p.setPen(Qt.NoPen)
+
     def draw(self, p, pane, key):
         c, t = pane.center(), self.clock
         def dots(y, size, step, scales=None, lifts=None, count=5):
@@ -172,7 +194,7 @@ class Choice(QWidget):
             dots(low, 13, 17, [1 + .6 * q if key == "zoom" else 1 for q in near], [9 * q if key == "lift" else 0 for q in near])
             if key != "calm":
                 x = c.x() + at * 17
-                art.sign(p, "press", QRectF(x - 5, pane.top() + 4, 11, 11), "#FFFFFF", 2)
+                self.arrow(p, x, pane.top() + 5)
         elif self.kind == "launch":
             v = (t % 1.7) / .95
             up, flat = (hop(v) if key == "hop" else drop(v) if key == "drop" else (0, 0)) if v < 1 else (0, 0)
@@ -229,7 +251,7 @@ class Line(clip.Toggle):
         p.rotate(math.sin(self.pulse * 9) * 16 * self.pulse)
         k = 1 + .22 * math.sin(self.pulse * math.pi)
         p.scale(k, k)
-        art.sign(p, self.icon, QRectF(-8.5, -8.5, 17, 17), blend(T["mu"], T["ac"], self.t), 2)
+        art.sign(p, (self.icon if isinstance(self.icon, str) else self.icon[self.t > .5]), QRectF(-8.5, -8.5, 17, 17), blend(T["mu"], T["ac"], self.t), 2)
         p.restore()
         room = self.width() - 46 - 62
         if self.note:
@@ -243,9 +265,9 @@ class Line(clip.Toggle):
 class Card(QWidget):
     """Плашка с заголовком: внутри стопкой то, чем управляют."""
 
-    def __init__(self, title, *items):
+    def __init__(self, title, icon, *items):
         super().__init__()
-        self.title = title
+        self.title, self.icon = title, icon
         self.rows = QVBoxLayout(self)
         self.rows.setContentsMargins(20, 48, 20, 14)
         self.rows.setSpacing(6)
@@ -257,7 +279,8 @@ class Card(QWidget):
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["card"]))
         p.drawRoundedRect(QRectF(self.rect()), 26, 26)
-        text(p, QRectF(20, 14, self.width() - 40, 26), self.title, 15, T["fg"], 700, align=LEFT)
+        art.sign(p, self.icon, QRectF(20, 18, 18, 18), T["ac"], 2)
+        text(p, QRectF(47, 14, self.width() - 67, 26), self.title, 15, T["fg"], 700, align=LEFT)
 
 
 class Show(QWidget):
@@ -265,7 +288,7 @@ class Show(QWidget):
 
     def __init__(self, page):
         super().__init__()
-        self.page, self.row, self.clock, self.aside = page, Row(), 0.0, 0.0
+        self.page, self.row, self.clock, self.aside, self.beat = page, Row(), 0.0, 0.0, 0.0
         self.setAccessibleName("Как выглядит док")
         self.timer = QTimer(self)
         tune(self.timer)
@@ -288,9 +311,10 @@ class Show(QWidget):
         return self.page.dock.state["pos"] != "b"
 
     def live(self):
-        if self.window().isMinimized():
-            return
-        dt = self.timer.interval() / 1000
+        now = time.monotonic()
+        dt, self.beat = min(.05, now - self.beat), now
+        if self.window().isMinimized() or getattr(self.page, "gliding", None) is not None:
+            return                                      # раздел переезжает: весь кадр ему
         self.clock += 0 if reduced_motion() else dt
         items = [i for i in self.page.dock.state["items"] if i["k"] != "gap"][:7]
         keys = [i["id"] for i in items] or [f"demo{n}" for n in range(6)]
@@ -416,12 +440,13 @@ class Shelf(QWidget):
             text(p, QRectF(icon.right() + 10, box.top(), box.width() - 86, box.height()), item["name"], 13, T["fg"], 600, align=LEFT, elide=True)
             art.sign(p, "ok" if on else "plus", QRectF(box.right() - 28, box.center().y() - 7.5, 15, 15), T["ac"] if on else T["mu"], 2.2)
         if drew:                                              # значки готовим по одному: список открывается сразу
-            QTimer.singleShot(0, self, lambda: (self.page.album.work(), self.update()))
+            QTimer.singleShot(12, self, lambda: (self.page.album.work(), self.update()))
 
 
 class DockPage(FullPage):
     key, title, empty = "dock", "Dock", ""
     want, least = (1180, 780), (960, 660)
+    listed = Signal(list)
 
     def __init__(self, box):
         super().__init__(box)
@@ -434,12 +459,13 @@ class DockPage(FullPage):
         self.tabs.changed.connect(self.turn)
         self.show_ = Show(self)
         self.show_.setParent(self)
-        self.power = Line("eye", "Показывать Dock", "Встанет у края экрана", self.dock.state["on"], self.flip)
+        self.power = Line(("eye", "d:eye"), "Показывать Dock", "Встанет у края экрана", self.dock.state["on"], self.flip)
         self.power.setParent(self)
         self.place = Choice("pos", shelf.PLACES, self.dock.state["pos"])
         self.place.setParent(self)
         self.place.picked.connect(self.move_to)
-        self.body_, self.area, self.library, self.find = None, None, None, None
+        self.body_, self.area, self.library, self.find, self.kept, self.apps = None, None, None, None, {}, None
+        self.listed.connect(self.arrived)
         self.dock.changed.connect(self.sync)
         self.dock.said.connect(self.tell)
         self.settle = QTimer(self)
@@ -459,11 +485,16 @@ class DockPage(FullPage):
 
     # --- страницы ---
     def switch(self, key, icon, name, under=""):
-        return Line(icon, name, under, self.dock.state[key], lambda on, key=key: self.dock.set(**{key: on}))
+        line = Line(icon, name, under, self.dock.state[key], lambda on, key=key: self.dock.set(**{key: on}))
+        line.key = key
+        return line
 
     def slider(self, key, name, unit=""):
         low, high, _ = shelf.RANGE[key]
-        return Fader(name, low, high, self.dock.state[key], lambda v: f"{v}{unit}", lambda v, key=key: self.slide(key, v))
+        line = Fader(name, low, high, self.dock.state[key], lambda v: f"{v}{unit}", lambda v, key=key: self.slide(key, v))
+        side = self.dock.state["pos"] != "b"
+        line.key, line.mark = key, {"size": "d:icon", "gap": "d:gap", "power": "d:force", "rise": "d:inset" if side else "d:rise"}[key]
+        return line
 
     def slide(self, key, value):
         self.dock.state[key] = value
@@ -478,7 +509,7 @@ class DockPage(FullPage):
     def where_along(self):
         low, high, _ = shelf.RANGE["along"]
         line = Fader(self.along_words()[1], low, high, self.dock.state["along"], lambda v: "По центру" if v == 50 else f"{v}%", lambda v: self.slide("along", v))
-        line.home = 50
+        line.home, line.key, line.mark = 50, "along", "d:tall" if self.dock.state["pos"] != "b" else "d:side"
         return line
 
     def choice(self, key):
@@ -490,29 +521,29 @@ class DockPage(FullPage):
         self.dock.set(pos=key)
         if self.where == "look":                             # слова у ползунков зависят от стороны
             for line in self.body_.findChildren(Fader):
-                words = {"Отступ от края": 0, "Высота над краем": 0, "Выше или ниже": 1, "Левее или правее": 1}
-                if line.title in words:
-                    line.title = self.along_words()[words[line.title]]
+                n = {"rise": 0, "along": 1}.get(line.key)
+                if n is not None:
+                    line.title, line.mark = self.along_words()[n], (("d:rise", "d:side") if key == "b" else ("d:inset", "d:tall"))[n]
                     line.setAccessibleName(line.title)
                     line.update()
 
     def pages(self):
         s = self.switch
         if self.where == "look":
-            return [Card("Стиль", self.choice("style")), Card("Размер", self.slider("size", "Значки"), self.slider("gap", "Расстояние")),
-                    Card("Положение", self.slider("rise", *self.along_words()[:1]), self.where_along()),
-                    Card("Цвет", s("mono", "d:mono", "Одноцветные значки", "Все в один тон: спокойнее на ярких обоях"))]
+            return [Card("Стиль", "d:style", self.choice("style")), Card("Размер", "d:size", self.slider("size", "Значки"), self.slider("gap", "Расстояние")),
+                    Card("Положение", "d:place", self.slider("rise", *self.along_words()[:1]), self.where_along()),
+                    Card("Цвет", "d:mono", s("mono", "d:mono", "Одноцветные значки", "Все в один тон: спокойнее на ярких обоях"))]
         if self.where == "move":
-            return [Card("Под мышью", self.choice("hover"), self.slider("power", "Сила", "%")), Card("Запуск программы", self.choice("launch")), Card("Что открыто", self.choice("mark"))]
+            return [Card("Под мышью", "d:mouse", self.choice("hover"), self.slider("power", "Сила", "%")), Card("Запуск программы", "d:go", self.choice("launch")), Card("Что открыто", "d:open", self.choice("mark"))]
         if self.where == "act":
             screen = [s("hide", "d:hide", "Прятать, пока не нужен", "Подведи мышь к краю, и он выедет"), s("room", "d:room", "Не пускать окна под док", "Развёрнутые окна останавливаются у его края"),
                       s("bar", "d:b", "Убрать панель задач Windows", "Вернётся, как только выключишь это или закроешь LOVI")]
             names = [x.name() for x in QGuiApplication.screens()]
             if len(names) > 1:
                 screen.append(Flat("Перенести на другой экран", "pc", slot=self.next_screen, high=40))
-            return [Card("Экран", *screen),
-                    Card("Подсказки", s("prev", "d:win", "Окна при наведении", "Живые миниатюры: видно, что внутри, лишнее закрывается"), s("name", "d:text", "Названия"), s("badge", "bell", "Счётчики сообщений", "Берём число из заголовка окна, если программа его пишет")),
-                    Card("Быстрее", s("keys", "key", "Alt и цифра", "Alt+1 открывает первый значок, Alt+2 второй"), s("file", "wand", "Действия для файлов", "Потяни файл к доку: над ним появится кнопка «Действия»"))]
+            return [Card("Экран", "pc", *screen),
+                    Card("Подсказки", "d:tips", s("prev", "d:win", "Окна при наведении", "Живые миниатюры: видно, что внутри, лишнее закрывается"), s("name", "d:text", "Названия"), s("badge", "bell", "Счётчики сообщений", "Берём число из заголовка окна, если программа его пишет")),
+                    Card("Быстрее", "bolt", s("keys", "key", "Alt и цифра", "Alt+1 открывает первый значок, Alt+2 второй"), s("file", "wand", "Действия для файлов", "Потяни файл к доку: над ним появится кнопка «Действия»"))]
         self.find = SmoothLine(self)
         self.find.setPlaceholderText("Найти программу или инструмент")
         self.find.typed.connect(lambda *_: self.search())
@@ -522,32 +553,121 @@ class DockPage(FullPage):
         self.library = Shelf(self)
         self.library.toggled.connect(self.toggle)
         self.search()
-        return [Card("Живые блоки", s("others", "d:win", "Открытые программы", "Те, что не закреплены, стоят рядом, пока работают"), s("media", "music", "Музыка", "Полоски прыгают под звук, щелчок ставит на паузу"),
+        return [Card("Живые блоки", "d:live", s("others", "d:win", "Открытые программы", "Те, что не закреплены, стоят рядом, пока работают"), s("media", "music", "Музыка", "Полоски прыгают под звук, щелчок ставит на паузу"),
                      s("down", "down", "Загрузки", "Последние файлы раскрываются веером"), s("clock", "clock", "Часы"), s("bin", "bin", "Корзина", "Видно, пустая ли она")),
-                Card("Программы и инструменты", self.find, self.library, Flat("Файл или программа с диска", "dir", slot=self.browse_file, high=40))]
+                Card("Программы и инструменты", "grid", self.find, self.library, Flat("Файл или программа с диска", "dir", slot=self.browse_file, high=40))]
 
     def build(self):
-        old, self.library, self.find = self.area, None, None
-        self.body_ = QWidget()
-        rows = QVBoxLayout(self.body_)
+        """Показать раздел. Собираем его один раз, потом он только прячется и возвращается с теми же местами."""
+        if self.area is not None:
+            self.area.hide()
+        many = len(QGuiApplication.screens())
+        if many != getattr(self, "many", many) and "act" in self.kept:      # подключили монитор: в «Поведении» появится кнопка переноса
+            self.kept.pop("act")[0].deleteLater()
+        self.many = many
+        self.make(self.where)
+        self.area, self.body_ = self.kept[self.where]
+        self.arrange()
+        self.fresh()
+        self.area.show()
+
+    def make(self, where):
+        if where in self.kept:
+            return
+        now, self.where = self.where, where
+        body = QWidget()
+        rows = QVBoxLayout(body)
         rows.setContentsMargins(0, 0, 14, 10)
         rows.setSpacing(GAP)
         for card in self.pages():
             rows.addWidget(card)
         rows.addStretch()
-        self.area = scroller(self.body_, self)
-        self.area.viewport().setGraphicsEffect(Edges(self.area, 34))
-        if old is not None:
-            old.hide()
-            old.deleteLater()
-        self.area.show()
-        self.arrange()
+        area = scroller(body, self)
+        area.hide()
+        soft = Edges(area, 34)
+        area.viewport().setGraphicsEffect(soft)
+        bar = area.verticalScrollBar()                  # всё помещается: мягкий край не нужен, а каждый кадр он стоил бы целого экрана
+        soft.setEnabled(bar.maximum() > 0)
+        bar.rangeChanged.connect(lambda _, high: soft.setEnabled(high > 0))
+        self.kept[where] = area, body
+        self.where = now
+
+    def rebuild(self):
+        """Сменилась тема или экраны: собрать разделы заново."""
+        glide.stay(self)
+        for area, _ in self.kept.values():
+            area.hide()
+            area.deleteLater()
+        self.kept, self.area, self.library, self.find = {}, None, None, None
+        self.build()
 
     def turn(self, where):
+        order, move = [k for k, _, _ in TABS], None
         if where != self.where:
-            voiceparts.melt(self, TOP + 104)
+            move = glide.Glide.catch(self, self.area.geometry(), 1 if order.index(where) > order.index(self.where) else -1)
         self.where = where
         self.build()
+        if move is not None:
+            seen, port = self.area.geometry(), self.area.viewport()
+            cards = [QRect(card.mapTo(self, QPoint(0, 0)), card.size()) for card in self.body_.findChildren(Card)]
+            move.go(sorted((c.intersected(seen) for c in cards if c.intersects(seen)), key=lambda c: c.y()))
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self.apps is None:                           # «Пуск» читаем в стороне: разбор сотни ярлыков держал бы окно
+            self.apps = []
+
+            def look():
+                try:
+                    found = [(name, path, win.resolve(path) if path.lower().endswith(".lnk") else path) for name, path in system.installed()]
+                except OSError:
+                    found = []
+                try:
+                    self.listed.emit(found)
+                except RuntimeError:
+                    pass
+            threading.Thread(target=look, daemon=True).start()
+        QTimer.singleShot(500, self, self.ahead)
+
+    def ahead(self):
+        """Остальные разделы собираются по одному, пока человек смотрит на первый."""
+        left = [k for k, _, _ in TABS if k not in self.kept]
+        if left and self.isVisible():
+            if getattr(self, "gliding", None) is None:
+                self.make(left[0])
+            QTimer.singleShot(160, self, self.ahead)
+
+    def arrived(self, found):
+        self.apps = found
+        if hasattr(self, "all_"):
+            del self.all_
+        if self.library is not None:
+            self.search()
+
+    def resizeEvent(self, event):
+        glide.stay(self)
+        super().resizeEvent(event)
+
+    def fresh(self):
+        """Настройку поменяли в другом месте: ползунки, тумблеры и карточки показывают то, что есть."""
+        for area, body in self.kept.values():
+            for item in body.findChildren(QWidget):
+                key = getattr(item, "key", None) or getattr(item, "kind", None)
+                value = self.dock.state.get(key) if isinstance(key, str) else None
+                if value is None:
+                    continue
+                if isinstance(item, Line) and item.isChecked() != value:
+                    item.blockSignals(True)
+                    item.setChecked(value)
+                    item.blockSignals(False)
+                    item.t = float(value)
+                elif isinstance(item, Fader):
+                    item.now = value
+                elif isinstance(item, Choice):
+                    item.value = value
+                else:
+                    continue
+                item.update()
 
     # --- разметка ---
     def arrange(self):
@@ -575,7 +695,8 @@ class DockPage(FullPage):
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["card"]))
         p.drawRoundedRect(self.card_, 26, 26)
-        text(p, QRectF(self.card_.left() + 20, self.place.y() - 30, 200, 22), "Где стоит", 13, T["mu"], 600, align=LEFT)
+        art.sign(p, "d:place", QRectF(self.card_.left() + 20, self.place.y() - 27, 16, 16), T["mu"], 2)
+        text(p, QRectF(self.card_.left() + 43, self.place.y() - 30, 200, 22), "Где стоит", 13, T["mu"], 600, align=LEFT)
 
     def status(self):
         if self.note:
@@ -598,6 +719,7 @@ class DockPage(FullPage):
     def sync(self):
         if self.library is not None:
             self.library.update()
+        self.fresh()
         self.place.value = self.dock.state["pos"]
         self.place.update()
         self.update()
@@ -614,10 +736,7 @@ class DockPage(FullPage):
             from .. import toolbox
             hidden = (*toolbox.HIDDEN, *toolbox.INSIDE_PHOTO, *toolbox.SOON, "dock")
             tools = [{**shelf.one("tool", t[0], t[1]), "id": "t:" + t[0]} for t in toolbox.TOOLS if t[0] not in hidden]
-            try:
-                apps = [{**shelf.one("app", path, name, win.resolve(path) if path.lower().endswith(".lnk") else path), "id": f"m:{n}"} for n, (name, path) in enumerate(system.installed())]
-            except OSError:
-                apps = []
+            apps = [{**shelf.one("app", path, name, goal), "id": f"m:{n}"} for n, (name, path, goal) in enumerate(self.apps or [])]
             self.all_ = apps + tools
         return self.all_
 
@@ -658,7 +777,7 @@ class DockPage(FullPage):
 
     def retheme(self):
         super().retheme()
-        self.build()
+        self.rebuild()
 
     def add(self, paths):
         self.dock.pin_paths(paths)

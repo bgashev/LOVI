@@ -108,8 +108,12 @@ class Fader(QWidget):
         p.setPen(QColor(T["mu"]))
         left = 0
         if self.mark:
-            from ..screenrec.tiles import icon
-            icon(p, self.mark, QPointF(8, 9), T["mu"], 16)
+            if ":" in self.mark:                        # «d:gap»: значок из общего набора
+                from ..hotkey import art
+                art.sign(p, self.mark, QRectF(0, 1, 16, 16), T["mu"], 2)
+            else:
+                from ..screenrec.tiles import icon
+                icon(p, self.mark, QPointF(8, 9), T["mu"], 16)
             p.setPen(QColor(T["mu"]))
             left = 23
         p.drawText(QRectF(left, 0, self.width() - left, 18), Qt.AlignLeft | Qt.AlignVCenter, self.title)
