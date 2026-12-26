@@ -115,11 +115,11 @@ class Keyboard(QWidget):
 
     def boxes(self):
         """[(клавиша, место)]"""
-        gap, room = 8, self.side().left() - 24 - 22             # слева клавиатура, справа список
+        gap, room = 6, self.side().left() - 24 - 22             # слева клавиатура, справа список
         top, low = 96, self.height() - 92
-        tall = max(30.0, min(64.0, (low - top - 5 * gap) / 6))
-        unit = min(76.0, (room - 11 * gap) / 12)
-        out, y = [], top + max(0.0, (low - top - 6 * tall - 5 * gap) / 2)
+        tall = max(30.0, min(44.0, (low - top - 5 * gap) / 6))          # клавиатура небольшая: это карта клавиш, а не тренажёр
+        unit = min(50.0, (room - 11 * gap) / 12)
+        out, y = [], top + max(0.0, min(48.0, (low - top - 6 * tall - 5 * gap) / 2))
         whole = 12 * unit + 11 * gap
         for row in ROWS:
             sizes = sum(size for _, size in row)
@@ -205,13 +205,13 @@ class Keyboard(QWidget):
             body = QRectF(box).translated(0, -2 * lit)
             p.setPen(Qt.NoPen)
             p.setBrush(blend(T["card"], "#000000", .22))
-            p.drawRoundedRect(box.translated(0, 3), 13, 13)
+            p.drawRoundedRect(box.translated(0, 3), 10, 10)
             p.setBrush(blend(blend(T["soft"], T["fg"], .08 * lit), T["ac"], max(on, .30 * full * (1 if one and one["on"] else .4))))
-            p.drawRoundedRect(body, 13, 13)
+            p.drawRoundedRect(body, 10, 10)
             if self.over == name and one:
                 p.setBrush(Qt.NoBrush)
                 p.setPen(QPen(QColor(T["ac"]), 1.6))
-                p.drawRoundedRect(body, 13, 13)
+                p.drawRoundedRect(body, 10, 10)
             label = NAMES.get(mod) or ("Пробел" if name == "SPACE" else name)
             if one:
                 size = min(24.0, body.height() * .46)
@@ -230,7 +230,8 @@ class Keyboard(QWidget):
     def paint_talk(self, p, end):
         """Под клавиатурой: что будет от нажатия и что значат цвета."""
         left = Qt.AlignLeft | Qt.AlignVCenter
-        y, x = self.height() - 76, 28.0
+        under = self.boxes()[-1][1].bottom()                      # подсказка держится клавиатуры, а не дна экрана
+        y, x = min(self.height() - 76.0, under + 26), 28.0
         combo, words = self.talk()
         if combo:
             wide = QFontMetricsF(face(13, 700)).horizontalAdvance(combo) + 24
@@ -240,7 +241,7 @@ class Keyboard(QWidget):
             text(p, QRectF(x, y, wide, 28), combo, 13, T["fg"], 700)
             x += wide + 10
         text(p, QRectF(x, y, end - x, 28), words, 13.5, T["fg"] if combo else T["mu"], 600, align=left, elide=True)
-        x, y = 28.0, self.height() - 38
+        x, y = 28.0, min(self.height() - 38.0, under + 64)
         for ink, words in ((blend(T["soft"], T["ac"], .30), "твой сценарий"), (blend(T["soft"], T["fg"], .10), "свободна"), (None, "занята системой")):
             p.setPen(Qt.NoPen if ink is not None else QPen(tinted(T["mu"], .6), 1.4))
             p.setBrush(ink if ink is not None else Qt.NoBrush)

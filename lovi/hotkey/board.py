@@ -1,4 +1,4 @@
-"""Полотно «Нити»: узлы сценария, провода между ними и бегущий сигнал. Узел можно перетащить на другое место."""
+"""Полотно «Нити»: узлы сценария, провода между ними и бегущий сигнал. Плашки действий («То», «Потом») кладутся куда угодно; брошенная прямо на другую меняется с ней местами."""
 import math
 import time
 
@@ -24,7 +24,8 @@ def blend(a, b, t):
 
 class Board(QWidget):
     chosen = Signal(int)            # -1 — чем запускать, 0… — шаг, None не бывает
-    moved = Signal(int, int)        # шаг перетащили на другое место
+    moved = Signal(int, int)        # шаг бросили на другой: меняются местами в цепочке
+    placed = Signal()               # плашку передвинули по полю: пора сохранить
     add = Signal(int)               # плюс: каким по счёту встанет новый шаг
     remove = Signal(int)
 
@@ -34,6 +35,7 @@ class Board(QWidget):
         self.at, self.state, self.states = {}, {}, {}       # места узлов на экране; живое состояние
         self.over, self.held, self.grab = None, None, QPointF()
         self.live, self.done, self.bad, self.share = None, set(), None, 0.0
+        self.target = None                                   # на какую плашку сейчас положат ту, что в руке
         self.scroll, self.pressed = 0.0, None
         self.plus, self.spot, self.grid = None, None, None      # где просится новый шаг: (каким встанет, место); где плюс сейчас
         self.setMouseTracking(True)
@@ -111,6 +113,35 @@ class Board(QWidget):
         left = (self.width() - cols * W - (cols - 1) * GAPX) / 2
         return QPointF(left + col * (W + GAPX), 34 + row * (H + GAPY) - self.scroll)
 
+    # --- свои места: шаг помнит, куда его положили ([x от середины поля, y]) ---
+    def fit(self, x, y):
+        """Не дать плашке уехать за край: окно могли и сузить."""
+        return QPointF(max(8.0, min(x, self.width() - W - 8.0)), max(8.0 - self.scroll, y))
+
+    def own(self, number):
+        spot = self.one["steps"][number - 1].get("at") if self.one is not None and 0 < number < self.count() else None
+        return None if spot is None else self.fit(self.width() / 2 + spot[0], spot[1] - self.scroll)
+
+    def keep_spot(self, number, at):
+        self.one["steps"][number - 1]["at"] = [round(at.x() - self.width() / 2), round(at.y() + self.scroll)]
+
+    def place(self, number):
+        """Где узлу стоять: своё место, а без него змейкой, пока никто не сдвинут, иначе рядом с предыдущим и ни на кого не налезая."""
+        mine = self.own(number)
+        if mine is not None:
+            return mine
+        taken = [QRectF(at.x(), at.y(), W, H) for at in map(self.own, range(1, self.count())) if at is not None]
+        at = self.slot(number)
+        if not taken:
+            return at
+        if number and any(self.own(n) is not None for n in range(1, number)):
+            before = self.place(number - 1)
+            right = before.x() + W + GAPX
+            at = QPointF(right, before.y()) if right + W + 8 <= self.width() else QPointF(before.x(), before.y() + H + GAPY)
+        while any(QRectF(at.x(), at.y(), W, H).intersects(box) for box in taken):
+            at += QPointF(0, H + 16)
+        return at
+
     def ghost(self):
         """Место для первого «То»: пока действий нет, пустая плашка сама зовёт выбрать. None — уже есть."""
         if self.one is None or self.one["steps"] or self.live is not None:
@@ -125,10 +156,11 @@ class Board(QWidget):
         return 0 if self.one is None else len(self.one["steps"]) + 1
 
     def tall(self):
-        return 34 + math.ceil(self.count() / self.columns()) * (H + GAPY) + 70
+        low = max((self.place(n).y() + self.scroll + H for n in range(self.count())), default=0)
+        return max(34 + math.ceil(self.count() / self.columns()) * (H + GAPY), low + GAPY) + 70
 
     def box(self, number):
-        at = self.at.get(number, self.slot(number))
+        at = self.at[number] if number in self.at else self.place(number)
         return QRectF(at.x(), at.y(), W, H)
 
     def beat(self):
@@ -136,7 +168,7 @@ class Board(QWidget):
         for number in range(self.count()):
             if number == self.held:
                 continue
-            want, now = self.slot(number), self.at.get(number)
+            want, now = self.place(number), self.at.get(number)
             if now is None:
                 self.at[number] = want
             elif (want - now).manhattanLength() > .4:
@@ -260,20 +292,17 @@ class Board(QWidget):
         if self.pressed is not None and self.held is None and self.pressed[1] and (at - self.grab).manhattanLength() > 8 and self.pressed[0] == "node":
             self.held = self.pressed[1]
             self.shift = self.box(self.held).topLeft() - self.grab
+            self.home = self.box(self.held).topLeft()
+            for n in range(1, self.count()):                    # все остаются там, где стоят: двигается только взятая
+                self.keep_spot(n, self.box(n).topLeft())
+            self.plus = None
+            self.setCursor(Qt.ClosedHandCursor)
         if self.held is not None:
-            self.at[self.held] = at + self.shift
-            steps = len(self.one["steps"])
-            near = min(range(1, steps + 1), key=lambda n: (self.slot(n) - self.at[self.held]).manhattanLength())
-            if near != self.held:               # соседи раздвигаются, пока узел в руке
-                here = self.at.pop(self.held)
-                order = [n for n in range(1, steps + 1) if n != self.held]
-                order.insert(near - 1, self.held)
-                old = dict(self.at)
-                old[self.held] = here
-                for new, was in enumerate(order, 1):
-                    self.at[new] = old.get(was, self.slot(new))
-                self.moved.emit(self.held - 1, near - 1)
-                self.held = near
+            spot = at + self.shift
+            spot = self.fit(spot.x(), min(spot.y(), self.height() - H - 8))
+            self.at[self.held] = spot
+            middle = spot + QPointF(W / 2, H / 2)
+            self.target = next((n for n in range(1, self.count()) if n != self.held and self.box(n).contains(middle)), None)
             self.wake()
             return
         self.lure(at)
@@ -291,8 +320,7 @@ class Board(QWidget):
     def mouseReleaseEvent(self, event):
         was, self.pressed = self.pressed, None
         if self.held is not None:
-            self.held = None
-            return self.wake()
+            return self.drop()
         what, number = self.hit(event.position())
         if was is None or was != (what, number):
             return
@@ -302,6 +330,22 @@ class Board(QWidget):
             self.remove.emit(number - 1)
         elif what == "node":
             self.chosen.emit(number - 1)
+
+    def drop(self):
+        held, target = self.held, self.target
+        self.held = self.target = None
+        self.setCursor(Qt.PointingHandCursor)
+        steps = self.one["steps"]
+        if target is None:
+            self.keep_spot(held, self.at[held])
+            self.placed.emit()
+        else:                                                   # бросили на плашку: меняются местами и в цепочке
+            self.keep_spot(held, self.home)
+            a, b = held - 1, target - 1
+            steps[a]["at"], steps[b]["at"] = steps[b]["at"], steps[a]["at"]
+            self.at[held], self.at[target] = self.box(target).topLeft(), self.box(held).topLeft()
+            self.moved.emit(a, b)
+        self.wake()
 
     def leaveEvent(self, _):
         self.over = None
@@ -325,7 +369,9 @@ class Board(QWidget):
     def wire(self, a, b):
         """Провод от узла a к узлу b: из ближних сторон, мягкой дугой."""
         path = QPainterPath()
-        if abs(a.center().y() - b.center().y()) < H * .8:
+        aside = max(b.left() - a.right(), a.left() - b.right())
+        above = max(b.top() - a.bottom(), a.top() - b.bottom())
+        if aside > 20 and aside * 2 > above:
             right = b.center().x() > a.center().x()
             one = QPointF(a.right() if right else a.left(), a.center().y())
             two = QPointF(b.left() if right else b.right(), b.center().y())
@@ -333,8 +379,10 @@ class Board(QWidget):
             path.moveTo(one)
             path.cubicTo(one + QPointF(pull, 0), two - QPointF(pull, 0), two)
         else:
-            one, two = QPointF(a.center().x(), a.bottom()), QPointF(b.center().x(), b.top())
-            pull = max(24, abs(two.y() - one.y()) * .5)
+            down = b.center().y() >= a.center().y()
+            one = QPointF(a.center().x(), a.bottom() if down else a.top())
+            two = QPointF(b.center().x(), b.top() if down else b.bottom())
+            pull = max(24, abs(two.y() - one.y()) * .5) * (1 if down else -1)
             path.moveTo(one)
             path.cubicTo(one + QPointF(0, pull), two - QPointF(0, pull), two)
         return path
@@ -459,7 +507,7 @@ class Board(QWidget):
         kind = None if n == 0 else nodes.STEPS[step["do"]]
         live, bad, done = n and self.live == n - 1, n and self.bad == n - 1, n and n - 1 in self.done
         lit = self.to(("l", n), 1.0 if self.over == n or self.held == n else 0.0)
-        picked = self.to(("p", n), 1.0 if self.pick == n - 1 else 0.0)
+        picked = self.to(("p", n), 1.0 if self.pick == n - 1 or self.target == n else 0.0)
         glow = self.to(("g", n), 1.0 if live else 0.0)
         tone = QColor(T["bad"] if bad else T["ok"] if done else T["ac"])
         for grow, dark in ((12, 5), (7, 9), (3, 14)):
