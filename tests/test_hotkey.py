@@ -399,6 +399,15 @@ class Chain(unittest.TestCase):
         self.assertEqual(self.mine.trying, False)
         self.host.hide()
 
+    def test_false_alarms(self):
+        """Нарочная латиница, единицы, ключи команд и имена остаются как есть; рядом с английским словом сомнения толкуются в пользу человека."""
+        from lovi.hotkey import spell
+        for word in ("deps", "fps", "-v", "--help", "HTTPX", "kB", "шт", "шт.", "ITK", "dtype", ',"wdth"'):
+            self.assertIsNone(spell.correct(word), word)
+        self.assertIsNone(spell.correct("vs", before="Photoshop"))
+        for was, now in (("yt", "не"), ("vs", "мы"), ("ghbdtn", "привет"), ("руддщ", "hello"), ("rfr", "как"), ("цщкв", "word"), ("Ghbdtn!", "Привет!")):
+            self.assertEqual((spell.correct(was) or [None])[0], now, was)
+
     def test_shut_is_polite(self):
         """Закрыть совсем: спрятавшихся в трей снимаем, тех, кто спрашивает о сохранении, не трогаем, пока не велели."""
         from lovi.hotkey import system

@@ -464,7 +464,7 @@ class FixPage(QWidget):
         from ..dock.page import Line
         self.typos = Line("fix:typo", "Чинить опечатки", "«првиет» станет «привет»", self.service.smart("typos"), lambda on: self.service.set_smart("typos", on))
         self.learn = Line("fix:learn", "Учиться на тебе", "Частые имена и бренды сами встают в белый список", bool(self.service.smart("learn")), lambda on: self.service.set_smart("learn", on))
-        self.keys = Marked(FLIPS, self.service.smart("flip"), 94)
+        self.keys = Marked(FLIPS, self.service.smart("flip"), 114)
         self.keys.changed.connect(lambda key: self.service.set_smart("flip", key))
         for item in (self.typos, self.learn, self.keys):
             item.setParent(self)

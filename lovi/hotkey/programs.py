@@ -80,7 +80,7 @@ def hidden(seen):
         found = {}
     if not system.WINDOWS:
         found = {name: road for name, road in found.items() if road.startswith("/Applications/")}
-    return sorted((entry(nice(road), road, "back") for name, road in found.items() if name not in seen and name not in system.SACRED and name != own and not road.lower().startswith(home)),
+    return sorted((entry(nice(road), road, "back") for name, road in found.items() if name not in seen and name not in system.SACRED and name != own and not road.lower().startswith(home) and "defender" not in road.lower()),
                   key=lambda one: one["title"].lower())
 
 

@@ -320,9 +320,10 @@ def roads():
     if not WINDOWS:
         _, out = quiet(["ps", "-axo", "comm="])
         return {os.path.basename(line.strip()).lower(): line.strip() for line in out.splitlines() if line.strip().startswith("/")}
-    found = {}
+    found, here, there = {}, wintypes.DWORD(), wintypes.DWORD()
+    kernel.ProcessIdToSessionId(os.getpid(), ctypes.byref(here))
     for pid, name in _table():
-        if name in found:
+        if name in found or not kernel.ProcessIdToSessionId(pid, ctypes.byref(there)) or there.value != here.value:       # службы живут в своём сеансе
             continue
         handle = kernel.OpenProcess(0x1000, False, pid)
         if handle:

@@ -30,6 +30,10 @@ SURE, FAR = 1.6, 16.0        # незнакомое слово: наскольк
 NEED = {1: 9.0, 2: 4.6, 3: 3.6, 4: 3.0}                             # короткое слово обязано быть частым
 MORE = {1: 9.0, 2: 1.6, 3: 1.1, 4: .8}                              # и заметно чаще набранного
 UNITS = {"шт", "кг", "км", "см", "мм", "кв", "руб", "тг", "тыс", "млн", "ул", "пр", "гг", "вв", "тв", "рф"}
+# короткая латиница, которую пишут нарочно: сокращения, единицы, слова из кода. По буквам она слишком похожа на чужую раскладку
+LATIN = set("""vs kb mb gb tb kbps mbps fps ms px pt em rem hz khz mhz ghz db kw kg km cm mm ml lf cr crlf vv nb bp tt cj bv itk deps dev devs dtype btw imho lol omg wtf brb afk gg wp ez thx pls plz np idk tbh fyi asap
+diy faq cv hr pr pm qa ui ux id ip pc tv dj mc mr mrs dr jr st rd vol feat ft rmx bpm eq fx vst midi wav mp3 rgb cmyk hex dpi ppi psd cdr tmp src lib libs cfg env sql npm pip git svn ssh ftp vpn dns lan wan usb hdmi ssd hdd cpu gpu ram
+bios http https html css js ts jsx tsx json xml yaml api sdk ide cli gui url uri vk yt ig fb tg wa""".split())
 _data, _lock = {}, threading.Lock()
 
 
@@ -155,6 +159,12 @@ def tongue(word):
     return "en" if latin else "kk" if special else "ru"
 
 
+def latin(core):
+    """Нарочная латиница. «yt» и «vs» в другой раскладке слишком частые слова («не», «мы»): за них решает соседнее слово."""
+    low = core.lower().strip("'`-")
+    return low in LATIN and often(low.translate(TO_RU), "ru") < 5
+
+
 def odd_case(word):
     """ПРИвет и iPhone: заглавные внутри слова пишут нарочно, а «пРИВЕТ» — забытый Caps Lock."""
     letters = [c for c in word if c.isalpha()]
@@ -170,6 +180,8 @@ def weigh(word, kazakh=False):
     if not lang or digits and not (kazakh and lang == "en") or odd_case(word) or lang == "kk" and not kazakh:
         return None
     core = word.strip(EDGE)
+    if lang == "en" and (latin(core) or re.match("--?[A-Za-z]", word)):          # и ключи команд: -v, --help
+        return None
     if lang == "ru" and core.lower() in slang.words():
         return None                                                    # «ИИшка», «ща», «пруфы»: так и задумано
     own = max(native(word, lang), native(word, "kk") if lang == "ru" and kazakh else 0.0)
@@ -187,6 +199,8 @@ def weigh(word, kazakh=False):
             need, more = NEED.get(n, 0), MORE.get(n, .6)
             if made.isupper() and n < 6:                               # DVD, CSS: заглавное короткое — чаще сокращение
                 need, more = max(need, 4.4), max(more, 2.4)
+                if n < 4:
+                    need, more = max(need, 5.4), max(more, 3.0)
             if other == "kk":
                 need = 0 if n > 3 else 4.5
             if own >= 3 and len(plain(word)) > 2:
@@ -195,16 +209,24 @@ def weigh(word, kazakh=False):
             rank = z - signs * .35
         else:
             letters = re.sub(r"[^a-zа-яёәғқңөұүһі]", "", body.lower())
-            if n < 5 or own or not letters or body[0] in "-<`" or "'" in low:
+            if n < 5 or own or not letters or body[0] in "-<`" or "'" in low or made.isupper() and n < 9:
                 continue
             mine, theirs = odd(letters, lang if lang != "kk" else "kk"), odd(low, other)
-            sure = min(mine - theirs - SURE, FAR - theirs)
+            sure = min(mine - theirs - SURE - (.9 if made[0].isupper() else .5), FAR - theirs)       # ни там, ни там такого слова нет: нужен запас, а имена ещё строже
             rank = -3 + min(2.0, sure * .3) - signs * .3
         if best is None or rank > best[0]:
             best = rank, before + made + after, sure
     if best and lang == "ru" and re.match("[А-ЯЁ]{2,}[а-яё]", core) and best[0] < 3.4:
         return None                                                    # «СММщик», «ДНКшный»: сокращение с окончанием, а не забытая раскладка
+    if best and re.search("[а-яёa-z][А-ЯЁA-Z]", best[1].strip(EDGE)) and not re.search("[а-яёa-z][А-ЯЁA-Z]", core):
+        return None                                                    # «,"wdth"» → «бЭцвер"»: заглавная посреди слова сама не появляется
     return (best[1], best[2]) if best else None
+
+
+def settled(before, word):
+    """Перед словом стоит настоящее слово той же раскладки: значит, язык выбран верно и верить догадкам надо меньше."""
+    lang = tongue(before) if before else ""
+    return bool(lang) and lang == tongue(word) and len(plain(before)) > 2 and native(before, lang) >= 2.4
 
 
 def judge(word, kazakh=False, before=""):
@@ -226,9 +248,10 @@ def caps(word):
 
 def correct(word, kazakh=False, before="", calm=0.0):
     """Всё сразу: раскладка и Caps Lock. (исправленное, выключить ли Caps) или None. calm — сколько уверенности просить сверху."""
-    if before[-1:].isdigit() and plain(word) in UNITS:
+    if plain(word) in UNITS:                                           # «шт» само по себе не станет «in»; рядом с чужой раскладкой его починит look_back
         return None
-    found = weigh(word, kazakh)
+    calm, known = calm + (.9 if settled(before, word) else 0), plain(word) in LATIN and settled(before, word)
+    found = None if known else weigh(word, kazakh)
     if found and found[1] >= calm:
         made = caps(found[0])
         return made or found[0], bool(made)
