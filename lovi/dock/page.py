@@ -9,7 +9,7 @@ from PySide6.QtCore import QEasingCurve, QPoint, QRect, QRectF, QSize, Qt, QTime
 from PySide6.QtGui import QColor, QGuiApplication, QLinearGradient, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QFileDialog, QVBoxLayout, QWidget
 
-from .. import clip, glide, voiceparts
+from .. import clip, pageturn, voiceparts
 from ..hotkey import art, system
 from ..hotkey.board import blend
 from ..hotkey.panel import LEFT, Flat, scroller
@@ -743,7 +743,7 @@ class DockPage(FullPage):
 
     def rebuild(self):
         """Сменилась тема или экраны: собрать разделы заново."""
-        glide.stay(self)
+        pageturn.stay(self)
         for area, _ in self.kept.values():
             area.hide()
             area.deleteLater()
@@ -753,7 +753,7 @@ class DockPage(FullPage):
     def turn(self, where):
         order, move = [k for k, _, _ in TABS], None
         if where != self.where:
-            move = glide.Glide.catch(self, self.area.geometry(), 1 if order.index(where) > order.index(self.where) else -1)
+            move = pageturn.Glide.catch(self, self.area.geometry(), 1 if order.index(where) > order.index(self.where) else -1)
         self.where = where
         self.build()
         if move is not None:
@@ -794,7 +794,7 @@ class DockPage(FullPage):
             self.search()
 
     def resizeEvent(self, event):
-        glide.stay(self)
+        pageturn.stay(self)
         super().resizeEvent(event)
 
     def fresh(self):
