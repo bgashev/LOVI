@@ -15,7 +15,7 @@ from ..widgets import T
 from . import art, ready, service, share, steps as nodes, system, words
 from .board import Board
 from .keyboard import Keyboard
-from .panel import Flat, Flip, Panel, Shelf, Store, scroller
+from .panel import Flat, Flip, Fresh, Panel, Shelf, Store, scroller
 from .fixpage import FixPage
 from .shortpage import Shorts
 
@@ -45,12 +45,14 @@ class HotKeyPage(FullPage):
         self.panel = Panel(self.service, self)
         self.shorts = Shorts(self.service, self)
         self.store = Store(self.board)
+        self.back_btn.clicked.disconnect()                # стрелка в шапке тоже сначала закрывает витрину, а потом уже инструмент
+        self.back_btn.clicked.connect(lambda _=False: self.store.hide() if self.store.isVisible() else self.box.back())
         self.together = share.wake(self.service)
         self.tabs = voiceparts.Marked((("threads", "Нити", "threads"), ("keyboard", "Мои клавиши", "key"), ("shorts", "Сокращения", "short"), ("fix", "Раскладка", "swap")), "threads", 124)
         self.tabs.setParent(self)
         self.tabs.changed.connect(self.turn)
         self.fix = FixPage(self.service, self)
-        self.new = Flat("Новый сценарий", "plus", slot=self.fresh, high=42)
+        self.new = Fresh("Новый сценарий", "plus", self.fresh, 42)
         self.try_ = Flat("Проба", "play", True, self.trial, 42)
         self.undo_ = Flat("Вернуть", "undo", slot=self.take_back, high=42)
         self.everywhere = Flip("На всех компьютерах", self.together.on, self.spread)
@@ -229,7 +231,8 @@ class HotKeyPage(FullPage):
         self.turn("threads")
         self.tabs.select("threads")
         self.open(one["id"])
-        if one["when"]["kind"] == "keys" and not one["when"]["combo"] and one["steps"]:
+        when = one["when"]
+        if one["steps"] and (when["kind"] == "keys" and not when["combo"] or when["kind"] == "app" and not when["app"]):
             self.pick(-1)
         return one
 

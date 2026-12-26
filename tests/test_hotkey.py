@@ -11,7 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QEvent, QPointF, Qt
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QAbstractButton, QApplication, QWidget
 
 from lovi.hotkey import formats, guard, page, ready, service, steps, system, textwork, words
 from lovi.llm import skills
@@ -89,7 +89,7 @@ class Words(unittest.TestCase):
     def test_keys_do_not_meet(self):
         """Готовые сценарии не делят клавиши ни между собой, ни с диктовкой; старое «Ударение» уступает ей место."""
         from lovi.dictate import keys
-        combos = [ready.key(row[5]) for row in ready.READY if row[5]]
+        combos = [ready.key(row[5]) for row in ready.READY if "+" in row[5]]
         self.assertEqual(len(combos), len(set(combos)))
         for name in keys.COMBOS:
             self.assertNotIn(ready.spoken({"dictate_on": True, "dictate_key": name}), combos)
@@ -401,6 +401,87 @@ class Chain(unittest.TestCase):
         self.assertEqual(self.mine.trying, False)
         self.host.hide()
 
+    def test_shut_is_polite(self):
+        """Закрыть совсем: спрятавшихся в трей снимаем, тех, кто спрашивает о сохранении, не трогаем, пока не велели."""
+        from lovi.hotkey import system
+        alive, shown, killed = {"telegram", "photoshop", "steam", "explorer"}, {"telegram", "photoshop"}, []
+
+        def close(window):
+            shown.discard("telegram")                       # ушёл в трей, Photoshop показал вопрос
+
+        def kill(name):
+            killed.append(name)
+            alive.discard(name)
+        with mock.patch.multiple(system, WINDOWS=True, processes=lambda: set(alive), windows=lambda: [(1, "", n) for n in shown], close=close, kill=kill):
+            made = system.shut(["Telegram.exe", "photoshop", "steam", "explorer", "нет"], sleep=lambda s: None, patience=0)
+            self.assertEqual(dict(made), {"telegram": True, "photoshop": False, "steam": True, "нет": True})
+            self.assertEqual(sorted(killed), ["steam", "telegram"])
+            self.assertEqual(system.shut(["photoshop"], True, lambda s: None, 0), [("photoshop", True)])
+
+    def test_before_a_game(self):
+        """Готовый «Перед игрой»: саму игру из списка не закрывает, а полки готовых закрыты, пока не нажмёшь."""
+        from lovi.hotkey import programs, system
+        items = [{"title": t, "path": f"C:/{t}.exe", "target": f"C:/{t}.exe", "who": t.lower(), "open": n < 3} for n, t in enumerate(("Discord", "Steam", "Telegram", "Adobe Photoshop", "Blender", "CorelDRAW", "FL Studio", "Figma", "OBS"))]
+        box = QWidget(self.host)
+        box.host, box.back = self.host, lambda: None
+        self.host.set_option = self.host.settings.__setitem__
+        self.host.resize(1240, 780)
+        self.host.show()
+        view = page.HotKeyPage(box)
+        box.resize(1240, 780)
+        view.resize(1240, 780)
+        box.show()
+        view.show()
+        shot = lambda name: view.grab().save(os.environ["SHOT"] + name) if os.environ.get("SHOT") else None
+        self.until(lambda: False, .4)
+        shelf = view.shelf
+        self.assertFalse([1 for kind, *_ in shelf.rows if kind == "ready"])
+        shot("fold0.png")
+        shelf.fold("system")
+        self.until(lambda: shelf.folds.get("system") == 1.0, 2)
+        shot("fold1.png")
+        self.assertIn("game", [key for kind, key, *_ in shelf.rows if kind == "ready"])
+        shelf.fold("text")
+        self.until(lambda: shelf.folds.get("text") == 1.0, 2)
+        self.assertFalse(any(key == "game" for _, key, *_ in shelf.rows))                       # открыта всегда одна
+        view.adopt("game")
+        self.assertEqual((view.now["when"], view.panel.what), ({"kind": "app", "app": ""}, -1))
+        shot("game0.png")
+        with mock.patch.object(programs, "running", lambda: items[:3]), mock.patch.object(programs, "installed", lambda: items), mock.patch.object(programs, "_found", items):
+            row = view.panel.findChild(programs.AppRow)
+            row.click()
+            pick = view.findChild(programs.Picker)
+            self.until(lambda: pick.t == 1.0 and pick.rows.rows, 2)
+            shot("pick1.png")
+            pick.find.setText("ste")
+            QTest.keyClick(pick.find, Qt.Key_Return)
+            self.until(lambda: view.now["when"]["app"], 1)
+            self.assertEqual(view.now["when"]["app"], "C:/Steam.exe")
+            self.until(lambda: view.findChild(programs.Picker) is None, 1)
+            view.pick(0)
+            button = next(b for b in view.panel.findChildren(QAbstractButton) if b.text() == "Выбрать программы")
+            button.click()
+            pick = view.findChild(programs.Picker)
+            self.until(lambda: pick.t == 1.0, 1)
+            for n, (one, _) in enumerate(pick.rows.rows):
+                if isinstance(one, dict) and one["title"] in ("Discord", "Telegram", "Steam"):
+                    pick.rows.take(n)
+            shot("pick2.png")
+            pick.finish()
+            self.until(lambda: view.findChild(programs.Picker) is None, 1)
+            shot("game1.png")
+        self.assertEqual(sorted(view.now["steps"][0]["apps"]), ["discord", "steam", "telegram"])
+        asked = []
+        with mock.patch.object(system, "shut", lambda names, hard, sleep: asked.extend(names) or [(n, True) for n in names]):
+            self.mine.go(self.mine.find(view.now["id"]))
+            self.until(lambda: asked and not self.mine.running, 3)
+        self.assertEqual(sorted(asked), ["discord", "telegram"])                                # игру не трогаем
+        view.open_store(0)
+        shot("store.png")
+        view.store.back.click()
+        self.assertFalse(view.store.isVisible())
+        self.host.hide()
+
     def test_list_drops_and_stretches(self):
         """Корзинка в строке с вопросом, список тянется вбок и помнит ширину, плитка не липнет к ползунку."""
         box = QWidget(self.host)
@@ -457,7 +538,5 @@ class Chain(unittest.TestCase):
         self.assertIn("python", " ".join(system.processes()))
         self.assertIn(system.registry(system.LOOK, "AppsUseLightTheme"), (None, 0, 1))
         self.assertIsInstance(guard.secret(), bool)
-
-
 if __name__ == "__main__":
     unittest.main()

@@ -161,9 +161,23 @@ def windows():
     return found
 
 
+_links = {}
+
+
+def program(app):
+    """Имя запущенной программы по файлу, ярлыку или названию: «Google Chrome.lnk» → «chrome»."""
+    app = app.strip()
+    if WINDOWS and app.lower().endswith(".lnk"):
+        if app not in _links:
+            from PySide6.QtCore import QFileInfo
+            _links[app] = QFileInfo(app).symLinkTarget()
+        app = _links[app] if _links[app].lower().endswith(".exe") else app
+    return os.path.splitext(os.path.basename(app.replace("\\", "/")))[0].lower()
+
+
 def matching(name):
     """Окна программы или с такими словами в заголовке."""
-    name = os.path.splitext(os.path.basename(name.strip()))[0].lower()
+    name = program(name)
     listed = windows()
     return [w for w in listed if name and name in w[2]] or [w for w in listed if name and name in w[1].lower()]
 
@@ -318,8 +332,45 @@ def processes():
 SACRED = {"explorer", "csrss", "wininit", "winlogon", "services", "lsass", "smss", "svchost", "dwm", "system", "lovi"}
 
 
+def shut(names, hard=False, sleep=time.sleep, patience=6.0):
+    """Закрыть программы совсем, вместе со значком у часов. Сначала вежливо: у кого окно закрылось, того снимаем и из памяти.
+    У кого окно осталось, тот спрашивает о сохранении: его трогаем только при hard. Отдаёт [(имя, закрыта ли)]."""
+    names = [n for n in dict.fromkeys(program(n) for n in names) if n and n not in SACRED]
+    left = [n for n in names if n in processes()]
+    told, until = {n for n in names if n not in left}, time.monotonic() + patience
+    seen = lambda: {w[2] for w in windows()} if WINDOWS else set()
+    if WINDOWS:
+        for window, _, name in windows():
+            if name in left:
+                close(window)
+    else:
+        for name in left:
+            quit_app(name)
+    sleep(.8)
+    while left:
+        shown, late = seen(), time.monotonic() >= until
+        for name in list(left):
+            if name not in processes():
+                left.remove(name)
+            elif WINDOWS and name not in shown or late and hard:            # окна уже нет, осталась в трее
+                kill(name)
+                sleep(.2)
+                if late or name not in processes():
+                    left.remove(name)
+                    told |= {name} if name not in processes() else set()
+                continue
+            else:
+                continue
+            told.add(name)
+        if late:
+            break
+        if left:
+            sleep(.3)
+    return [(n, n in told) for n in names]
+
+
 def kill(name):
-    name = os.path.splitext(os.path.basename(name.strip()))[0].lower()
+    name = program(name)
     if not name or name in SACRED:
         raise Trouble("эту программу трогать нельзя: на ней держится Windows")
     if WINDOWS:

@@ -21,7 +21,7 @@ from ..account import api, later, session
 from . import ready, short, steps as nodes, system
 
 WAIT, OLD = 15_000, 90 * 86400
-RISKY = {"command", "keys", "kill", "sleep", "trash", "sort", "sweep"}          # с такими шагами сценарий приходит выключенным
+RISKY = {"command", "keys", "kill", "shut", "sleep", "trash", "sort", "sweep"}          # с такими шагами сценарий приходит выключенным
 ALIAS = (("проводник", "explorer", "finder"), ("блокнот", "notepad", "textedit"), ("калькулятор", "calculator"), ("почта", "mail"), ("терминал", "windows terminal", "terminal"),
          ("google chrome", "chrome"), ("microsoft word", "word", "winword"), ("microsoft excel", "excel"), ("microsoft powerpoint", "powerpoint", "powerpnt"),
          ("яндекс", "yandex", "yandex browser", "яндекс браузер"), ("telegram", "telegram desktop"), ("adobe photoshop", "photoshop"), ("adobe illustrator", "illustrator"))

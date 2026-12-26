@@ -2,16 +2,16 @@
 import os
 
 from PySide6.QtCore import QEasingCurve, QPoint, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QKeySequence, QPainter, QPen
+from PySide6.QtGui import QColor, QFontMetricsF, QKeySequence, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QAbstractButton, QFileDialog, QFrame, QLabel, QLineEdit, QPlainTextEdit, QScrollArea, QVBoxLayout, QWidget
 
 from ..dictate import keys
 from ..prefs.kit import glass_switch
 from ..smart import halt
-from ..studio import drop_menu, face, menu, text
+from ..studio import drop_menu, face, text
 from ..voiceparts import Marked, cool
-from ..widgets import T, animate
-from . import art, ready, steps as nodes, system
+from ..widgets import T, animate, reduced_motion
+from . import art, programs, ready, steps as nodes, system
 from .board import blend
 from .hud import tinted
 
@@ -72,6 +72,71 @@ class Flat(QAbstractButton):
             art.sign(p, self.icon_name, QRectF(x, (box.height() - side) / 2, side, side), ink)
         if self.text():
             text(p, box.adjusted(37 if self.icon_name else 0, 0, -14 if self.icon_name else 0, 0), self.text(), 13, ink, 700)
+
+
+class Fresh(Flat):
+    """«Новый сценарий»: главным цветом, плюс поворачивается под мышью, а изредка по кнопке пробегает блик."""
+    REST = 9000
+
+    def __init__(self, words, icon, slot, high):
+        super().__init__(words, icon, True, slot, high)
+        self.setFixedWidth(round(QFontMetricsF(face(13.5, 700)).horizontalAdvance(words)) + 66)
+        self.spin, self.shine, self.anim, self.wave = 0.0, 0.0, None, None
+        self.clock = QTimer(self)
+        self.clock.setInterval(self.REST)
+        self.clock.timeout.connect(self.glint)
+
+    def showEvent(self, _):
+        self.clock.start()
+        QTimer.singleShot(700, self, self.glint)
+
+    def hideEvent(self, _):
+        self.clock.stop()
+
+    def glint(self):
+        if not self.isVisible() or not self.isActiveWindow() or reduced_motion():
+            return
+        halt(self.wave)
+        self.wave = animate(self, 0.0, 1.0, 1100, self.run, QEasingCurve.InOutSine)
+
+    def run(self, value):
+        self.shine = value
+        self.update()
+
+    def turn(self, value):
+        self.spin = value
+        self.update()
+
+    def enterEvent(self, event):
+        super().enterEvent(event)
+        halt(self.anim)
+        self.anim = animate(self, self.spin, 1.0, 320, self.turn, QEasingCurve.OutBack)
+
+    def leaveEvent(self, event):
+        super().leaveEvent(event)
+        halt(self.anim)
+        self.anim = animate(self, self.spin, 0.0, 220, self.turn, QEasingCurve.OutCubic)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        box = QRectF(self.rect())
+        shape = QPainterPath()
+        shape.addRoundedRect(box, box.height() / 2, box.height() / 2)
+        p.fillPath(shape, blend(T["ac"], T["fg"], .12 * max(0.0, min(1.0, self.spin))))
+        if 0 < self.shine < 1:
+            x = -60 + (box.width() + 120) * self.shine
+            band = QLinearGradient(x - 46, 0, x + 46, 34)
+            for at, a in ((0, 0), (.5, .42), (1, 0)):
+                band.setColorAt(at, QColor(255, 255, 255, round(255 * a)))
+            p.fillPath(shape, band)
+        ink = QColor(T["on"])
+        p.save()
+        p.translate(26, box.center().y())
+        p.rotate(90 * self.spin)
+        art.sign(p, self.icon_name, QRectF(-9.5, -9.5, 19, 19), ink, 2.3)
+        p.restore()
+        text(p, box.adjusted(42, 0, -14, 0), self.text(), 13.5, ink, 700)
 
 
 class Flip(QAbstractButton):
@@ -375,6 +440,8 @@ class Panel(QWidget):
                 self.put(Pick(rest[0], value, lambda v, name=name: self.set(step, name, v)))
             elif sort == "app":
                 self.app_field(step, name)
+            elif sort == "apps":
+                self.apps_field(step, name)
             elif sort in ("folder", "file"):
                 self.path_field(step, name, sort == "folder")
             elif sort == "lines":
@@ -423,30 +490,42 @@ class Panel(QWidget):
         for title, value in hint(shared, name, together.devices(), together.here):
             self.label(f"На «{title}»: {value}")
 
+    def now(self, place):
+        """Пока открыт выбор, сценарий успел записаться и стал новым словарём: правим живой, а не прежний."""
+        return self.one["when"] if "kind" in place else self.one["steps"][self.what]
+
+    def again(self):
+        QTimer.singleShot(0, self, lambda: self.show_what(self.one, self.what))
+
     def app_field(self, place, name):
-        field = self.line(place.get(name, ""), lambda v: self.set(place, name, v), "активное окно" if place.get("do") in ("place", "focus", "pin", "close", "kill") else "не выбрана")
+        """Одна программа: строка со значком, по ней открывается выбор с поиском."""
+        starts = "kind" in place                       # это «Открылась программа»: ждём её в списке запущенных
+        empty = "Активное окно" if place.get("do") in ("place", "focus", "pin", "close", "kill") else "Выбрать программу"
+        row = self.put(programs.AppRow(place.get(name, ""), empty))
 
-        def choose():
-            listed = system.installed()
-            letters = {}
-            for title, path in listed:
-                letters.setdefault(title[0].upper(), []).append((title, lambda path=path: (field.setText(path), self.set(place, name, path))))
-            if not listed:
-                return browse()
-            self.apps = menu(self.window(), [("Файл программы…", browse)])
-            for letter, entries in letters.items():
-                child = menu(self.apps, entries)
-                child.setTitle(letter)
-                self.apps.addMenu(child)
-            self.apps.popup(button.mapToGlobal(QPoint(0, button.height() + 6)))
-
-        def browse():
-            got = QFileDialog.getOpenFileName(self.window(), "Программа", os.path.expanduser("~"))[0]
-            if got:
-                field.setText(got)
-                self.set(place, name, got)
-        button = self.put(Flat("Из списка", "app", slot=choose))
+        def took(one):
+            self.set(self.now(place), name, one["path"] if place.get("do") == "app" else one["target"])
+            self.again()
+        row.clicked.connect(lambda: programs.Picker(self.parentWidget(), took, links=not starts))
+        row.cleared.connect(lambda: (self.set(self.now(place), name, ""), self.again()))
+        if starts:
+            self.label("Игра из Steam или другого магазина? Запусти её один раз, и она появится сверху, в «Сейчас открыты».")
         self.elsewhere(place, name)
+
+    def apps_field(self, step, name):
+        """Несколько программ: каждая строкой, все сразу выбираются галочками."""
+        mine = [str(v) for v in step.get(name) or []]
+
+        def put(names):
+            self.set(self.now(step), name, names)
+            self.again()
+        choose = lambda: programs.Picker(self.parentWidget(), lambda some: put([one["who"] for one in some]), True, mine, False)
+        for one in mine:
+            row = self.put(programs.AppRow(one, ""))
+            row.clicked.connect(choose)
+            row.cleared.connect(lambda one=one: put([v for v in mine if v != one]))
+        self.put(Flat("Изменить список" if mine else "Выбрать программы", "plus", not mine, choose))
+        self.label("Закрываются полностью, вместе со значком у часов. Если программа спросит о сохранении, LOVI её не тронет.")
 
     def layout_field(self, step, name):
         note = self.label(f"Запомнено окон: {len(step.get(name) or [])}" if step.get(name) else "Расставь окна как любишь и нажми кнопку", tone=T["fg"])
@@ -528,6 +607,8 @@ class Shelf(QWidget):
         self.ask_anim = self.bin_anim = None
         self.setMouseTracking(True)
         self.rows = []
+        self.unfold, self.folds, self.veil = "", {}, {}       # какая полка открыта, насколько каждая раскрыта и до какой высоты видно её строки
+        self.fold_anim = None
         service.changed.connect(self.refresh)
         service.began.connect(lambda *_: self.update())
         service.ended.connect(lambda *_: self.update())
@@ -535,7 +616,7 @@ class Shelf(QWidget):
 
     def refresh(self):
         """[(вид, ключ, место, данные)]"""
-        self.rows, y = [], 0
+        self.rows, self.veil, y = [], {}, 0
         if self.service.all:
             self.rows.append(("head", "", QRectF(6, y, 220, 26), "Мои"))
             y += 28
@@ -544,26 +625,40 @@ class Shelf(QWidget):
                 y += 62
             y += 8
         away = self.service.together.hidden() if getattr(self.service, "together", None) else []
-        if away:
-            self.rows.append(("head", "", QRectF(6, y, 240, 26), "В облаке, здесь убраны"))
-            y += 28
-            for name, one in away:
-                self.rows.append(("ready", "cloud:" + name, QRectF(0, y, 0, 50), (one["name"], "вернуть на этот компьютер", one["icon"])))
-                y += 54
-            y += 8
         mine = {one["from"] for one in self.service.all}
-        for shelf, title in ready.SHELVES:
-            fresh = [r for r in ready.READY if r[0] == shelf and r[1] not in mine]
+        shelves = [("cloud", "В облаке, здесь убраны", "down", [("cloud:" + name, (one["name"], "вернуть на этот компьютер", one["icon"])) for name, one in away])]
+        shelves += [(shelf, title, icon, [(r[1], (r[2], r[3], r[4])) for r in ready.READY if r[0] == shelf and r[1] not in mine]) for shelf, title, icon in ready.SHELVES]
+        if any(fresh for *_, fresh in shelves):
+            self.rows.append(("head", "", QRectF(6, y, 220, 26), "Готовые"))
+            y += 28
+        for shelf, title, icon, fresh in shelves:
             if not fresh:
                 continue
-            self.rows.append(("head", "", QRectF(6, y, 220, 26), title if self.service.all else f"Готовые · {title}"))
-            y += 28
-            for _, key, name, note, icon, *_ in fresh:
-                self.rows.append(("ready", key, QRectF(0, y, 0, 50), (name, note, icon)))
-                y += 54
-            y += 8
+            t = self.folds.get(shelf, 0.0)
+            self.rows.append(("fold", shelf, QRectF(0, y, 0, 46), (title, len(fresh), icon)))
+            y += 50
+            if t > .001:
+                end = y + (len(fresh) * 54 + 6) * t
+                for n, (key, data) in enumerate(fresh):
+                    self.rows.append(("ready", key, QRectF(10, y + n * 54 - (1 - t) * 22, 0, 50), data))
+                    self.veil[key] = y, end, max(0.0, min(1.0, t * (1.5 + .12 * len(fresh)) - n * .12))
+                y = end
         self.setFixedHeight(round(y + 10))
         self.update()
+
+    def fold(self, shelf):
+        """Раскрыть полку, прежнюю закрыть: на экране не больше одной."""
+        self.unfold = "" if self.unfold == shelf else shelf
+        start = dict(self.folds)
+        goal = {k: float(k == self.unfold) for k in {*start, shelf}}
+        halt(self.fold_anim)
+
+        def step(v):
+            self.folds = {k: start.get(k, 0.0) + (to - start.get(k, 0.0)) * v for k, to in goal.items()}
+            self.refresh()
+        if reduced_motion() or not self.isVisible():
+            return step(1.0)
+        self.fold_anim = animate(self, 0.0, 1.0, 320, step, QEasingCurve.OutQuint)
 
     def lives(self, one):
         """Пометка у тех, что не уходят в облако: видно, только когда облако включено."""
@@ -601,6 +696,8 @@ class Shelf(QWidget):
     def hit(self, at):
         for kind, key, box, _ in self.rows:
             box = self.place(box)
+            if key in self.veil and not self.veil[key][0] <= at.y() < self.veil[key][1]:
+                continue
             if kind != "head" and box.contains(at):
                 if kind != "mine":
                     return kind, key, "open"
@@ -636,6 +733,9 @@ class Shelf(QWidget):
         found = self.hit(event.position())
         if found:
             kind, key, part = found
+            if kind == "fold":
+                self.question(None) if self.asks else None
+                return self.fold(key)
             if kind == "ready":
                 self.question(None) if self.asks else None
                 return self.taken.emit(key)
@@ -657,6 +757,15 @@ class Shelf(QWidget):
             if kind == "head":
                 text(p, box, data, 11, T["mu"], 700, align=LEFT)
                 continue
+            if kind == "fold":
+                self.fold_row(p, box, data, self.folds.get(key, 0.0), self.over == (kind, key))
+                continue
+            p.setClipping(False)
+            p.setOpacity(1.0)
+            if key in self.veil:                       # строки полки выезжают из-под её заголовка
+                top, end, seen = self.veil[key]
+                p.setClipRect(QRectF(0, top, self.width(), end - top))
+                p.setOpacity(seen)
             lit, mine = self.over == (kind, key), kind == "mine"
             on = mine and data["on"]
             p.setBrush(blend(T["card"], T["fg"], .05 if lit else 0))
@@ -688,6 +797,23 @@ class Shelf(QWidget):
             else:
                 art.sign(p, "plus", QRectF(box.right() - 32, box.center().y() - 9, 18, 18), T["ac"] if lit else T["mu"])
 
+
+    def fold_row(self, p, box, data, t, lit):
+        """Полка готовых: значок, имя, сколько внутри и стрелка."""
+        title, many, icon = data
+        p.setClipping(False)
+        p.setOpacity(1.0)
+        p.setPen(Qt.NoPen)
+        p.setBrush(blend(T["card"], T["fg"], .05 if lit else .02 * t))
+        p.drawRoundedRect(box.adjusted(1, 1, -1, -1), 17, 17)
+        art.sign(p, icon, QRectF(box.left() + 15, box.center().y() - 9, 18, 18), T["ac"])
+        text(p, box.adjusted(46, 0, -70, 0), title, 13, T["fg"], 700, align=LEFT, elide=True)
+        text(p, QRectF(box.right() - 72, box.top(), 32, box.height()), str(many), 12, T["mu"], 600, align=Qt.AlignRight | Qt.AlignVCenter)
+        p.save()
+        p.translate(box.right() - 22, box.center().y())
+        p.rotate(180 * t)
+        art.sign(p, "down1", QRectF(-7, -7, 14, 14), T["fg"] if lit else T["mu"], 2.2)
+        p.restore()
 
     def ask(self, p, box):
         """«Точно удалить?» прямо в строке."""
@@ -735,6 +861,9 @@ class Store(QWidget):
         self.search.textChanged.connect(lambda _: self.fill())
         self.inner = Cells(self)
         self.area = scroller(self.inner, self)
+        self.back = Flat("К сценарию", "back", slot=self.hide, high=40)
+        self.back.setParent(self)
+        self.back.setToolTip("Esc")
         self.setMouseTracking(True)
         self.hide()
 
@@ -749,8 +878,9 @@ class Store(QWidget):
         self.search.setFocus()
 
     def arrange(self):
-        self.search.setGeometry(24, 22, 210, 38)
-        self.area.setGeometry(258, 22, self.width() - 258 - 16, self.height() - 38)
+        self.back.move(18, 16)
+        self.search.setGeometry(18, 68, 222, 38)
+        self.area.setGeometry(258, 68, self.width() - 258 - 16, self.height() - 84)
 
     def resizeEvent(self, _):
         self.arrange()
@@ -762,7 +892,8 @@ class Store(QWidget):
         self.update()
 
     def tab(self, n):
-        return QRectF(18, 74 + n * 38, 222, 34)
+        step = max(28.0, min(38.0, (self.height() - 116 - 10) / len(nodes.GROUPS)))          # в низком окне строки сходятся, но видны все
+        return QRectF(18, 116 + n * step, 222, step - 4)
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key_Escape:
@@ -788,6 +919,7 @@ class Store(QWidget):
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["card"]))
         p.drawRoundedRect(QRectF(self.rect()), 26, 26)
+        text(p, QRectF(258, 16, self.width() - 280, 40), "Что сделать дальше?", 16, T["fg"], 800, True, LEFT)
         for n, (key, name) in enumerate(nodes.GROUPS):
             box, on = self.tab(n), key == self.group and not self.search.text()
             if on or self.over == key:

@@ -34,6 +34,8 @@ class Step:
             value = args.get(name, usual)
             if kind == "choice":
                 return dict(rest[0]).get(value, self.about)
+            if kind == "apps":
+                return ", ".join(str(v)[:1].upper() + str(v)[1:] for v in value) if value else "программы не выбраны"
             if kind == "layout":
                 return f"{len(value)} окон на местах" if value else "окна не запомнены"
             if value not in ("", None, False, []):
@@ -269,6 +271,19 @@ def close_apps(ctx, args):
     for window, _, name in system.windows():
         if name not in system.SACRED and "lovi" not in name and window != ctx.window:
             system.close(window)
+
+
+def shut_apps(ctx, args):
+    """Несколько программ сразу и до конца. Ту, что запустила сценарий, не трогаем."""
+    names = [n for n in args.get("apps") or [] if n]
+    if not names:
+        raise Trouble("не выбрано, какие программы закрыть")
+    own = system.program((ctx.plan.get("when") or {}).get("app") or "")
+    ctx.lost.append("закрытые программы")
+    made = system.shut([n for n in names if system.program(n) != own], bool(args.get("hard")), ctx.sleep)
+    stay = [name[:1].upper() + name[1:] for name, gone in made if not gone]
+    if stay:
+        ctx.say("Осталось открытым: " + ", ".join(stay[:3]) + ("" if args.get("hard") else ". Спрашивает о сохранении"))
 
 
 def pin(ctx, args):
@@ -576,6 +591,7 @@ STEPS = {s.key: s for s in (
     Step("plan", "power", "bolt", "Режим питания", "тише или мощнее", turn("plan", lambda: system.power_now(), lambda c, a: system.power(a.get("plan", "max"))),
          (("plan", "Режим", "choice", "max", (("save", "Экономия"), ("normal", "Обычный"), ("max", "Мощность"))),), True),
     Step("kill", "power", "x", "Снять зависшее", "без вопросов", lambda c, a: system.kill(a.get("app") or (app_windows(c, a) or [("", "", "")])[0][2]), (APP,)),
+    Step("shut", "power", "x", "Закрыть программы", "сразу несколько, до конца", shut_apps, (("apps", "Какие закрыть", "apps", []), ("hard", "Не ждать сохранения", "toggle", False))),
     Step("sweep", "power", "broom", "Убрать мусор", "временные файлы", sweep,
          (("bin", "И очистить корзину", "toggle", False),)),
     Step("explorer", "power", "again", "Оживить панель задач", "перезапуск Проводника", lambda c, a: system.restart_explorer(), windows=True),

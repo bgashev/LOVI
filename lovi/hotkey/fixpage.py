@@ -2,15 +2,15 @@
 import os
 import time
 
-from PySide6.QtCore import QEasingCurve, QPoint, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QEasingCurve, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPen
-from PySide6.QtWidgets import QAbstractButton, QFileDialog, QWidget
+from PySide6.QtWidgets import QAbstractButton, QWidget
 
 from ..llm.edges import Edges
 from ..llm.smooth import SmoothLine
 from ..pace import tune
 from ..prefs.kit import glass_switch
-from ..studio import face, menu, text
+from ..studio import face, text
 from ..voiceparts import Marked, cool
 from ..widgets import T, animate, reduced_motion
 from . import art, guard, morph, system
@@ -568,27 +568,9 @@ class FixPage(QWidget):
 
     # --- программы ---
     def pick_app(self):
-        """Открытые сейчас программы и выбор файла."""
-        from ..dock import win
-        from ..dock.bar import Bar
-        seen, rows = set(self.service.apps), []
-        try:
-            opened = win.opened()
-        except OSError:
-            opened = []
-        for _, _, road in opened:
-            name = os.path.splitext(os.path.basename(road))[0].lower()
-            if name and name not in seen:
-                seen.add(name)
-                rows.append((Bar.nice(road), lambda road=road: self.put_app(road), "app"))
-        rows = rows[:14] + [("Выбрать файл", self.browse_app, "dir")]
-        box = menu(self, [(words, slot, lambda p, place, ink, icon=icon: art.sign(p, icon, place, ink)) for words, slot, icon in rows])
-        box.exec(self.more.mapToGlobal(self.more.rect().bottomLeft()) + QPoint(0, 6))
-
-    def browse_app(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Какая программа", os.environ.get("PROGRAMFILES", ""), "Программы (*.exe)")
-        if path:
-            self.put_app(path)
+        """Тот же выбор с поиском и значками, что и в сценариях."""
+        from . import programs
+        programs.Picker(self.parentWidget(), lambda one: self.put_app(one["target"]), links=False)
 
     def put_app(self, road):
         from ..dock.bar import Bar

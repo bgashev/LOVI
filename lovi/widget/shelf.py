@@ -1,13 +1,16 @@
 """Размеры, раскладка по сетке и память о том, что где стоит."""
 import json
+import math
 import sys
 import uuid
 
 from .. import store
 
 SIZES = {"S": (160, 160), "M": (330, 160), "L": (330, 330), "T": (670, 160), "X": (670, 330)}
+TITLES = {"S": "Маленький", "M": "Средний", "L": "Большой", "T": "Полоса", "X": "Огромный"}
 NAMES = {"S": "S", "M": "M", "L": "L", "T": "Полоса", "X": "XL"}
-CELL, GAP = 170, 10            # клетка вместе с промежутком: все размеры ложатся ровно
+CELL, GAP = 85, 10             # клетка вместе с промежутком: все размеры ложатся ровно
+LEAST, MOST = (2, 2), (12, 8)  # клеток: меньше и больше за край не растянуть
 EDGE = 22                      # от края рабочей области
 LOOKS = (("glass", "Стекло"), ("black", "Сплошное"), ("card", "Карточка"))
 STYLES = (("gauge", "Приборы"), ("thing", "Предметы"), ("scene", "Картины"))
@@ -17,8 +20,50 @@ CODE = 1_400_000               # знаков: больше окно брауз�
 
 
 def cells(size):
+    """Имя готового размера или уже (клеток в ширину, в высоту)."""
+    if not isinstance(size, str):
+        return tuple(size)
     w, h = SIZES[size]
     return (w + GAP) // CELL, (h + GAP) // CELL
+
+
+def shape(one):
+    """Сколько клеток занимает виджет: растянутый помнит своё, остальные живут по имени размера."""
+    return (one["w"], one["h"]) if one.get("w") and one.get("h") else cells(one["s"])
+
+
+def points(size):
+    """Размер в точках экрана."""
+    w, h = cells(size)
+    return w * CELL - GAP, h * CELL - GAP
+
+
+def preset(size):
+    """Имя готового размера, если это он."""
+    return next((name for name in SIZES if cells(name) == tuple(cells(size))), "")
+
+
+def plan(names, wide, high):
+    """Какую из готовых раскладок взять для любого окна и во сколько раз её увеличить."""
+    def off(name):
+        w, h = SIZES[name]
+        return abs(math.log(wide / high * h / w)) + .3 * abs(math.log(min(wide / w, high / h)))
+    name = min(names, key=off)
+    w, h = SIZES[name]
+    return name, min(wide / w, high / h)
+
+
+def shapes(names):
+    """Все размеры, в которых раскладкам names не тесно и не пусто."""
+    out = {cells(n) for n in names}
+    for w in range(LEAST[0], MOST[0] + 1):
+        for h in range(LEAST[1], MOST[1] + 1):
+            wide, high = points((w, h))
+            name, k = plan(names, wide, high)
+            a, b = SIZES[name]
+            if .9 <= k <= 1.8 and wide / k / a <= 1.37 and high / k / b <= 1.16:          # лишней ширине дело найдётся, лишняя высота зияет
+                out.add((w, h))
+    return out
 
 
 PET = {"on": False, "who": "cat", "look": "pixel", "mood": "usual", "size": "usual", "folders": sys.platform != "darwin"}      # на Mac о значках сначала спросит система
@@ -45,13 +90,14 @@ def load():
     for one in body.get("all", []) if isinstance(body.get("all"), list) else []:
         try:
             if one["s"] in SIZES:
-                kept.append({"id": str(one["id"]), "k": str(one["k"]), "s": one["s"], "x": int(one["x"]), "y": int(one["y"]), "screen": str(one.get("screen", "")),
+                own = {k: int(one[k]) for k, least, most in (("w", LEAST[0], MOST[0]), ("h", LEAST[1], MOST[1])) if isinstance(one.get(k), int) and least <= one[k] <= most}
+                kept.append({**(own if len(own) == 2 else {}), "id": str(one["id"]), "k": str(one["k"]), "s": one["s"], "x": int(one["x"]), "y": int(one["y"]), "screen": str(one.get("screen", "")),
                              "data": one.get("data") if isinstance(one.get("data"), dict) else {}})
         except (KeyError, TypeError, ValueError):
             continue
     mine = [{"id": str(m.get("id", "")), "name": str(m.get("name", ""))[:60], "code": m["code"], "fit": m["fit"], "part": m.get("part"), "s": m["s"], "shot": str(m.get("shot", ""))}
             for m in (body.get("mine") if isinstance(body.get("mine"), list) else []) if isinstance(m, dict) and isinstance(m.get("code"), str) and isinstance(m.get("fit"), dict) and m.get("s") in SIZES]
-    return {"mine": mine, "pet": pet(body.get("pet")), "look": body.get("look") if body.get("look") in dict(LOOKS) else "glass", "style": body.get("style") if body.get("style") in dict(STYLES) else "thing", "tone": body.get("tone") if body.get("tone") in [t[0] for t in TONES] else "lovi", "on": bool(body.get("on", True)), "all": kept}
+    return {"cell": body.get("cell"), "mine": mine, "pet": pet(body.get("pet")), "look": body.get("look") if body.get("look") in dict(LOOKS) else "glass", "style": body.get("style") if body.get("style") in dict(STYLES) else "thing", "tone": body.get("tone") if body.get("tone") in [t[0] for t in TONES] else "lovi", "on": bool(body.get("on", True)), "all": kept}
 
 
 def save(state):
@@ -65,9 +111,9 @@ def new(kind, size, data=None):
     return {"id": uuid.uuid4().hex[:10], "k": kind, "s": size, "x": 0, "y": 0, "screen": "", "data": data or {}}
 
 
-def room(wide, high):
+def room(wide, high, cell=CELL):
     """Сколько клеток помещается на рабочей области."""
-    return max(1, (wide - 2 * EDGE + GAP) // CELL), max(1, (high - 2 * EDGE + GAP) // CELL)
+    return max(1, (wide - 2 * EDGE + GAP) // cell), max(1, (high - 2 * EDGE + GAP) // cell)
 
 
 def free(all_, one, x, y, size, grid):
@@ -77,7 +123,7 @@ def free(all_, one, x, y, size, grid):
     for other in all_:
         if other is one or other["screen"] != one["screen"]:
             continue
-        a, b = cells(other["s"])
+        a, b = shape(other)
         if x < other["x"] + a and other["x"] < x + w and y < other["y"] + b and other["y"] < y + h:
             return False
     return True

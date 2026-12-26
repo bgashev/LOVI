@@ -611,7 +611,7 @@ class Service(QObject):
                 except Exception:
                     continue
                 for one in wanted:
-                    name = nodes.Step_name(one["when"]["app"]).lower()
+                    name = system.program(one["when"]["app"])
                     fresh = {p for p in now if name and name in p}
                     if before is not None and fresh and not any(name in p for p in before):
                         self.call.emit(lambda one=one: self.go(one))

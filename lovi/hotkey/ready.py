@@ -37,6 +37,7 @@ READY = (
     ("text", "pile", "Копилка", "Собрать куски из разных мест", "plus", "ctrl+alt+C", [s("collect")]),
     ("text", "contacts", "Достать телефоны", "Из любого текста в буфер", "phone", "ctrl+alt+K", [s("dig", what="phones")]),
     ("system", "work", "Рабочее место", "Программы и окна по местам", "wins", "ctrl+alt+W", [s("app", app=""), s("wait", seconds=3), s("place", spot="left", app=""), s("layout", saved=[]), s("notices", mode="off")]),
+    ("system", "game", "Перед игрой", "Открыл игру, лишнее закрылось", "game", "app", [s("shut", apps=[], hard=False)]),
     ("system", "hide", "Шапка-невидимка", "Спрятать всё, вторым нажатием вернуть", "eye", "ctrl+alt+H", [s("hide"), s("mute", what="sound", mode="on"), s("icons", mode="off"), s("second"), s("icons", mode="on"), s("mute", what="sound", mode="off"), s("show")]),
     ("system", "call", "Режим созвона", "Тишина, вторым нажатием обратно", "mic", "ctrl+alt+J", [s("notices", mode="off"), s("media", what="play"), s("volume", level=60), s("second"), s("notices", mode="on")]),
     ("system", "mic", "Микрофон", "Выключить в любой программе", "mic", "ctrl+alt+Q", [s("mute", what="mic", mode="switch")]),
@@ -50,14 +51,14 @@ READY = (
     ("text", "translate", "Переведи", "Выделенное на русский, в буфер", "globe", "ctrl+alt+T", [s("take"), s("ai", how="to:ru", back=False), s("copy", text="{текст}"), s("say", text="Перевод в буфере")]),
     ("lovi", "send", "На телефон", "Выделенные файлы в Drop", "phone", "ctrl+alt+V", [s("picked"), s("phone")]),
 )
-SHELVES = (("text", "Текст"), ("system", "Компьютер"), ("file", "Файлы"), ("lovi", "С LOVI"))
+SHELVES = (("text", "Текст", "text"), ("system", "Компьютер", "pc"), ("file", "Файлы", "dir"), ("lovi", "С LOVI", "bolt"))
 
 
 def template(name):
     """Готовый сценарий новой копией."""
     for _, key_, title, note, icon, combo, steps in READY:
         if key_ == name:
-            return tidy({"id": uuid.uuid4().hex[:10], "from": key_, "name": title, "note": note, "icon": icon, "on": True, "when": by_keys(combo), "steps": json.loads(json.dumps(steps))})
+            return tidy({"id": uuid.uuid4().hex[:10], "from": key_, "name": title, "note": note, "icon": icon, "on": True, "when": {"kind": "app", "app": ""} if combo == "app" else by_keys(combo), "steps": json.loads(json.dumps(steps))})
     raise KeyError(name)
 
 

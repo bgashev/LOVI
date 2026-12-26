@@ -44,11 +44,33 @@ class Grid(unittest.TestCase):
             self.assertEqual(((w + shelf.GAP) % shelf.CELL, (h + shelf.GAP) % shelf.CELL), (0, 0))
 
     def test_spots(self):
-        one, two = dict(shelf.new("clock", "S"), x=5, y=0), shelf.new("ai", "T")
-        self.assertFalse(shelf.free([one], two, 2, 0, "T", (6, 4)))
-        self.assertTrue(shelf.free([one], two, 1, 0, "T", (6, 4)))
-        self.assertEqual(shelf.spot([one], two, "T", (6, 4)), (2, 1))
-        self.assertIsNone(shelf.spot([one], two, "X", (3, 4)))
+        one, two = dict(shelf.new("clock", "S"), x=10, y=0), shelf.new("ai", "T")
+        self.assertFalse(shelf.free([one], two, 3, 0, "T", (12, 8)))
+        self.assertTrue(shelf.free([one], two, 2, 0, "T", (12, 8)))
+        self.assertEqual(shelf.spot([one], two, "T", (12, 8)), (4, 2))
+        self.assertIsNone(shelf.spot([one], two, "X", (6, 8)))
+
+    def test_any_shape(self):
+        for name, size in shelf.SIZES.items():
+            self.assertEqual((shelf.points(name), shelf.preset(shelf.cells(name)), shelf.plan(shelf.SIZES, *size)), (size, name, (name, 1.0)))
+        for one in kinds.KINDS.values():                                 # любой можно хотя бы раз растянуть
+            self.assertGreater(len(shelf.shapes(one.sizes)), len(one.sizes), one.key)
+
+    def test_old_grid_moves_to_the_finer_one(self):
+        """Сетка стала вдвое мельче: виджеты остаются на тех же точках экрана."""
+        path = shelf.store.data_dir() / shelf.FILE
+        path.write_text('{"all": [{"id": "a", "k": "clock", "s": "M", "x": 1, "y": 1}, {"id": "b", "k": "mic", "s": "S", "x": 0, "y": 0, "w": 3, "h": 99}]}', encoding="utf-8")
+        area = QApplication.primaryScreen().availableGeometry()
+        right = area.right() + 1 - shelf.EDGE - (shelf.room(area.width(), area.height(), 170)[0] * 170 - shelf.GAP)
+        d = desk.Desk(Host())
+        self.assertEqual([t.pos() for t in d.tiles.values()], [QPoint(right + 170, area.top() + shelf.EDGE + 170), QPoint(right, area.top() + shelf.EDGE)])
+        d.shutdown()
+        again = shelf.load()
+        self.assertEqual((again["cell"], "w" in again["all"][1]), (shelf.CELL, False))
+        d = desk.Desk(Host())
+        self.assertEqual([one["x"] for one in d.state["all"]], [one["x"] for one in again["all"]])          # второй раз не двигаем
+        d.shutdown()
+        path.unlink()
 
     def test_broken_file(self):
         path = shelf.store.data_dir() / shelf.FILE
@@ -184,7 +206,7 @@ class Desktop(unittest.TestCase):
                 goal = grid.goal.translated(QPointF(grid.pos())).toRect()
                 self.assertFalse(goal.intersects(clock.geometry()))       # на занятое место не зовёт
                 self.assertEqual(grid.slot, grid.goal)
-                self.assertTrue(3 < len([1 for dot in grid.dots() if dot[4]]) < 60)          # только рядом, не весь стол
+                self.assertTrue(3 < len([1 for dot in grid.dots() if dot[4]]) < 160)          # только рядом, не весь стол
                 shot = QImage(grid.size(), QImage.Format_ARGB32_Premultiplied)
                 shot.fill(0)
                 grid.render(shot)
@@ -193,6 +215,77 @@ class Desktop(unittest.TestCase):
                 self.assertEqual(note.geometry(), goal)                   # встал ровно туда, куда показывали
                 self.assertFalse(grid.isVisible() or grid.timer.isActive())
                 self.assertIs(d.field, grid)
+
+    def test_pull_by_the_edge(self):
+        """Тянем за угол: край идёт за мышью, виджет садится на сетку, соседа не задевает, размер помнит."""
+        d = self.desk
+        d.add("clock", "S")
+        tile = next(iter(d.tiles.values()))
+        spin(.4)
+        rim = next(r for r in tile.rims if r.edges == "lb")
+        old, at = tile.geometry(), QPointF(tile.geometry().bottomLeft())
+        d.pull(tile, "lb", at)
+        d.pulled(tile, at + QPointF(-2, 2))
+        self.assertIsNone(d.effect)                                       # дрогнула рука: ещё не тянем
+        for n in range(1, 11):
+            d.pulled(tile, at + QPointF(-16 * n, 1.4 * n))
+            spin(.02)
+        show = d.effect
+        self.assertTrue(show.isVisible() and d.field.isVisible() and tile.windowOpacity() < .01)
+        self.assertAlmostEqual(show.box().left() + show.x(), old.left() - 160, delta=2)
+        self.assertEqual((tile.width(), tile.height(), tile.geometry().right()), (330, 160, old.right()))       # правый край на месте
+        if os.environ.get("SHOT"):
+            show.grab().save(os.environ["SHOT"] + "pull.png")
+        d.let_go(tile)
+        spin(3, lambda: d.effect is None)
+        self.assertEqual((d.effect, tile.windowOpacity(), tile.preset(), tile.pos()), (None, 1.0, "M", d.corner(tile.one)))
+        d.pull(tile, "r", QPointF(0, 0))                                   # вправо некуда: край экрана
+        d.pulled(tile, QPointF(400, 0))
+        d.let_go(tile)
+        spin(3, lambda: d.effect is None)
+        self.assertEqual(tile.preset(), "M")
+        d.pull(tile, "lb", QPointF(0, 0))
+        d.pulled(tile, QPointF(-150, 80))
+        d.let_go(tile)
+        spin(3, lambda: d.effect is None)
+        self.assertEqual((tile.preset(), tile.inside()[0], tile.width() / tile.k), ("", "M", tile.inside()[1].width()))
+        self.assertGreater(tile.k, 1.3)
+        kept = shelf.load()["all"][0]
+        self.assertEqual((kept["w"], kept["h"]), (tile.one["w"], tile.one["h"]))
+        d.add("mic", "S")
+        d.pull(tile, "l", QPointF(0, 0))
+        for n in range(0, -900, -60):
+            d.pulled(tile, QPointF(n, 0))
+            boxes = [t.geometry() for t in d.tiles.values()]
+            self.assertFalse(boxes[0].intersects(boxes[1]))
+        d.let_go(tile)
+        self.assertIsNotNone(rim)
+
+    def test_size_list(self):
+        d = self.desk
+        d.add("clock", "S")
+        tile = next(iter(d.tiles.values()))
+        spin(.4)
+        hands = tile.handles
+        hands.appear(True)
+        at = hands.cells()["size"].center()
+        hands.mouseMoveEvent(QMouseEvent(QEvent.MouseMove, at, at, Qt.NoButton, Qt.NoButton, Qt.NoModifier))
+        spin(.5)
+        self.assertTrue(hands.list.isVisible() and hands.list.rows == ["S", "M"] and hands.list.can["M"])
+        self.assertTrue(tile.screen().availableGeometry().contains(hands.list.geometry()))
+        at = QPointF(60, hands.list.PAD + hands.list.ROW * 1.5)
+        hands.list.mouseMoveEvent(QMouseEvent(QEvent.MouseMove, at, at, Qt.NoButton, Qt.NoButton, Qt.NoModifier))
+        spin(.3)
+        if os.environ.get("SHOT"):
+            hands.list.grab().save(os.environ["SHOT"] + "list.png")
+        QTest.mouseClick(hands.list, Qt.LeftButton, pos=at.toPoint())
+        self.assertIsNotNone(d.effect)                                     # перетекает, а не прыгает
+        wide = set()
+        while d.effect is not None:
+            wide.add(round(d.effect.box().width()))
+            spin(.01)
+        self.assertGreater(len(wide), 8)
+        self.assertEqual((tile.preset(), tile.width(), hands.list.isVisible()), ("M", 330, False))
 
     def test_full_desk_says_so(self):
         while not (line := self.desk.add("drop", "L")):
