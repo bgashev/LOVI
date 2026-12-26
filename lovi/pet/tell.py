@@ -44,6 +44,11 @@ def rules(idea):
     sample = json.dumps(SAMPLE, ensure_ascii=False, separators=(",", ":"))
     return f"""{START}. Invent one small character that lives on the user's desktop: it walks along the taskbar and icons, sits, sleeps, dances, plays with a ball, jumps down with a parachute and has five activities of its own. You answer with data (JSON), not code. The app draws and animates it.
 
+OUTPUT CONTRACT (read first: a program reads your answer, not a person)
+Your whole reply is ONE code block holding ONE complete JSON object, from {{ to }}.
+- Do not generate, draw or attach any images, sketches, previews, SVG files or HTML. Do not use an image tool, a canvas or document editor: describing the character in JSON is the drawing.
+- No greeting, no plan, no explanation, before or after the block. Never split the JSON into parts.
+
 THE USER'S REQUEST (their own words, any language)
 <<<
 {idea.strip() or "[describe the character here: who it is and what it is like]"}
@@ -107,7 +112,7 @@ EXAMPLE of the format only (one act instead of five; do not copy the character o
 {sample}
 
 BEFORE YOU ANSWER
-Draw it in your mind and check as a strict art director, twice:
+Silently (print nothing of this) draw it in your mind and check as a strict art director, twice:
 - Is the silhouette clear and charming? Would someone show it to a friend?
 - If it is an animal, did you use "figure" with the ears, tail and face of exactly that animal? Would a child name it correctly in one second? Do your own things sit exactly on its reference points?
 - Do all parts touch each other, is nothing floating, are the eyes inside the face?
@@ -120,7 +125,7 @@ NAME AND TEXT: "name", "note" and act names are in the language of the user's re
 Do not draw existing characters from films, games, cartoons or brands: make an original one with the same mood.
 
 ANSWER
-Return only the finished JSON in one code block, from {{ to }}, with no text before or after it.
+Exactly one code block that starts with ```json and holds the whole object from {{ to }}. No images, no second block, no words around it. If it would be too long, simplify the shapes, never cut it.
 If I later send a picture titled "HOW IT LOOKS IN THE APP", it is a screenshot of your work: look at it carefully, fix what is weak and send the whole JSON again.
 When I ask for changes later, send the whole JSON again, not a fragment."""
 

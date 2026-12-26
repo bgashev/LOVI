@@ -89,6 +89,26 @@ def backdrop(p, box, paper, radius):
     p.restore()
 
 
+def assemble(blocks):
+    """Файл из блоков ответа. Если ИИ разрезал его на HTML, CSS и JS, склеиваем обратно."""
+    if not blocks:
+        return ""
+    pages = [b for k, b in blocks if re.search(r"<(!doctype|html|body|main|div)\b", b, re.I) and k not in ("css", "js", "javascript")]
+    if not pages:
+        return max((b for _, b in blocks), key=len)
+    page = max(pages, key=len)
+    for tag, kinds in (("style", ("css",)), ("script", ("js", "javascript"))):
+        extra = "\n".join(b.strip() for k, b in blocks if k in kinds and b.strip() and b.strip() not in page)
+        if not extra:
+            continue
+        page = re.sub(r'<link\b[^>]*href="(?!https?:)[^"]*\.css"[^>]*>' if tag == "style"
+                      else r'<script\b[^>]*src="(?!https?:)[^"]*\.js"[^>]*>\s*</script>', "", page, flags=re.I)
+        at = page.lower().rfind("</head>" if tag == "style" else "</body>")
+        at = len(page) if at < 0 else at
+        page = f"{page[:at]}<{tag}>\n{extra}\n</{tag}>\n{page[at:]}"
+    return page
+
+
 class Wish(SmoothLine):
     """Описание целиком на виду: длинная мысль переносится по строкам, а Enter по-прежнему нажимает кнопку."""
 
@@ -825,11 +845,12 @@ class Shop(Steps, QWidget):
         """ИИ любит обернуть код в ``` и дописать пояснение: берём только сам файл."""
         code = code.strip()
         if "```" in code:
-            parts = code.split("```")
-            code = max(parts[1::2] or [code], key=len)
-            head, _, rest = code.partition("\n")
-            if head.strip().lower() in ("html", "htm", "xml", ""):
-                code = rest
+            blocks = []                             # (язык, содержимое)
+            for part in code.split("```")[1::2]:
+                head, _, rest = part.partition("\n")
+                head = head.strip().lower()
+                blocks.append((head, rest) if re.fullmatch(r"[a-z]*", head) else ("", part))
+            code = assemble(blocks) or code
         low = code.lower()
         start, end = low.find("<!doctype"), low.rfind("</html>")
         if start > 0:
@@ -847,7 +868,8 @@ class Shop(Steps, QWidget):
         if len(code) > shelf.CODE:
             self.bad = "Код слишком большой: картинки внутри весят больше мегабайта"
         elif "<" not in code:
-            self.bad = "Это не похоже на HTML"
+            self.bad = ("ИИ прислал только кусок (стили или скрипт). Напиши ему: «пришли весь файл одним блоком»" if "{" in code
+                        else "Это не похоже на HTML")
         if self.bad:
             self.stage.clear()
             return self.sync()
