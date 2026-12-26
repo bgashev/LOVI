@@ -6,7 +6,7 @@ import math
 import time
 
 from PySide6.QtCore import QByteArray, QEasingCurve, QPointF, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import (QColor, QConicalGradient, QFont, QFontMetricsF, QImage, QLinearGradient,
+from PySide6.QtGui import (QRadialGradient, QColor, QConicalGradient, QFont, QFontMetricsF, QImage, QLinearGradient,
                            QPainter, QPainterPath, QPen, QPixmap, QPolygonF, QTransform)
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QAbstractButton, QWidget
@@ -20,6 +20,7 @@ from .voiceparts import Empty, Segments, badge, cool, fill, pick
 from .widgets import T, animate
 
 ICONS = {
+    'shield': '<path d="M12 3.5l7 2.6v5.4c0 4.4-2.9 7.6-7 9-4.1-1.4-7-4.6-7-9V6.1z"/><path d="M8.8 12l2.2 2.2 4.2-4.4"/>',
     'image': '<rect x="3.5" y="4.5" width="17" height="15" rx="3.5"/><circle cx="9" cy="10" r="1.8"/><path d="M20.5 16l-4.5-4.5L7 20"/>',
     'edge': '<rect x="4.5" y="4.5" width="15" height="15" rx="4.5"/><rect x="8.5" y="8.5" width="7" height="7" rx="2" stroke-dasharray="2 2.4"/>',
     'soft': '<path d="M12 3.5c3.6 4.2 6 7.4 6 10.4a6 6 0 0 1-12 0c0-3 2.4-6.2 6-10.4z"/>',
@@ -871,6 +872,73 @@ class Stage(Compare):
 
 class Drop(Empty):
     glyph = "cut:person"
+
+
+# --- главная карточка: пока фон не убран ---
+class Hero(QWidget):
+    """Стоит вверху колонки вместо серых ползунков: рисунок, что получится, и место для главной кнопки (её кладёт инструмент)."""
+    HIGH = 316
+    FOOT = 68                                     # снизу под кнопку и выбор папки
+    FACTS = (("shield", "На компьютере"), ("brush", "Кисть после"), ("layers", "Новый фон"))
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+
+    def paintEvent(self, _):
+        p = painter(self)
+        box = QRectF(self.rect()).adjusted(.75, .75, -.75, -.75)
+        shape = QPainterPath()
+        shape.addRoundedRect(box, 26, 26)
+        p.fillPath(shape, QColor(T["card"]))
+        p.save()
+        p.setClipPath(shape)                       # мягкий отсвет «Сияния» за рисунком
+        for x, tone, wide in ((.24, IRI[0], 112), (.52, IRI[1], 96), (.80, IRI[3], 112)):
+            spot = QPointF(box.width() * x, 30)
+            glow = QRadialGradient(spot, wide)
+            ink = QColor(tone)
+            ink.setAlpha(46 if dark() else 40)
+            glow.setColorAt(0, ink)
+            ink = QColor(ink)
+            ink.setAlpha(0)
+            glow.setColorAt(1, ink)
+            p.fillRect(QRectF(spot.x() - wide, spot.y() - wide, 2 * wide, 2 * wide), glow)
+        p.restore()
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor(T["line"]), 1.2))
+        p.drawPath(shape)
+        middle = box.center().x()
+        for turn, shift in ((-11, -26), (10, 26)):          # две «шахматки» веером: то, что останется вокруг объекта
+            p.save()
+            p.translate(middle + shift, 62)
+            p.rotate(turn)
+            tile = QPainterPath()
+            tile.addRoundedRect(QRectF(-27, -32, 54, 64), 12, 12)
+            p.fillPath(tile, QColor(T["soft"]))
+            p.setClipPath(tile)
+            step = 9
+            for row in range(8):
+                for column in range(row % 2, 6, 2):
+                    p.fillRect(QRectF(-27 + column * step, -32 + row * step, step, step), QColor(T["line"]))
+            p.restore()
+        p.drawImage(QRectF(middle - 46, 18, 92, 92), voiceparts.badge("cut:person"))
+        p.setPen(QColor(T["fg"]))
+        p.setFont(face(18, 700))
+        p.drawText(QRectF(0, 116, box.width(), 26), Qt.AlignCenter, "Только главное")
+        p.setPen(QColor(T["mu"]))
+        p.setFont(face(12, 500))
+        p.drawText(QRectF(0, 142, box.width(), 20), Qt.AlignCenter, "Человек, товар или кот")
+        row = QRectF(box.left() + 14, 176, box.width() - 28, 62)
+        p.setPen(Qt.NoPen)
+        p.setBrush(cool())
+        p.drawRoundedRect(row, 18, 18)
+        cell = row.width() / len(self.FACTS)
+        p.setFont(face(10, 600))
+        for n, (glyph, words) in enumerate(self.FACTS):
+            x = row.left() + n * cell
+            icon(p, glyph, QRectF(x + cell / 2 - 10, row.top() + 11, 20, 20), T["ac"])
+            p.setPen(QColor(T["mu"]))
+            p.drawText(QRectF(x, row.top() + 37, cell, 16), Qt.AlignCenter, words)
 
 
 # --- панель «Слои» ---
