@@ -18,6 +18,7 @@ from . import pindock
 from .widgets import corner, reduced_motion
 from .rail import HomeBack, NoNav
 from . import warmup
+from .curtain import SLOW, Curtain
 from . import store as appstore
 from . import brush, convert, pdfmaker, photo, photoframe, stats, toolwork, viewers, voice, voiceparts
 from .screentext import glyphs
@@ -3741,8 +3742,10 @@ class Toolbox(QWidget):
         super().__init__(host)
         self.host = host
         self.ghost = None
+        self.curtain = None     # занавес: инструмент собирается под снимком прежнего экрана
         self.sleepy = None      # заставка, пока инструмент просыпается
         self.pages, self.page = {}, None
+        self.awoken, self.priced = set(), set()     # кого уже открывали: второй раз заставка не нужна; кому измерили цену
         self.sight = "root"  # что сейчас разложено: разделы, инструменты раздела или подборка. Заголовок рисуем только по раскладке
         self.waiting = []  # файлы брошены на витрину: ждём, какой инструмент выбрать
         self.message = ""
@@ -4054,11 +4057,15 @@ class Toolbox(QWidget):
                 if self.sleepy is None:
                     self.sleepy = warm.Waiting(self, lambda: self.awake(key, start))
                 return
-        elif key not in self.pages and not warmup.ready(key) and os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+        elif key not in self.pages and (not warmup.ready(key) or self.costs().get(key, 0) > SLOW) and os.environ.get("QT_QPA_PLATFORM") != "offscreen" and key not in self.awoken:
             if self.sleepy is None:     # модуль ещё не прочитан: рой складывается в значок инструмента
                 name = next((card.name for card in self.cards if card.key in (key, mode)), "")
                 self.sleepy = warmup.Waking(self, key, name, lambda: self.awake(mode or key, start))
             return
+        if self.curtain is not None:
+            self.curtain.finish()
+        cover = Curtain.over(self) if self.page is None or self.page is not self.pages.get(key) else None
+        self.curtain = cover
         page = self.screen(key)
         if hasattr(page, "came"):
             page.came = None        # открыли с витрины: «Назад» ведёт на витрину
@@ -4067,9 +4074,13 @@ class Toolbox(QWidget):
         if start:  # стартовый экран: список моделей сам не выскакивает
             page.quiet = True
         if self.page is page and not self.waiting:
+            if cover is not None:
+                cover.finish()
             return
+        self.curtain = None                 # свой «назад» занавес не трогает
         if self.page and self.page is not page:
             self.back(False)
+        self.curtain = cover
         self.drop_ghost()
         files = [p for p in self.waiting if suits(key, p)]
         self.waiting = []
@@ -4082,11 +4093,31 @@ class Toolbox(QWidget):
         page.show()
         page.refresh()
         page.setFocus()  # иначе фокус уходит на остров и обводит его рамкой
-        self.slide(page, 36)
+        if cover is None:
+            self.slide(page, 36)
         if files:
             page.add(files)
         self.update()
         self.moved.emit()
+        if cover is not None:
+            cover.go(page, lambda cost: self.opened(key, page, cost))
+
+    def costs(self):
+        """Сколько собирался каждый инструмент на этом компьютере, мс."""
+        kept = self.host.settings.get("open_cost")
+        return kept if isinstance(kept, dict) else {}
+
+    def opened(self, key, page, cost):
+        """Инструмент встал на место. Тяжёлым в следующий раз поможет заставка."""
+        self.awoken.add(key)
+        if key not in self.priced:
+            self.priced.add(key)
+            was = self.costs().get(key, 0)
+            if abs(was - cost) > 60:
+                self.host.settings["open_cost"] = {**self.costs(), key: round(cost)}
+                appstore.save_settings(self.host.settings)
+        if hasattr(page, "settled"):
+            page.settled()
 
     def show_viewer(self, key):
         """Открыть просмотрщик страницей и запомнить, откуда пришли: «Назад» вернёт туда."""
@@ -4101,6 +4132,7 @@ class Toolbox(QWidget):
         return page
 
     def awake(self, key, start):
+        self.awoken.add("lphoto" if key in INSIDE_PHOTO else key)
         veil, self.sleepy = self.sleepy, None
         self.open(key, start)
         if veil is not None:
@@ -4143,6 +4175,8 @@ class Toolbox(QWidget):
         """Назад на витрину: экран инструмента тает и отъезжает, карточки всплывают."""
         if smooth and getattr(self.page, "came", None) is not None and self.page.leave():
             return
+        if self.curtain is not None:
+            self.curtain.finish()
         self.search.clear()
         self.drop_ghost()
         leaving = bool(self.page)
@@ -4392,6 +4426,8 @@ class Toolbox(QWidget):
             self.arrange()
         if self.sleepy is not None:
             self.sleepy.setGeometry(self.rect())
+        if self.curtain is not None:            # окно растёт под занавесом: страница уже стоит в полный размер и ждёт
+            return self.curtain.setGeometry(self.rect())
         for page in self.pages.values():
             page.setGeometry(self.rect())
 

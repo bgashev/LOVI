@@ -23,16 +23,17 @@ if len(sys.argv)>1: keys=sys.argv[1].split(',')
 for k in keys:
     if k in toolbox.FULL: warmup.read(k)
 print('модули прочитаны',flush=True)
+from lovi import curtain
+marks=[]
+real=curtain.Curtain.paintEvent
+def paint(self,e): marks.append((time.perf_counter(),self.t)); real(self,e)
+curtain.Curtain.paintEvent=paint
 for k in keys:
-    w.tools.back(False); spin(.4); z0=w.size(); T0=time.perf_counter()
+    w.tools.back(False); spin(.6); w.tools.awoken.add(k); z0=w.size(); marks.clear(); T0=time.perf_counter()
     try: w.tools.open(k)
     except Exception as e: print(k,'ОШИБКА',e); continue
-    t=(time.perf_counter()-T0)*1000; rec=[]; spin(1.3,rec)
-    print(f"{k:12} нажатие {t:5.0f} мс, дальше >20мс: {rec[:10]} окно {z0.width()}x{z0.height()}→{w.width()}x{w.height()}",flush=True)
-
-import cProfile,pstats,io
-for k in ('dock','widget','hotkey'):
-    w.tools.back(False); spin(.3); old=w.tools.pages.pop(k,None)
-    pr=cProfile.Profile(); pr.enable(); w.tools.open(k); spin(1.5); pr.disable()
-    o=io.StringIO(); pstats.Stats(pr,stream=o).sort_stats('cumtime').print_stats(45); print('ПРОФИЛЬ',k); print(chr(10).join(l[:150] for l in o.getvalue().splitlines() if 'lovi' in l)[:4500],flush=True)
+    spin(1.4)
+    m=[t for t,v in marks if v>0]; g=[(b-a)*1000 for a,b in zip(m,m[1:])]
+    cost=(m[0]-T0)*1000 if m else -1
+    print(f"ОТК {k:12} до движения {cost:4.0f} мс, кадров {len(m)}, самый долгий {max(g,default=0):3.0f} мс, средний {sum(g)/max(1,len(g)):3.0f} мс, окно {z0.width()}x{z0.height()}→{w.width()}x{w.height()}",flush=True)
 os._exit(0)
