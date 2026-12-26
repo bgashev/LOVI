@@ -44,9 +44,7 @@ class Desk(base.Desk):
     SHOW_FILES = False                  # готовый файл сразу открываем с переливом «снимок → страница»
     HINTS = {**base.HINTS, "page": ("page", "Наведи телефон на лист"), "next": ("next", "Снято. Клади следующий лист"),
              "music": ("page", "Не вижу листа")}
-    STEPS = (("scan", "Наведи камеру на код", "Телефон и компьютер в одной сети"),
-             ("shield", "Телефон предупредит о сайте", "Так и должно быть: сайт открывает твой компьютер"),
-             ("tap", "Нажми «Начать»", "И разреши телефон здесь"))
+    STEPS = base.STEPS
     picture = staticmethod(sheetart.page)
     saved = Signal(dict)
     remember = Signal(dict)

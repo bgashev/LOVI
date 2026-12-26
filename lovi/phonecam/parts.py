@@ -167,6 +167,7 @@ class Waiting(QWidget):
         self.head = _Words(24, True, "fg")
         self.note = _Words(13, False, "mu")
         column.addWidget(self.head)
+        self.plain = False                  # код ведёт прямо на компьютер, и телефон предупредит о сайте
         self.code = Code()
         self.code.setFixedSize(166, 166)
         column.addWidget(self.code, 0, Qt.AlignHCenter)
@@ -204,7 +205,7 @@ class Waiting(QWidget):
         self.no.setVisible(mode == "ask")
         self.yes.setVisible(mode == "ask")
         self.on.setVisible(mode == "off")
-        self.help.setVisible(mode == "wait")
+        self.help.setVisible(mode == "wait" and self.plain)
         self.fit_height()
 
     def fit_height(self):

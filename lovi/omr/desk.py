@@ -26,8 +26,9 @@ HINTS = {"page": ("page", "Наведи телефон на ноты"), "edges":
          "ok": ("ok", "Отлично, замри"), "next": ("next", "Снято. Клади следующую страницу"),
          "music": ("music", "Не вижу нотных линеек"), "close": ("closer", "Ближе к выделенному куску")}
 STEPS = (("scan", "Наведи камеру на код", "Телефон и компьютер в одной сети"),
-         ("shield", "Телефон предупредит о сайте", "Так и должно быть: сайт открывает твой компьютер"),
-         ("tap", "Нажми «Начать»", "И разреши телефон здесь"))
+         ("tap", "Нажми «Начать»", "Телефон спросит про камеру, разреши"),
+         ("shield", "Разреши телефон здесь", "Один раз. Снимки идут прямо на этот компьютер"))
+WARN = ("shield", "Телефон предупредит о сайте", "Нет интернета, и страницу открывает сам компьютер")          # без интернета второй шаг такой
 
 
 def ease(x):
@@ -129,7 +130,7 @@ class Desk(QWidget):
 
     def on_change(self):
         hub = self.session.hub
-        address = hub.url if hub else ""
+        address = self.session.link if hub else ""
         if address != getattr(self, "address", None):
             self.address, self.code = address, None
             if address:
@@ -397,11 +398,11 @@ class Desk(QWidget):
         self.paint_plate(p, plate, now)
         y = plate.bottom() + 26
         problem = self.session.problem
-        text(p, QRectF(box.left(), y, box.width(), 34), problem or "Наведи камеру телефона на код", 25, T["fg"], 800, True)
+        text(p, QRectF(box.left(), y, box.width(), 34), problem or ("Наведи камеру телефона на код" if self.code else "Готовлю код"), 25, T["fg"], 800, True)
         y += 50
         wide = min(212.0, (box.width() - 24) / 3)
         x = box.center().x() - (3 * wide + 24) / 2
-        for n, (icon, title, note) in enumerate(self.STEPS):
+        for n, (icon, title, note) in enumerate((self.STEPS[0], WARN, self.STEPS[1]) if self.session.plain else self.STEPS):
             cell = QRectF(x + n * (wide + 12), y, wide, 104)
             born = ease((now - self.born - .12 - n * .09) / .5)
             p.save()
@@ -416,7 +417,7 @@ class Desk(QWidget):
             text(p, QRectF(cell.left() + 14, cell.top() + 54, wide - 26, 44), note, 11, T["mu"], 500, align=Qt.AlignLeft | Qt.AlignTop | Qt.TextWordWrap)
             p.restore()
         y += 118
-        if y + 40 <= self.height() - 70:
+        if self.session.plain and y + 40 <= self.height() - 70:
             self.pill(p, QRectF(box.center().x() - 124, y, 248, 38), "Телефон ругается на сайт?", "guide", "shield", active=active, quiet=True)
 
     picture = staticmethod(art.page)

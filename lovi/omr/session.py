@@ -11,11 +11,11 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageOps
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtGui import QImage
 
 from .. import bridge, store, toolwork
-from ..phonecam import cert, server
+from ..phonecam import cert, pipe, server
 from . import join, leaf, paper, reading
 from .reader import trace
 
@@ -185,12 +185,12 @@ class Session(QObject):
     said = Signal(str)              # короткое сообщение человеку
     finished = Signal()             # на телефоне нажали «Готово»
     resumed = Signal()              # вернулись доснять
-    EYE = paper.Watcher
+    EYE, ROAD = paper.Watcher, "notes"
     words = None                    # надписи страницы телефона, если они не про ноты
 
     def __init__(self):
         super().__init__()
-        self.hub, self.problem, self.ip, self.ips = None, "", "", []
+        self.hub, self.road, self.problem, self.ip, self.ips = None, None, "", "", []
         self.find = bridge.addresses
         self.pages, self.fixing = [], None
         self.watcher = self.EYE()
@@ -225,12 +225,17 @@ class Session(QObject):
             self.hub.accent = accent
             words = self.words
             self.hub.words = lambda page: leaf.embed(words(page) if words else page)
+            self.road = pipe.Pipe(self.hub, self.ips, self.ROAD, self)
+            self.road.changed.connect(self.changed)
         except (OSError, ImportError, ValueError) as error:
             self.problem = f"Не получилось включить камеру: {error}"
         self.changed.emit()
 
     def close_link(self, thanks=False):
         hub, self.hub = self.hub, None
+        road, self.road = self.road, None
+        if road:
+            (QTimer.singleShot(1500, road.stop) if thanks else road.stop())      # прощальные слова уходят той же дорогой
         self.resting = False
         self.latest = self.shown = None
         if hub:
@@ -239,6 +244,18 @@ class Session(QObject):
                 threading.Timer(1.2, hub.stop).start()      # дать прощальным словам дойти
             else:
                 hub.stop()
+
+    @property
+    def link(self):
+        """Адрес для кода: пока прямая дорога поднимается, пусто; не поднялась — адрес этого компьютера."""
+        if not self.hub or self.road and self.road.state == "wait":
+            return ""
+        return self.road.url if self.road and self.road.state != "off" else self.hub.url
+
+    @property
+    def plain(self):
+        """Телефон увидит предупреждение: код ведёт прямо на этот компьютер."""
+        return bool(self.hub and self.road and self.road.state == "off")
 
     @property
     def phone(self):

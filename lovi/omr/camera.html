@@ -175,7 +175,7 @@ const I = {
   back:'<path d="M4 9h5V4M20 9h-5V4M4 15h5v5M20 15h-5v5"/>', dark:'<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"/>',
   blur:'<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3"/>', hold:'<path d="M8 12V6.5a1.5 1.5 0 0 1 3 0V11M11 10V5a1.5 1.5 0 0 1 3 0v6M14 10.5V7a1.5 1.5 0 0 1 3 0v7a6 6 0 0 1-6 6c-3 0-4.200-1.500-6-5l-1-2a1.500 1.500 0 0 1 2.600-1.400L8 13.500"/>',
   ok:'<path d="M5 12.5l4.500 4.500L19 7.500"/>', next:'<path d="M5 12h13M13 6.500l5.500 5.500-5.500 5.500"/>', music:'<path d="M9 18V6l10-2v12"/><circle cx="6.500" cy="18" r="2.500"/><circle cx="16.500" cy="16" r="2.500"/>', wait:'<circle cx="12" cy="12" r="8.500"/><path d="M12 7.500V12l3 2"/>'};
-const W = {page:["page","Наведи на ноты"], edges:["page","Нужен весь лист в кадре"], closer:["closer","Чуть ближе"], back:["back","Отодвинься: край обрезан"], dark:["dark","Темно, включи свет"], blur:["blur","Ловлю резкость"], hold:["hold","Держи ровно"], ok:["ok","Отлично, замри"], next:["next","Снято. Следующая страница"], music:["music","Не вижу нотных линеек"], close:["closer","Ближе к выделенному куску"], shake:["hold","Смазалось. Замри на секунду"], wait:["wait","Разреши телефон на компьютере"], lost:["wait","Ищу компьютер"], send:["ok","Отправляю"]};
+const W = {page:["page","Наведи на ноты"], edges:["page","Нужен весь лист в кадре"], closer:["closer","Чуть ближе"], back:["back","Отодвинься: край обрезан"], dark:["dark","Темно, включи свет"], blur:["blur","Ловлю резкость"], hold:["hold","Держи ровно"], ok:["ok","Отлично, замри"], next:["next","Снято. Следующая страница"], music:["music","Не вижу нотных линеек"], close:["closer","Ближе к выделенному куску"], shake:["hold","Смазалось. Замри на секунду"], wait:["wait","Разреши телефон на компьютере"], lost:["wait","Ищу компьютер"], far:["wait","Не нахожу компьютер. Проверь, что Wi-Fi один"], send:["ok","Отправляю"]};
 let said = "", saidAt = 0, pending = null;
 function hint(key) {
   if (key === said) { pending = null; return; }
@@ -532,12 +532,13 @@ async function more() {
 setInterval(() => { if (dead) return; if (load) deliver(); else leave(); }, 1000);
 function connect() {
   let opened = false;
-  ws = new WebSocket("wss://" + location.host + base + "/ws?id=" + id);
+  ws = window.LOVI ? LOVI.socket("ws?id=" + id) : new WebSocket("wss://" + location.host + base + "/ws?id=" + id);
   ws.onopen = () => { opened = true; tell({t:"hello", id, touch:true}); };
   ws.onmessage = e => got(JSON.parse(e.data));
   ws.onclose = () => {
     allowed = false; if (dead) return;
     if (opened) { hint("lost"); return setTimeout(connect, 900); }
+    if (window.LOVI) { hint("far"); return setTimeout(connect, 1500); }
     posting = true; tell({t:"hello", id, touch:true});      // Safari порой не даёт WebSocket со своим сертификатом
   };
 }

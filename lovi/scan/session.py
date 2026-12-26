@@ -133,7 +133,7 @@ class Page:
 
 
 class Session(base.Session):
-    EYE = eye.Watcher
+    EYE, ROAD = eye.Watcher, "scan"
     words = staticmethod(phone_words)
 
     def __init__(self):
