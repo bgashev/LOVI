@@ -8,7 +8,7 @@ app=QApplication([])
 from lovi import widgets; widgets._still=False
 import numpy as np
 from lovi.hotkey import guard,morph,system
-user=system.user
+user=system.user; u2=ctypes.WinDLL("user32")
 print("still",widgets.reduced_motion(),"dpr",app.primaryScreen().devicePixelRatio(),flush=True)
 settings={"layout_show":"wave"}
 veil=morph.Veil(lambda:settings)
@@ -25,10 +25,10 @@ def find(title,sec=25):
         out=[]
         kind=ctypes.WINFUNCTYPE(ctypes.c_int,ctypes.c_void_p,ctypes.c_void_p)
         def f(h,_):
-            b=ctypes.create_unicode_buffer(300); user.GetWindowTextW(ctypes.c_void_p(h),b,300)
-            if user.IsWindowVisible(ctypes.c_void_p(h)) and any(t.lower() in b.value.lower() for t in title): out.append((h,b.value))
+            b=ctypes.create_unicode_buffer(300); u2.GetWindowTextW(ctypes.c_void_p(h),b,300)
+            if u2.IsWindowVisible(ctypes.c_void_p(h)) and any(t.lower() in b.value.lower() for t in title): out.append((h,b.value))
             return 1
-        user.EnumWindows(kind(f),0)
+        u2.EnumWindows(kind(f),0)
         if out: return out[0]
         spin(.3)
     return None
