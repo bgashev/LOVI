@@ -126,7 +126,7 @@ class Fly(unittest.TestCase):
             one.show()
         cloud = big.cloud
         trip = voyage.Voyage(page, big, lambda: small)
-        self.assertTrue(small.ghost or QTest.qWait(60) or small.ghost)
+        self.assertTrue(any(small.ghost or QTest.qWait(20) for _ in range(40)))      # на загруженном сервере сфера вылетает не сразу
         QTest.qWait(950)
         self.assertTrue(trip.over and not small.ghost and small.cloud is cloud)
         lost = voyage.Voyage(page, small, lambda: None)      # ответа нет: сфера всё равно уходит

@@ -8,7 +8,8 @@ from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QPointF, Qt
+from PySide6.QtCore import QEvent, QPointF, Qt
+from PySide6.QtGui import QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
@@ -83,6 +84,22 @@ class Words(unittest.TestCase):
         for row in ready.READY:
             self.assertEqual(len(ready.template(row[1])["steps"]), len(row[6]), row[1])
 
+    def test_keys_do_not_meet(self):
+        """Готовые сценарии не делят клавиши ни между собой, ни с диктовкой; старое «Ударение» уступает ей место."""
+        from lovi.dictate import keys
+        combos = [ready.key(row[5]) for row in ready.READY if row[5]]
+        self.assertEqual(len(combos), len(set(combos)))
+        for name in keys.COMBOS:
+            self.assertNotIn(ready.spoken({"dictate_on": True, "dictate_key": name}), combos)
+        self.assertTrue(all(keys.custom(c) for c in combos))
+        old = ready.template("accent")
+        old["when"] = ready.by_keys("ctrl+alt+SPACE")
+        busy = {"dictate_on": True, "dictate_key": "ctrl_alt_space"}
+        self.assertFalse(ready.part([old], {}))                          # диктовки нет: человек привык, не трогаем
+        self.assertTrue(ready.part([old], busy))
+        self.assertEqual(old["when"]["combo"], "custom:ctrl+alt:A")
+        self.assertFalse(ready.part([old], busy))
+
     def test_broken_file_does_not_break(self):
         self.assertEqual(ready.tidy({"steps": [{"do": "нет"}, {"do": "wait", "seconds": "много"}], "when": {"kind": "time", "at": "99:99"}})["steps"], [{"do": "wait", "seconds": 1}])
 
@@ -94,6 +111,13 @@ class Guard(unittest.TestCase):
         good += ("hello design ok wifi url pdf css nginx bgashev lovi voob iphone gmail whatsapp rgb cmyk ctrl хз спс вк ооо тоо қазақша рахмет ghz xml brrr rhythm "
                  "Павлодар Иртыш coreldraw github photoshop.com test@mail.ru user_name iPhone").split()
         self.assertEqual([w for w in good if guard.judge(w)], [])
+        short_ = {"blb": "иди", "yf": "на", "yt": "не", "jy": "он", "vs": "мы", "nj": "то", "еру": "the", "ащк": "for"}
+        self.assertEqual({w: guard.judge(w) for w in short_}, short_)
+        for w in "ok vk pdf psd cdr jpg ai tg css ui the and but not тз тоо ип он вы их".split():
+            self.assertIsNone(guard.judge(w), w)
+        self.assertEqual(guard.look_back(["hello", "blb"], "yf"), [("blb", "иди")])       # оглянулись на одно слово назад
+        self.assertEqual(guard.look_back(["blb"], "yf", {"blb"}), [])                       # белый список сильнее
+        self.assertEqual(guard.look_back(["pdf"], "yf"), [])
         self.assertEqual((guard.judge("ghbdtn!"), guard.judge("Ghbdtn")), ("привет!", "Привет"))
 
 
@@ -224,6 +248,103 @@ class Chain(unittest.TestCase):
         self.assertEqual(view.now["when"]["combo"], "custom:ctrl+alt:J")
         view.grab()
         self.assertFalse(self.mine.guarding)                     # клавиатуру без спроса никто не слушает
+
+    def test_layout_page(self):
+        """Вкладка «Раскладка»: проба правит вместе с прошлым словом, белый список живёт и сильнее всего."""
+        self.host.set_option = self.host.settings.__setitem__
+        self.host.settings["hotkey_layout"] = True
+        box = QWidget(self.host)
+        box.host, box.back = self.host, lambda: None
+        view = page.HotKeyPage(box)
+        view.resize(1240, 780)
+        box.resize(1240, 780)
+        self.host.resize(1240, 780)
+        self.host.show()
+        view.show()
+        view.tabs.select("fix")
+        view.turn("fix")
+        fix = view.fix
+        shot = lambda name: view.grab().save(os.environ["SHOT"] + name) if os.environ.get("SHOT") else None
+
+        def type_(words):
+            for sign in words:
+                fix.try_.insertPlainText(sign)
+        type_("blb yf ghbdtn ")
+        self.assertEqual(fix.try_.text(), "иди на привет ")
+        fix.word.setText("Коворк, ghbdtn")
+        fix.add()
+        self.assertEqual(self.mine.white, ["Коворк", "ghbdtn"])
+        fix.try_.setText("")
+        type_("ghbdtn ")
+        self.assertEqual(fix.try_.text(), "ghbdtn ")
+        self.mine.count(3)
+        self.mine.spare("ntrcn")
+        self.assertEqual((self.mine.counted(), self.mine.white[0]), ((2, 2), "ntrcn"))
+        self.until(lambda: False, 1.9)
+        shot("fix_1.png")
+        drop = next(b for w, b in zip(fix.white.words, fix.white.boxes) if w == "ghbdtn")
+        QTest.mouseClick(fix.white, Qt.LeftButton, Qt.NoModifier, fix.white.cross(drop).center().toPoint())
+        self.assertEqual(self.mine.white, ["ntrcn", "Коворк"])
+        view.resize(1020, 660)
+        self.until(lambda: False, .2)
+        for one in (fix.try_, fix.word, fix.plus, fix.area, fix.switch):
+            self.assertTrue(fix.rect().contains(one.geometry()), one)
+        self.assertGreaterEqual(fix.area.height(), 60)
+        self.assertFalse(fix.word.geometry().intersects(fix.plus.geometry()))
+        shot("fix_2.png")
+        fix.flip(False)
+        self.assertFalse(self.mine.guarding)
+        self.assertEqual(self.mine.trying, False)
+        self.host.hide()
+
+    def test_list_drops_and_stretches(self):
+        """Корзинка в строке с вопросом, список тянется вбок и помнит ширину, плитка не липнет к ползунку."""
+        box = QWidget(self.host)
+        box.host, box.back = self.host, lambda: None
+        self.host.set_option = self.host.settings.__setitem__
+        view = page.HotKeyPage(box)
+        view.resize(1240, 780)
+        view.show()
+        view.adopt("minus")
+        view.adopt("send")
+        shelf, was = view.shelf, view.now["id"]
+        other = next(one["id"] for one in self.mine.all if one["id"] != was)
+        view.arrange()
+        spot = lambda name: shelf.place(next(b for k, key, b, _ in shelf.rows if key == name))
+        shot = lambda name: view.grab().save(os.environ["SHOT"] + name) if os.environ.get("SHOT") else None
+        tap = lambda at: QTest.mouseClick(shelf, Qt.LeftButton, Qt.NoModifier, at.toPoint())
+        self.until(lambda: False, .1)
+        move = lambda at: shelf.mouseMoveEvent(QMouseEvent(QEvent.MouseMove, at, at, Qt.NoButton, Qt.NoButton, Qt.NoModifier))
+        move(shelf.parts(spot(other))["bin"].center())
+        self.until(lambda: False, .4)
+        shot("hk_bin.png")
+        parts = shelf.parts(spot(other))
+        self.assertFalse(parts["bin"].intersects(parts["flip"]))
+        tap(parts["bin"].center())                                              # корзинка только спрашивает
+        self.until(lambda: False, .4)
+        self.assertEqual((shelf.asks, len(self.mine.all)), (other, 2))
+        shot("hk_ask.png")
+        tap(shelf.answers(spot(other))["no"].center())
+        self.until(lambda: shelf.asks is None, 1)
+        self.assertEqual(len(self.mine.all), 2)
+        tap(parts["bin"].center())
+        self.until(lambda: False, .4)
+        tap(shelf.answers(spot(other))["yes"].center())
+        self.assertEqual([one["id"] for one in self.mine.all], [was])
+        self.assertEqual(view.now["id"], was)                                   # открытый сценарий на месте
+        for want, got in ((900, 440), (10, 236), (330, 330)):
+            view.grip.take(want)
+            self.assertEqual(shelf.width(), got)
+            bar = view.list.width() - page.BAR
+            self.assertGreaterEqual(bar - spot(was).right(), 8)
+            self.assertGreaterEqual(view.board.width(), 400)
+            self.assertEqual(view.grip.geometry().left(), view.list.geometry().right() + 1)
+            shot(f"hk_{got}.png")
+        view.grip.settled.emit(view.grip.value)
+        self.assertEqual(self.host.settings["hotkey_list"], 330)
+        view.resize(1020, 660)
+        self.assertGreaterEqual(view.board.width(), 380)
+        view.hide()
 
     @unittest.skipUnless(sys.platform == "win32", "только Windows")
     def test_windows_answers(self):

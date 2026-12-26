@@ -106,6 +106,7 @@ def things(dark, paper, hole):
         "clicker": _box(4, 7, 34, 24, 7, D) + _box(10, 13, 14, 5, 2.5, Q) + _box(10, 21, 9, 4, 2, Q) + _dot(28, 24, 9, Q)
         + _shape("M25 21l17 7.500-7.200 2.600L31.500 38z", K),
         "widget": _box(5, 6, 38, 17, 6, D) + _box(5, 26, 17, 17, 6, K) + _box(25, 26, 18, 17, 6, D) + _box(10, 11, 16, 3.5, 1.7, Q) + _box(10, 16, 9, 2.5, 1.2, Q) + _dot(34, 34.5, 4.5, Q),
+        "dock": _box(4, 7, 40, 34, 8, D) + _box(9, 27, 30, 10, 5, Q) + _box(12, 29.5, 5, 5, 1.6, K) + _box(20.5, 25, 7, 9.5, 2.2, K) + _box(31, 29.5, 5, 5, 1.6, K),
         "timer": _box(19, 2, 10, 5, 2.5, Q) + _dot(24, 26, 17, D)
         + _shape("M24 26V9a17 17 0 0 1 14.7 25.5z", K) + _dot(24, 26, 5, hole),
     }
@@ -163,7 +164,8 @@ def renderer(body, view):
 
 def draw_thing(p, key, box):
     paper = "#e9e4db" if dark_theme() else "#ece6dc"
-    body = things(obj_colour(), paper, T["card"])[key]
+    known = things(obj_colour(), paper, T["card"])
+    body = known.get(key) or known["photo"]         # режимы внутри «Фото» своего рисунка не имеют
     renderer(body, "48 48").render(p, box)
 
 
@@ -248,6 +250,7 @@ class Lively(QAbstractButton):
         super().__init__(parent)
         self.key, self.name = key, name
         self.glow = 0.0
+        self.keyed = False   # дошли клавишей Tab; фокус, который раздаёт сама система, не считается
         self.home = None
         self.veiled = False   # плитку сейчас рисует «Свет» (lightpass.py)
         self.setCursor(Qt.PointingHandCursor)
@@ -272,15 +275,24 @@ class Lively(QAbstractButton):
         self.lean(1)
 
     def leaveEvent(self, event):
-        self.lean(1 if self.hasFocus() else 0)
+        self.lean(1 if self.keyed else 0)
 
     def focusInEvent(self, event):
-        self.lean(1)
+        self.keyed = event.reason() in (Qt.TabFocusReason, Qt.BacktabFocusReason, Qt.ShortcutFocusReason)
+        if self.keyed:
+            self.lean(1)
         super().focusInEvent(event)
 
     def focusOutEvent(self, event):
-        self.lean(0)
+        self.keyed = False
+        self.lean(1 if self.underMouse() and self.isActiveWindow() else 0)
         super().focusOutEvent(event)
+
+    def hideEvent(self, event):
+        """Окно спрятали вместе с мышью над плиткой: подсветку не уносим с собой."""
+        self.ease.stop()
+        self.glow, self.keyed = 0.0, False
+        super().hideEvent(event)
 
     def canvas(self):
         p = QPainter(self)
@@ -500,7 +512,7 @@ class Ask(QWidget):
     READY = "Вставь ссылку, брось файл или напиши, что сделать"
     OFFER = "LOVI AI ещё не скачан · найди инструмент по названию"
 
-    FIND = "Найти инструмент, вставить ссылку или бросить файл"
+    FIND = "Найти инструмент или вставить ссылку"
 
     def set_mode(self, mode, size=""):
         """ready — всё как обычно; offer — предложить скачать; loading — идёт загрузка;

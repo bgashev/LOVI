@@ -45,6 +45,7 @@ class Event:
     loud: float = 0.0        # своя сила удара; 0 — по оттенкам
     arts: tuple = ()         # штрихи и украшения: ключи ARTS
     grace: tuple = ()        # форшлаг перед нотой: Pitch…
+    held: tuple = ()         # эти звуки (midi) тянутся лигой от прошлого события голоса, заново не берутся
 
     @property
     def end(self):
@@ -267,6 +268,50 @@ class Score:
     def at(self, staff, voice, t):
         return next((e for e in self.events if e.staff == staff and e.voice == voice and e.t <= t < e.end), None)
 
+    def ties(self):
+        """{id: {midi}} — какие звуки события на деле пришли лигой: на том же стане здесь кончается событие с таким звуком."""
+        ends, out = {}, {}
+        if any(e.held for e in self.events):
+            for e in self.events:
+                ends.setdefault((e.staff, e.end), set()).update(p.midi for p in e.pitches)
+            for e in self.events:
+                if e.held:
+                    own = set(e.held) & {p.midi for p in e.pitches} & ends.get((e.staff, e.t), set())
+                    if own:
+                        out[e.id] = own
+        return out
+
+    def leaving(self, ties=None):
+        """{id: {midi}} — какие звуки события тянутся лигой дальше."""
+        ties, goes = self.ties() if ties is None else ties, {}
+        for e in self.events if ties else ():
+            if e.id in ties:
+                goes.setdefault((e.staff, e.t), set()).update(ties[e.id])
+        return {e.id: own for e in self.events if goes and (own := goes.get((e.staff, e.end), set()) & {p.midi for p in e.pitches})}
+
+    def sounding(self):
+        """События, как они звучат: залигованный звук один и длится до конца лиги."""
+        ties = self.ties()
+        if not ties:
+            return self.events
+        long, out, lanes = {}, [], {}                         # (стан, midi) → (где кончается, откуда подхвачен)
+        for e in self.events:
+            lanes.setdefault((e.staff,), []).append(e)
+        for lane, line in lanes.items():
+            for e in sorted(line, key=lambda e: -e.t):
+                own, last = ties.get(e.id, ()), {}
+                for p in e.pitches:
+                    end, joined = long.get((*lane, p.midi), (0, 0))
+                    until = end if joined == e.end and end else e.end
+                    if p.midi in own:
+                        long[*lane, p.midi] = until, e.t
+                    else:
+                        last.setdefault(until, []).append(p)
+                        long.pop((*lane, p.midi), None)
+                for n, (until, pitches) in enumerate(sorted(last.items())):
+                    out.append(replace(e, pitches=tuple(pitches), d=until - e.t, held=(), grace=() if n else e.grace))
+        return out
+
     def tuplet_at(self, staff, voice, t):
         return next((x for x in self.tuplets if x.staff == staff and x.voice == voice and x.t <= t < x.end), None)
 
@@ -299,7 +344,7 @@ class Score:
         fresh = self.breaks or self.setup or any(k not in STRINGS for k, _ in self.parts) or any(e.voice > 1 for e in self.events)
         high = lambda some: [[p.midi, p.step, p.alter, *([p.finger] if p.finger else [])] for p in some]
         body["events"] = [[e.id, e.t, e.d, e.staff, e.voice, round(e.loud, 3), high(e.pitches),
-                           *([list(e.arts), high(e.grace)] if e.arts or e.grace else [])] for e in self.events]
+                           *([list(e.arts), high(e.grace)] if e.arts or e.grace or e.held else []), *([list(e.held)] if e.held else [])] for e in self.events]
         body["spans"] = [list(asdict(x).values()) for x in self.spans]
         body["tuplets"] = [list(asdict(x).values()) for x in self.tuplets]
         body["marks"] = [list(asdict(m).values()) for m in self.marks]
@@ -317,7 +362,7 @@ class Score:
         out.keys = [(int(b), int(f), bool(m)) for b, f, m in body["keys"]]
         out.meters = [tuple(map(int, m)) for m in body["meters"]]
         out.events = [Event(i, t, d, s, v, tuple(Pitch(*p) for p in pitches), loud, tuple(more[0]) if more else (),
-                            tuple(Pitch(*p) for p in more[1]) if more else ())
+                            tuple(Pitch(*p) for p in more[1]) if more else (), tuple(int(m) for m in more[2]) if len(more) > 2 else ())
                       for i, t, d, s, v, loud, pitches, *more in body["events"]]
         out.tuplets = [Tuplet(*x) for x in body.get("tuplets", [])]
         out.marks = [Mark(*m) for m in body.get("marks", [])]

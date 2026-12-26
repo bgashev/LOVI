@@ -56,6 +56,37 @@ def keep_log():
         pass
 
 
+FROZEN = 8          # с без ответа окна: записать, где стоим
+
+
+class Pulse(QObject):
+    """Чёрный ящик зависаний. Пока окно живо, оно отодвигает запись; замерло — в hang.log ложатся места всех потоков."""
+
+    def __init__(self, parent=None, wait=FROZEN, path=None):
+        super().__init__(parent)
+        path = path or store.data_dir() / "hang.log"
+        big = path.exists() and path.stat().st_size > 300_000
+        self.wait, self.log = wait, open(path, "w" if big else "a", encoding="utf-8")
+        self.timer = QTimer(self)
+        self.timer.setInterval(2000)
+        self.timer.timeout.connect(self.beat)
+        self.timer.start()
+        self.beat()
+
+    def beat(self):
+        faulthandler.dump_traceback_later(self.wait, file=self.log)       # прошлый отсчёт при этом снимается
+
+    def stop(self):
+        self.timer.stop()
+        faulthandler.cancel_dump_traceback_later()
+        self.log.close()
+
+
 def start(app):
     keep_log()
+    try:
+        app.pulse = Pulse(app)
+        app.aboutToQuit.connect(app.pulse.stop)
+    except OSError:
+        pass
     app.sweeper = Sweeper(app)

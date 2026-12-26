@@ -1,4 +1,4 @@
-"""Вкладка «Персонаж»: слева выбранный крупно и его занятия, справа все десять, сверху стиль и характер."""
+"""Вкладка «Персонаж»: слева выбранный крупно и его занятия, справа все остальные и «Свой», сверху стиль и характер."""
 import math
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
@@ -8,11 +8,13 @@ from PySide6.QtWidgets import QWidget
 from .. import pace, voiceparts
 from ..hotkey import art
 from ..hotkey.board import blend
+from ..hotkey.panel import scroller
+from ..llm.edges import Edges
 from ..studio import face, text
 from ..toolparts import painter
 from ..voiceparts import cool
 from ..widgets import T, reduced_motion
-from . import body, looks, roam, signs  # noqa: F401  signs раздаёт значки
+from . import body, looks, own, roam, signs  # noqa: F401  signs раздаёт значки
 
 LEFT = Qt.AlignLeft | Qt.AlignVCenter
 MOODS = (("lazy", "Ленивый"), ("usual", "Обычный"), ("quick", "Шустрый"))
@@ -20,16 +22,175 @@ GAP, TOP = 10, 52
 SHOW = ("walk", "sit", "own0", "dance", "own1", "ball", "own2", "own3", "sleep", "own4")       # чем занят крупный, пока ничего не выбрали
 
 
+def someone(p, box, n, st, t, k, look, ratio):
+    """Персонаж в рамке: ноги чуть ниже середины."""
+    o = body.Hero(st=st, t=1.0, sq=1.0, dir=1, ph=t * 8, blink=-1 if math.sin(t * 1.3 + n) > .985 else 1, vx=0, look=True, gz=(math.sin(t + n) * 2, -.4), flip=0.0, par=0.0, x=0, y=0)
+    p.save()
+    path = QPainterPath()
+    path.addRoundedRect(box, 18, 18)
+    p.setClipPath(path, Qt.IntersectClip)
+    p.translate(box.center().x(), box.top() + box.height() * .5 + 24 * k)
+    p.scale(k, k)
+    looks.draw(p, n, o, t, look, k * ratio)
+    p.restore()
+
+
+class Cast(QWidget):
+    """Все персонажи карточками. Первая карточка — «Свой»."""
+    HIGH = 178
+
+    def __init__(self, room):
+        super().__init__(room)
+        self.room, self.hot, self.still = room, None, {}
+        self.setMouseTracking(True)
+        self.setAccessibleName("Персонажи")
+
+    def order(self):
+        """Что в клетках: -1 — «Свой», дальше номера: сначала свои, потом готовые."""
+        return [-1, *range(body.READY, len(body.HEROES)), *range(body.READY)]
+
+    def columns(self):
+        return max(3, min(6, self.width() // 150))
+
+    def cell(self, n):
+        c = self.columns()
+        w = (self.width() - (c - 1) * GAP) / c
+        return QRectF(n % c * (w + GAP), n // c * (self.HIGH + GAP), w, self.HIGH)
+
+    def fit(self):
+        self.setFixedHeight(-(-len(self.order()) // self.columns()) * (self.HIGH + GAP) + 4)
+        self.update()
+
+    def resizeEvent(self, _):
+        self.still.clear()
+        self.fit()
+
+    def tools(self, box):
+        """Правка и корзинка у своего."""
+        return {"edit": QRectF(box.right() - 72, box.top() + 13, 26, 26), "gone": QRectF(box.right() - 41, box.top() + 13, 26, 26)}
+
+    def hit(self, at):
+        for place, n in enumerate(self.order()):
+            box = self.cell(place)
+            if box.contains(at):
+                return n, next((k for k, b in self.tools(box).items() if n >= body.READY and b.contains(at)), "")
+        return None
+
+    def mouseMoveEvent(self, event):
+        hot = self.hit(event.position())
+        if hot != self.hot:
+            self.hot = hot
+            self.setCursor(Qt.PointingHandCursor if hot else Qt.ArrowCursor)
+            self.setToolTip({"edit": "Изменить", "gone": "Удалить"}.get(hot[1], "") if hot else "")
+            self.update()
+
+    def leaveEvent(self, _):
+        self.hot = None
+        self.update()
+
+    def mousePressEvent(self, event):
+        found = self.hit(event.position())
+        if not found or event.button() != Qt.LeftButton:
+            return
+        n, key = found
+        if n < 0:
+            return self.room.create()
+        if key:
+            return (self.room.change if key == "edit" else self.room.forget)(body.HEROES[n].key)
+        self.room.act = -1
+        self.room.desk.pet_set(who=body.HEROES[n].key, on=True)
+
+    def live(self):
+        names = {self.room.who, self.hot[0] if self.hot else None, -1}
+        for place, n in enumerate(self.order()):
+            if n in names:
+                self.update(self.cell(place).toAlignedRect())
+
+    def quiet(self, n, size, k):
+        """Неподвижный портрет: рисуем один раз и держим."""
+        key = body.HEROES[n].key, self.room.kept["look"], round(size.width()), round(size.height())
+        if key not in self.still:
+            d = self.devicePixelRatioF()
+            image = QImage(round(size.width() * d), round(size.height() * d), QImage.Format_ARGB32_Premultiplied)
+            image.setDevicePixelRatio(d)
+            image.fill(0)
+            p = painter(image)
+            someone(p, QRectF(0, 0, size.width(), size.height()), n, "sit", 2.0, k, self.room.kept["look"], d)
+            p.end()
+            self.still[key] = image
+        return self.still[key]
+
+    def paintEvent(self, event):
+        p, seen, paper = painter(self), QRectF(event.rect()), self.room.page.clear_paper()
+        for place, n in enumerate(self.order()):
+            box = self.cell(place)
+            if box.intersects(seen):
+                self.invite(p, box) if n < 0 else self.card(p, box, n, body.HEROES[n], paper)
+
+    def invite(self, p, box):
+        """«Свой»: пустое место, где по пунктиру бежит свет."""
+        hot, t = bool(self.hot and self.hot[0] < 0), self.room.clock
+        soft = QColor(T["ac"])
+        soft.setAlphaF(.17 if hot else .10)
+        p.setPen(Qt.NoPen)
+        p.setBrush(soft)
+        p.drawRoundedRect(box.adjusted(1, 1, -1, -1), 24, 24)
+        pen = QPen(QColor(T["ac"]), 1.8, Qt.CustomDashLine, Qt.RoundCap)
+        pen.setDashPattern([4, 4])
+        pen.setDashOffset(-t * 5)
+        p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(box.adjusted(8, 8, -8, -8), 18, 18)
+        c, r = QPointF(box.center().x(), box.top() + (box.height() - 50) / 2 + 4), 23 + math.sin(t * 2.4) * 1.2 + 2 * hot
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["ac"]))
+        p.drawEllipse(c, r, r)
+        art.sign(p, "plus", QRectF(c.x() - 10, c.y() - 10, 20, 20), T["on"], 2.4)
+        text(p, QRectF(box.left(), box.bottom() - 50, box.width(), 20), "Свой", 14, T["fg"], 700)
+        text(p, QRectF(box.left() + 3, box.bottom() - 30, box.width() - 6, 17), "Придумай через ИИ", 11.5 if box.width() > 130 else 10.5, T["mu"], 500, elide=True)
+
+    def card(self, p, box, n, one, paper):
+        from ..widget.page import scene
+        look, ratio = self.room.kept["look"], self.devicePixelRatioF()
+        on, hot = n == self.room.who, bool(self.hot and self.hot[0] == n)
+        p.setBrush(blend(T["card"], T["fg"], .03 if hot else 0))
+        p.setPen(QPen(QColor(T["ac"]), 2) if on else Qt.NoPen)
+        p.drawRoundedRect(box.adjusted(1, 1, -1, -1), 24, 24)
+        pane = QRectF(box.left() + 7, box.top() + 7, box.width() - 14, box.height() - 62)
+        scene(p, pane, paper, 18)
+        k = min(1.5, pane.height() / 96, pane.width() / 84)
+        if on or hot:
+            someone(p, pane, n, "walk" if hot and not on else "sit", self.room.clock, k, look, ratio)
+        else:
+            p.drawImage(pane.topLeft(), self.quiet(n, pane, k))
+        if hot and n >= body.READY:
+            for key, spot in self.tools(box).items():
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(20, 18, 17, 235 if self.hot[1] == key else 170))
+                p.drawEllipse(spot)
+                art.sign(p, "edit" if key == "edit" else "bin", spot.adjusted(6.5, 6.5, -6.5, -6.5), "#FFFFFF")
+        text(p, QRectF(box.left() + 4, box.bottom() - 50, box.width() - 8, 20), one.name, 14, T["fg"], 700, elide=True)
+        text(p, QRectF(box.left() + 3, box.bottom() - 30, box.width() - 6, 17), one.note, 11.5 if box.width() > 130 else 10.5, T["mu"], 500, elide=True)
+
+
 class Room(QWidget):
     def __init__(self, page):
         super().__init__(page)
         self.page, self.desk = page, page.desk
-        self.hot, self.act, self.clock, self.still, self.boxes = "", -1, 0.0, {}, {}
-        self.styles = voiceparts.Marked([(k, n, "look:" + k) for k, n in looks.LOOKS], self.kept["look"], 122)
-        self.moods = voiceparts.Marked([(k, n, "mood:" + k) for k, n in MOODS], self.kept["mood"], 118)
+        self.hot, self.act, self.clock, self.boxes, self.forge = "", -1, 0.0, {}, None
+        # значками, со словом рядом: вкладки, стиль и характер стоят на одной строке
+        self.styles = voiceparts.Marked([(k, "", "look:" + k) for k, _ in looks.LOOKS], self.kept["look"], 42)
+        self.moods = voiceparts.Marked([(k, "", "mood:" + k) for k, _ in MOODS], self.kept["mood"], 42)
+        for item, names in ((self.styles, looks.LOOKS), (self.moods, MOODS)):
+            for part, (_, words) in zip(item.buttons, names):
+                part.setToolTip(words)
+                part.setAccessibleName(words)
         for item, name in ((self.styles, "look"), (self.moods, "mood")):
             item.setParent(self)
             item.changed.connect(lambda key, name=name: self.desk.pet_set(**{name: key}))
+        self.cast = Cast(self)
+        self.area = scroller(self.cast, self)
+        self.area.viewport().setGraphicsEffect(Edges(self.area, 34))
         self.setMouseTracking(True)
         self.setAccessibleName("Персонаж для рабочего стола")
         self.timer = QTimer(self)
@@ -46,8 +207,8 @@ class Room(QWidget):
 
     # --- разметка ---
     def resizeEvent(self, _):
+        self.styles.move(round(QFontMetricsF(face(13, 600)).horizontalAdvance("Отрисовка")) + 14, 0)
         self.moods.move(self.width() - self.moods.width(), 0)
-        self.still.clear()
         self.measure()
 
     def measure(self):
@@ -65,10 +226,65 @@ class Room(QWidget):
                 self.boxes[f"act{n}"] = QRectF(x, y, wide_, 30)
                 x += wide_ + 6
             y += 36
-        left = wide + 14
-        cw, ch = (w - left - 4 * GAP) / 5, (h - TOP - GAP) / 2
-        for n in range(len(body.HEROES)):
-            self.boxes[f"who{n}"] = QRectF(left + n % 5 * (cw + GAP), TOP + n // 5 * (ch + GAP), cw, ch)
+        left = round(wide + 14)
+        self.area.setGeometry(left, TOP, w - left, h - TOP)
+        self.cast.setFixedWidth(w - left - 12)                       # место под ползунок, чтобы карточки к нему не липли
+        self.cast.fit()
+        if self.forge is not None:
+            self.forge.setGeometry(self.rect())
+
+    # --- свой персонаж ---
+    def workshop(self):
+        if self.forge is None:
+            from .forge import Forge
+            self.forge = Forge(self)
+            self.forge.done.connect(self.arrived)
+            self.forge.left_.connect(self.leave)
+        self.forge.look = self.kept["look"]
+        self.forge.setGeometry(self.rect())
+        return self.forge
+
+    def swap(self, on):
+        """Мастерская вместо списка и обратно: снимок старого тает поверх нового."""
+        voiceparts.melt(self, 0)
+        for item in (self.styles, self.moods, self.area):
+            item.setVisible(not on)
+        self.forge.setVisible(on)
+        self.page.tabs.raise_()
+        self.update()
+
+    def create(self):
+        self.workshop().clean()
+        self.swap(True)
+        self.forge.idea.setFocus()
+
+    def change(self, key):
+        self.workshop().clean()
+        self.swap(True)
+        self.forge.change(key)
+
+    def leave(self):
+        self.swap(False)
+
+    def arrived(self, key):
+        """Готов: выходит на стол, карточка уже выбрана."""
+        self.swap(False)
+        self.cast.still.clear()
+        self.act = -1
+        self.desk.pet_set(who=key, on=True)
+        self.area.verticalScrollBar().setValue(0)
+
+    def forget(self, key):
+        from ..llm.sure import Ask
+        one = next(h for h in own.mine() if h.key == key)
+        Ask(self.window(), f"Удалить «{one.name}»?", ["Вместе с его рисунком и занятиями, вернуть не получится"], on_yes=lambda: self.gone(key))
+
+    def gone(self, key):
+        was = self.kept["who"]
+        own.drop(key)
+        self.cast.still.clear()
+        self.act = -1
+        self.desk.pet_set(who=body.HEROES[0].key if was == key else was)
 
     def chips(self, room):
         """Занятия по строкам: [[(номер, ширина)]]."""
@@ -95,20 +311,19 @@ class Room(QWidget):
             if item.key() != self.kept[name]:                        # select сам шлёт changed
                 item.select(self.kept[name])
         self.measure()
+        self.cast.update()
         self.update()
 
     def live(self):
-        if not self.isVisible() or self.window().isMinimized() or reduced_motion():
+        if not self.isVisible() or self.window().isMinimized() or reduced_motion() or self.forge is not None and self.forge.isVisible():
             return
         self.clock += self.timer.interval() / 1000
         self.update(self.boxes["stage"].toAlignedRect())
-        for name in {self.hot, f"who{self.who}"}:
-            if name.startswith("who"):
-                self.update(self.boxes[name].toAlignedRect())
+        self.cast.live()
 
     # --- мышь ---
     def where(self, at):
-        return next((k for k, b in self.boxes.items() if k[:3] in ("act", "who") and b.contains(at)), "")
+        return next((k for k, b in self.boxes.items() if k[:3] == "act" and b.contains(at)), "")
 
     def mouseMoveEvent(self, event):
         hot = self.where(event.position())
@@ -126,79 +341,35 @@ class Room(QWidget):
         if key.startswith("act"):
             n = int(key[3:])
             self.act, self.clock = -1 if self.act == n else n, 0.0
-        elif key.startswith("who"):
-            self.act = -1
-            self.desk.pet_set(who=body.HEROES[int(key[3:])].key, on=True)
         self.update()
 
     # --- рисунок ---
-    def someone(self, p, box, n, st, t, k):
-        """Персонаж в рамке: ноги чуть ниже середины."""
-        o = body.Hero(st=st, t=1.0, sq=1.0, dir=1, ph=t * 8, blink=-1 if math.sin(t * 1.3 + n) > .985 else 1, vx=0, look=True, gz=(math.sin(t + n) * 2, -.4), flip=0.0, par=0.0, x=0, y=0)
-        p.save()
-        path = QPainterPath()
-        path.addRoundedRect(box, 18, 18)
-        p.setClipPath(path, Qt.IntersectClip)
-        p.translate(box.center().x(), box.top() + box.height() * .5 + 24 * k)
-        p.scale(k, k)
-        looks.draw(p, n, o, t, self.kept["look"], k * self.devicePixelRatioF())
-        p.restore()
-
-    def quiet(self, n, size, k):
-        """Неподвижный портрет: рисуем один раз и держим."""
-        key = n, self.kept["look"], round(size.width()), round(size.height())
-        if key not in self.still:
-            d = self.devicePixelRatioF()
-            image = QImage(round(size.width() * d), round(size.height() * d), QImage.Format_ARGB32_Premultiplied)
-            image.setDevicePixelRatio(d)
-            image.fill(0)
-            p = painter(image)
-            self.someone(p, QRectF(0, 0, size.width(), size.height()), n, "sit", 2.0, k)
-            p.end()
-            self.still[key] = image
-        return self.still[key]
-
     def paintEvent(self, event):
         from ..widget.page import scene
+        if self.forge is not None and self.forge.isVisible():
+            return
         p, seen = painter(self), QRectF(event.rect())
+        if seen.top() < TOP:
+            text(p, QRectF(2, 0, 120, 38), "Отрисовка", 13, T["mu"], 600, align=LEFT)
+            text(p, QRectF(self.moods.x() - 132, 0, 120, 38), "Характер", 13, T["mu"], 600, align=Qt.AlignRight | Qt.AlignVCenter)
         hero, stage, now = self.boxes["hero"], self.boxes["stage"], body.HEROES[self.who]
-        paper = self.page.paper()
+        paper = self.page.clear_paper()
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["card"]))
         p.drawRoundedRect(hero, 26, 26)
         scene(p, stage, paper)
         st = f"own{self.act}" if self.act >= 0 else SHOW[int(self.clock / 3) % len(SHOW)]
-        self.someone(p, stage, self.who, st, self.clock, min(2.5, stage.height() / 112, stage.width() / 118))
+        someone(p, stage, self.who, st, self.clock, min(2.5, stage.height() / 112, stage.width() / 118), self.kept["look"], self.devicePixelRatioF())
         if not stage.contains(seen):
             text(p, QRectF(20, stage.bottom() + 12, hero.width() - 40, 28), now.name, 21, T["fg"], 800, True, LEFT)
             text(p, QRectF(20, stage.bottom() + 39, hero.width() - 40, 20), now.note, 13, T["mu"], 500, align=LEFT)
             for n, words in enumerate(now.acts):
                 self.chip(p, self.boxes[f"act{n}"], f"act:{now.key}{n}", words, n == self.act, self.hot == f"act{n}")
-        for n, one in enumerate(body.HEROES):
-            box = self.boxes[f"who{n}"]
-            if box.intersects(seen):
-                self.card(p, box, n, one, paper)
 
     def chip(self, p, box, sign, words, on, hot):
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["ac"]) if on else blend(cool(), T["fg"], .08 if hot else 0))
         p.drawRoundedRect(box, 15, 15)
-        ink = "#FFFFFF" if on else T["fg"]
+        ink = T["on"] if on else T["fg"]
         art.sign(p, sign, QRectF(box.left() + 11, box.center().y() - 8, 16, 16), ink, 2)
         text(p, box.adjusted(33, 0, -8, 0), words, 12, ink, 600, align=LEFT, elide=True)
-
-    def card(self, p, box, n, one, paper):
-        from ..widget.page import scene
-        on, hot = n == self.who, self.hot == f"who{n}"
-        p.setBrush(blend(T["card"], T["fg"], .03 if hot else 0))
-        p.setPen(QPen(QColor(T["ac"]), 2) if on else Qt.NoPen)
-        p.drawRoundedRect(box.adjusted(1, 1, -1, -1), 24, 24)
-        pane = QRectF(box.left() + 7, box.top() + 7, box.width() - 14, box.height() - 62)
-        scene(p, pane, paper, 18)
-        k = min(1.5, pane.height() / 96, pane.width() / 84)
-        if on or hot:
-            self.someone(p, pane, n, "walk" if hot and not on else "sit", self.clock, k)
-        else:
-            p.drawImage(pane.topLeft(), self.quiet(n, pane, k))
-        text(p, QRectF(box.left(), box.bottom() - 50, box.width(), 20), one.name, 14, T["fg"], 700)
-        text(p, QRectF(box.left() + 3, box.bottom() - 30, box.width() - 6, 17), one.note, 11.5 if box.width() > 130 else 10.5, T["mu"], 500, elide=True)

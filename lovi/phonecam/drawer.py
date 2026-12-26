@@ -112,8 +112,9 @@ class Drawer(QWidget):
         column.addWidget(self.address)
         column.addWidget(pill("Телефон ругается на сайт?", self.page.open_guide))
         self.firewall = pill("Открыть доступ в брандмауэре", self.page.firewall)
+        self.firewall.hide()
+        column.addWidget(self.firewall)         # сначала место в окне, потом показ: иначе кнопка мелькает отдельным окном
         self.firewall.setVisible(sys.platform == "win32")
-        column.addWidget(self.firewall)
         column.addWidget(self.words(
             "Как веб-камера в Zoom: «Окно камеры» → в OBS «Захват окна» → «Запустить виртуальную "
             "камеру»."))

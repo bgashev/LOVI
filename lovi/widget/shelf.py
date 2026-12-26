@@ -26,7 +26,7 @@ PET = {"on": False, "who": "cat", "look": "pixel", "mood": "usual", "folders": s
 
 def pet(kept):
     """Персонаж: что сохранено, а испорченное — по умолчанию."""
-    from ..pet import body, looks, mind
+    from ..pet import body, looks, mind, own  # noqa: F401  own добавляет своих
     kept = kept if isinstance(kept, dict) else {}
     known = {"who": [h.key for h in body.HEROES], "look": [k for k, _ in looks.LOOKS], "mood": list(mind.SPEED)}
     return {k: (kept[k] if kept.get(k) in known[k] else usual) if k in known else bool(kept.get(k, usual)) for k, usual in PET.items()}

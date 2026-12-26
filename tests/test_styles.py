@@ -55,7 +55,9 @@ class Styles(unittest.TestCase):
         self.assertEqual(names(write("jazz", 3, song=song))[3:5], ["Dm7", "G7"])       # оборот ii–V
         self.assertEqual(names(write("rock", 3, song=[("Куплет", "A", "Cmaj7 Am7 Fadd9 G")]))[:4], ["C", "Am", "F", "G"])
         self.assertIn("Gsus4", names(write("classic", 4, song=song)))
-        self.assertEqual(names(write("pop", 3, song=song))[:4], ["C", "Am", "F", "G"])
+        pop = names(write("pop", 3, song=song))
+        self.assertEqual([n for n in pop if "/" not in n][:4], ["C", "Am", "F", "G"])                 # аккорды песни на месте
+        self.assertIn("C/B", pop)                                                                     # и бас между ними идёт
 
     def test_minor_two_five(self):
         score = write("jazz", 3, song=[("Куплет", "A", "Cm Fm G7 Cm Cm")], key="Cm")

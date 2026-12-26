@@ -4,13 +4,14 @@
 import math
 import random
 
-from . import body
+from . import body, scenes
 from .body import clamp, ease
 
 G = 1500
 SPEED = {"lazy": (52, .6), "usual": (92, 1.0), "quick": (165, 1.7)}
 HIGH_DROP = 170                 # с такой высоты уже нужен парашют
 SOFT = 92                       # скорость под куполом
+STROLL = {"lazy": .3, "usual": .5, "quick": .6}        # как часто после занятия на месте идёт размяться
 AWAY = ("squish", "poof", "pop", "held")
 
 
@@ -39,7 +40,10 @@ class Mind:
         self.ph, self.sq, self.sv, self.blink = 0.0, 1.0, 0.0, 2.0
         self.goal, self.look, self.wall, self.tx = None, None, None, 0.0
         self.flip, self.spin, self.fly, self.dur, self.par, self.open, self.may = 0.0, 0, 0.0, 1.0, 0.0, False, False
-        self.mouse, self.rush, self.puffs = None, 0.0, []
+        self.mouse, self.rush, self.puffs, self.rested = None, 0.0, [], False
+        # сценки: что играет, куда идёт ради неё, рост и полуширина героя, где человек тащит файл
+        self.scene, self.errand, self.words, self.tall, self.half = None, None, None, 42.0, 17.0
+        self.drag, self.miss, self.fun, self.ask, self.facts = None, 0.0, 25.0, None, {}
 
     # --- мир ---
     def world(self, left, top, right, floor, icons, walls):
@@ -47,6 +51,8 @@ class Mind:
         self.left, self.top, self.right = left, top, right
         self.floor = Stand("floor", left, floor, right - left, 50)
         self.icons, self.walls = icons, walls
+        if self.scene is not None and not self.scene.moved(self.same):
+            self.scene.drop()
         if self.on is not None:
             was = self.on
             self.on = self.floor if was.kind == "floor" else next((s for s in (*icons, *walls) if s.key == was.key), None)
@@ -58,6 +64,10 @@ class Mind:
             self.wall = next((s for s in walls if s.key == self.wall.key), None)
         if isinstance(self.look, Stand):
             self.look = next((s for s in (*icons, *walls) if s.key == self.look.key), None)
+
+    def same(self, was):
+        """Та же опора после перемен на столе."""
+        return self.floor if was.kind == "floor" else next((s for s in self.stands() if s.key == was.key), None)
 
     def stands(self):
         return [*self.icons, *self.walls]
@@ -113,7 +123,12 @@ class Mind:
     def think(self):
         quick, r, here = SPEED[self.mood][1], self.rnd.random(), self.on
         others = [s for s in self.stands() if s is not here]
-        if r < .4:
+        if self.errand and self.run() or self.fun <= 0 and self.errand is None and self.rnd.random() < .4 and self.trick():
+            return
+        rested, self.rested = self.rested, False
+        if rested and self.rnd.random() < STROLL[self.mood] and (self.down() or self.stroll()):
+            return
+        if r < (.18 if here is self.floor else .34):    # на полу больше гуляет, чем скачет
             options = [*others, self.floor] if here is not self.floor else others
             self.rnd.shuffle(options)
             for to in options:
@@ -121,23 +136,113 @@ class Mind:
                 found = self.plan(to, clamp(self.x + self.between(-200, 200), a, b) if to is self.floor else self.between(a, b))
                 if found:
                     return self.leap(found)
-        if r < .64:
-            a, b = here.edge
-            self.tx = clamp(self.x + self.between(120, 420) * self.rnd.choice((-1, 1)), a, b) if here is self.floor else self.between(a, b)
-            if abs(self.tx - self.x) > 14:
-                self.dir = 1 if self.tx > self.x else -1
-                return self.go("walk", 9)
-        if r < .7 and others:
+        if r < .66 and self.stroll():
+            return
+        self.rested = True                              # дальше занятия на месте: после них потянет пройтись
+        if r < .76 and others:
             self.look = self.rnd.choice(others)
             self.dir = 1 if self.look.x + self.look.w / 2 > self.x else -1
-            return self.go("sit", self.between(1.4, 3) / quick)
-        if r < .88:
-            return self.go(f"own{self.rnd.randrange(5)}", self.between(3.5, 5))
+            return self.go("sit", self.between(1.2, 2.6) / quick)
         if r < .91:
+            return self.go(f"own{self.rnd.randrange(5)}", self.between(3, 4.4))
+        if r < .935:
             return self.go("dance", self.between(2.5, 4))
-        if r < .94 or self.mood == "quick":
+        if r < .96 or self.mood == "quick":
             return self.go("ball", self.between(3, 5))
-        self.go("sleep", self.between(4, 9) if self.mood == "usual" else self.between(9, 20))
+        self.go("sleep", self.between(4, 8) if self.mood == "usual" else self.between(8, 16))
+
+    # --- сценки ---
+    def trick(self, kind=""):
+        """Показать фокус: лассо, если есть что ловить, или поднять файл. True, если нашлось что."""
+        if self.on is None or self.scene is not None:
+            return False
+        ways = [kind] if kind else self.rnd.sample(["lasso", "strong"], 2)
+        for way in ways:
+            to = scenes.lasso_for(self) if way == "lasso" else scenes.strong_for(self)
+            if to is None:
+                continue
+            self.fun = self.between(45, 110) / SPEED[self.mood][1]
+            if way == "lasso":
+                self.scene = scenes.Lasso(self, to)
+            else:
+                self.facts.pop(to.key, None)
+                if self.ask:
+                    self.ask(to)
+                self.errand = ["strong", to, 8]
+                return self.run()
+            return True
+        return False
+
+    def notice(self, new):
+        """На столе появился файл."""
+        if self.on is None or self.scene is not None:
+            self.errand = ["new", new, 10]
+        else:
+            self.scene = scenes.Startle(self, new)
+
+    def run(self):
+        """Дойти до места сценки и начать её. False — не вышло, живём дальше."""
+        kind, was, left = self.errand
+        to = self.same(was)
+        if to is None or left <= 0:
+            self.errand = None
+            return False
+        spot = (kind == "new" and scenes.beside(self, to)) or (to, clamp(to.x + to.w / 2, *to.edge))
+        if self.on is spot[0] and abs(self.x - spot[1]) < 9:
+            self.errand = None
+            self.scene = scenes.Strong(self, to, self.facts.pop(to.key, None)) if kind == "strong" else scenes.Poke(self, to, spot[0] is not to)
+            return True
+        self.errand = [kind, to, left - 1]
+        return self.reach(*spot)
+
+    def reach(self, to, tx):
+        """Шаг к цели: пешком, прыжком или прыжком через соседнюю опору."""
+        a, b = self.on.edge
+        if self.on is to:
+            self.tx, self.dir = tx, 1 if tx > self.x else -1
+            self.go("walk", 9)
+            return True
+        found = next((f for f in (self.plan(to, tx) for _ in range(5)) if f), None)
+        if found is None:
+            far = lambda x, y: math.hypot(x - tx, y - to.y)
+            ways = [f for s in (self.floor, *self.stands()) if s is not self.on for _ in range(3) if (f := self.plan(s, self.between(*s.edge)))]
+            found = min(ways, key=lambda f: far(f[3], f[2].y), default=None)
+            if found is None or far(found[3], found[2].y) > far(self.x, self.y) - 20:
+                aim = clamp(tx + self.between(-120, 120), a, b)
+                if abs(aim - self.x) > 20:
+                    self.tx, self.dir = aim, 1 if aim > self.x else -1
+                    self.go("walk", 9)
+                    return True
+        if found is None:
+            return False
+        self.leap(found)
+        return True
+
+    def down(self):
+        """На значке не разгуляешься: чаще спрыгнуть на пол и пройтись там."""
+        if self.on is self.floor or self.on.w > 200 or self.rnd.random() < .25:
+            return False
+        for _ in range(3):
+            found = self.plan(self.floor, clamp(self.x + self.between(-200, 200), *self.floor.edge))
+            if found:
+                self.leap(found)
+                return True
+        return False
+
+    def stroll(self):
+        """Пройтись пешком. По полу — далеко, чаще туда, где просторнее; на значке — до края."""
+        here = self.on
+        a, b = here.edge
+        if here is self.floor:
+            right = self.rnd.random() < clamp((b - self.x) / max(1.0, b - a), .15, .85)
+            self.tx = clamp(self.x + self.between(150, 460) * (1 if right else -1), a, b)
+        else:
+            self.tx = self.between(a, b)
+        if abs(self.tx - self.x) <= 14:
+            return False
+        self.dir = 1 if self.tx > self.x else -1
+        self.go("walk", 12)
+        return True
 
     # --- зажали ---
     def squeeze(self):
@@ -183,7 +288,7 @@ class Mind:
 
     # --- мышь ---
     def grab(self):
-        self.on = self.goal = self.look = None
+        self.on = self.goal = self.look = self.scene = self.errand = self.words = None
         self.go("held", 9)
 
     def throw(self, vx, vy):
@@ -216,6 +321,21 @@ class Mind:
             one[3] *= 1 - 3 * d
             one[4] += d
         self.puffs = [one for one in self.puffs if one[4] < .6]
+        self.fun -= d
+        self.miss -= d
+        if self.words:
+            self.words[1] -= d
+            if self.words[1] <= 0:
+                self.words = None
+        if self.scene is None and self.drag and self.miss <= 0 and self.on is not None and self.st not in AWAY:
+            self.errand, self.scene = None, scenes.Hang(self)
+        if self.scene is not None:
+            now = self.scene
+            if now.step(d) and self.scene is now:
+                self.scene = None
+            if self.scene is not None:
+                self.x, self.y, self.dir, self.st = now.x, now.y, now.dir, "scene"
+            return
         if self.st == "held":
             return
         if self.st == "squish":
@@ -345,5 +465,8 @@ class Mind:
         return a / far * 2.2 * self.dir, b / far * 2.2
 
     def pose(self, x=0.0, y=0.0):
+        s = self.scene
+        if s is not None:
+            return body.Hero(st=s.st, t=1.0, sq=s.sq, dir=s.dir, ph=s.ph, blink=self.blink, vx=0.0, look=True, gz=s.gz, flip=0.0, par=0.0, x=x, y=y)
         return body.Hero(st=self.st, t=max(0.0, self.t), sq=self.sq, dir=self.dir, ph=self.ph, blink=self.blink, vx=self.vx, look=bool(self.look), gz=self.gaze(),
                          flip=self.flip, par=self.par, x=x, y=y)

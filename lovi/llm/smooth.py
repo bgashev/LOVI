@@ -2,7 +2,7 @@
 import math
 import time
 
-from PySide6.QtCore import QRectF, Qt, QTimer
+from PySide6.QtCore import QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import QPlainTextEdit, QTextEdit
 
@@ -157,3 +157,57 @@ class SmoothInput(QPlainTextEdit):
         self.fading = []
         self.setExtraSelections([])
         super().hideEvent(event)
+
+
+class SmoothLine(SmoothInput):
+    """Однострочное поле с тем же плавным курсором. Зовётся как QLineEdit: text(), setText(), returnPressed."""
+    returnPressed = Signal()
+    typed = Signal(str)
+
+    def __init__(self, parent=None, limit=400):
+        super().__init__(parent)
+        self.limit = limit
+        self.setLineWrapMode(QPlainTextEdit.NoWrap)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setTabChangesFocus(True)
+        self.document().setDocumentMargin(0)
+        self.textChanged.connect(lambda: self.typed.emit(self.text()))
+
+    def text(self):
+        return self.toPlainText()
+
+    def setText(self, words):
+        """Одной правкой, чтобы работала отмена."""
+        cursor = QTextCursor(self.document())
+        cursor.select(QTextCursor.Document)
+        cursor.insertText(" ".join(str(words).split())[:self.limit])
+        self.home()
+
+    def home(self):
+        cursor = self.textCursor()
+        cursor.movePosition(QTextCursor.Start)
+        self.setTextCursor(cursor)
+
+    def insertFromMimeData(self, source):
+        room = self.limit - len(self.text()) + len(self.textCursor().selectedText())
+        self.textCursor().insertText(" ".join(source.text().split())[:max(0, room)])
+        self.ensureCursorVisible()
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter):
+            return self.returnPressed.emit()
+        if event.text().isprintable() and event.text() and not self.textCursor().hasSelection() and len(self.text()) >= self.limit:
+            return None
+        super().keyPressEvent(event)
+
+    def wheelEvent(self, event):
+        event.ignore()
+
+    def resizeEvent(self, event):
+        """Строка ровно посередине поля по высоте."""
+        super().resizeEvent(event)
+        spare = self.height() - 2 * self.frameWidth() - self.fontMetrics().height()
+        high = max(0, spare // 2)
+        if self.viewportMargins().top() != high:
+            self.setViewportMargins(14, high, 14, 0)

@@ -12,9 +12,9 @@ import tempfile
 
 from .. import convert
 from ..convert import Failed
-from . import frames
+from . import captions, colour, frames
 from .media import tonemap
-from .model import FPS, place, q
+from .model import FPS, LAYERS, place, q
 
 QUALITY = {"high": 18, "normal": 21, "small": 27}
 RATE = 48000
@@ -84,11 +84,11 @@ def _picture(clip):
     chain = f"setpts=(PTS-STARTPTS)/{clip.speed:.4f}," if clip.speed != 1 else ""
     chain += f"fps={FPS},{tonemap(clip.hdr)}"
     chain += {90: "transpose=1,", 180: "hflip,vflip,", 270: "transpose=2,"}.get(clip.rotate, "")
-    return chain + ("hflip," if clip.mirror else "")
+    return chain + ("hflip," if clip.mirror else "") + colour.filters(clip)
 
 
 def animated(clip):
-    return clip is not None and bool(clip.anim_in or clip.anim_out)
+    return clip is not None and bool(clip.anim_in or clip.anim_out or clip.join and clip.track == "main")
 
 
 def frames_commands(project, clip, length, out, background):
@@ -136,13 +136,20 @@ def segment_command(project, clip, length, out):
             "-t", f"{length:.6f}", "-progress", "pipe:1", "-nostats", out]
 
 
-def final_command(project, base, out, quality="normal", layers=None):
+def last_frame(video, target):
+    """Последний кадр готового куска: на нём начинается переход."""
+    subprocess.run([convert.tool(), "-hide_banner", "-nostdin", "-y", "-v", "error", "-sseof", "-0.5", "-i", video, "-update", "1", target],
+                   capture_output=True, timeout=120, creationflags=convert.NO_WINDOW)
+    return target if os.path.exists(target) else None
+
+
+def final_command(project, base, out, quality="normal", layers=None, subtitles=None):
     """Поверх склеенной главной дорожки: наложения и дорожка звука."""
     wide, high = project.size
     total = project.duration()
     inputs, graph = ["-i", base], []
     video, mix, number = "0:v", ["[0:a]"], 1
-    for clip in [*project.on("over"), *project.on("text")]:  # надписи поверх всего
+    for clip in [c for track in LAYERS for c in project.on(track)]:  # надписи поверх всего
         w, h, left, top = place(clip, wide, high)
         ready = (layers or {}).get(clip.id)  # анимированный слой уже нарисован во весь кадр
         if ready:
@@ -167,7 +174,13 @@ def final_command(project, base, out, quality="normal", layers=None):
                          f"adelay={round(clip.start * 1000)}:all=1[a{number}]")
             mix.append(f"[a{number}]")
         number += 1
-    for clip in project.on("sound"):
+    if subtitles:
+        inputs += ["-f", "concat", "-safe", "0", "-i", subtitles]
+        graph.append(f"[{number}:v]fps={FPS},format=rgba,setpts=PTS-STARTPTS[caps]")
+        graph.append(f"[{video}][caps]overlay=0:0:eof_action=pass[vcaps]")
+        video = "vcaps"
+        number += 1
+    for clip in [*project.on("sound"), *project.on("sound2")]:
         inputs += _input(clip, clip.dur)
         graph.append(f"[{number}:a:0]{_sound(clip, clip.dur)},"
                      f"adelay={round(clip.start * 1000)}:all=1[a{number}]")
@@ -213,7 +226,8 @@ def render(project, target, quality="normal", progress=lambda *_: None,
             out_part = os.path.join(work, name)
             if animated(clip):
                 source, writer = frames_commands(project, clip, length, out_part, True)
-                frames.render(project, clip, length, source, writer, report(length), cancelled)
+                under = last_frame(os.path.join(work, names[-1]), os.path.join(work, "under.png")) if clip.join and names else None
+                frames.render(project, clip, length, source, writer, report(length), cancelled, under=under)
             else:
                 convert.run_ffmpeg(segment_command(project, clip, length, out_part),
                                    length, report(length), cancelled)
@@ -230,14 +244,14 @@ def render(project, target, quality="normal", progress=lambda *_: None,
         for name in names:  # черновики больше не нужны: не держим двойной объём
             os.remove(os.path.join(work, name))
         layers = {}
-        for clip in [*project.on("over"), *project.on("text")]:
+        for clip in [c for track in LAYERS for c in project.on(track)]:
             if animated(clip):
                 layers[clip.id] = os.path.join(work, f"layer{clip.id}.mov")
                 source, writer = frames_commands(project, clip, clip.dur, layers[clip.id], False)
                 frames.render(project, clip, clip.dur, source, writer, cancelled=cancelled,
                               background=False)
         out = os.path.join(work, "out.mp4")
-        convert.run_ffmpeg(shorten(final_command(project, base, out, quality, layers), work), total,
+        convert.run_ffmpeg(shorten(final_command(project, base, out, quality, layers, captions.sheet(project, work)), work), total,
                            report(total), cancelled)
         os.replace(out, target)
         progress(1.0)

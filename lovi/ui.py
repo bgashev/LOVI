@@ -24,7 +24,7 @@ from . import fileicons
 from . import (__version__, accent, appupdate, components, cookiejar, engine, prober, store,
                trayicon, tips, upkeep, viewers)
 from . import caught, pace, warmup
-from . import legal, terms
+from . import legal, scale, terms
 from .brand import NAME, Caption, icon_pixmap
 from .bridgepage import BridgePage, PhoneButton
 from .catcher import Catcher
@@ -425,7 +425,6 @@ class Window(QWidget):
         self.missing = components.missing()
         self.installing = False
         self.browser = self.logout_veil = None
-        self.editor = None  # окно видеоредактора, так же
         self.viewers, self.pending_view = {}, []  # отдельные окна: просмотрщики, архив, торрент
         self.packing = []
         self.torrents = None  # движок торрентов, запускается по требованию
@@ -3227,6 +3226,16 @@ class Window(QWidget):
         self.leaving = leaving.Leaving(lambda: taskdock.collect(self), self.really_quit)
         self.leaving.ask()
 
+    def start_again(self):
+        """Перезапуск ради нового масштаба. Идёт работа — сначала спросим, как при выходе."""
+        def go():
+            scale.relaunch()
+            self.really_quit()
+        busy = [e for e in taskdock.collect(self)]
+        if busy:
+            return prefs.Confirm(self.sheet, "Перезапустить сейчас?", ["Незаконченная работа прервётся, новый размер включится сразу."], go)
+        go()
+
     def really_quit(self):
         self.quitting = True
         app = QApplication.instance()
@@ -3611,10 +3620,14 @@ class Window(QWidget):
         self.late_done = True
         QTimer.singleShot(0, self.dictate.start)
         QTimer.singleShot(3000, warmup.start)    # инструменты читаются с диска, пока человек осматривается
+        from .firstwish import Wish
+        self.wish = Wish(self)                   # умные функции, отмеченные в установщике
         from .hotkey import service as hotkey
         QTimer.singleShot(250, lambda: hotkey.wake(self))
         from .widget import desk
         QTimer.singleShot(1500, lambda: desk.wake(self))
+        from .dock import service as dock
+        QTimer.singleShot(1900, lambda: dock.wake(self))
         if self.settings.get("nearby_always", True):
             QTimer.singleShot(400, self.radar.wake)
         QTimer.singleShot(800, self.spot.refresh)
@@ -4026,6 +4039,15 @@ class Window(QWidget):
         card.add(prefs.Presets(self.hue_slider), Qt.AlignLeft)
         card.gap(12)
         page.addWidget(card)
+        from .prefs.scalepick import ScalePick
+        now = scale.clean(self.settings.get(scale.KEY)) if os.environ.get("QT_SCALE_FACTOR") else 100
+        card = prefs.Card("zoom", "Масштаб", "Размер всего в программе: окон, текста и кнопок", tone)
+        self.scale_pick = ScalePick(now)
+        self.scale_pick.changed.connect(lambda value: self.set_option(scale.KEY, value))
+        self.scale_pick.again.connect(self.start_again)
+        card.add(self.scale_pick)
+        card.gap(12)
+        page.addWidget(card)
         # перекраска всей программы не чаще раза за кадр-другой
         self.hue_timer = QTimer(self)
         self.hue_timer.setSingleShot(True)
@@ -4219,7 +4241,7 @@ class Window(QWidget):
         model = llm_catalog.find(page.loading) or llm_media.find(page.loading)
         if not model:
             return None
-        return (page.loading, model["name"], int(model["gb"] * (1 << 30)),
+        return (page.loading, model["name"], int(llm_catalog.disk(model) * (1 << 30)),
                 float(page.work.share), page.stage, page.work.cancel)
 
     def confirm_in_settings(self, heading, lines, yes):
@@ -4310,13 +4332,10 @@ class Window(QWidget):
         self.about.open(source)
 
     def open_editor(self, paths=()):
-        if self.editor is None:
-            try:
-                from .editor.window import EditorWindow
-            except ImportError:
-                return self.notice("Не хватает модулей видео. Переустанови компоненты через run.bat")
-            self.editor = EditorWindow(self)
-        self.editor.open(paths)
+        """Файлы — сразу в Cut на ленту."""
+        self.open_target("editor")
+        if paths and self.tools.page is not None and self.tools.page.key == "editor":
+            self.tools.page.add(list(paths))
 
     def ensure_browser(self):
         if self.browser is None:
@@ -4442,8 +4461,6 @@ class Window(QWidget):
         self.radar.arrange()
         if self.browser and self.browser.isVisible():
             self.browser.open()
-        if self.editor:
-            self.editor.retheme()
         self.tools.retheme()
         if getattr(self, "desk", None):
             self.desk.restyle()
@@ -4870,6 +4887,8 @@ class Window(QWidget):
         self.spot.shutdown()
         self.radar.shutdown()
         self.tools.shutdown()
+        if getattr(self, "wish", None):
+            self.wish.shutdown()
         from .timer import engine as timer   # «Не спать» отпускаем вместе с программой
         if timer._shared:
             timer._shared.shutdown()
@@ -4879,8 +4898,8 @@ class Window(QWidget):
             self.hotkey.shutdown()
         if getattr(self, "desk", None):
             self.desk.shutdown()
-        if self.editor:
-            self.editor.shutdown()
+        if getattr(self, "dock", None):
+            self.dock.shutdown()
         if self.tray:
             self.watcher.set_on(False)
             self.drop.vanish()

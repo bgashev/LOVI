@@ -15,7 +15,7 @@ from . import pace
 from .widgets import T
 
 # сначала то, что читается дольше всего и открывается чаще
-ORDER = ("scanner", "qr", "audio", "lphoto", "viewpdf", "analysis", "video", "record", "hotkey", "clicker", "widget",
+ORDER = ("scanner", "qr", "audio", "lphoto", "viewpdf", "analysis", "video", "record", "hotkey", "clicker", "widget", "dock",
          "vector", "webcam", "upscale", "disk", "timer", "touchpad", "dictate", "metro", "tuner")
 BREATH = .12      # с: между модулями поток уступает окну
 LEAST = .75       # с: заставка не мелькает
@@ -51,11 +51,20 @@ def start():
     if os.environ.get("QT_QPA_PLATFORM") == "offscreen":
         return None
 
+    from PySide6.QtGui import QGuiApplication
+    screen = QGuiApplication.primaryScreen()
+
     def work():
         for key in ORDER:
             if not ready(key):
                 read(key)
                 time.sleep(BREATH)
+        try:                                 # обои под стекло виджетов: размыть заранее, иначе первый показ с рывком
+            from .widget import desk
+            desk.PAPER.under(screen)
+            desk.PAPER.clear(screen)
+        except Exception:
+            pass
 
     thread = threading.Thread(target=work, name="lovi-warmup", daemon=True)
     thread.start()

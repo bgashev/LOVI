@@ -43,6 +43,7 @@ class InsidePage(FullPage):
         self.consent.hide()
         self.came = None                # откуда пришли: ключ инструмента или номер раздела
         self.viewer = importlib.import_module("." + self.kind, __package__).Viewer(box.host, self)
+        self.work = getattr(self.viewer, "work", None) or self.work     # плеер слушает речь в фоне: видно в списке задач
         self.corners = Corners(self)
         self.out_btn = IconButton("popout", "В отдельное окно", "", self.out)
         self.out_btn.setParent(self)

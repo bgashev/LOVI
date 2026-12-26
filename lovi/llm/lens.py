@@ -20,9 +20,9 @@ from ..accent import shades
 from ..widgets import corner, T, groove, thumb, window_shape
 from . import guides
 
-KIND_TITLES = {"text": "Ум", "image": "Картинки", "video": "Видео", "voice": "Голос",
+KIND_TITLES = {"text": "Модель", "image": "Картинки", "video": "Видео", "voice": "Голос",
                "music": "Музыка"}
-SHEET_TABS = {"text": "Ум"}   # вкладки шторки моделей (рисования больше нет)
+SHEET_TABS = {"text": "Модель"}   # вкладки шторки моделей (рисования больше нет)
 
 
 def dark():

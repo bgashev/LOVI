@@ -149,10 +149,12 @@ class Clock(QWidget):
 class Wave(QWidget):
     """Перемотка: волна файла, а пока она не посчитана — ровная линия."""
     seek = Signal(float)
+    hovered = Signal(float)     # доля под мышью; -1 — ушла
     wide = False
 
     def __init__(self):
         super().__init__()
+        self.ticks, self.band = [], None        # главы и отметки, повторяемый отрезок: доли файла
         self.share, self.length, self.peaks, self.at = 0.0, 0.0, [], None
         self.setFixedHeight(44)
         self.setMinimumWidth(120)
@@ -173,10 +175,15 @@ class Wave(QWidget):
         self.at = event.position().x()
         if event.buttons() & Qt.LeftButton:
             self.take(self.at)
+        self.hovered.emit(max(0.0, min(1.0, self.at / max(1, self.width()))))
         self.update()
+
+    def hideEvent(self, _):
+        self.hovered.emit(-1.0)
 
     def leaveEvent(self, _):
         self.at = None
+        self.hovered.emit(-1.0)
         self.update()
 
     def paintEvent(self, _):
@@ -186,6 +193,13 @@ class Wave(QWidget):
         count = max(1, w // step)
         done, rest = shade("ac", alpha), shade("fg", .26 * alpha)
         p.setPen(Qt.NoPen)
+        if self.band:
+            a, b = self.band[0] * w, (self.share if self.band[1] is None else self.band[1]) * w
+            p.setBrush(shade("ac", .16 * alpha))
+            p.drawRoundedRect(QRectF(min(a, b) - 3, 1, max(6.0, abs(b - a) + 6), self.height() - 2), 9, 9)
+        p.setBrush(shade("fg", .62 * alpha))
+        for spot in self.ticks:         # точка над волной: здесь глава или отметка
+            p.drawEllipse(QPointF(min(w - 2.0, max(2.0, spot * w)), 2.4), 2.0, 2.0)
         for i in range(count):
             high = 4.0
             if self.peaks:

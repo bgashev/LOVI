@@ -52,28 +52,47 @@ def run_selftest(report_path) -> int:
         import time
         from PySide6.QtWidgets import QApplication
         from . import convert
-        from .editor import export, media
-        from .editor.window import EditorWindow
+        from .editor import export, media, titles
+        from .editor.model import Project
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             source, out = os.path.join(folder, "in.mp4"), os.path.join(folder, "out.mp4")
             subprocess.run([convert.tool(), "-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i",
                             "color=red:s=320x240:r=30:d=1", "-f", "lavfi", "-i", "sine=d=1",
                             "-pix_fmt", "yuv420p", source], check=True,
                            creationflags=convert.NO_WINDOW)
-            window = EditorWindow(None, os.path.join(folder, "home"))
-            window.put(media.probe(source, window.cache))
-            export.render(window.project, out, "small")
-            window.add_title()  # надпись с анимацией: кадры идут через Qt и обратно в FFmpeg
-            first = window.project.on("main")[0]
-            first.anim_in, first.anim_out = "pop", "glitch"
-            first.anim_in_dur = first.anim_out_dur = .3
-            export.render(window.project, out, "small")
+            project = Project("led")
+            clip = project.add(media.probe(source, os.path.join(folder, "cache")), "main")
+            second = project.split(clip.id, .5)
+            clip.anim_in, second.join, second.bright = "pop", "wipe", 1.2
+            clip.anim_in_dur = second.join_dur = .3
+            info = titles.render("Проба", titles.look("title"), project.size, os.path.join(folder, "cache"))
+            title = project.add(info, "text", at=.1, dur=.6)
+            title.text, title.anim_out = "Проба", "glitch"
+            project.speech[clip.path] = [["Раз", .1, .4], ["два", .5, .9]]
+            project.captions = {"on": True}
+            export.render(project, out, "small")
             usual, export.LONG = export.LONG, 0  # длинный проект: граф уходит в FFmpeg файлом
             try:
-                export.render(window.project, out, "small")
+                export.render(project, out, "small")
             finally:
                 export.LONG = usual
-            window.shutdown()
+            main = next(w for w in QApplication.topLevelWidgets() if type(w).__name__ == "Window")
+            awake(main, "editor")
+            page = main.tools.page
+            page.new("led")
+            page.take([source], ("main", 0.0))
+            end = time.time() + 20
+            while not page.project.clips and time.time() < end:
+                QApplication.processEvents()
+                time.sleep(.02)
+            page.do_play()
+            end = time.time() + 1.5
+            while time.time() < end:
+                QApplication.processEvents()
+                time.sleep(.01)
+            if not page.project.clips or page.engine.decks["main"].image.isNull():
+                raise RuntimeError("Cut не показал кадр")
+            page.escape()
             size, end = os.path.getsize(out), time.time() + 10
             while True:  # плеер отпускает файл не мгновенно
                 QApplication.processEvents()
@@ -555,10 +574,96 @@ def run_selftest(report_path) -> int:
             raise RuntimeError(f"озвучка не загрузилась: {out.returncode}")
         return "озвучка на месте"
 
+    def desk_side():  # Dock и «Чинить раскладку»: всё, что просит у Windows, отвечает на настоящей системе
+        from .hotkey import spell
+        if spell.judge("ghbdtn/") != "привет.":
+            raise RuntimeError("словари раскладки не читаются")
+        if os.name != "nt":
+            return "словари на месте"
+        from PySide6.QtCore import QRectF
+        from PySide6.QtWidgets import QApplication, QWidget
+        from .dock import keeper, service, win
+        from .dock.extra import Preview
+        from .hotkey import guard, system
+        app, said = QApplication.instance(), []
+
+        def spin(seconds):
+            end = time.monotonic() + seconds
+            while time.monotonic() < end:
+                app.processEvents()
+                time.sleep(.01)
+        keys = guard.Board()
+        letter = keys.sign(0x47, 0x22, False, False, keys.of("en"))
+        if letter != "g":
+            raise RuntimeError(f"клавиша G дала {letter!r}, раскладки: {[hex(h & 0xFFFFFFFF) for h in keys.layouts()]}")
+        said.append(f"раскладка {keys.current() or '?'}, поле {guard.field()}, полный экран {keys.playing()}")
+        listener = guard.Guard()
+        listener.start()
+        spin(.4)
+        if not listener.thread.is_alive():
+            raise RuntimeError("клавиатуру слушать не получилось")
+        listener.stop()
+
+        class Host(QWidget):
+            settings, tools = {}, None
+        note = subprocess.Popen(["notepad.exe"])
+        spin(3)
+        found = [one for one in win.opened() if "notepad" in one[2].lower()]
+        if not found:
+            raise RuntimeError(f"Блокнот открыт, а в списке окон его нет: {win.opened()[:5]}")
+        show = Preview()
+        show.open("k", [(found[0][0], found[0][1])], QRectF(400, 500, 50, 50), "b", app.primaryScreen().geometry())
+        spin(.3)
+        said.append(f"миниатюра {show.live[0].size()}")
+        if not show.live[0].handle or not all(show.live[0].size()):
+            raise RuntimeError("живая миниатюра окна не завелась")
+        show.shut()
+        dock = service.Dock(Host())
+        dock.set(on=True, media=True, clock=True)
+        spin(2)
+        if dock.bar is None or not dock.bar.others:
+            raise RuntimeError("док не увидел открытую программу")
+        dock.set(pos="l")
+        spin(.5)
+        dock.set(on=False)
+        dock.shutdown()
+        said.append(f"звук {win.Meter().now():.2f}, корзина {win.bin_full()}")
+        note.kill()
+        if keeper.bars():                                           # панель спрятали, «программа» умерла — сторож вернул
+            was = keeper.state()
+            dummy = subprocess.Popen(["ping", "-n", "60", "127.0.0.1"], stdout=subprocess.DEVNULL, creationflags=0x08000000)
+            own = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "main.py"]
+            dog = subprocess.Popen([*own, "--dock-keeper", str(dummy.pid), str(was)], creationflags=0x08000000)
+            quiet = 0
+            for _ in range(24):                                     # как в программе: Проводник показал снова — прячем снова
+                if keeper.seen():
+                    keeper.show(False)
+                    quiet = 0
+                spin(.25)
+                quiet = 0 if keeper.seen() else quiet + 1
+                if quiet > 5:
+                    break
+            hidden = quiet > 5
+            dummy.kill()
+            end = time.monotonic() + 25
+            while (not keeper.seen() or keeper.state() != was) and time.monotonic() < end:
+                spin(.2)
+            back = keeper.seen() and keeper.state() == was
+            if not back:
+                keeper.show(True, was)
+            dog.kill()
+            if not hidden or not back:
+                raise RuntimeError(f"панель задач: спряталась {hidden}, вернулась {back}, состояние {was} → {keeper.state()}")
+            said.append("панель задач прячется и возвращается")
+        else:
+            said.append("панели задач на этой машине нет")
+        return ", ".join(said)
+
     check("llm", llm_check)
     check("media", voice_check)
     check("probe", probe_child)
     check("window", window)
+    check("deskside", desk_side)
     check("qr", qr)
     check("editor", editor)
     check("analysis", analysis)

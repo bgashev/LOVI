@@ -9,6 +9,7 @@ from scipy import ndimage
 LIVE = 1080                     # длинная сторона живого кадра для разбора
 CELLS = (20, 14)                # клеток качества по высоте и ширине листа
 GOOD, SOFT, DARK, GLARE, EMPTY = 0, 1, 2, 3, 4
+BLUR = .42                    # край линейки к промежутку: при .24 разбор держит 91% тактов без ошибок, при .52 уже 25%
 WORDS = {SOFT: "размыто", DARK: "темно", GLARE: "блик"}
 
 
@@ -451,7 +452,7 @@ def quality(image):
                 out[r, c] = DARK
                 continue
             wides[r, c] = (light - ink) / max(.5, np.percentile(steep[cut], 99.3)) / space
-            out[r, c] = SOFT if wides[r, c] > .62 else GOOD
+            out[r, c] = SOFT if wides[r, c] > BLUR else GOOD
     # белое пятно — блик, только если через него шли линейки: слева и справа стан виден, а здесь пропал
     for r, c in zip(*np.nonzero(out == GLARE)):
         y0, y1 = high * r / CELLS[0], high * (r + 1) / CELLS[0]
@@ -461,6 +462,28 @@ def quality(image):
                 or any(x0 <= row[0] <= x1 for row in level):
             out[r, c] = EMPTY
     return out, space, wides
+
+
+STEADY = (.66, 1.32)            # чёткий лист держится в .84–1.03; смаз на 5 точек вбок даёт .56–.74, вверх-вниз от 1.16
+
+
+def shaken(image):
+    """Рука дрогнула: края поперёк движения мягче краёв вдоль него. Общая резкость этого не замечает: линейки чёткие,
+    а штили и головки уже поплыли. Возвращает "", "вбок" или "вверх"."""
+    data = grey(image, 1800)
+    across, along = np.abs(ndimage.sobel(data, 1)), np.abs(ndimage.sobel(data, 0))
+    high, wide = data.shape
+    marks = []
+    for r in range(10):
+        for c in range(7):
+            cut = np.s_[high * r // 10:high * (r + 1) // 10, wide * c // 7:wide * (c + 1) // 7]
+            light, ink = np.percentile(data[cut], (92, 1.5))
+            if light - ink > 40:
+                marks.append(np.percentile(across[cut], 99.7) / max(1.0, np.percentile(along[cut], 99.7)))
+    if len(marks) < 8:
+        return ""
+    middle = float(np.median(marks))
+    return "вбок" if middle < STEADY[0] else "вверх" if middle > STEADY[1] else ""
 
 
 def spots(cells):

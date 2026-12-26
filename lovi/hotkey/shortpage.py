@@ -4,6 +4,7 @@ from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPen
 from PySide6.QtWidgets import QAbstractButton, QFrame, QLabel, QLineEdit, QPlainTextEdit, QWidget
 
 from ..prefs.kit import glass_switch
+from ..llm.edges import Edges
 from ..studio import face, text
 from ..voiceparts import cool
 from ..widgets import T
@@ -130,6 +131,7 @@ class Shorts(QWidget):
         self.service, self.one, self.filling = service, None, False
         self.rows = Rows(service)
         self.list = scroller(self.rows, self)
+        self.list.viewport().setGraphicsEffect(Edges(self.list, 54))
         self.new = Flat("Новое сокращение", "plus", slot=self.fresh, high=42)
         self.key, self.note, self.body = QLineEdit(), QLineEdit(), QPlainTextEdit()
         self.key.setPlaceholderText("=адрес")

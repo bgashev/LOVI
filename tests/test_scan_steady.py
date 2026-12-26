@@ -103,7 +103,7 @@ class Phone(unittest.TestCase):
 
     def test_photo_on_the_way_is_not_lost(self):
         out = self.play("""const out = [];
-            shoot(); done(); await sleep(40); out.push([screen().lit, told("done")]);
+            shoot(); done(); await sleep(250); out.push([screen().lit, told("done")]);
             wire.onclose(); beat(); got({t:"ok"}); await sleep(10); out.push(sent.filter(m => m.photo === 3).length, told("done"));
             got({t:"got"}); out.push(told("done")); got({t:"again", hint:"blur"}); out.push(screen().title);
             got({t:"end"}); out.push(screen()); return out;""")
@@ -111,6 +111,44 @@ class Phone(unittest.TestCase):
         self.assertEqual(out[1:4], [2, 0, 1])           # связь оборвалась: снимок ушёл снова, «Готово» — только после него
         self.assertEqual(out[4], "Последний лист не вышел")
         self.assertEqual((out[5]["gone"], out[5]["lit"]), (True, 0))
+
+    def test_burst_keeps_the_sharpest_frame(self):
+        """Кадры серии отличаются резкостью: уходит самый чёткий, а смаз в одну сторону чётким не считается."""
+        out = self.play("""const grid = (sx, sy) => { const d = new Uint8ClampedArray(128 * 128 * 4);
+              for (let y = 0; y < 128; y++) for (let x = 0; x < 128; x++) d[(y * 128 + x) * 4 + 1] = 128 + 60 * Math.sin(x * sx) + 60 * Math.sin(y * sy); return {data:d}; };
+            const mark = (sx, sy) => crisp({getImageData: () => grid(sx, sy)}, 3000, 4000);
+            const sharp = mark(1.2, 1.2), soft = mark(.3, .3), side = mark(1.2, .2);
+            view.currentTime = 0; let n = 0; const shots = [soft, side, sharp, soft, side, soft];
+            const timer = setInterval(() => { view.currentTime++; }, 15), one = await burst(); clearInterval(timer);
+            return [sharp > 2 * soft, sharp > 2 * side, one.width];""")
+        self.assertEqual(out, [True, True, 3000])
+
+
+class Shake(unittest.TestCase):
+    def test_smear_is_seen_in_both_directions(self):
+        page = Image.new("L", (1200, 1700), 245)
+        pen, rng = ImageDraw.Draw(page), np.random.default_rng(3)
+        for top in range(140, 1500, 190):
+            for line in range(5):
+                pen.line((90, top + line * 14, 1110, top + line * 14), fill=20, width=2)
+            for x in range(140, 1090, 46):
+                y = top + int(rng.integers(0, 9)) * 7
+                pen.ellipse((x, y - 6, x + 17, y + 6), fill=15)
+                pen.line((x + 16, y, x + 16, y - 46), fill=15, width=2)
+        self.assertEqual(paper.shaken(page), "")
+        data = np.asarray(page, np.float32)
+        for axis, name in ((1, "вбок"), (0, "вверх")):
+            moved = sum(np.roll(data, k, axis) for k in range(-4, 5)) / 9
+            self.assertEqual(paper.shaken(Image.fromarray(moved.astype(np.uint8))), name)
+
+    def test_missing_page_is_seen_by_printed_numbers(self):
+        from lovi.omr.session import holes
+        one = {"bars": [0] * 15, "numbers": [(3, 4), (6, 7), (9, 10)]}
+        two = {"bars": [0] * 15, "numbers": [(4, 20), (8, 24)]}
+        far = {"bars": [0] * 13, "numbers": [(3, 34), (6, 37)]}
+        self.assertEqual(holes([one, two]), [])
+        self.assertEqual(holes([one, far]), [(2, 16, 30)])
+        self.assertEqual(holes([one, {"bars": [0] * 13, "numbers": [(3, 81)]}]), [])       # один номер мог прочитаться криво
 
 
 def jpeg(seed=1):

@@ -26,7 +26,8 @@ class SpeechOrMusic(unittest.TestCase):
 
 class Pedal(unittest.TestCase):
     def test_each_step_holds_longer_or_equal(self):
-        data = result([("Куплет", "A", "C G Am F")], bpm=100, key="C")
+        # один прозрачный куплет звучит долгими нотами, педали там добавить нечего: берём песню с припевом
+        data = result([("Куплет", "A", "C G Am F"), ("Припев", "B", "F G C Am"), ("Куплет", "A", "C G Am F")], bpm=100, key="C")
         total = []
         for depth in (0, 1, 2, 3):
             score = arrange.arrange(data, 6, pedal=depth)

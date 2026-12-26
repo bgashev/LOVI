@@ -530,6 +530,7 @@ def _pale_line(levels, paper: float, dark: float, a: Staff, b: Staff, page_left:
     if yb - ya < 2:
         return 0.0
     lo, hi = _left_span(a, b, page_left, lines=True)
+    lo = max(lo, int(min(a.x0, b.x0) - 4 * (a.sp + b.sp) / 2))         # LOVI: дальше уже край бумаги, он тоже бледная черта
     pale = levels[ya:yb] < paper - PALE * max(1.0, paper - dark)
     away = max(3, int(round((a.sp + b.sp) / 2)))
     best = 0.0

@@ -40,6 +40,7 @@ class Canvas(QWidget):
         self.look = dict(NEUTRAL)
         self.words, self.size_px = "", 22  # субтитры из файла
         self.image = None
+        self.lift = 0.0             # управление на экране: субтитры приподнимаются над ним
 
     def arrived(self, _):
         self.image = None
@@ -105,7 +106,7 @@ class Canvas(QWidget):
                     trial = word
                 line = trial
             lines.append(line)
-        y = self.height() - max(18, self.height() * .08) - metrics.lineSpacing() * (len(lines) - 1)
+        y = self.height() - max(18, self.height() * .08, self.lift) - metrics.lineSpacing() * (len(lines) - 1)
         path = QPainterPath()
         for line in lines:
             path.addText((self.width() - metrics.horizontalAdvance(line)) / 2, y, face, line)

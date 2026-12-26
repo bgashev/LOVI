@@ -12,7 +12,7 @@ from .llm.swarm import Cloud
 from .studio import face as letters
 from .widgets import T, label
 
-VERSION = "2026-12-06"  # редакция документов (legal.py); сменится — спросим заново
+VERSION = "2026-12-26"  # редакция документов (legal.py); сменится — спросим заново
 SITE = "https://lovi.voob.kz/"
 DOCS = legal.DOCS
 POINT = ("Файлы обрабатываются на твоём компьютере. Анонимная статистика включена, "

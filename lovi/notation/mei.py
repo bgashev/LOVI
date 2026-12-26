@@ -73,6 +73,8 @@ class Writer:
         self.enter = []          # лиги, пришедшие из прошлой строки
         self.clefs = {}          # (такт, стан) → новый ключ
         self.controls = []       # знаки у нот: пишутся в свой такт
+        self.ties = score.ties()                              # {id: звуки, пришедшие лигой}
+        self.goes = score.leaving(self.ties)                  # {id: звуки, что тянутся дальше}
         self.frets = {}
         for staff in score.staves:
             if TAB + staff in score.rows:
@@ -193,13 +195,17 @@ class Writer:
         items = sorted((i for v in range(VOICES) for i in one.voices[staff, v] if i.event), key=lambda i: i.t)
         for item in items:
             carried = item.part > 0 or item.event.t < self.starts[one.index]
+            if item.part % 10 == 0 and not carried:           # форшлаг тоже меняет знаки такта
+                for k, p in enumerate(item.event.grace):
+                    out[item.event.id, "g", k] = p.alter != state.get(p.place, key_alter(p.step, fifths))
+                    state[p.place] = p.alter
             for k, p in enumerate(item.event.pitches):
                 if self.score.kind(staff) == "drums":
                     out[item.event.id, item.part, k] = False
                     continue
-                known = state.get(p.place, key_alter(p.step, fifths))
-                out[item.event.id, item.part, k] = p.alter != known and not carried
-                if not carried:
+                known, held = state.get(p.place, key_alter(p.step, fifths)), carried or p.midi in self.ties.get(item.event.id, ())
+                out[item.event.id, item.part, k] = p.alter != known and not held
+                if not held:
                     state[p.place] = p.alter
         return out
 
@@ -216,6 +222,10 @@ class Writer:
             if group and item.beam != group:
                 out.append("</beam>")
                 group = 0
+            small, own = self.item(item, bar, staff, voice, signs, stem)
+            if small and (item.tuplet is None or tuplet is None) and item.beam != group:
+                out.append(small)                             # форшлаг стоит до ребра: иначе он повиснет на чужом
+                small = ""
             if item.tuplet is not None and tuplet is None:
                 tuplet = item.tuplet
                 flat = all(i.beam for i in items if i.tuplet is tuplet)
@@ -224,7 +234,7 @@ class Writer:
             if item.beam and item.beam != group:
                 group = item.beam
                 out.append("<beam>")
-            out.append(self.item(item, bar, staff, voice, signs, stem))
+            out.append(small + own)
         if group:
             out.append("</beam>")
         if tuplet is not None:
@@ -234,7 +244,7 @@ class Writer:
     def item(self, item, bar, staff, voice, signs, stem):
         if item.event is None:
             name = f'xml:id="r{bar}_{staff}{voice}_{item.t}"'
-            return f"<mRest {name}/>" if item.whole else f"<rest {name}{_attributes(item)}/>"
+            return "", f"<mRest {name}/>" if item.whole else f"<rest {name}{_attributes(item)}/>"
         event = item.event
         names = [head(event, item.part, k) for k in range(len(event.pitches))]
         self.names.setdefault(event.id, []).append(names)
@@ -253,7 +263,11 @@ class Writer:
             inside += f'<verse xml:id="{verse.name}" n="1"><syl{self.link(verse, staff)}>{text}</syl></verse>'
         lift = score_shift(self.score, staff, event.t)
         begun = item.part > 0 and names and len(self.names[event.id]) > 1
-        tie = ("m" if item.tied else "t") if begun else "i" if item.tied else ""
+        came, leaves = self.ties.get(event.id, ()), () if item.tied else self.goes.get(event.id, ())
+
+        def tie(p):
+            a, b = begun or item.part == 0 and p.midi in came, item.tied or p.midi in leaves
+            return "m" if a and b else "t" if a else "i" if b else ""
         shake = ' stem.mod="3slash"' if "trem" in event.arts else ""
         notes = []
         for k, p in enumerate(event.pitches):
@@ -266,16 +280,18 @@ class Writer:
             accid = f' accid="{ACCID[p.alter]}"' if shown else f' accid.ges="{ACCID[p.alter]}"' if p.alter else ""
             own = ("" if len(event.pitches) > 1 else _attributes(item) + stem + shake) + look
             notes.append(f'<note xml:id="{names[k]}" pname="{p.step.lower()}" oct="{p.octave - lift}"{own}{accid}'
-                         + (f' tie="{tie}"' if tie else "") + (f">{inside}</note>" if inside and len(event.pitches) == 1 else "/>"))
+                         + (f' tie="{tie(p)}"' if tie(p) else "") + (f">{inside}</note>" if inside and len(event.pitches) == 1 else "/>"))
         small = ""
         if opening and event.grace:
-            fifths, _ = self.score.key(bar)
-            shown = lambda p: f' accid="{ACCID[p.alter]}"' if p.alter != key_alter(p.step, fifths) else ""
-            small = "".join(f'<note xml:id="g{event.id}_{k}" grace="unacc" dur="8" stem.dir="up" stem.mod="1slash" pname="{p.step.lower()}" '
-                            f'oct="{p.octave - lift}"{shown(p)}/>' for k, p in enumerate(event.grace))
+            shown = lambda k, p: f' accid="{ACCID[p.alter]}"' if signs.get((event.id, "g", k)) else f' accid.ges="{ACCID[p.alter]}"' if p.alter else ""
+            many = len(event.grace) > 1                       # один перечёркнут, несколько — под своим ребром
+            look = 'grace="acc" dur="16" stem.dir="up"' if many else 'grace="unacc" dur="8" stem.dir="up" stem.mod="1slash"'
+            small = "".join(f'<note xml:id="g{event.id}_{k}" {look} pname="{p.step.lower()}" oct="{p.octave - lift}"{shown(k, p)}/>' for k, p in enumerate(event.grace))
+            if many:
+                small = f"<graceGrp><beam>{small}</beam></graceGrp>"
         if len(notes) == 1:
-            return small + notes[0]
-        return small + f'<chord xml:id="c{event.id}_{item.part}"{_attributes(item)}{stem}{shake}>' + inside + "".join(notes) + "</chord>"
+            return small, notes[0]
+        return small, f'<chord xml:id="c{event.id}_{item.part}"{_attributes(item)}{stem}{shake}>' + inside + "".join(notes) + "</chord>"
 
     def tabs(self, items, staff, bar):
         """Те же ноты цифрами на струнах."""
@@ -384,8 +400,8 @@ class Writer:
         edge, start = self.starts[self.last], self.starts[self.first]
         for id, parts in here.items():
             event = self.score.get(id)
-            if event.end > edge:
-                self.open += [(name, "tie", event.staff) for name in parts[-1]]
-            if event.t < start:
-                self.enter += [(name, "tie", event.staff) for name in parts[0]]
+            leaves = self.goes.get(id, ()) if event.end == edge else ()
+            came = self.ties.get(id, ()) if event.t == start else ()
+            self.open += [(name, "tie", event.staff) for name, p in zip(parts[-1], event.pitches) if event.end > edge or p.midi in leaves]
+            self.enter += [(name, "tie", event.staff) for name, p in zip(parts[0], event.pitches) if event.t < start or p.midi in came]
         return "".join(out)

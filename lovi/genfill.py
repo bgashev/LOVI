@@ -1201,7 +1201,7 @@ class GenFill(QObject):
         Ask(self.editor.window(), "Сильная нейросеть",
             "Рисует фон заново: дерево, плитку, блики. Берёт предметы до седьмой части кадра. "
             f"Скачаю {max(1, round(erasenet.left() / 1e9))} ГБ, один раз. С видеокартой это быстро, без неё предмет займёт пару минут.",
-            yes="Включить", no="Не сейчас", on_yes=lambda: self.set_strong(True), danger=False, high=268)
+            yes="Включить", no="Не сейчас", on_yes=lambda: self.set_strong(True), danger=False)
 
     def set_strong(self, on):
         settings = self.editor.box.host.settings

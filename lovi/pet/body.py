@@ -1,4 +1,4 @@
-"""Рисунок десяти персонажей: тело, лицо, семь общих занятий и по пять личных.
+"""Рисунок первых десяти персонажей: тело, лицо, семь общих занятий и по пять личных. Остальные описаны деталями, см. kin.py.
 
 Перенесён из утверждённого предпросмотра один в один. Опора в точке (x, y) под ногами, рост около 45 единиц.
 Личное занятие узнаётся по номеру act: первые два — номер × 2 + n, следующие три — 100 + номер × 3 + n."""
@@ -6,7 +6,7 @@ from math import cos, floor, sin, sqrt
 from types import SimpleNamespace as Hero
 
 AC = "#FF6B4A"
-HEROES = (
+HEROES = [
     Hero(key="ball", name="Комок", note="Главный оптимист", c="#FF6B4A", d="#B23A20", e=(-1, -20, 6.5, 1), eye="", g="step", lid=0,
          acts=("Катается", "Надувается", "Дует жвачку", "Жонглирует", "Дразнится")),
     Hero(key="cat", name="Кот", note="Мурчит без повода", c="#2E2A2D", d="#2E2A2D", e=(1, -23, 7.6, 1.3), eye="#FFD25E", g="step", lid=0,
@@ -27,7 +27,9 @@ HEROES = (
          acts=("Гипнотизирует", "Подмигивает", "Читает", "Меняет линзы", "Смотрит в лупу")),
     Hero(key="cloud", name="Туча", note="Лёгкая на подъём", c="#CBD9EE", d="#CBD9EE", e=(0, -18, 8, 1.25), eye="", g="glide", lid=0,
          acts=("Мечет молнии", "Показывает радугу", "Пускает снег", "Гремит громом", "Прячет солнце")),
-)
+]
+for _one in HEROES:
+    _one.data = None
 
 
 def clamp(v, a, b):
@@ -45,6 +47,9 @@ def sign(v):
 def pet(x, i, o, t, shade):
     """x — кисть, i — номер персонажа, o — поза, t — часы в секундах. shade(x) зовём между телом и лицом."""
     h = HEROES[i]
+    if h.data:                                  # описан деталями, а не кодом: новые и свои
+        from . import kin
+        return kin.pet(x, h, o, t, shade)
     w = o.st == 'walk'
     ps = o.st == 'push'
     sl = o.st == 'sleep'
@@ -1289,9 +1294,14 @@ def pet(x, i, o, t, shade):
             x.fill()
     x.restore()
     x.alpha = 1
-    if bl:
-        H = (41, 38, 45, 44, 39, 42, 49, 40, 48, 42)[i]
-        b = o.y - H - 7 - 120 * bu * (1 - bu)
+    after(x, o, t, (41, 38, 45, 44, 39, 42, 49, 40, 48, 42)[i], i == 3, i)
+
+
+def after(x, o, t, high, hearts=False, i=-1):
+    """Поверх любого персонажа: мяч, ноты и буквы сна."""
+    bu = t * 1.45 % 1
+    if o.st == 'ball':
+        b = o.y - high - 7 - 120 * bu * (1 - bu)
         x.dot(o.x, b, 6.5, '#FFF6EA')
         x.save()
         x.shift(o.x, b)
@@ -1306,7 +1316,7 @@ def pet(x, i, o, t, shade):
         x.close()
         x.fill()
         x.restore()
-    if da:
+    if o.st == 'dance':
         for q in range(2):
             v = (t * .7 + q * .5) % 1
             a = o.x + (-24 if q else 22) + sin(v * 6 + q) * 4
@@ -1315,11 +1325,11 @@ def pet(x, i, o, t, shade):
             x.dot(a, b, 3, '#fff')
             x.lines(((a + 2.6, b), (a + 2.6, b - 10), (a + 7, b - 7) if q else (a + 2.6, b - 10)), 1.8, '#fff')
     x.alpha = 1
-    if sl and i != 9:
+    if o.st == 'sleep' and i != 9:
         for q in range(3):
             v = (t * .5 + q / 3) % 1
             x.alpha = sin(v * 3.14)
-            if i == 3:
+            if hearts:
                 a = o.x + 20 + v * 12
                 b = o.y - 30 - v * 26
                 k = 3 + v * 2.5
@@ -1332,3 +1342,15 @@ def pet(x, i, o, t, shade):
             else:
                 x.word('z', o.x + 16 + v * 13, o.y - 32 - v * 26, 9 + v * 6, '#fff', 'left', 800, 'H')
     x.alpha = 1
+
+
+def fresh():
+    """Добавить к десяти тех, кто описан деталями."""
+    from . import five, kin
+    del HEROES[FIRST:]
+    HEROES.extend(kin.hero(key, kin.check(data)) for key, data in five.ALL)
+
+
+FIRST = len(HEROES)
+fresh()
+READY = len(HEROES)                             # дальше в списке стоят свои, см. own.py

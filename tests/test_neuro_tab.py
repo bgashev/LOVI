@@ -50,6 +50,12 @@ class NeuroTab(unittest.TestCase):
             progress(.5)
             have["x"] = True
         plate = toolbox.NeedNet([(lambda: have["x"], fetch, 88_000_000)], 280)
+        from PySide6.QtWidgets import QVBoxLayout, QWidget
+        self.assertFalse(plate.isVisible())                            # сама по себе отдельным окном не вылезает
+        room = QWidget()
+        QVBoxLayout(room).addWidget(plate)
+        room.show()
+        spin(.05)
         self.assertFalse(plate.isHidden())
         self.assertIn("88 МБ", plate.go.text())
         plate.press()

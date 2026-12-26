@@ -4,10 +4,11 @@
 заранее открывает следующий клип, поэтому на стыке нет чёрной вспышки. Если
 соседние куски идут из одного файла подряд (обычный разрез), проигрыватель не
 трогаем вовсе. Наложение и звук имеют по своему проигрывателю и догоняют часы."""
-from PySide6.QtCore import QElapsedTimer, QObject, QTimer, QUrl, Signal
-from PySide6.QtGui import QImage
+from PySide6.QtCore import QElapsedTimer, QObject, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QImage, QTransform
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QVideoSink
 
+from . import colour
 from .model import FPS, q
 
 AHEAD = 1.5     # за сколько секунд до стыка открывать следующий клип
@@ -101,11 +102,11 @@ class Engine(QObject):
         super().__init__(parent)
         self.project = project
         self.t, self.playing, self.rate = 0.0, False, 1.0
-        self.decks = {name: Deck(self) for name in ("main", "next", "over", "sound")}
+        self.decks = {name: Deck(self) for name in ("main", "next", "over", "over2", "sound", "sound2")}
         for deck in self.decks.values():
             deck.changed.connect(self.redraw)
             deck.broken.connect(self.broken)
-        self.stills = {}
+        self.stills, self.tinted, self.passed = {}, {}, None      # картинки; перекрашенные кадры; последний кадр прошлого клипа
         self.clock, self.since_seek = QElapsedTimer(), QElapsedTimer()
         self.since_seek.start()
         self.base = 0.0
@@ -166,6 +167,7 @@ class Engine(QObject):
         for deck in self.decks.values():
             deck.drop()
         self.stills.clear()
+        self.tinted.clear()
 
     # --- ход ------------------------------------------------------------------
     def tick(self):
@@ -203,7 +205,7 @@ class Engine(QObject):
             self.t += gap * .1
 
     def sync(self, seek=False):
-        for track in ("main", "over", "sound"):
+        for track in ("main", "over", "over2", "sound", "sound2"):
             self._track(track, seek)
         self._prepare()
 
@@ -222,6 +224,8 @@ class Engine(QObject):
             standby = self.decks["next"]
             continues = (self.playing and not seek and deck.path == clip.path
                          and abs(deck.position() - second) < DRIFT)
+            if track == "main" and clip.join and not deck.image.isNull():
+                self.passed = clip.id, deck.image                    # под переходом виден последний кадр прошлого
             if track == "main" and not continues and standby.ident == clip.id:
                 deck.roll(False)
                 self.decks["main"], self.decks["next"] = standby, deck
@@ -271,3 +275,24 @@ class Engine(QObject):
             return image
         deck = self.decks[clip.track]
         return deck.image if deck.ident == clip.id or deck.path == clip.path else QImage()
+
+    def ready(self, clip, side):
+        """Картинка клипа для окна: повёрнута, ужата до side точек и в своих красках. Один кадр считаем один раз."""
+        image = self.picture(clip)
+        if image.isNull():
+            return image
+        key = image.cacheKey(), clip.rotate, clip.mirror, clip.bright, clip.contrast, clip.sat, clip.warm, side
+        kept = self.tinted.get(clip.id)
+        if kept and kept[0] == key:
+            return kept[1]
+        if clip.tinted and max(image.width(), image.height()) > side:
+            image = image.scaled(side, side, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        if clip.rotate:
+            image = image.transformed(QTransform().rotate(clip.rotate))
+        if clip.mirror:
+            image = image.mirrored(True, False)
+        image = colour.apply(image, clip)
+        if len(self.tinted) > 24:
+            self.tinted.clear()
+        self.tinted[clip.id] = key, image
+        return image

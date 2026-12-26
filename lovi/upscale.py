@@ -146,7 +146,7 @@ class UpscalePage(ShutterPage):
             then()
         size = "" if redraw.ready() else f" Скачаю {volume(redraw.left())}, один раз."
         Ask(self.window(), "Условия HYPIR", redraw.TERMS + size, yes="Согласен", no="Отмена",
-            on_yes=agreed, danger=False, high=294)
+            on_yes=agreed, danger=False)
         return True
 
     def set_model(self, key):

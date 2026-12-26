@@ -7,6 +7,7 @@ from fractions import Fraction
 from itertools import combinations, product
 
 SURE = .97                  # среднее по группе: выше этого верим сети, а не арифметике
+HABIT = {}                  # {длительность: доля триолей} по всему листу: цифру «3» пишут в начале, дальше её подразумевают
 FINAL = True                # размер такта уже выбран: можно переставлять ноты
 MOST = 8                    # групп в такте, больше не перебираем
 
@@ -27,10 +28,39 @@ def runs(events):
 
 
 def chance(e, tup):
-    """Насколько сеть верит в эту дробь у ноты; None — распределения нет."""
+    """Насколько сеть верит в эту дробь у ноты; None — распределения нет. Сеть видит две-три строки, а привычка листа
+    (почти все восьмые здесь триоли) известна только нам."""
     from .vocab import TUPLETS
     odds = (e.dist or {}).get("tup")
-    return None if odds is None or tup not in TUPLETS else float(odds[TUPLETS.index(tup)])
+    if odds is None or tup not in TUPLETS:
+        return None
+    own = float(odds[TUPLETS.index(tup)])
+    return max(own, min(.45, HABIT.get(e.typ, 0))) if tup == "3/2" and HABIT.get(e.typ, 0) > .25 else own
+
+
+def habit(rd):
+    """Какая доля нот каждой длительности прочитана на листе триолями."""
+    count = {}
+    for r in rd.tok.values():
+        name = r["cls"]["v"]
+        if name.startswith("note_") and r["real"]["p"] >= .5 and "tup" in r and r.get("grace", {}).get("v", "none") == "none":
+            kind = count.setdefault(name[5:], [0, 0])
+            kind[0] += r["tup"]["v"] == "3/2"
+            kind[1] += 1
+    return {k: a / n for k, (a, n) in count.items() if n >= 20}
+
+
+def flowing(order, bar, duration):
+    """Ровный поток одинаковых нот, которых ровно в полтора раза больше, чем помещается в такт, — это триоли,
+    что бы ни думала сеть: двенадцать восьмых на четыре четверти."""
+    events = [e for e in order if e.grace == "none"]
+    if not bar or len(events) < 6 or len(events) % 3 or any(e.kind != "note" or e.typ != events[0].typ or e.dots for e in events):
+        return False
+    size = duration(events[0].typ, 0, "none")
+    if size > 1 or size * len(events) != bar * Fraction(3, 2):
+        return False
+    put(events, [("3/2", float(size * n * Fraction(2, 3))) for n in range(len(events))])
+    return True
 
 
 def fits(events, lengths, bar):
@@ -91,8 +121,31 @@ def straighten(order, bar, duration):
 
 
 # --- такт заново: триоли без цифры ---------------------------------------------------------
+USUAL = {"3/2", "2/3", "5/4", "6/4", "4/3", "7/4"}
 RATIOS = (("3/2", 3, 2), ("6/4", 6, 4), ("5/4", 5, 4), ("7/4", 7, 4))
 SMALL = [Fraction(1), Fraction(1, 2), Fraction(1, 4), Fraction(1, 8)]
+
+
+FAST = {"16th": Fraction(1, 4), "32nd": Fraction(1, 8), "64th": Fraction(1, 16), "128th": Fraction(1, 32)}
+CRAMMED = 25.0              # цена: берём, только когда иначе такт не складывается вовсе
+
+
+def crammed(events, i, at, bar):
+    """Пассаж: 10, 11, 13 мелких нот на долю, где по счёту помещается 8. Цифру над ним печатают не всегда. Подряд
+    стоящие одинаковые мелкие ноты берём все разом: [(дробь, конец, длина)]."""
+    e = events[i]
+    alike = lambda o: o.kind == "note" and o.typ == e.typ and not o.dots
+    if e.typ not in FAST or not alike(e) or i and alike(events[i - 1]) or at % Fraction(1, 2):
+        return []
+    j = i
+    while j < len(events) and alike(events[j]):
+        j += 1
+    many, out = j - i, []
+    for span in (Fraction(1, 2), Fraction(1), Fraction(3, 2), Fraction(2), Fraction(3), Fraction(4)):
+        normal = span / FAST[e.typ]
+        if many >= 5 and many & many - 1 and normal.denominator == 1 and normal < many < 2.2 * normal and at + span <= bar:
+            out.append((f"{many}/{normal.numerator}", j, span))
+    return out
 
 
 def heard(e, at):
@@ -128,10 +181,11 @@ def solve(events, bar, duration):
                         faith = [max(chance(e, tup) or 0, chance(e, "3/2") or 0 if normal * 3 == many * 2 else 0) for e in events[i:j]]
                         if any(e.dist.get("tup") is None for e in events[i:j]) or sum(faith) / len(faith) > (.2 if many < 6 else .1):
                             moves.append((tup, j, span))
-            for tup, j, span in moves:
+            tight = crammed(events, i, at, bar)
+            for tup, j, span in moves + tight:
                 if at + span > bar:
                     continue
-                where, gain = at, score - (0 if tup == "none" or len(set(plain[i:j])) == 1 else 3)
+                where, gain = at, score - (CRAMMED if (tup, j, span) in tight else 0) - (0 if tup == "none" or len(set(plain[i:j])) == 1 else 3)
                 for e, d in zip(events[i:j], plain[i:j]):
                     sure = chance(e, tup)
                     gain += math.log(max(1e-3, sure if sure is not None else .1)) + max(-7.0, heard(e, where))
@@ -234,7 +288,7 @@ class Atom:
         root = self.notes[0]
         # loose: у одной ноты аккорда точку не разглядели — длительность у аккорда всё равно общая
         same = e.dots == root.dots or loose and e.voice == root.voice and abs(e.x - self.x) <= .7 * reach
-        if e.chord and e.voice == root.voice:       # сеть сама назвала её нотой аккорда: секунды стоят со сдвигом
+        if (e.chord or root.chord) and e.voice == root.voice:       # сеть сама назвала её нотой аккорда: секунды стоят со сдвигом
             reach *= 3
         return (e.kind == root.kind == "note" and abs(e.x - self.x) <= reach and e.typ == root.typ and same
                 and not {e.stem, root.stem} == {"up", "down"} and (e.step, e.octave) != (root.step, root.octave))
@@ -380,9 +434,10 @@ def tidy(order):
     i = 0
     while i + 6 <= len(events):
         six = events[i:i + 6]
+        alone = not any(e.typ == six[0].typ and e.tup == "3/2" for e in (*events[max(0, i - 1):i], *events[i + 6:i + 7]))      # ровно шесть нот на долю
         if six[0].typ in ("16th", "32nd") and all(e.tup == "3/2" and e.typ == six[0].typ and not e.dots for e in six) \
                 and six[0].onset is not None and abs(six[0].onset * 2 - round(six[0].onset * 2)) < .02 \
-                and max(chance(e, "6/4") or 0 for e in six) > .15:
+                and (max(chance(e, "6/4") or 0 for e in six) > .15 or alone):
             for e in six:
                 e.tup = "6/4"
             i += 6

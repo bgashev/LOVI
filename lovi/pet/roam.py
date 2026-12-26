@@ -4,17 +4,17 @@ import os
 import threading
 import time
 
-from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QCursor, QGuiApplication, QPainter
 from PySide6.QtWidgets import QWidget
 
 from .. import pace
 from ..hotkey import art
 from ..studio import menu
-from . import body, looks, mind, signs, things
+from . import body, looks, mind, own, props, scenes, signs, things  # noqa: F401  own добавляет своих
 
 SIZE = 1.25                     # точек экрана в единице рисунка
-BUSY = ("walk", "air", "push", "crouch", "held", "squish", "poof", "pop")
+BUSY = ("walk", "air", "push", "crouch", "held", "squish", "poof", "pop", "scene")
 
 
 def index(key):
@@ -23,6 +23,7 @@ def index(key):
 
 class Roam(QWidget):
     found = Signal(list)
+    weighed = Signal(object, object)
 
     def __init__(self, desk):
         super().__init__(None, Qt.FramelessWindowHint | Qt.Tool | Qt.WindowStaysOnBottomHint | Qt.NoDropShadowWindowHint | Qt.WindowDoesNotAcceptFocus)
@@ -34,10 +35,14 @@ class Roam(QWidget):
         self.setFixedSize(round(looks.WIDE * SIZE), round(looks.HIGH * SIZE))
         self.desk, self.state = desk, desk.state["pet"]
         self.mind = mind.Mind(index(self.state["who"]), self.state["mood"])
+        self.mind.ask, self.box, self.ghostly = self.look_up, QRectF(), False
+        self.down, self.grip, self.known = False, None, None
+        self.measure()
         self.boxes, self.asking, self.asked, self.checked = [], False, -99.0, 0.0
         self.held, self.trail, self.covered, self.leaving, self.slack = None, [], False, False, QPointF()
         self.clock, self.last, self.point = 0.0, time.monotonic(), QCursor.pos()
         self.found.connect(self.placed)
+        self.weighed.connect(self.learn)
         self.area = QGuiApplication.primaryScreen()
         self.look_around()
         m = self.mind
@@ -86,8 +91,110 @@ class Roam(QWidget):
         threading.Thread(target=work, daemon=True).start()
 
     def placed(self, boxes):
+        """Свежие места значков. Кто стоял на месте, сохраняет ключ; лишний, которого не было, — новый файл."""
         self.asking = False
-        self.boxes = [(n, self.logical(*box)) for n, box in enumerate(boxes)] if self.state["folders"] else []
+        if not self.state["folders"]:
+            self.boxes, self.known = [], None
+            return
+        spots = [self.logical(*box) for box in boxes]
+        old, keys = dict(self.boxes), [None] * len(spots)
+        for n, spot in enumerate(spots):
+            keys[n] = next((k for k, was in old.items() if abs(was[0] - spot[0]) + abs(was[1] - spot[1]) < 3), None)
+            old.pop(keys[n], None)
+        fresh, gone = [n for n, k in enumerate(keys) if k is None], list(old)
+        for n in fresh:                                                 # переложили, а не добавили
+            keys[n] = gone.pop(0) if gone else self.serial()
+        self.boxes = list(zip(keys, spots))
+        more = self.known is not None and len(spots) - self.known
+        self.known = len(spots) if spots else self.known                # Проводник промолчал — это не пустой стол
+        if more and 0 < more <= 3 and fresh and not self.covered and self.held is None:
+            self.look_around()
+            new = next((s for s in self.mind.icons if s.key == keys[fresh[-1]]), None)
+            if new is not None:
+                self.mind.notice(new)
+
+    def serial(self):
+        self.last_key = getattr(self, "last_key", 0) + 1
+        return f"i{self.last_key}"
+
+    # --- сценки ---
+    def measure(self):
+        self.mind.tall, self.mind.half = props.size(self.mind.hero)
+
+    def look_up(self, to):
+        """Идёт поднимать файл: узнаём только размер и вырезаем картинку значка со стола."""
+        row = next((n for n, (k, _) in enumerate(self.boxes) if k == to.key), None)
+        if row is None:
+            return
+        self.mind.facts[to.key] = {"size": None, "shot": self.picture(to)}
+        count, key = len(self.boxes), to.key
+
+        def work():
+            size = things.size_of(row, count)
+            try:
+                self.weighed.emit(key, size)
+            except RuntimeError:
+                pass
+        threading.Thread(target=work, daemon=True).start()
+
+    def learn(self, key, size):
+        if key in self.mind.facts:
+            self.mind.facts[key]["size"] = size
+
+    def picture(self, to):
+        """(значок, обои под ним) или None. На Mac не снимаем: система спросила бы про запись экрана."""
+        m = self.mind
+        if not things.WINDOWS or abs(m.x - to.x - to.w / 2) < to.w and -30 < m.y - to.y < to.h + 70:
+            return None
+        try:
+            whole, box = self.area.geometry(), QRectF(to.x * SIZE, to.y * SIZE, to.w * SIZE, to.h * SIZE).toAlignedRect()
+            k = self.area.devicePixelRatio()
+            for at in (box.topLeft(), box.bottomRight(), box.center()):
+                if things.hidden(whole.x() + (at.x() - whole.x()) * k, whole.y() + (at.y() - whole.y()) * k, os.getpid()):
+                    return None
+            paper = self.desk.paper.clear(self.area)
+            if paper is None:
+                return None
+            shot = self.area.grabWindow(0, box.x() - whole.x(), box.y() - whole.y(), box.width(), box.height()).toImage()
+            q = paper.width() / whole.width()
+            part = QRectF((box.x() - whole.x()) * q, (box.y() - whole.y()) * q, box.width() * q, box.height() * q).toAlignedRect()
+            return things.cut(shot, paper.copy(part))
+        except Exception:
+            return None
+
+    def watch_hand(self):
+        """Человек взял значок и потащил: персонажу есть за что уцепиться. Сам файл не трогаем."""
+        m, down = self.mind, bool(self.boxes) and self.held is None and things.pressed()
+        at = QPointF(QCursor.pos())
+        if down and not self.down:
+            box = next((b for _, b in self.boxes if QRectF(*b).contains(at)), None)
+            ours = any(t.isVisible() and t.geometry().contains(at.toPoint()) for t in self.desk.tiles.values())
+            self.grip = at if box and not ours and not self.covered and not self.buried() else None
+        elif not down:
+            self.grip = None
+        self.down = down
+        if self.grip is None:
+            m.drag = None
+        elif m.drag is not None or (at - self.grip).manhattanLength() > 12:
+            m.drag = self.units(at.x(), at.y()) if QGuiApplication.screenAt(at.toPoint()) is self.area else None
+
+    @staticmethod
+    def buried():
+        """Под курсором чужое окно, а не стол."""
+        return things.WINDOWS and things.hidden(*things.hand(), os.getpid())
+
+    def frame(self):
+        """Какую часть стола показывает окошко: идёт за героем, а на время сценки обнимает её всю."""
+        m = self.mind
+        if m.scene is None:
+            return QRectF(m.x - looks.FOOT_X, m.y - looks.FOOT_Y, looks.WIDE, looks.HIGH)
+        spots = m.scene.points()
+        a, b = min(x for x, _ in spots) - 92, min(y for _, y in spots) - m.tall - 66
+        c, d = max(x for x, _ in spots) + 92, max(y for _, y in spots) + 26
+        need = QRectF(a, b, c - a, d - b)
+        if self.box.width() > looks.WIDE + 1 and self.box.contains(need.adjusted(26, 22, -26, -14)) and self.box.width() < need.width() + 160:
+            return self.box
+        return need.adjusted(-20, -20, 20, 6)
 
     @staticmethod
     def logical(x, y, w, h):
@@ -110,6 +217,7 @@ class Roam(QWidget):
             self.covered = self.held is None and self.is_covered()
             self.ask_icons(now)
         self.look_around()
+        self.watch_hand()
         if self.held is None:
             point = QCursor.pos()
             gone, self.point = point - self.point, point
@@ -118,11 +226,15 @@ class Roam(QWidget):
         self.clock += d
         was = m.st
         m.step(d)
+        ghostly = isinstance(m.scene, scenes.Hang) or m.drag is not None
+        if ghostly != self.ghostly:
+            self.ghostly = ghostly
+            things.glassy(self, ghostly)
         if self.leaving and not m.puffs:
             self.timer.stop()
             self.hide()
             return self.deleteLater()
-        wait = 120 if self.covered else self.quick if m.st in BUSY or m.puffs or m.par or was != m.st else 66 if m.st == "sleep" else 2 * self.quick
+        wait = 120 if self.covered else self.quick if m.st in BUSY or m.words or m.drag or m.puffs or m.par or was != m.st else 66 if m.st == "sleep" else 2 * self.quick
         if self.timer.interval() != wait:
             self.timer.setInterval(wait)
         if not self.covered:
@@ -140,9 +252,12 @@ class Roam(QWidget):
 
     def follow(self):
         """Окошко едет за персонажем, дробный остаток уходит в рисунок: так ход плавный."""
-        x, y = (self.mind.x - looks.FOOT_X) * SIZE, (self.mind.y - looks.FOOT_Y) * SIZE
-        to = QPoint(math.floor(x), math.floor(y))
+        self.box = self.frame()
+        x, y = self.box.x() * SIZE, self.box.y() * SIZE
+        to, size = QPoint(math.floor(x), math.floor(y)), QSize(math.ceil(self.box.width() * SIZE), math.ceil(self.box.height() * SIZE))
         self.slack = QPointF(x - to.x(), y - to.y())
+        if size != self.size():
+            self.setFixedSize(size)
         if to != self.pos():
             self.move(to)
 
@@ -151,6 +266,8 @@ class Roam(QWidget):
         if event.button() != Qt.LeftButton or self.leaving:
             return
         at = event.globalPosition()
+        if math.hypot(at.x() / SIZE - self.mind.x, at.y() / SIZE - self.mind.y + self.mind.tall / 2) > 60:
+            return                                                     # попали по верёвке или флагу, а не по нему
         self.held, self.trail = QPointF(self.mind.x * SIZE - at.x(), self.mind.y * SIZE - at.y()), [(time.monotonic(), at)]
         self.mind.grab()
         self.setCursor(Qt.ClosedHandCursor)
@@ -178,12 +295,15 @@ class Roam(QWidget):
         self.point, self.mind.rush = QCursor.pos(), 0.0
 
     def contextMenuEvent(self, event):
+        m = self.mind
         sign = lambda name: lambda p, box, ink: art.sign(p, name, box, ink)
         step = lambda table, now: table[(table.index(now) + 1) % len(table)]
         rows = [("Другой персонаж", lambda: self.desk.pet_set(who=step([h.key for h in body.HEROES], self.state["who"])), sign("tab:pet")),
                 ("Другой стиль", lambda: self.desk.pet_set(look=step([k for k, _ in looks.LOOKS], self.state["look"])), sign("look:" + self.state["look"])),
+                *([("Показать фокус", m.trick, sign("wand"))] if m.on is not None and (scenes.lasso_for(m) or scenes.strong_for(m)) else []),
                 ("Пусть поспит", self.mind.nap, sign("moon")),
                 ("Настроить", self.desk.pet_open, sign("gear")),
+                *([("Изменить", lambda: self.desk.pet_open(self.state["who"]), sign("edit"))] if self.state["who"].startswith("own-") else []),
                 ("Спрятать", lambda: self.desk.pet_set(on=False), sign("x"))]
         if things.MAC:                                                 # Finder спросит разрешение, поэтому включают сами
             on = self.state["folders"]
@@ -198,17 +318,18 @@ class Roam(QWidget):
         if who != self.mind.hero:
             self.mind.hero, self.mind.sq, self.mind.sv = who, .6, 8.0
             self.mind.puff()
+            self.measure()
             if self.mind.st.startswith("own"):
                 self.mind.go("idle", .3)
         self.mind.mood = self.state["mood"]
         if not self.state["folders"]:
-            self.boxes = []
+            self.boxes, self.known = [], None
         self.update()
 
     def farewell(self):
         """Спрятали: хлопок, и нет его."""
         if not self.leaving:
-            self.leaving = True
+            self.leaving, self.mind.scene, self.mind.errand = True, None, None
             self.mind.puff()
             self.mind.go("poof", .2)
 
@@ -218,19 +339,27 @@ class Roam(QWidget):
         m = self.mind
         p.translate(self.slack)
         p.scale(SIZE, SIZE)
-        p.translate(looks.FOOT_X, looks.FOOT_Y)
-        if m.on is not None and m.st not in ("poof", "squish"):
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor(0, 0, 0, 70))
-            p.drawEllipse(QPointF(0, 1), 17, 3.4)
-        p.save()
-        looks.draw(p, m.hero, m.pose(), self.clock, self.state["look"], SIZE * self.devicePixelRatioF())
-        p.restore()
+        p.translate(-self.box.topLeft())
+        look, k = self.state["look"], SIZE * self.devicePixelRatioF()
+        if m.scene is not None:
+            props.act(p, m.scene, m.hero, self.clock, look, k, self.box)
+        else:
+            p.translate(m.x, m.y)
+            if m.on is not None and m.st not in ("poof", "squish"):
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(0, 0, 0, 70))
+                p.drawEllipse(QPointF(0, 1), 17, 3.4)
+            p.save()
+            looks.draw(p, m.hero, m.pose(), self.clock, look, k)
+            p.restore()
+            if m.words and m.st != "held":
+                props.bubble(p, m.words[0], 0, -m.tall - 17, self.box.translated(-m.x, -m.y))
+            p.translate(-m.x, -m.y)
         p.setPen(Qt.NoPen)
         for x, y, _, _, t, r in m.puffs:
             p.setBrush(QColor(255, 244, 230, round(255 * max(0.0, 1 - t / .6))))
-            if self.state["look"] == "pixel":
+            if look == "pixel":
                 side = max(1, round(r * (1 - t) * .8)) * looks.GRAIN
-                p.drawRect(QRectF(x - m.x, y - m.y, side, side))
+                p.drawRect(QRectF(x, y, side, side))
             else:
-                p.drawEllipse(QPointF(x - m.x, y - m.y), r * (1 + 1.5 * t), r * (1 + 1.5 * t))
+                p.drawEllipse(QPointF(x, y), r * (1 + 1.5 * t), r * (1 + 1.5 * t))

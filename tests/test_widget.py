@@ -12,7 +12,10 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
 QCoreApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
+from lovi import widgets
 from lovi.widget import ask, desk, kinds, page, shelf
+
+widgets._still = False           # на серверах анимации выключены
 
 app = QApplication.instance() or QApplication([])
 
@@ -159,6 +162,36 @@ class Desktop(unittest.TestCase):
         d.back()
         self.assertEqual(len(d.tiles), 2)
 
+    def test_grid_shows_where_it_lands(self):
+        from unittest import mock
+        from lovi.widget import field
+        d = self.desk
+        d.add("clock", "S")
+        d.add("note", "M")
+        clock, note = d.tiles.values()
+        self.assertIsNone(d.field)                              # пока ничего не несут, сетки нет вовсе
+        for calm in (False, True):
+            with mock.patch.object(field, "reduced_motion", lambda calm=calm: calm):
+                note.grab_it(QPoint(0, 0))
+                note.move(clock.pos() + QPoint(30, 40))
+                d.carry(note)
+                grid = d.field
+                spin(.5)
+                self.assertTrue(grid.isVisible() and grid.testAttribute(Qt.WA_TranslucentBackground))
+                self.assertTrue(grid.windowFlags() & Qt.WindowTransparentForInput)
+                goal = grid.goal.translated(QPointF(grid.pos())).toRect()
+                self.assertFalse(goal.intersects(clock.geometry()))       # на занятое место не зовёт
+                self.assertEqual(grid.slot, grid.goal)
+                self.assertTrue(3 < len([1 for dot in grid.dots() if dot[4]]) < 60)          # только рядом, не весь стол
+                shot = QImage(grid.size(), QImage.Format_ARGB32_Premultiplied)
+                shot.fill(0)
+                grid.render(shot)
+                d.settle(note)
+                spin(1.0)
+                self.assertEqual(note.geometry(), goal)                   # встал ровно туда, куда показывали
+                self.assertFalse(grid.isVisible() or grid.timer.isActive())
+                self.assertIs(d.field, grid)
+
     def test_full_desk_says_so(self):
         while not (line := self.desk.add("drop", "L")):
             pass
@@ -200,18 +233,29 @@ class Tone(unittest.TestCase):
 
 
 class Own(unittest.TestCase):
-    def test_answer_of_ai_is_cleaned(self):
-        code = "<!DOCTYPE html><html><b>7</b></html>"
-        for words in (code, f"Вот виджет:\n```html\n{code}\n```\nГотово!", f"```\n{code}\n```", f"Держи {code} и пояснение"):
-            self.assertEqual(page.Shop.tidy(words), code)
-        self.assertEqual(page.Shop.tidy("<style>b{}</style><b>7</b>"), "<style>b{}</style><b>7</b>")
+    TIMER = ("<!DOCTYPE html><html><head><title>Таймер</title><style>*{box-sizing:border-box}html,body{margin:0;width:100%;height:100vh;overflow:hidden}body{padding:18px;display:flex;"
+             "flex-direction:column;justify-content:space-between;font:600 12px sans-serif;color:#fff}.m{display:flex;justify-content:space-between}#n{font-size:44px;line-height:1}button{width:40px;height:40px}"
+             "</style></head><body><div>ФОКУС</div><div class=m><div id=n>25:00</div><div><button>1</button><button>2</button></div></div><div>Готов к запуску</div></body></html>")
 
-    def test_task(self):
-        words = ask.words("погода", "T", "black", False)
-        for part in ("погода", "670×160", "634×124", "без библиотек", "белая плашка".split()[0], "КАК РАБОТАТЬ"):
-            self.assertIn(part, words)
+    def test_big_sizes_are_filled(self):
+        """Виджет с твёрдыми пикселями: в больших плитках растёт, а не тонет в пустоте; продуманный автором не трогаем."""
+        from lovi.widget import web
+        got = []
+        ruler = web.Measure()
+        ruler.done.connect(got.append)
+        ruler.take(self.TIMER)
+        spin(20, lambda: got)
+        self.assertGreaterEqual(got[0]["zoom"]["X"], 1.7)
+        self.assertGreater(got[0]["zoom"]["L"], 1.1)
+        w, h, x, y, k = web.place(got[0], "X")
+        self.assertEqual((round(w * k), round(h * k), x, y), (670, 330, 0, 0))
+        self.assertEqual(web.place(got[0], "M")[4], 1.0)
+        ruler.take(self.TIMER.replace("font-size:44px", "font-size:clamp(30px,14vw,120px)"))
+        spin(20, lambda: len(got) > 1)
+        self.assertEqual(got[1]["zoom"], {})
+        ruler.deleteLater()
 
-    def test_whole_way(self):
+    def test_answer_is_seen_in_clipboard(self):
         (shelf.store.data_dir() / shelf.FILE).unlink(missing_ok=True)
         host = Host()
         box = QWidget(host)
@@ -222,14 +266,198 @@ class Own(unittest.TestCase):
         host.show()
         one.turn("own")
         shop = one.shop
+        one.grab()                                                     # раскладка без показа на экране
+        for words, good in (("", False), ("таймер", False), ("  а б ", False), ("таймер помодоро", True)):
+            shop.idea.setText(words)
+            self.assertEqual(shop.make.isEnabled(), good, words)
+        host.activateWindow()
+        shop.idea.setFocus()
+        shop.idea.setText("")
+        shop.idea.insertPlainText("сколько дней до моря")             # QTest кириллицу набирать не умеет
+        QTest.keyClick(shop.idea, Qt.Key_Return)                       # Enter — это кнопка, а не новая строка
+        self.assertEqual(shop.idea.text(), "сколько дней до моря")
+        self.assertTrue(ask.ours(QApplication.clipboard().text()))
+        shop.idea.insertPlainText("")
+        shop.idea.stamp -= .02
+        shop.idea.step()
+        self.assertIsNotNone(shop.idea.spot)                           # курсор свой и едет сам
+        if os.environ.get("SHOT"):
+            one.grab().save(os.environ["SHOT"] + "type.png")
+        shop.copy_task()
+        self.assertFalse(shop.fresh)                                   # своё задание за ответ не принимаем
+        shot = os.environ.get("SHOT")
+        if shot:
+            spin(.6)
+            one.grab().save(shot + "a.png")
+        QApplication.clipboard().setText("Вот:\n```html\n" + self.TIMER + "\n```")
+        spin(.6)
+        self.assertTrue(shop.fresh and shop.paste.main)
+        if shot:
+            one.grab().save(shot + "b.png")
+        shop.paste_code()
+        spin(15, lambda: shop.found is not None)
+        spin(1.2)
+        self.assertEqual(shop.title(), "Таймер")
+        self.assertEqual((shop.code.isHidden(), shop.wish.isHidden(), shop.raw, bool(shop.ready_code)), (True, False, False, True))
+        shop.size_row.pick("X")
+        shop.show_it()
+        shop.sync()
+        spin(1)
+        self.assertGreater(shop.stage.now[8], shop.stage.zoom() * 1.5)
+        if shot:
+            one.grab().save(shot + "c.png")
+        for size in ((960, 660), (1500, 900)):
+            one.setGeometry(0, 0, *size)
+            spin(.2)
+            boxes = [w.geometry() for w in (shop.idea, shop.make, shop.wish, shop.mend)]
+            self.assertFalse(any(a.intersects(b) for n, a in enumerate(boxes) for b in boxes[n + 1:]))
+            if shot:
+                one.grab().save(shot + f"{size[0]}.png")
+        shop.start_over()
+        spin(.8)
+        self.assertFalse(shop.code.isHidden() or shop.ready_code)
+
+    def test_answer_of_ai_is_cleaned(self):
+        code = "<!DOCTYPE html><html><b>7</b></html>"
+        for words in (code, f"Вот виджет:\n```html\n{code}\n```\nГотово!", f"```\n{code}\n```", f"Держи {code} и пояснение"):
+            self.assertEqual(page.Shop.tidy(words), code)
+        self.assertEqual(page.Shop.tidy("<style>b{}</style><b>7</b>"), "<style>b{}</style><b>7</b>")
+
+    def test_task(self):
+        words = ask.words("погода", "T", "black", False)
+        for part in ("погода", "670×160", "634×124", "no libraries", "solid white", "CONCEPT FIRST", "MOTION", "BEFORE YOU ANSWER"):
+            self.assertIn(part, words)
+        fit = (330, 160)
+        for made in (words, ask.remake("<b>1</b>", "M", fit), ask.tweak("<b>1</b>", "живее", "M"), ask.real("<b>1</b>", "погода", "M"), "Ты опытный дизайнер интерфейсов…"):
+            self.assertTrue(ask.ours(made))                              # своё задание за ответ не примем, и старое тоже
+        self.assertIn("живее", ask.tweak("<b>1</b>", "живее", "M"))
+        self.assertFalse(ask.ours("<!DOCTYPE html><html></html>"))
+
+    WEATHER = ("<!DOCTYPE html><html><head><title>Погода</title><style>html,body{margin:0;width:100%;height:100vh;overflow:hidden;color:#fff;font:600 30px sans-serif}</style></head>"
+               "<body><div id=t>нет данных</div><script>async function go(){const k=await lovi.load();try{const d=await lovi.get('https://api.open-meteo.com/v1/forecast?latitude=51');"
+               "t.textContent=d.current.t+'/'+(k?k.n:0);await lovi.save({n:(k?k.n:0)+1})}catch(e){t.textContent=e.message}}go()</script></body></html>")
+
+    def test_live_data_are_real(self):
+        """Погода приходит от программы, чужой адрес не пускаем, память переживает перезапуск."""
+        from unittest import mock
+
+        from lovi.widget import net, web
+        self.assertEqual(net.hosts(self.WEATHER), ["api.open-meteo.com"])
+        self.assertFalse(net.invents(self.WEATHER))
+        self.assertTrue(net.invents(self.WEATHER.replace("lovi.get", "fake")))
+        self.assertFalse(net.invents(self.TIMER))
+        view = web.View()
+        view.resize(330, 160)
+        kept, said = [], []
+        view.keep = kept.append
+        run = view.run
+        view.run = lambda line: (said.append(line), run(line))
+        with mock.patch.object(net, "get", lambda url, allowed: '{"current":{"t":-16}}'):
+            view.put(self.WEATHER, (330, 160, 0, 0, 1.0))
+            view.show()
+            spin(15, lambda: kept)
+        self.assertEqual(kept, [{"n": 1}])
+        self.assertTrue(any("-16" in line for line in said))
+        view.deleteLater()
+
+    def test_net_is_strict(self):
+        from unittest import mock
+
+        from lovi.widget import net
+        inside = lambda *a, **k: [(2, 1, 6, "", ("192.168.1.1", 443))]
+        outside = lambda *a, **k: [(2, 1, 6, "", ("8.8.8.8", 443))]
+        mine = ["api.open-meteo.com"]
+        with mock.patch.object(net.socket, "getaddrinfo", outside):
+            for bad in ("http://api.open-meteo.com/a", "https://evil.kz/a", "https://api.open-meteo.com:8080/a", "https://u@api.open-meteo.com/a", "file:///etc/passwd"):
+                with self.assertRaises(net.Refused, msg=bad):
+                    net.check(bad, mine)
+            net.check("https://api.open-meteo.com/v1", mine)
+        with mock.patch.object(net.socket, "getaddrinfo", inside), self.assertRaises(net.Refused):
+            net.check("https://api.open-meteo.com/v1", mine)
+        self.assertIn("%D0%90", net.tidy("https://a.kz/v?name=Астана&x=1"))
+        self.assertIsNone(net.clean("я" * 30_000))
+
+    def test_buttons_stand_outside(self):
+        """Кнопки стоят за краем виджета и ничего в нём не закрывают."""
+        (shelf.store.data_dir() / shelf.FILE).unlink(missing_ok=True)
+        d = desk.Desk(Host())
+        self.assertEqual(d.add("html", "M", {"name": "Погода", "code": self.WEATHER, "fit": {"w": 330, "h": 160, "ad": ["M"], "m": 12, "zoom": {}}, "part": None}), "")
+        self.assertEqual(d.add("clock", "S"), "")
+        for tile in d.tiles.values():
+            tile.handles.appear(True)
+            spin(.4)
+            self.assertFalse(tile.handles.geometry().intersects(tile.geometry()))
+            boxes = list(tile.handles.cells().values())
+            self.assertFalse(any(a.intersects(b) for n, a in enumerate(boxes) for b in boxes[n + 1:]))
+            if os.environ.get("SHOT"):
+                tile.handles.grab().save(os.environ["SHOT"] + f"caps_{tile.one['k']}.png")
+            was = tile.handles.pos()
+            tile.move(tile.pos() + QPoint(40, 200))
+            self.assertNotEqual(tile.handles.pos(), was)                # едет вместе с виджетом
+        d.shutdown()
+
+    def test_edit_keeps_the_place(self):
+        """«Изменить» на столе: новый код встаёт туда же, второй виджет не появляется."""
+        (shelf.store.data_dir() / shelf.FILE).unlink(missing_ok=True)
+        host = Host()
+        host.tools = type("Tools", (), {"open": lambda self, key: None})()
+        box = QWidget(host)
+        box.host, box.back = host, lambda: None
+        one = page.WidgetPage(box)
+        one.setGeometry(0, 0, 1180, 780)
+        d = one.desk
+        fake = self.WEATHER.replace("lovi.get", "fake")
+        d.add("html", "M", {"name": "Погода", "code": fake, "fit": {"w": 330, "h": 160, "ad": ["M"], "m": 12, "zoom": {}}, "part": None})
+        tile = next(iter(d.tiles.values()))
+        d.edit(tile)
+        shop = one.shop
+        one.grab()                                                     # раскладка без показа на экране
+        self.assertEqual(one.where, "own")
+        spin(15, lambda: shop.found is not None)
+        self.assertEqual(shop.verdict()[0], "Данные выдуманы")
+        self.assertEqual((shop.go.text(), shop.go.width()), ("Обновить на столе", shop.go.needs("Обновить на столе")))   # слова влезли
+        if os.environ.get("SHOT"):
+            spin(.8)
+            one.grab().save(os.environ["SHOT"] + "fake.png")
+        shop.copy_fix()
+        self.assertIn("Rebuild this widget on real data", QApplication.clipboard().text())
+        shop.code.setPlainText(self.WEATHER)
+        spin(1)
+        spin(15, lambda: shop.found is not None)
+        self.assertNotEqual(shop.verdict()[0], "Данные выдуманы")
+        if os.environ.get("SHOT"):
+            spin(.8)
+            one.grab().save(os.environ["SHOT"] + "real.png")
+        spin(3, lambda: shop.stage.birth is None)
+        shop.finish()
+        self.assertEqual([t["data"]["code"] for t in d.state["all"]], [self.WEATHER])
+        self.assertEqual(len(d.state["mine"]), 1)
+        d.shutdown()
+        one.shutdown()
+
+    def test_whole_way(self):
+        (shelf.store.data_dir() / shelf.FILE).unlink(missing_ok=True)
+        host = Host()
+        box = QWidget(host)
+        box.host, box.back = host, lambda: None
+        host.resize(1180, 780)
+        one = page.WidgetPage(box)
+        one.setGeometry(0, 0, 1180, 780)
+        host.show()
+        box.resize(1180, 780)
+        box.show()
+        one.show()
+        one.turn("own")
+        shop = one.shop
         code = ("<!DOCTYPE html><style>*{box-sizing:border-box}html,body{margin:0;width:100%;height:100vh;overflow:hidden}body{padding:18px;background:#b01030;color:#fff;font:600 13px sans-serif}"
                 "</style>Привет<script>fetch('https://example.com').catch(()=>{});try{localStorage.a=1}catch(e){}</script></html>")
         shop.code.setPlainText(code)
         spin(12, lambda: shop.found is not None)
         self.assertEqual(shop.found["ad"], list(shelf.SIZES))
         self.assertEqual((shop.size, shop.verdict()[2]), ("M", False))
-        spin(.8)
-        shop.finish()
+        self.assertIsNotNone(shop.stage.birth)                          # появляется красиво
+        shop.finish()                                                  # а нажали раньше конца: дождётся целого
+        spin(2, lambda: one.where == "ready")
         self.assertEqual(one.where, "ready")
         tile = next(iter(one.desk.tiles.values()))
         spin(6, lambda: tile.grab().toImage().pixelColor(165, 100).red() > 150)

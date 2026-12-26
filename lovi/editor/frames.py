@@ -24,9 +24,11 @@ def _exactly(stream, count):
 
 
 def render(project, clip, length, source, writer, progress=lambda *_: None,
-           cancelled=lambda: False, background=True):
+           cancelled=lambda: False, background=True, under=None):
     """source: команда, отдающая кадры клипа bgra в stdout; writer: команда, берущая кадры
     всего холста bgra из stdin."""
+    if under and not background:
+        under = None
     wide, high = project.size
     w, h, left, top = place(clip, wide, high)
     box, canvas_box = QRectF(left, top, w, h), QRectF(0, 0, wide, high)
@@ -36,7 +38,7 @@ def render(project, clip, length, source, writer, progress=lambda *_: None,
     reader = subprocess.Popen(source, stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, **hidden)
     encoder = subprocess.Popen(writer, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, **hidden)
     canvas = QImage(wide, high, QImage.Format_ARGB32_Premultiplied)
-    data = None
+    data, ground = None, QImage(under) if under else QImage()
     try:
         for number in range(total):
             if cancelled():
@@ -49,7 +51,10 @@ def render(project, clip, length, source, writer, progress=lambda *_: None,
             canvas.fill(Qt.black if background else Qt.transparent)
             came, stays = anim.progress(clip, clip.start + number / FPS)
             painter = QPainter(canvas)
-            anim.draw(painter, canvas_box, box, frame, clip.anim_in, came, clip.anim_out, stays)
+            passed = anim.joined(clip, clip.start + number / FPS)
+            if not ground.isNull() and passed < 1:
+                painter.drawImage(canvas_box, ground)          # прошлый клип ещё виден под новым
+            anim.enter(painter, canvas_box, box, frame, clip, came, stays, passed if not ground.isNull() else 1.0)
             painter.end()
             # прозрачный холст отдаём с обычной (не умноженной) прозрачностью
             out = canvas if background else canvas.convertToFormat(QImage.Format_ARGB32)

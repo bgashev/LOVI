@@ -167,6 +167,8 @@ def left_hand(player, chord, signs, start, length, bar, level):
         if level == 3:
             return [(8, [base, fifth], .5), (8, [octave], .46)]
         return [(BEAT, [base, octave] if n == 0 else [m], .5) for n, m in enumerate((base, fifth, octave, fifth))]
+    if kind == "verse" and player.fresh:        # начало песни: бас и воздух, волна придёт с пятого такта
+        return [(8, [base, fifth if fifth - base <= 12 else octave], .46), (8, [tenth if bar % 2 else octave], .4)]
     if kind == "verse":
         waves = {3: ([base, fifth, octave, tenth, octave, fifth, octave, fifth],
                      [base, fifth, tenth, fifth, octave, fifth, tenth, fifth]),
@@ -175,7 +177,7 @@ def left_hand(player, chord, signs, start, length, bar, level):
                  5: ([base, fifth, ninth, tenth, twelfth, tenth, ninth, fifth],
                      [base, fifth, octave, tenth, twelfth, tenth, ninth, octave])}
         return [(size, [m], .5) for m in waves[level][bar % 2]]
-    deep = [base - 12, base] if base >= 40 and level >= 4 else [base, octave]      # припев
+    deep = [base - 12, base] if base >= 43 and level >= 4 else [base, octave]      # припев
     if level == 3:
         return [(BEAT, deep, .6), (BEAT, [fifth], .46), (BEAT, [octave], .5), (BEAT, [fifth], .46)]
     if level == 5 and slow:         # медленная песня: шестнадцатые, волна на две октавы
@@ -214,10 +216,17 @@ def write_bar(player, measure, parts, bar, level, ahead, opens):
             target = player.hands.low(after)            # бас подходит к следующему по ступени
             come = step(target, ladder(chord, signs), -1 if target > left[0][1][0] else 1)
             left[-1] = (2, [come], .48)
+        if player.stop and opens and level >= 4 and spot == len(parts) - 1 and length >= 8:       # перед последним припевом левая замолкает
+            left, used = [], 0
+            for size, midis, loud in spread(left_hand(player, chord, signs, start, length, bar, level), length - 8):
+                left.append((size, midis, loud))
+            left = left or [(length - 8, [player.hands.low(chord)], .5)] if length > 8 else [(2, [player.hands.low(chord)], .5)]
+            used = sum(size for size, *_ in left)
+            left += [(length - used, [], 0)]
         floor = max(m for _, midis, _ in left for m in midis)
         at = start
         for size, midis, loud in left:
-            hold(measure.left, at, size, total, _chord_notes(midis, chord, measure), velocity=loud)
+            hold(measure.left, at, size, total, _chord_notes(midis, chord, measure) if midis else [], velocity=loud)
             at += size
 
         mine = [n for n in line if start <= n[0] < start + length]
@@ -249,7 +258,12 @@ def write_bar(player, measure, parts, bar, level, ahead, opens):
             known = player.hands.find(chord)
             lead = known[3]["lead"] if known else None
             chordal = under(top, chord, floor, count, lead)
-            if kind == "chorus" and level == 5 and size >= BEAT and top + 12 <= 93 and top - 12 <= floor + 3:
+            if player.final and size >= BEAT:            # последний припев: мелодия октавой, внутри один тон аккорда
+                high = top if top - 12 > floor else top + 12
+                if high <= 93:
+                    top = high
+                    chordal = [top - 12, *[m for m in under(top, chord, max(floor, top - 12), 1 if level >= 4 else 0, lead)]]
+            elif kind == "chorus" and level == 5 and size >= BEAT and top + 12 <= 93 and top - 12 <= floor + 3:
                 chordal = [m for m in chordal if m >= top - 9][:1]
             inner = under(top, chord, floor, 3, lead)
             if size >= 8 and level >= 4 and kind in ("verse", "chorus") and inner and not quick:

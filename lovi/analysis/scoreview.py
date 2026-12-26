@@ -613,7 +613,7 @@ class ScoreView(QWidget):
                 self.remember(**{songnet.AGREED: True})
                 self.net.select("song")
             return Ask(self.window(), "Условия MuScriptor", songnet.TERMS, yes="Согласен", no="Отмена",
-                       on_yes=agreed, danger=False, high=270)
+                       on_yes=agreed, danger=False)
         self.change_how("net", key)
 
     def change_how(self, name, value):

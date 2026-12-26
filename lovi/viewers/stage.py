@@ -233,6 +233,12 @@ class Panel(QWidget):
         self.pages.addWidget(page)
         self.known[key] = (title, side, page)
 
+    def rename(self, key, title):
+        _, side, page = self.known[key]
+        self.known[key] = title, side, page
+        if self.pages.currentWidget() is page:
+            self.title.setText(title)
+
     def turn(self, key):
         title, side, page = self.known[key]
         self.title.setText(title)

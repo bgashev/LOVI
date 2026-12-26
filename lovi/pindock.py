@@ -1,5 +1,5 @@
-"""«Док»: капсула закреплённых инструментов над полем поиска. Закрепить можно булавкой, рукой или правой кнопкой."""
-from PySide6.QtCore import QObject, QPointF, QRect, QRectF, Qt, Signal
+"""Полка: капсула закреплённых инструментов над полем поиска. Закрепить можно булавкой, рукой или правой кнопкой."""
+from PySide6.QtCore import QEasingCurve, QObject, QPointF, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPen
 from PySide6.QtWidgets import QWidget
 
@@ -12,7 +12,9 @@ from .widgets import T, animate, reduced_motion
 KEY, MOST = "pinned", 8
 HIGH, CELL, STEP, PAD = 54, 44, 46, 5
 GAP = 12                    # до поля поиска
-HINT, DROP = "Закрепи инструмент: наведи и нажми булавку", "Отпусти здесь, чтобы закрепить"
+DROP = "Отпусти здесь, чтобы закрепить"
+SEEN, TOLD = "pin_seen", "pin_told"      # сколько раз открывали инструменты; подсказку уже показали
+OFTEN = 2                                # со второго раза предлагаем закрепить: однажды за всё время, на весь LOVI
 
 
 class Spot(Lively):
@@ -99,7 +101,7 @@ class Spot(Lively):
 
 
 class Dock(QWidget):
-    """Сама капсула. Пустая показывает подсказку там, где закрепляют."""
+    """Сама капсула. Пустая видна, только пока к ней тянут карточку."""
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -131,6 +133,89 @@ class Dock(QWidget):
 def tidy(widget):
     from .toolparts import painter
     return painter(widget)
+
+
+class Offer(QWidget):
+    """Подсказка на месте дока: «Снова QR-код? Можно держать здесь». Одна за всё время."""
+    LIFE = 14_000
+
+    def __init__(self, pins, key, name):
+        from .hotkey.panel import Flat
+        super().__init__(pins.box)
+        self.pins, self.key, self.t, self.anim, self.gone = pins, key, 0.0, None, False
+        self.words = f"Снова {name}? Можно держать здесь"
+        self.yes, self.no = Flat("Закрепить", "pin", True, self.agree, 40), Flat("", "x", slot=self.leave, high=40)
+        self.no.setToolTip("Не надо")
+        self.no.setAccessibleName("Не надо")
+        for item in (self.yes, self.no):
+            item.setParent(self)
+        self.setAccessibleName(self.words)
+        self.life = QTimer(self)
+        self.life.setSingleShot(True)
+        self.life.setInterval(self.LIFE)
+        self.life.timeout.connect(self.fade)
+        self.place()
+        self.show()
+        self.raise_()
+        self.life.start()
+        self.rise(1.0)
+
+    def place(self):
+        from PySide6.QtGui import QFontMetrics
+        say = QFontMetrics(font(13)).horizontalAdvance(self.words) + 6
+        wide = 56 + say + 12 + self.yes.width() + 4 + 40 + 7
+        self.home = QRect((self.pins.box.width() - wide) // 2, self.pins.box.ask.y() - GAP - HIGH, wide, HIGH)
+        self.setGeometry(self.home.translated(0, round((1 - self.t) * 18)))
+        self.no.move(wide - 47, 7)
+        self.yes.move(self.no.x() - 4 - self.yes.width(), 7)
+
+    def rise(self, to, done=None):
+        from .smart import halt
+        halt(self.anim)
+        if reduced_motion():
+            self.step(to)
+            return done and done()
+        self.anim = animate(self, self.t, to, 420 if to else 220, self.step, QEasingCurve.OutBack if to else QEasingCurve.InCubic, done)
+
+    def step(self, value):
+        self.t = value
+        self.move(self.home.x(), self.home.y() + round((1 - value) * 18))
+        self.yes.setVisible(value > .55)
+        self.no.setVisible(value > .55)
+        self.update()
+
+    def fade(self):
+        if self.underMouse():                      # человек читает или уже тянется к кнопке
+            return self.life.start()
+        self.leave()
+
+    def leave(self):
+        if not self.gone:
+            self.gone = True
+            self.life.stop()
+            self.pins.offer = None
+            self.rise(0.0, lambda: (self.hide(), self.deleteLater()))
+
+    def agree(self):
+        if not self.gone:
+            start = QPointF(self.geometry().topLeft()) + QPointF(30, HIGH / 2)
+            self.gone, self.pins.offer = True, None
+            self.life.stop()
+            self.hide()
+            self.deleteLater()
+            self.pins.add(self.key, start)
+
+    def paintEvent(self, _):
+        p = tidy(self)
+        p.setOpacity(max(0.0, min(1.0, self.t)))
+        p.setPen(QPen(QColor(T["line"]), 1))
+        p.setBrush(QColor(T["card"]))
+        box = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
+        p.drawRoundedRect(box, box.height() / 2, box.height() / 2)
+        draw_thing(p, self.key, QRectF(16, HIGH / 2 - 14, 28, 28))
+        p.setPen(QColor(T["fg"]))
+        p.setFont(font(13))
+        p.drawText(QRectF(56, 0, self.yes.x() - 60, HIGH), Qt.AlignLeft | Qt.AlignVCenter, self.words)
 
 
 class Flight(QWidget):
@@ -165,7 +250,12 @@ class Pins(QObject):
         self.box = box
         self.dock = Dock(box)
         self.dock.hide()
-        self.flight = self.carried = None
+        self.flight = self.carried = self.offer = None
+        self.ripe = ""                       # какой инструмент предложить закрепить, когда вернутся на витрину
+        self.pause = QTimer(self)
+        self.pause.setSingleShot(True)
+        self.pause.setInterval(650)
+        self.pause.timeout.connect(self.tell)
         self.fill()
 
     def names(self):
@@ -201,6 +291,33 @@ class Pins(QObject):
             spot.hide()
             spot.deleteLater()
 
+    # --- подсказка, одна за всё время ---
+    def visited(self, key):
+        """Открыли инструмент. Второй раз тот же, а в доке пусто — на витрине предложим закрепить."""
+        kept = self.box.host.settings
+        if kept.get(TOLD) or kept.get(KEY):
+            return
+        key = {"lphoto": "viewphoto"}.get(key, key)
+        if not any(card.key == key and not card.soon for card in self.box.cards):
+            return
+        seen = dict(kept.get(SEEN) or {})
+        seen[key] = int(seen.get(key, 0)) + 1
+        self.box.host.set_option(SEEN, seen)
+        if seen[key] >= OFTEN:
+            self.ripe = key
+
+    def calm(self):
+        """Человек стоит на витрине и ничего не тянет и не ищет."""
+        return self.box.showing() and self.box.isVisible() and self.carried is None and not (self.box.waiting or self.box.query())
+
+    def tell(self):
+        key, self.ripe = self.ripe if self.calm() else "", "" if self.calm() else self.ripe
+        kept = self.box.host.settings
+        if not key or kept.get(TOLD) or kept.get(KEY):
+            return
+        self.box.host.set_option(TOLD, True)         # показали: больше никогда, что бы ни ответили
+        self.offer = Offer(self, key, next(card.name for card in self.box.cards if card.key == key))
+
     # --- место ---
     def area(self, count=None):
         count = len(self.dock.spots) if count is None else count
@@ -210,9 +327,12 @@ class Pins(QObject):
     def place(self, smooth=False):
         """Капсула по центру над поиском; при правке плавно растёт, соседи расступаются."""
         dock = self.dock
-        dock.words = DROP if self.carried is not None else HINT
-        inside = bool(self.box.group) and not self.box.query()
-        dock.setVisible(self.box.showing() and bool(dock.spots or inside or self.carried is not None))
+        dock.words = DROP
+        dock.setVisible(self.box.showing() and bool(dock.spots or self.carried is not None))
+        if self.offer is not None:
+            self.offer.place() if self.calm() and not dock.spots else self.offer.leave()
+        elif self.ripe and self.calm() and not self.pause.isActive():
+            self.pause.start()
         if dock.move_ is not None:
             dock.move_.stop()
             dock.move_ = None
@@ -244,7 +364,7 @@ class Pins(QObject):
         if key in keys or len(keys) >= MOST:
             self.lose()
             self.place(True)
-            return self.box.say("Уже закреплён" if key in keys else f"В доке уже {MOST} инструментов: сначала убери один")
+            return self.box.say("Уже закреплён" if key in keys else f"На полке уже {MOST} инструментов: сначала убери один")
         keys.insert(len(keys) if at is None else at, key)
         self.save(keys)
         spot = next(s for s in self.dock.spots if s.key == key)

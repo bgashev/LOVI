@@ -2,25 +2,48 @@
 import json
 import os
 import signal
+import threading
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings, QWebEngineUrlRequestInterceptor
 from PySide6.QtWebEngineWidgets import QWebEngineView
 
+from . import net
 from .shelf import SIZES
 
 POLICY = ("<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data:\">")
+# что виджет умеет попросить у программы: данные из сети и память между запусками
+HELP = """<script>(()=>{let n=0;const w={},go=(what,data)=>new Promise((ok,no)=>{const id=++n;w[id]=[ok,no];parent.postMessage({ask:what,id,data},"*")});
+addEventListener("message",e=>{const d=e.data;if(e.source!==parent||!d||!d.reply||!w[d.reply])return;const [ok,no]=w[d.reply];delete w[d.reply];d.bad?no(new Error(d.bad)):ok(d.body)});
+window.lovi={get:u=>go("get",String(u)).then(t=>{try{return JSON.parse(t)}catch(e){return t}}),load:()=>go("load"),save:v=>go("save",JSON.parse(JSON.stringify(v===undefined?null:v)))}})()</script>"""
 # рамка со своим миром: стили и скрипты виджета не достают ни до LOVI, ни до соседей
 FRAME = """<!DOCTYPE html><meta charset="utf-8"><style>html,body{margin:0;overflow:hidden;background:transparent}
-#w{position:fixed;inset:0;border-radius:%dpx;overflow:hidden}iframe{border:0;position:absolute;transform-origin:0 0;background:transparent;color-scheme:normal}</style>
-<div id="w"><iframe id="f" sandbox="allow-scripts"></iframe></div><script>
-const f=document.getElementById("f");window.got=null;addEventListener("message",e=>{if(e.source===f.contentWindow&&e.data&&e.data.lovi)window.got=e.data});
+#w{position:fixed;inset:0;border-radius:%dpx;overflow:hidden}iframe{border:0;position:absolute;transform-origin:0 0;background:transparent;color-scheme:normal}
+@property --r{syntax:"<percentage>";inherits:true;initial-value:0%%}
+#w.veil{opacity:0}#w.born{animation:born .95s cubic-bezier(.22,.7,.2,1) both;mask-image:radial-gradient(circle farthest-corner at 50%% 50%%,#000 calc(var(--r) - 26%%),transparent var(--r))}
+@keyframes born{from{--r:0%%;filter:blur(16px) brightness(1.5);scale:1.05}55%%{filter:blur(3px) brightness(1.15)}to{--r:130%%;filter:none;scale:1}}
+#o{position:fixed;inset:0;border-radius:inherit;opacity:0;pointer-events:none}#o.go{animation:ring .95s cubic-bezier(.22,.7,.2,1) both;background:radial-gradient(circle farthest-corner at 50%% 50%%,transparent calc(var(--r) - 22%%),var(--c) calc(var(--r) - 7%%),transparent calc(var(--r) + 3%%))}
+@keyframes ring{from{--r:0%%;opacity:.75}to{--r:130%%;opacity:0}}</style>
+<div id="w"><iframe id="f" sandbox="allow-scripts"></iframe></div><div id="o"></div><script>
+const f=document.getElementById("f");window.got=null;addEventListener("message",e=>{if(e.source!==f.contentWindow||!e.data)return;if(e.data.lovi)window.got=e.data;if(e.data.ask)console.info("lovi-ask:"+JSON.stringify([e.data.ask,e.data.id,e.data.data===undefined?null:e.data.data]))});
+window.reply=(id,body,bad)=>f.contentWindow.postMessage({reply:id,body,bad},"*");
 window.fit=(w,h,x,y,k)=>{f.style.cssText=`width:${w}px;height:${h}px;left:${x}px;top:${y}px;transform:scale(${k})`};
-window.put=c=>{window.got=null;f.srcdoc=c};</script>"""
-RULER = """<script>addEventListener("load",()=>setTimeout(()=>{const d=document.documentElement,b=document.body,r=b.getBoundingClientRect();let m=99;const t=document.createTreeWalker(b,4);
-while(t.nextNode()){const p=t.currentNode.parentElement;if(t.currentNode.data.trim()&&p&&!/SCRIPT|STYLE/.test(p.tagName))m=Math.min(m,parseFloat(getComputedStyle(p).fontSize)||99)}
-parent.postMessage({lovi:1,w:Math.max(d.scrollWidth,b.scrollWidth),h:Math.max(d.scrollHeight,b.scrollHeight),bw:r.width,bh:r.height,iw:innerWidth,ih:innerHeight,m},"*")},150))</script>"""
+window.put=c=>{window.got=null;f.dataset.up="";f.onload=()=>{f.dataset.up=1};f.srcdoc=c};
+const w=document.getElementById("w"),o=document.getElementById("o");
+window.veil=()=>{w.className="veil";o.className=""};window.bare=()=>{w.className="";o.className=""};
+window.born=(c,n=0)=>{if(!f.dataset.up&&n<30)return setTimeout(()=>born(c,n+1),40);o.style.setProperty("--c",c);w.className="born";o.className="go";setTimeout(bare,1000)};</script>"""
+# линейка: размер страницы, самый мелкий и самый крупный текст, а ещё сколько строк и сколько «бед»:
+# обрезанный текст, вылезшие за край и наехавшие друг на друга кусочки
+RULER = """<script>addEventListener("load",()=>setTimeout(()=>{const d=document.documentElement,b=document.body,r=b.getBoundingClientRect(),W=innerWidth,H=innerHeight;let m=99,M=0,n=0,bad=0;const L=[];
+const t=document.createTreeWalker(b,4);while(t.nextNode()&&L.length<160){const p=t.currentNode.parentElement;if(!t.currentNode.data.trim()||!p||/SCRIPT|STYLE/.test(p.tagName))continue;const c=getComputedStyle(p);
+if(c.visibility=="hidden"||c.display=="none"||+c.opacity==0)continue;const g=document.createRange();g.selectNodeContents(t.currentNode);const q=g.getBoundingClientRect(),z=parseFloat(c.fontSize)||99;if(!q.width||!q.height)continue;
+m=Math.min(m,z);M=Math.max(M,z);n+=Math.max(1,Math.round(q.height/(z*1.25)));L.push([q,p]);if(p.scrollWidth>p.clientWidth+1&&p.clientWidth&&c.overflowX!="visible")bad++}
+b.querySelectorAll("button,input,select,textarea,svg,canvas,img").forEach(e=>{const q=e.getBoundingClientRect();if(q.width&&q.height&&L.length<240&&getComputedStyle(e).visibility!="hidden")L.push([q,e])});
+for(const [q] of L)if(q.left<-1||q.top<-1||q.right>W+1||q.bottom>H+1)bad++;
+for(let i=0;i<L.length;i++)for(let j=i+1;j<L.length;j++){const [a,x]=L[i],[c,y]=L[j];if(x===y||x.contains(y)||y.contains(x))continue;const w=Math.min(a.right,c.right)-Math.max(a.left,c.left),h=Math.min(a.bottom,c.bottom)-Math.max(a.top,c.top);if(w>2&&h>3)bad++}
+parent.postMessage({lovi:1,w:Math.max(d.scrollWidth,b.scrollWidth),h:Math.max(d.scrollHeight,b.scrollHeight),bw:r.width,bh:r.height,iw:W,ih:H,m,M,n,bad},"*")},150))</script>"""
+GROW = {"S": (.7, .85), "M": (), "L": (1.15, 1.3, 1.45, 1.6, 1.8), "T": (1.12, 1.25, 1.4), "X": (1.3, 1.5, 1.7, 1.85, 2.0)}      # какие увеличения пробуем
 # измеряем сразу в нескольких рамках: где код поместился сам, а где вылез
 STAND = """<!DOCTYPE html><meta charset="utf-8"><body><script>let list=[];window.res=null;
 addEventListener("message",e=>{if(!e.data||!e.data.lovi)return;const n=list.findIndex(f=>f.contentWindow===e.source);if(n<0)return;res[n]=e.data});
@@ -72,18 +95,27 @@ class Page(QWebEnginePage):
     def javaScriptPrompt(self, *_):
         return False, ""
 
-    def javaScriptConsoleMessage(self, *_):
-        pass
+    asked = Signal(str)
+
+    def javaScriptConsoleMessage(self, _level, words, *_):
+        if words.startswith("lovi-ask:") and len(words) < 60_000:
+            self.asked.emit(words[9:])
+
+
+def zoom(measure, size):
+    kept = measure.get("zoom")
+    return max(.5, min(3.0, float(kept.get(size, 1.0)))) if isinstance(kept, dict) else 1.0
 
 
 def place(measure, size, part=None):
-    """Как вписать: (ширина рамки, высота, x, y, масштаб). measure: {w, h, m, ad}; part — (x, y) показанного куска."""
+    """Как вписать: (ширина рамки, высота, x, y, масштаб). measure: {w, h, m, ad, zoom}; part — (x, y) показанного куска."""
     w, h = SIZES[size]
     if part is not None:
         k = min(1.0, 11 / max(1, measure["m"]))
         return measure["w"], measure["h"], part[0], part[1], k
     if size in measure["ad"]:
-        return w, h, 0, 0, 1.0
+        k = zoom(measure, size)          # рамка меньше плитки, а картинка увеличена: всё вырастает вместе, пустоты не остаётся
+        return w / k, h / k, 0, 0, k
     a, b = measure["w"], measure["h"]
     if measure["ad"]:                # подстраивается, но в эту плитку сам не влез: берём ближайшую, где влез, и уменьшаем
         a, b = max((SIZES[s] for s in measure["ad"]), key=lambda c: min(1.0, w / c[0], h / c[1]) * c[0] * c[1] / 1e6 + min(1.0, w / c[0], h / c[1]))
@@ -105,6 +137,7 @@ def best(measure):
 
 class View(QWebEngineView):
     """Готовый виджет на столе или в предпросмотре."""
+    got = Signal(str)                  # ответ из сети пришёл из другого потока
 
     def __init__(self, parent=None, radius=28):
         super().__init__(parent)
@@ -112,6 +145,9 @@ class View(QWebEngineView):
         self.setContextMenuPolicy(Qt.NoContextMenu)
         self.setPage(Page(self))
         self.up, self.wait = False, []
+        self.memory, self.keep = None, lambda kept: None        # что виджет запомнил и куда это сложить
+        self.page().asked.connect(self.serve)
+        self.got.connect(self.run)
         self.page().loadFinished.connect(self.ready)
         self.page().renderProcessTerminated.connect(self.fell)
         self.falls, self.code, self.fit_ = 0, "", None
@@ -127,10 +163,44 @@ class View(QWebEngineView):
     def run(self, line):
         self.page().runJavaScript(line) if self.up else self.wait.append(line)
 
+    def serve(self, line):
+        """Виджет что-то просит у программы."""
+        try:
+            what, ident, data = json.loads(line)
+            ident = int(ident)
+        except (ValueError, TypeError):
+            return
+        say = lambda body=None, bad="": "reply(%d,%s,%s)" % (ident, json.dumps(body), json.dumps(bad))
+        if what == "load":
+            return self.run(say(self.memory))
+        if what == "save":
+            kept = net.clean(data)
+            if kept is None and data is not None:
+                return self.run(say(None, "Слишком много данных"))
+            self.memory = kept
+            self.keep(kept)
+            return self.run(say(True))
+        if what != "get":
+            return
+        allowed, back = net.hosts(self.code), self.got
+
+        def work():
+            try:
+                line = say(net.get(data, allowed))
+            except net.Refused as error:
+                line = say(None, str(error))
+            except Exception:
+                line = say(None, "Не получилось")
+            try:
+                back.emit(line)
+            except RuntimeError:       # виджет уже убрали
+                pass
+        threading.Thread(target=work, daemon=True).start()
+
     def put(self, code, fit):
         self.code, self.fit_ = code, fit
         self.run("fit(%s)" % ",".join(f"{v:.4f}" for v in fit))
-        self.run("put(%s)" % json.dumps(POLICY + code))
+        self.run("put(%s)" % json.dumps(POLICY + HELP + code))
 
     def move_to(self, fit):
         self.fit_ = fit
@@ -174,7 +244,7 @@ class Measure(QObject):
 
     def probe(self):
         self.left = 60
-        self.view.page().runJavaScript(f"probe({json.dumps(POLICY + self.code + RULER)},{json.dumps(self.sizes)})")
+        self.view.page().runJavaScript(f"probe({json.dumps(POLICY + HELP + self.code + RULER)},{json.dumps(self.sizes)})")
         self.clock.start()
 
     def peek(self):
@@ -184,7 +254,7 @@ class Measure(QObject):
         if self.left <= 0:
             self.clock.stop()
             self.again()
-            self.finish(None)
+            self.finish(self.kept if stage == 3 else None)
 
     def again(self):
         """Код завис (вечный цикл): снимаем его процесс и заводим чистую страницу."""
@@ -205,10 +275,26 @@ class Measure(QObject):
             stiff = all(abs(one["bw"] - got[0]["bw"]) < 1 for one in got)          # ширина задана в пикселях: окно ему не указ
             fits = [] if stiff else [name for name, one in zip(SIZES, got) if one["w"] <= one["iw"] + 2 and one["h"] <= one["ih"] + 2]
             if fits:
-                return self.finish({"w": SIZES[fits[0]][0], "h": SIZES[fits[0]][1], "m": small, "ad": fits})
+                self.kept = {"w": SIZES[fits[0]][0], "h": SIZES[fits[0]][1], "m": small, "ad": fits, "zoom": {}}
+                by = dict(zip(SIZES, got))
+                self.home = by.get("M") if "M" in fits else by[fits[0]]
+                if by["X"]["M"] > self.home["M"] * 1.25 or by["L"]["M"] > self.home["M"] * 1.25:
+                    return self.finish(self.kept)            # автор сам продумал большие размеры: не вмешиваемся
+                self.tries = [(name, k) for name in fits for k in GROW[name] if k > 1 or by[name]["bad"] > self.home["bad"]]
+                if not self.tries:
+                    return self.finish(self.kept)
+                self.stage, self.sizes = 3, [(round(SIZES[name][0] / k), round(SIZES[name][1] / k)) for name, k in self.tries]
+                return self.probe()
             wide = int(max(1, min(6000, got[0]["w"] if stiff else min(one["w"] for one in got))))
             self.stage, self.sizes = 2, [(wide, 40)]
             return self.probe()
+        if stage == 3:                       # самое большое увеличение, при котором всё цело и строк не прибавилось
+            for (name, k), one in zip(self.tries, got):
+                fine = one["w"] <= one["iw"] + 1 and one["h"] <= one["ih"] + 1 and one["bad"] <= self.home["bad"] and one["n"] <= self.home["n"]
+                old = self.kept["zoom"].get(name)
+                if fine and (old is None or k > old):
+                    self.kept["zoom"][name] = k
+            return self.finish(self.kept)
         self.finish({"w": int(min(6000, max(1, got[0]["w"]))), "h": int(min(6000, max(1, got[0]["h"]))), "m": float(got[0]["m"]), "ad": []})
 
     def finish(self, found):

@@ -41,10 +41,10 @@ def desktop_level(widget):
 
 
 class Paper:
-    """Размытые обои под стеклом. Считаем один раз на экран, дальше только вырезаем."""
+    """Обои экрана: чёткие для предпросмотра и размытые под стекло. Считаем один раз на экран, дальше только вырезаем."""
 
     def __init__(self):
-        self.kept, self.name, self.asked = {}, None, 0.0
+        self.kept, self.name, self.asked, self.sharp = {}, None, 0.0, {}
 
     def source(self):
         if time.monotonic() - self.asked > 20 or self.name is None:
@@ -55,7 +55,7 @@ class Paper:
             except Exception:
                 name = ""
             if name != self.name:
-                self.name, self.kept = name, {}
+                self.name, self.kept, self.sharp = name, {}, {}
         return self.name
 
     def under(self, screen):
@@ -66,22 +66,51 @@ class Paper:
             self.kept[key] = self.blur(name, size) if name else None
         return self.kept[key]
 
+    def clear(self, screen):
+        """Те же обои без размытия, шириной до 1600 точек, или None."""
+        name, size = self.source(), screen.geometry().size()
+        key = screen.name(), size.width(), size.height()
+        if key not in self.sharp:
+            self.sharp[key] = self.fetch(name, size, min(1.0, 1600 / max(1, size.width()))) if name else None
+        return self.sharp[key]
+
     @staticmethod
-    def blur(name, size):
+    def fetch(name, size, share):
         reader = QImageReader(name)
         reader.setAutoTransform(True)
         full = reader.size()
-        w, h = max(1, size.width() // 4), max(1, size.height() // 4)
+        w, h = max(1, round(size.width() * share)), max(1, round(size.height() * share))
         if full.isValid() and full.width() and full.height():
             k = max(w / full.width(), h / full.height())
             reader.setScaledSize(full * k)
         image = reader.read()
         if image.isNull():
             return None
-        image = image.convertToFormat(QImage.Format_RGB32).copy((image.width() - w) // 2, (image.height() - h) // 2, w, h)
-        for _ in range(2):          # дважды уменьшить и вернуть: мягко и быстро
-            image = image.scaled(max(1, w // 9), max(1, h // 9), Qt.IgnoreAspectRatio, Qt.SmoothTransformation).scaled(w, h, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
-        return image
+        return image.convertToFormat(QImage.Format_RGB32).copy((image.width() - w) // 2, (image.height() - h) // 2, w, h)
+
+    @classmethod
+    def blur(cls, name, size):
+        """Три прохода усреднения по строкам и столбцам: почти гауссово размытие, без квадратов."""
+        import numpy as np
+        image = cls.fetch(name, size, .25)
+        if image is None:
+            return None
+        w, h = image.width(), image.height()
+        field = np.frombuffer(image.constBits(), np.uint8).reshape(h, image.bytesPerLine())[:, :w * 4].reshape(h, w, 4).astype(np.float32)
+        reach = max(2, w // 46)
+        for _ in range(3):
+            for axis in (0, 1):
+                pads = [(0, 0)] * 3
+                pads[axis] = reach + 1, reach
+                total = np.cumsum(np.pad(field, pads, mode="edge"), axis=axis, dtype=np.float64)
+                far, near = [slice(None)] * 3, [slice(None)] * 3
+                far[axis], near[axis] = slice(2 * reach + 1, None), slice(None, -2 * reach - 1)
+                field = ((total[tuple(far)] - total[tuple(near)]) / (2 * reach + 1)).astype(np.float32)
+        out = np.ascontiguousarray(np.clip(field + .5, 0, 255).astype(np.uint8))
+        return QImage(out.data, w, h, w * 4, QImage.Format_RGB32).copy()
+
+
+PAPER = Paper()          # одни на всю программу: размыть обои — самое долгое в открытии виджетов
 
 
 def plate(p, box, look, paper=None, spot=None, radius=ROUND):
@@ -105,77 +134,121 @@ def plate(p, box, look, paper=None, spot=None, radius=ROUND):
 
 
 class Handles(QWidget):
-    """Кнопки поверх виджета: взяться, размер, убрать. Видны, пока мышь над виджетом."""
+    """Капсула с кнопками. Стоит снаружи, над виджетом: содержимое под ней не прячется."""
+    HIGH, AWAY = 34, 6
+    WORDS = {"x": "Убрать", "size": "Другой размер", "grip": "Передвинуть", "edit": "Изменить"}
 
     def __init__(self, tile):
-        super().__init__(tile)
-        self.tile, self.hot, self.t, self.anim = tile, "", 0.0, None
+        super().__init__(tile, Qt.FramelessWindowHint | Qt.Tool | Qt.NoDropShadowWindowHint | Qt.WindowDoesNotAcceptFocus)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)
+        self.tile, self.hot, self.t, self.anim, self.on = tile, "", 0.0, None, False
         self.setMouseTracking(True)
-        self.setFixedHeight(30)
-        self.hide()
+        self.later = QTimer(self)                      # мышь идёт от виджета к кнопкам: не прячемся сразу
+        self.later.setSingleShot(True)
+        self.later.setInterval(260)
+        self.later.timeout.connect(self.check)
 
     def cells(self):
-        w, out = self.width(), {"x": QRectF(self.width() - 28, 1, 28, 28)}
-        if len(self.tile.sizes()) > 1:
-            wide = 62 if self.tile.one["s"] == "T" else 32
-            out["size"] = QRectF(w - 28 - 6 - wide, 1, wide, 28)
-        if self.tile.own:
-            out["grip"] = QRectF(0, 1, 44, 28)
+        x, out = 3.0, {}
+        wide = {"grip": 38, "size": 62 if self.tile.one["s"] == "T" else 34}
+        for key in ["grip"] + (["size"] if len(self.tile.sizes()) > 1 else []) + (["edit"] if self.tile.own else []) + ["x"]:
+            out[key] = QRectF(x, 3, wide.get(key, 32), self.HIGH - 6)
+            x = out[key].right() + 2
         return out
 
     def appear(self, on):
+        self.later.stop()
+        if on == self.on and (on or not self.isVisible()):
+            return
+        self.on = on
         halt(self.anim)
         if on:
             self.place()
             self.show()
             self.raise_()
-        self.anim = animate(self, self.t, float(on), 150, self.go, QEasingCurve.OutCubic, None if on else self.hide)
+        self.anim = animate(self, self.t, float(on), 170, self.go, QEasingCurve.OutCubic, None if on else self.hide)
+
+    def check(self):
+        at = self.cursor().pos()
+        if not self.tile.held and not self.tile.geometry().contains(at) and not self.geometry().contains(at):
+            self.appear(False)
+            self.tile.rest()
 
     def place(self):
-        wide = min(self.tile.width() - 18, 180 if self.tile.own else 110)
-        self.setGeometry(self.tile.width() - 9 - wide, 9, wide, 30)
+        """Над виджетом по центру; если сверху край экрана — под ним."""
+        w, box = round(self.cells()["x"].right()) + 3, self.tile.geometry()
+        area = self.tile.screen().availableGeometry()
+        y = box.top() - self.AWAY - self.HIGH
+        if y < area.top():
+            y = box.bottom() + 1 + self.AWAY
+            if y + self.HIGH > area.bottom():
+                y = box.top() + self.AWAY
+        x = max(area.left() + 4, min(area.right() - 4 - w, box.center().x() - w // 2))
+        self.setGeometry(x, y, w, self.HIGH)
 
     def go(self, value):
         self.t = value
         self.update()
 
+    def under(self, event):
+        return next((k for k, b in self.cells().items() if b.contains(event.position())), "")
+
     def mouseMoveEvent(self, event):
         if self.tile.held:
             return self.tile.mouseMoveEvent(event)
-        self.hot = next((k for k, b in self.cells().items() if b.contains(event.position())), "")
+        self.hot = self.under(event)
         self.setCursor({"grip": Qt.OpenHandCursor, "": Qt.ArrowCursor}.get(self.hot, Qt.PointingHandCursor))
-        self.setToolTip({"x": "Убрать", "size": "Другой размер", "grip": "Передвинуть"}.get(self.hot, ""))
+        self.setToolTip(self.WORDS.get(self.hot, ""))
         self.update()
 
+    def enterEvent(self, _):
+        self.later.stop()
+
+    def leaveEvent(self, _):
+        self.hot = ""
+        self.update()
+        self.later.start()
+
     def mousePressEvent(self, event):
-        key = next((k for k, b in self.cells().items() if b.contains(event.position())), "")
-        if key == "grip" or not key:
+        if event.button() == Qt.LeftButton and self.under(event) in ("grip", ""):
             self.tile.grab_it(event.globalPosition().toPoint())
 
     def mouseReleaseEvent(self, event):
         if self.tile.held:
             return self.tile.mouseReleaseEvent(event)
-        key = next((k for k, b in self.cells().items() if b.contains(event.position())), "")
+        key, desk = self.under(event), self.tile.desk
         if key == "x":
-            self.tile.desk.remove(self.tile)
+            desk.remove(self.tile)
         elif key == "size":
-            self.tile.desk.next_size(self.tile)
+            desk.next_size(self.tile)
+        elif key == "edit":
+            desk.edit(self.tile)
 
     def paintEvent(self, _):
         p = painter(self)
         p.setOpacity(self.t)
+        p.translate(0, (1 - self.t) * 5)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#0B0B0C"))
+        p.drawRoundedRect(QRectF(self.rect()), self.HIGH / 2, self.HIGH / 2)
         for key, box in self.cells().items():
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor(20, 18, 17, 235 if self.hot == key else 196))
-            p.drawRoundedRect(box, 14, 14)
+            if self.hot == key:
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(255, 255, 255, 36))
+                p.drawRoundedRect(box, 14, 14)
             if key == "size":
-                text(p, box, shelf.NAMES[self.tile.one["s"]], 11, "#FFFFFF", 700)
-            elif key == "x":
-                art.sign(p, "x", box.adjusted(8, 8, -8, -8), "#FFFFFF")
-            else:
+                text(p, box, shelf.NAMES[self.tile.one["s"]], 11.5, "#FFFFFF", 700)
+            elif key == "grip":
+                p.setPen(Qt.NoPen)
                 p.setBrush(QColor("#FFFFFF"))
-                for n in range(3):
-                    p.drawEllipse(QRectF(box.center().x() - 9 + n * 7, box.center().y() - 1.6, 3.4, 3.4))
+                for n in range(6):
+                    p.drawEllipse(QRectF(box.center().x() - 7.6 + n % 3 * 6, box.center().y() - 4.6 + n // 3 * 6, 3.2, 3.2))
+            else:
+                side = 14 if key == "edit" else 12
+                at = box.center()
+                art.sign(p, key, QRectF(at.x() - side / 2, at.y() - side / 2, side, side), "#FFFFFF")
 
 
 class Tile(QWidget):
@@ -197,6 +270,8 @@ class Tile(QWidget):
         if self.own:
             from .web import View
             self.view = View(self, ROUND)
+            self.view.memory = one["data"].get("kept")
+            self.view.keep = self.keep
             self.view.installEventFilter(self)
         self.handles = Handles(self)
         self.alive = QTimer(self)
@@ -252,8 +327,23 @@ class Tile(QWidget):
                 item.setPalette(palette)
                 item.setStyleSheet(f"background: transparent; border: 0; color: {ink}; font-size: 14px; font-weight: 600; padding: 0 {0 if many else 12}px; selection-background-color: {T["ac"]};")
                 item.show()
-        self.handles.place()
+        if self.handles.isVisible():
+            self.handles.place()
         self.update()
+
+    def moveEvent(self, _):
+        if getattr(self, "handles", None) and self.handles.isVisible():
+            self.handles.place()
+
+    def hideEvent(self, _):
+        if getattr(self, "handles", None):
+            self.handles.on = False
+            self.handles.hide()
+
+    def keep(self, kept):
+        """Виджет просит запомнить: переживёт перезапуск."""
+        self.one["data"]["kept"] = kept
+        self.desk.later.start()
 
     def note(self, words):
         self.one["data"]["text"] = words[:4000]
@@ -295,9 +385,7 @@ class Tile(QWidget):
             self.update()
 
     def leaveEvent(self, _):
-        if not self.rect().contains(self.mapFromGlobal(self.cursor().pos())):
-            self.handles.appear(False)
-            self.rest()
+        self.handles.later.start()
         if self.kind and self.kind.hot:
             self.kind.hot = ""
             self.update()
@@ -313,6 +401,7 @@ class Tile(QWidget):
                 self.moved = True
                 self.move(self.held[1] + shift)
                 self.update()
+                self.desk.carry(self)
             return
         hot = self.spot_at(event.position())
         if self.kind and hot != self.kind.hot:
@@ -405,7 +494,9 @@ class Desk(QObject):
 
     def __init__(self, host):
         super().__init__(host)
-        self.host, self.state, self.tiles, self.paper, self.pet = host, shelf.load(), {}, Paper(), None
+        self.host, self.state, self.tiles, self.paper, self.pet = host, shelf.load(), {}, PAPER, None
+        self.wanted = None                 # какой свой виджет просят изменить
+        self.field = None                  # сетка появляется с первым переносом
         self.pulse = QTimer(self)
         self.pulse.setInterval(BEAT)
         self.pulse.timeout.connect(self.beat)
@@ -419,6 +510,36 @@ class Desk(QObject):
         QGuiApplication.styleHints().colorSchemeChanged.connect(self.system_changed)
         self.show_all()
         self.pet_sync()
+        self.ruler, self.queue = None, []
+        QTimer.singleShot(6000, self, self.refit)
+
+    def refit(self):
+        """Свои виджеты прежних версий: примеряем заново, чтобы большие размеры не пустовали."""
+        self.queue = [one for one in (*self.state["all"], *self.state["mine"]) if one.get("k", "html") == "html"
+                      and isinstance((one.get("data") or one).get("fit"), dict) and (one.get("data") or one)["fit"].get("ad") and "zoom" not in (one.get("data") or one)["fit"]][:12]
+        self.refit_next()
+
+    def refit_next(self):
+        if not self.queue:
+            if self.ruler is not None:
+                self.ruler.deleteLater()
+                self.ruler = None
+            return
+        if self.ruler is None:
+            from .web import Measure
+            self.ruler = Measure(self)
+            self.ruler.done.connect(self.refitted)
+        one = self.queue[0]
+        self.ruler.take((one.get("data") or one)["code"])
+
+    def refitted(self, found):
+        one = self.queue.pop(0)
+        body = one.get("data") or one
+        body["fit"] = found if found and found["ad"] else {**body["fit"], "zoom": {}}
+        self.later.start()
+        if one.get("id") in self.tiles:
+            self.tiles[one["id"]].dress()
+        self.refit_next()
 
     def system_changed(self, *_):
         if self.state["tone"] == "system":
@@ -444,12 +565,14 @@ class Desk(QObject):
         self.pet_sync()
         self.changed.emit()
 
-    def pet_open(self):
+    def pet_open(self, edit=""):
         self.open_tool()
         page = self.host.tools.page
         if page is not None and page.key == "widget":
             page.tabs.select("pet")
             page.turn("pet")
+            if edit:
+                page.room.change(edit)
 
     # --- экран и сетка ---
     def screen(self, one):
@@ -549,6 +672,7 @@ class Desk(QObject):
     def remove(self, tile):
         one = tile.one
         self.gone = one
+        tile.handles.hide()
         self.state["all"].remove(one)
         self.tiles.pop(one["id"], None)
         shelf.save(self.state)
@@ -594,18 +718,44 @@ class Desk(QObject):
             if self.resize(tile, sizes[(at + n) % len(sizes)]):
                 return
 
-    def settle(self, tile):
-        """Отпустили: виджет доезжает до ближайшей свободной клетки того экрана, над которым его отпустили."""
+    def aim(self, tile):
+        """Куда виджет встанет, если отпустить его сейчас: (экран, клетка или None)."""
         one, centre = tile.one, tile.geometry().center()
         screen = QGuiApplication.screenAt(centre) or self.screen(one)
-        origin, grid = self.origin(screen), self.grid(screen)
+        origin = self.origin(screen)
         near = (tile.x() - origin.x()) / shelf.CELL, (tile.y() - origin.y()) / shelf.CELL
-        was, one["screen"] = one["screen"], screen.name()
-        place = shelf.spot(self.state["all"], one, one["s"], grid, near)
+        rest = [o for o in self.state["all"] if o is not one]
+        return screen, shelf.spot(rest, dict(one, screen=screen.name()), one["s"], self.grid(screen), near)
+
+    def carry(self, tile):
+        """Виджет несут: рядом с ним проступает сетка и видно, куда он встанет."""
+        screen, place = self.aim(tile)
+        if self.field is None:
+            from .field import Field
+            self.field = Field()
+        origin = self.origin(screen)
+        goal = QRect(origin + QPoint(place[0], place[1]) * shelf.CELL, tile.size()) if place else None
+        if self.field.follow(screen.availableGeometry(), origin, self.grid(screen), tile.geometry(), goal, ROUND, self.ink(screen, tile.geometry())):
+            desktop_level(self.field)              # сетка под всеми виджетами, даже под тем, что несут
+            if not WINDOWS:
+                tile.raise_()
+
+    def ink(self, screen, box):
+        """Краска сетки: тёмная, если обои под виджетом светлые."""
+        paper = self.paper.under(screen)
+        if paper is None:
+            return "#ffffff"
+        k, at = paper.width() / max(1, screen.geometry().width()), box.center() - screen.geometry().topLeft()
+        spot = QPoint(max(0, min(paper.width() - 1, int(at.x() * k))), max(0, min(paper.height() - 1, int(at.y() * k))))
+        return "#1d1b18" if QColor(paper.pixel(spot)).lightness() > 158 else "#ffffff"
+
+    def settle(self, tile):
+        """Отпустили: виджет доезжает до ближайшей свободной клетки того экрана, над которым его отпустили."""
+        one, (screen, place) = tile.one, self.aim(tile)
         if place:
-            one["x"], one["y"] = place
-        else:
-            one["screen"] = was
+            one.update(screen=screen.name(), x=place[0], y=place[1])
+        if self.field is not None:
+            self.field.land()
         tile.glide(self.corner(one))
         shelf.save(self.state)
 
@@ -613,6 +763,21 @@ class Desk(QObject):
         now = time.monotonic()
         for tile in list(self.tiles.values()):
             tile.beat(now)
+
+    def edit(self, tile):
+        """Открыть свой виджет в мастерской: поправленный встанет на то же место."""
+        self.wanted = tile.one
+        self.open_tool()
+        self.changed.emit()
+
+    def rewrite(self, one, fresh):
+        """Новый код на место старого."""
+        one["data"].update({k: fresh[k] for k in ("name", "code", "fit", "part")})
+        tile = self.tiles.get(one["id"])
+        if tile is not None and (one["s"] == fresh["s"] or not self.resize(tile, fresh["s"])):
+            tile.fit()
+        shelf.save(self.state)
+        self.changed.emit()
 
     def open_tool(self):
         self.host.wake()
@@ -626,6 +791,10 @@ class Desk(QObject):
             self.pet.timer.stop()
             self.pet.close()
             self.pet = None
+        if self.field is not None:
+            self.field.leave()
+            self.field.close()
+            self.field = None
         for tile in self.tiles.values():
             tile.close()
         self.tiles = {}

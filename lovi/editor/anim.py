@@ -40,6 +40,23 @@ def progress(clip, t):
     return came, stays
 
 
+# переходы между клипами главной дорожки: то же движение, но под новым клипом ещё виден прошлый
+JOINS = (("", "Без перехода"), ("fade", "Растворение"), ("right", "Сдвиг"), ("up", "Снизу"), ("shrink", "Наезд"), ("blur", "Размытие"), ("wipe", "Шторка"), ("circle", "Круг"), ("flash", "Вспышка"), ("glitch", "Глитч"),
+         ("spin", "Вихрь"), ("pixel", "Пиксели"))
+
+
+def joined(clip, t):
+    """Насколько прошёл переход в клип: 1 — закончился."""
+    return clamp((t - clip.start) / min(clip.join_dur, clip.dur)) if clip.join and clip.track == "main" else 1.0
+
+
+def enter(painter, canvas, box, image, clip, came, stays, passed):
+    """Клип на кадре: сначала переход, потом своё появление и исчезание."""
+    if passed < 1:
+        return draw(painter, canvas, box, image, clip.join, passed, clip.anim_out, stays)
+    draw(painter, canvas, box, image, clip.anim_in, came, clip.anim_out, stays)
+
+
 def _soften(image, p, mode):
     """Размытие и пиксели: уменьшаем картинку и растягиваем обратно."""
     full = max(1, image.width())
