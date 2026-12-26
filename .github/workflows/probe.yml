@@ -16,5 +16,5 @@ jobs:
       - shell: pwsh
         run: |
           $env:PYTHONIOENCODING='utf-8'; $env:QT_QPA_PLATFORM='offscreen'
-          python -W ignore real.py 2>&1 | Select-String -CaseSensitive -NotMatch 'ERROR:' | ForEach-Object { "$_" }
+          python -u -W ignore real.py 2>&1 | Select-String -CaseSensitive -NotMatch 'ERROR:' | ForEach-Object { "$_" }
           exit 0
