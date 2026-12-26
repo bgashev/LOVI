@@ -312,6 +312,42 @@ class Live(unittest.TestCase):
                 d.bar.tick()
         self.assertGreater(d.bar.row.shown, .9)
 
+    def test_when_shown(self):
+        """Всегда, кроме развёрнутых окон или только на столе. Мышь у края зовёт док, если разрешили."""
+        screen = 0, 0, 1920, 1080
+        small, big, film, other = (200, 100, 900, 700, False, True), (-8, -8, 1936, 1056, True, True), (0, 0, 1920, 1080, False, False), (1920, 0, 1920, 1080, True, True)
+        for front, rows, wanted in (("", [], "desk"), ("desk", [big], "desk"), ("", [small, big], "window"), ("", [big, small], "big"), ("", [film], "full"), ("", [other], "desk"), ("", [other, small], "window")):
+            self.assertEqual(win.sight(front, rows, screen), wanted, (front, rows))
+        d = self.dock
+        d.pin_paths([self.file("a.exe")])
+        d.set(on=True)
+        b, now = d.bar, ["desk"]
+
+        def lives(at=QPoint(10, 10)):
+            with mock.patch.object(win, "look", lambda *_: now[0]), mock.patch.object(bar.QCursor, "pos", return_value=at):
+                for _ in range(80):
+                    b.last -= .03
+                    b.tick()
+            return b.row.shown > .5
+        table = {"always": (True, True, True), "big": (True, True, False), "desk": (True, False, False)}
+        for show, answers in table.items():
+            d.set(show=show)
+            for now[0], wanted in zip(("desk", "window", "big"), answers):
+                self.assertEqual(lives(), wanted, (show, now[0]))
+        edge = b.mapToGlobal(QPoint(b.width() // 2, b.height() - 1))
+        self.assertTrue(lives(edge))                                             # спрятан, но мышь позвала
+        d.set(peek=False)
+        self.assertFalse(lives(edge))
+        now[0] = None                                                            # открыли «Пуск»: остаётся как было
+        self.assertFalse(lives())
+        d.set(show="always", peek=True, top=False)
+        now[0] = "window"
+        self.assertTrue(lives())
+        self.assertFalse(b.over)
+        lives(edge)
+        self.assertTrue(b.over)
+        d.set(on=False)
+
     def test_place(self):
         """Высота над краем, сдвиг вдоль края и панель задач: док стоит где просили и весь на экране."""
         d = self.dock
@@ -370,6 +406,50 @@ class Live(unittest.TestCase):
             self.dock.heal()
             self.assertEqual(calls, [(True, 2)])
             self.dock.set(on=False)
+
+
+class Icons(unittest.TestCase):
+    """Значки чужих программ: окно их не ждёт, сначала то, что видно."""
+
+    def test_scrolled_list(self):
+        order = []
+
+        def slow(item):
+            order.append(item["id"])
+            time.sleep(.03)
+            image = faces.blank()
+            image.fill(0xFFAA3311)
+            return image
+        items = [{**shelf.one("app", f"/нет/{n}", f"Программа {n}"), "id": f"m:{n}"} for n in range(300)]
+        with mock.patch.object(faces, "picture", slow), mock.patch.object(faces.Album, "file", lambda self, item: None):
+            album = faces.Album(True)
+            for item in items:                                          # пролистали всё разом
+                album.get(item)
+            self.assertLessEqual(len(album.queue), album.LINE)
+            seen = {i["id"] for i in items[-12:]}
+            album.only(seen)
+            worst, end = 0.0, time.time() + 5
+            while album.waits() and time.time() < end:
+                began = time.perf_counter()
+                album.work()
+                worst = max(worst, time.perf_counter() - began)
+                time.sleep(.004)
+            self.assertEqual({k for k, mono in album.kept if not mono}, seen)
+            self.assertLessEqual(len(order), 13)
+            self.assertLess(worst, .02)                                 # шаг в окне короче кадра, хотя один значок делается 30 мс
+
+    def test_one_bad_program(self):
+        def bad(item):
+            raise OSError("нет доступа")
+        with mock.patch.object(faces, "picture", bad), mock.patch.object(faces.Album, "file", lambda self, item: None):
+            album = faces.Album(True)
+            item = shelf.one("app", "/нет", "Кривая")
+            album.get(item)
+            end = time.time() + 3
+            while album.waits() and time.time() < end:
+                album.work()
+                time.sleep(.01)
+            self.assertIsNotNone(album.get(item))
 
 
 class Page(unittest.TestCase):

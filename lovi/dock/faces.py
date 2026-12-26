@@ -2,15 +2,18 @@
 import configparser
 import math
 import os
+import threading
 import time
+from collections import OrderedDict, deque
 
+import numpy as np
 from PySide6.QtCore import QFileInfo, QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QIcon, QImage, QImageReader, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import QColor, QImage, QImageReader, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QFileIconProvider
 
 from ..hotkey import art
 from ..studio import text
-from . import shelf
+from . import shelf, win
 
 SIDE = 192
 PICTURES = (".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".tif", ".tiff")
@@ -50,14 +53,11 @@ def trimmed(image):
     w, h = image.width(), image.height()
     if w < 100:
         return image
-    step = max(1, w // 64)
-    if any(image.pixelColor(x, y).alpha() > 8 for x in range(0, w, step) for y in range(0, h, step) if x > w * .38 or y > h * .38):
+    seen = np.frombuffer(image.constBits(), np.uint8).reshape(h, image.bytesPerLine() // 4, 4)[:, :w, 3] > 8
+    if seen[:, int(w * .38) + 1:].any() or seen[int(h * .38) + 1:].any():
         return image
-    side = 1
-    for x in range(0, int(w * .4), 2):
-        for y in range(0, int(h * .4), 2):
-            if image.pixelColor(x, y).alpha() > 8:
-                side = max(side, x + 2, y + 2)
+    rows, columns = np.flatnonzero(seen.any(1)), np.flatnonzero(seen.any(0))
+    side = int(max(rows[-1], columns[-1])) + 1 if len(rows) else 1
     return image.copy(0, 0, side, side) if side > 4 else image
 
 
@@ -73,6 +73,9 @@ def onto(image, room=1.0):
 
 
 def system_icon(path):
+    if win.WINDOWS:
+        image = win.file_icon(path)
+        return None if image is None else onto(trimmed(image))
     icon = QFileIconProvider().icon(QFileInfo(path))
     if icon.isNull():
         return None
@@ -91,7 +94,11 @@ def link_icon(path):
     if not file or not os.path.exists(file):
         return None
     if file.lower().endswith(".ico"):
-        image = QIcon(file).pixmap(256, 256).toImage()
+        reader, image = QImageReader(file), QImage()
+        for n in range(max(1, reader.imageCount())):                    # в .ico несколько размеров: нужен крупный
+            reader.jumpToImage(n)
+            one = reader.read()
+            image = one if one.width() > image.width() else image
         return None if image.isNull() else onto(trimmed(image))
     return system_icon(file)
 
@@ -187,10 +194,14 @@ def grey(image):
 
 
 class Album:
-    """Готовые значки: с диска, а новые рисуем по одному, чтобы док не ждал."""
+    """Готовые значки. Чужие достаём у Windows в стороне, окно их не ждёт. Первым делаем то, что попросили последним:
+    список пролистали — нужны значки, которые видно сейчас, а не те, что промелькнули."""
+    LINE, REST = 60, 15.0           # сколько просьб помним; сколько секунд поток ждёт новых
 
-    def __init__(self):
-        self.kept, self.queue = {}, []
+    def __init__(self, aside=None):
+        self.kept, self.queue, self.made = {}, OrderedDict(), deque()
+        self.aside = win.WINDOWS if aside is None else aside
+        self.lock, self.doing, self.thread, self.age = threading.Condition(), set(), None, 0
 
     def file(self, item):
         stamp = 0
@@ -206,27 +217,89 @@ class Album:
         key = item["id"], mono
         if key in self.kept:
             return self.kept[key]
-        if item not in self.queue:
-            self.queue.append(item)
+        with self.lock:
+            if item["id"] not in self.doing:
+                self.queue[item["id"]] = item
+                self.queue.move_to_end(item["id"])
+                while len(self.queue) > self.LINE:
+                    self.queue.popitem(last=False)
         return None
 
-    def work(self):
-        """Приготовить один значок. True — что-то сделали."""
-        if not self.queue:
-            return False
-        item, image = self.queue.pop(0), None
-        file = self.file(item) if item["k"] != "tool" else None        # у инструментов значок зависит от темы
+    def only(self, names):
+        """Из списка сейчас видно только это: остальные его значки подождут."""
+        with self.lock:
+            for key in [k for k in self.queue if k[:2] in ("m:", "t:") and k not in names]:
+                del self.queue[key]
+
+    def waits(self):
+        """Есть ли что ждать."""
+        return bool(self.queue or self.doing or self.made)
+
+    @staticmethod
+    def far(item):
+        """За этим значком надо идти к системе или на диск."""
+        return item["k"] in ("app", "file")
+
+    def make(self, item):
+        file, image = self.file(item) if self.far(item) else None, None
         if file is not None and file.exists():
             image = QImage(str(file))
         if image is None or image.isNull():
             image = picture(item)
             if file is not None and not item["id"].startswith("x:"):
-                image.save(str(file))
-        self.kept[item["id"], False] = QPixmap.fromImage(image)
-        self.kept[item["id"], True] = QPixmap.fromImage(grey(image))
-        return True
+                image.save(str(file), "PNG", 90)                        # 90 — почти без сжатия, зато быстро
+        return image, grey(image)
+
+    def keep(self, name, pair):
+        self.kept[name, False], self.kept[name, True] = (QPixmap.fromImage(one) for one in pair)
+
+    def work(self):
+        """Шаг в окне программы: забрать готовое и сделать одно лёгкое. Отдаёт имена того, что появилось."""
+        fresh = []
+        while self.made and len(fresh) < 6:
+            age, name, pair = self.made.popleft()
+            with self.lock:
+                self.doing.discard(name)
+            if age == self.age:
+                self.keep(name, pair)
+                fresh.append(name)
+        with self.lock:
+            near = next((k for k in reversed(self.queue) if not (self.aside and self.far(self.queue[k]))), None)
+            item = self.queue.pop(near) if near is not None else None
+            if self.aside and self.queue:
+                if self.thread is None or not self.thread.is_alive():
+                    self.thread = threading.Thread(target=self.run, daemon=True)
+                    self.thread.start()
+                self.lock.notify()
+        if item is not None:
+            self.keep(near, self.make(item))
+            fresh.append(near)
+        return fresh
+
+    def run(self):
+        """Сторонний поток."""
+        win.quiet_com()
+        while True:
+            with self.lock:
+                name = next((k for k in reversed(self.queue) if self.far(self.queue[k])), None)
+                if name is None:
+                    if not self.lock.wait(self.REST):
+                        self.thread = None
+                        return
+                    continue
+                item, age = self.queue.pop(name), self.age
+                self.doing.add(name)
+            try:
+                pair = self.make(item)
+            except Exception:                                           # одна кривая программа не лишит значков остальные
+                image = signed("app", TONES[0], (item["name"] or "?")[:1].upper())
+                pair = image, grey(image)
+            self.made.append((age, name, pair))
+            time.sleep(.002)
 
     def drop(self, name=None):
+        if name is None:
+            self.age += 1                                               # то, что ещё делается, уже устарело
         for key in [k for k in self.kept if name is None or k[0] == name]:
             del self.kept[key]
 

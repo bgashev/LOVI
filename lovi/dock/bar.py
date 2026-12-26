@@ -43,13 +43,14 @@ class Bar(QWidget):
         self.setAccessibleName("Dock")
         self.dock, self.row, self.album = dock, Row(), faces.Album()
         self.ghost, self.preview, self.fan = Ghost(), Preview(), Fan()
-        self.run, self.front, self.others = {}, 0, []             # значок → [(окно, заголовок)]; прочие открытые программы
+        self.run, self.front, self.others, self.tops = {}, 0, [], []             # значок → [(окно, заголовок)]; прочие открытые программы
         self.jumps, self.alarm = {}, set()
         self.press_, self.drag, self.keep, self.menu_ = None, None, False, None
         self.coming, self.deeds, self.deed = None, [], -1        # что несут снаружи; кнопки «Действия»; над какой кнопкой
         self.deed_t, self.deed_anim = 0.0, None
         self.last, self.clock, self.moving, self.level, self.full = time.monotonic(), 0.0, True, 0.0, False
-        self.shown, self.hidden_by, self.dwell, self.dwell_at = True, False, None, 0.0
+        self.shown, self.hidden_by, self.dwell, self.dwell_at = True, "", None, 0.0       # hidden_by: "full" — фильм или игра, "mode" — так просили в настройках
+        self.over, self.sight = True, "desk"                                              # поверх окон ли сейчас; что на экране
         self.sheet, self.meter, self.panel = None, win.Meter(), win.panel(self.screen_())
         self.heard.connect(self.windows)
         self.preview.picked.connect(self.raise_window)
@@ -110,7 +111,7 @@ class Bar(QWidget):
         self.compose()
         self.moving = True
         self.show()
-        win.top(self)
+        self.rank(self.state["top"], True)
 
     def compose(self):
         """Порядок значков: закреплённые, открытые, живые блоки."""
@@ -162,7 +163,7 @@ class Bar(QWidget):
         return os.path.basename(mine) == "update.exe" and road.startswith(os.path.dirname(mine) + os.sep)
 
     def windows(self, rows):
-        run, rest = {}, {}
+        run, rest, self.tops = {}, {}, [w for w, _, _ in rows]
         for window, title, road in rows:
             owner = next((i["id"] for i in self.state["items"] if i["k"] == "app" and self.belongs(i, road)), None)
             if owner is None:
@@ -245,8 +246,11 @@ class Bar(QWidget):
         touch = near and away - 12 <= depth < row.size * (1.9 if row.hot > .3 else 1.0) + 2 * PAD + away
         busy = bool(self.drag or self.coming or self.menu_ or self.preview.isVisible() or self.fan.isVisible())
         edge = near and depth < (row.size * 2 + 20 + away if row.shown > .5 else 4)
-        self.shown = not self.hidden_by and (busy or not self.state["hide"] or edge)
-        hot = along if touch and row.shown > .6 and not self.drag and not self.coming and not self.menu_ and not self.hidden_by else None
+        call = edge and self.state["peek"] if self.hidden_by == "mode" else edge
+        self.shown = self.hidden_by != "full" and (busy or call or not self.state["hide"] and not self.hidden_by)
+        if not self.state["top"]:                                 # живёт под окнами, а к мыши у края поднимается
+            self.rank(busy or self.state["peek"] and near and depth < (row.size * 2 + 20 + away if self.over else 4))
+        hot = along if touch and row.shown > .6 and not self.drag and not self.coming and not self.menu_ and self.shown and (self.over or win.under_hand(self)) else None
         if self.drag:
             hot = None
         moving = row.step(dt, self.state, self.length(), hot, self.shown)
@@ -275,7 +279,9 @@ class Bar(QWidget):
             self.dock.reserve()
         area = self.screen_().geometry()
         k = self.screen_().devicePixelRatio()
-        hidden = win.covered((round(area.left()), round(area.top()), round(area.width() * k), round(area.height() * k)))
+        spot = round(area.left()), round(area.top()), round(area.width() * k), round(area.height() * k)
+        self.sight = win.look(spot, self.tops) or self.sight
+        hidden = "full" if win.covered(spot) else self.asked()
         if hidden != self.hidden_by:
             self.hidden_by, self.moving = hidden, True
             if hidden:
@@ -284,8 +290,20 @@ class Bar(QWidget):
         if front != self.front:
             self.front, self.moving = front, True
             if front and not self.preview.isVisible():
-                win.top(self)
+                self.rank(self.over, True)
         self.dock.mind_taskbar()
+
+    def asked(self):
+        """Просили ли прятаться при том, что сейчас на экране."""
+        show = self.state["show"]
+        return "mode" if show == "desk" and self.sight != "desk" or show == "big" and self.sight in ("big", "full") else ""
+
+    def rank(self, over, again=False):
+        """Поверх окон или под ними."""
+        over = bool(over) or self.state["top"]
+        if over != self.over or again:
+            self.over = over
+            win.top(self) if over else win.low(self)
 
     def dwell_on(self, key):
         """Мышь задержалась на значке: показать его окна."""
