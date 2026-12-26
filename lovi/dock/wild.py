@@ -74,6 +74,7 @@ def stage(p, name, scene, v, high, edge, thick, top=False):
     """Сцена на своём месте. high — высота окна, edge — отступ от края, thick — высота сцены. Отдаёт места значков в окне."""
     scene.flip = top and name in MIRROR
     v.ground, v.top = edge + thick if top and not scene.flip else high - edge, top
+    v.high = high
     if not scene.flip:
         return scene.paint(p, v)
     p.save()
@@ -91,6 +92,7 @@ class View:
 
     def __init__(self, wide, ground, size, gap):
         self.wide, self.ground, self.size, self.gap = wide, ground, size, gap
+        self.high = 0                                                 # высота окна
         self.keys, self.x, self.big, self.near = [], {}, {}, {}      # порядок; середина; размер под мышью; близость мыши 0…1
         self.mouse, self.hot, self.speed = None, 0.0, 0.0            # где мышь, насколько она внутри, как быстро едет
         self.hits, self.t, self.dt = {}, 0.0, .016                   # сколько секунд назад щёлкнули; время; шаг
@@ -820,16 +822,41 @@ class Light(Scene):
     def middle(self, v):
         return v.size * .5 + 16
 
+    def glow(self, p, v, mx, my):
+        """Свет гаснет сам, не доходя до краёв окна: иначе видно ровный прямоугольный срез."""
+        s, k = v.size, 4                                              # вчетверо мельче: свет мягкий, разницы не видно
+        wide, high = math.ceil(v.wide / k), math.ceil((v.high or v.ground + s) / k)
+        spot = QImage(wide, high, QImage.Format_ARGB32_Premultiplied)
+        spot.fill(Qt.transparent)
+        q = QPainter(spot)
+        q.scale(1 / k, 1 / k)
+        light = QRadialGradient(QPointF(mx, my), s * 3.2)
+        for at, alpha in ((0, 92), (.35, 40), (.65, 13), (1, 0)):
+            light.setColorAt(at, QColor(255, 236, 205, round(alpha * v.hot)))
+        q.fillRect(QRectF(0, 0, wide * k, high * k), light)
+        q.resetTransform()
+        q.setCompositionMode(QPainter.CompositionMode_DestinationIn)
+        near, far = (s * .5 / k, s * 1.5 / k)                          # у края экрана гасим чуть-чуть, в воздухе длинно
+        top, low = (near, far) if v.top else (far, near)
+        for size, first, last, across in ((wide, s * 1.6 / k, s * 1.6 / k, True), (high, top, low, False)):
+            fade = QLinearGradient(0, 0, size if across else 0, 0 if across else size)
+            a, b = min(.49, first / size), min(.49, last / size)
+            for at, alpha in ((0, 0), (a * .5, 70), (a, 255), (1 - b, 255), (1 - b * .5, 70), (1, 0)):
+                fade.setColorAt(at, QColor(0, 0, 0, alpha))
+            q.fillRect(spot.rect(), fade)
+        q.end()
+        p.save()
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        p.drawImage(QRectF(0, 0, wide * k, high * k), spot)
+        p.restore()
+
     def paint(self, p, v):
         s, out = v.size, {}
         y = v.ground - self.middle(v)
         mx, my = v.mouse if v.mouse is not None else (v.wide / 2, y - s * 2)
         my = min(my, y - s * 1.1)
         if v.hot > .01:
-            glow = QRadialGradient(QPointF(mx, my), s * 3.2)
-            for at, alpha in ((0, 92), (.35, 40), (1, 0)):
-                glow.setColorAt(at, QColor(255, 236, 205, round(alpha * v.hot)))
-            p.fillRect(QRectF(mx - s * 3.2, my - s * 3.2, s * 6.4, s * 6.4), glow)
+            self.glow(p, v, mx, my)
         p.setPen(Qt.NoPen)
         for key in v.keys:
             dx, dy = clamp((v.x[key] - mx) / s, -3, 3) * 7 * v.hot, clamp((y - my) / s, .4, 3) * 5
