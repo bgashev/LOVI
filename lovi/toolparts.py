@@ -533,8 +533,12 @@ class Grid(QWidget):
         self.update()
 
     def wheelEvent(self, event):
-        delta = event.pixelDelta().y() or event.angleDelta().y() * .8
-        self.scroll_to(self.scroll - delta)
+        if self.coast is None:
+            from .coast import Coast
+            self.coast = Coast(self, lambda: self.scroll, self.scroll_to, lambda: (0, self.room()))
+        self.coast.wheel(event)
+
+    coast = None
 
     # --- рисунок ---
     def paintEvent(self, _):

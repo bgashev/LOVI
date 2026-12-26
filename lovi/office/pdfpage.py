@@ -262,8 +262,15 @@ class Rail(QWidget):
         self.total = y + self.scroll
 
     def wheelEvent(self, event):
-        most = max(0, getattr(self, "total", 0) - self.height() + 12)
-        self.scroll = int(max(0, min(most, self.scroll - event.angleDelta().y() / 2)))
+        if self.coast is None:
+            from ..coast import Coast
+            self.coast = Coast(self, lambda: self.scroll, self.slide_to, lambda: (0, max(0, getattr(self, "total", 0) - self.height() + 12)))
+        self.coast.wheel(event, 96)
+
+    coast = None
+
+    def slide_to(self, value):
+        self.scroll = value
         self.update()
 
     def mousePressEvent(self, event):

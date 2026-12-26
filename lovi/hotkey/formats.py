@@ -119,6 +119,6 @@ def run(ctx, args):
         raise Trouble(f"«{NAMES[kind]}» в CorelDRAW включается только на его панели")
     made = signs(kind, text)
     if made is None:
-        raise Trouble("жирных и наклонных русских букв здесь не бывает: программа не умеет оформлять текст" if kind in ("bold", "italic", "mono")
+        raise Trouble("в этой программе нет оформления текста, а у русских букв нет жирных и наклонных двойников" if kind in ("bold", "italic", "mono")
                       else f"«{NAMES[kind]}» здесь не поддерживается")
     return ctx.replace(made)

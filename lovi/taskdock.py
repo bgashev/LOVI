@@ -779,7 +779,15 @@ class TaskDock(QWidget):
             self.shut_spare()
 
     def wheelEvent(self, event):
-        self.scroll = max(0.0, min(self.hidden_part(), self.scroll - event.angleDelta().y() / 2))
+        if self.coast is None:
+            from .coast import Coast
+            self.coast = Coast(self, lambda: self.scroll, self.slide_to, lambda: (0, self.hidden_part()))
+        self.coast.wheel(event, 96)
+
+    coast = None
+
+    def slide_to(self, value):
+        self.scroll = value
         self.update()
 
     def keyPressEvent(self, event):

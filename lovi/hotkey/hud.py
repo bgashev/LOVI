@@ -44,6 +44,18 @@ def pill(p, box, radius, alpha=1.0):
     p.drawRoundedRect(box, radius, radius)
 
 
+def fold(words, room, size=12, most=3):
+    """Слова по строкам, чтобы всё поместилось; больше трёх строк не бывает."""
+    m, rows, line = QFontMetricsF(face(size, 500)), [], ""
+    for word in words.split():
+        if line and len(rows) < most - 1 and m.horizontalAdvance(f"{line} {word}") > room:
+            rows.append(line)
+            line = word
+        else:
+            line = f"{line} {word}".strip()
+    return [*rows, line]
+
+
 class Over(QWidget):
     """Прозрачное окошко поверх всех, без фокуса."""
 
@@ -141,7 +153,10 @@ class Hud(Over):
         wide = max(head, QFontMetricsF(face(12, 500)).horizontalAdvance(self.words()))
         wide = round(min(560, max(250, wide + 78 + 14 * len(self.one["steps"]) + 26))) + 2 * PAD
         screen = QGuiApplication.primaryScreen().availableGeometry()
-        self.setGeometry(screen.center().x() - wide // 2, screen.bottom() - self.HIGH - 2 * PAD - 14, wide, self.HIGH + 2 * PAD)
+        room = wide - 2 * PAD - 61 - 20 - 14 * len(self.one["steps"])
+        self.rows = fold(self.words(), room)                    # длинное объяснение не режем, а переносим
+        high = self.HIGH + 17 * (len(self.rows) - 1)
+        self.setGeometry(screen.center().x() - wide // 2, screen.bottom() - high - 2 * PAD - 14, wide, high + 2 * PAD)
 
     def step(self):
         now = time.monotonic()
@@ -168,9 +183,9 @@ class Hud(Over):
         p.setOpacity(max(0.0, min(1.0, seen)) * (1 - out))
         p.translate(0, (1 - seen) * 26 + out * 14)
         box = QRectF(self.rect()).adjusted(PAD, PAD, -PAD, -PAD)
-        pill(p, box, box.height() / 2)
+        pill(p, box, self.HIGH / 2)
         tone = QColor(T["ok" if self.state == "ok" else "bad" if self.state == "bad" else "ac"])
-        badge = QRectF(box.left() + 9, box.top() + 9, 40, 40)
+        badge = QRectF(box.left() + 9, box.center().y() - 20, 40, 40)
         p.setPen(Qt.NoPen)
         p.setBrush(tinted(tone, .18))
         p.drawEllipse(badge)
@@ -182,7 +197,9 @@ class Hud(Over):
         steps, left = len(self.one["steps"]), badge.right() + 12
         right = box.right() - 20 - 14 * steps
         text(p, QRectF(left, box.top() + 10, right - left, 19), self.one["name"], 13, T["fg"], 700, align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
-        text(p, QRectF(left, box.top() + 29, right - left, 18), self.words(), 12, T["bad"] if self.state == "bad" else T["mu"], 500, align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
+        rows = self.rows if "".join(self.rows).replace(" ", "") == self.words().replace(" ", "") else [self.words()]
+        for n, line in enumerate(rows):
+            text(p, QRectF(left, box.top() + 29 + 17 * n, right - left, 18), line, 12, T["bad"] if self.state == "bad" else T["mu"], 500, align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
         for n in range(steps):
             done = self.state == "ok" or n < self.at
             live = n == self.at and self.state == "run"

@@ -1077,8 +1077,18 @@ class Desk(QWidget):
                 session.drop(page)
 
     def wheelEvent(self, event):
-        if self.rail().contains(event.position()):
-            self.scroll_ = max(0.0, min(self.most_scroll(), self.scroll_ - (event.pixelDelta().y() or event.angleDelta().y() * .8)))
+        if not self.rail().contains(event.position()):
+            return event.ignore()
+        if self.coast is None:
+            from ..coast import Coast
+            self.coast = Coast(self, lambda: self.scroll_, self.slide_to, lambda: (0, self.most_scroll()))
+        self.coast.wheel(event, 96)
+
+    coast = None
+
+    def slide_to(self, value):
+        self.scroll_ = value
+        self.update()
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key_Escape:

@@ -357,9 +357,38 @@ class Server:
                 pass  # тот же сбой покажет обычный запрос
             finally:
                 self.gentle = False
+            if self.alive and self.model == model and not flag.is_set():
+                threading.Thread(target=self.prime, args=(gentle,), daemon=True).start()
 
         self.heat = (flag, threading.Thread(target=job, daemon=True), model)
         self.heat[1].start()
+
+    opening = None       # opening(slow) — начало, одинаковое у всех разговоров; ставит ready.py
+    primed = None        # какому запуску движка мы его уже прочитали
+
+    def prime(self, gentle=False):
+        """Дать модели прочитать наставления заранее. Они одинаковы для всех вопросов, движок держит их в памяти,
+        и первый ответ начинается сразу. Настоящий вопрос обрывает чтение и продолжает с того же места."""
+        process = self.process
+        if process is None or self.opening is None or self.primed == process.pid or gentle and self.slow:
+            return False
+        wire = http.client.HTTPConnection("127.0.0.1", self.port, timeout=600)
+        with self.wire_lock:
+            if self.wire is not None:           # человек уже спросил сам
+                return False
+            self.wire = wire
+        self.primed = process.pid
+        body = {"messages": [{"role": "system", "content": self.opening(self.slow)}, {"role": "user", "content": "Привет"}], "stream": False, "temperature": 0,
+                "max_tokens": 1, "cache_prompt": True, "chat_template_kwargs": {"enable_thinking": False}}
+        try:
+            wire.request("POST", "/v1/chat/completions", json.dumps(body).encode("utf-8"), {"Content-Type": "application/json", "Authorization": f"Bearer {self.key}"})
+            answer = wire.getresponse()
+            answer.read()
+            return answer.status == 200
+        except (OSError, ValueError, AttributeError, http.client.HTTPException):
+            return False                        # оборвали настоящим вопросом или движок ушёл: не беда
+        finally:
+            self._done(wire)
 
     def hurry(self):
         """Человек ждёт фоновую загрузку: она больше не фоновая, приоритет обычный."""

@@ -296,8 +296,15 @@ class Board(QWidget):
         self.wake()
 
     def wheelEvent(self, event):
-        most = max(0, self.tall() - self.height())
-        self.scroll = max(0, min(most, self.scroll - event.angleDelta().y() * .6))
+        if self.coast is None:
+            from ..coast import Coast
+            self.coast = Coast(self, lambda: self.scroll, self.slide_to, lambda: (0, max(0, self.tall() - self.height())))
+        self.coast.wheel(event)
+
+    coast = None
+
+    def slide_to(self, value):
+        self.scroll = value
         self.lure(None)
         self.wake()
 

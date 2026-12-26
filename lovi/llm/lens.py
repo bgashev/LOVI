@@ -1300,10 +1300,14 @@ class Cards(QScrollArea):
     """Карточки в один ряд; колесо крутит вбок."""
 
     def wheelEvent(self, event):
-        delta = event.angleDelta()
-        bar = self.horizontalScrollBar()
-        bar.setValue(bar.value() - (delta.y() or delta.x()))
+        if self.coast is None:
+            from ..coast import for_bar
+            self.coast = for_bar(self, self.horizontalScrollBar())
+        turn = event.angleDelta()
+        self.coast.wheel(event, 120, turn.y() or turn.x())
         event.accept()
+
+    coast = None
 
 
 class ModelSheet(QWidget):

@@ -28,8 +28,8 @@ def s(what, /, **args):
 READY = (
     ("system", "undo", "Откат", "Вернуть, что сделал сценарий", "undo", "ctrl+alt+Z", [s("undo")]),
     ("text", "accent", "Ударение", "Знак над выделенной буквой", "accent", "ctrl+alt+A", [s("accent")]),
-    ("text", "bold", "Жирный везде", "Каждая программа по-своему", "bold", "ctrl+alt+B", [s("look", how="bold")]),
-    ("text", "strike", "Зачеркнуть везде", "Даже в Instagram", "strike", "ctrl+alt+X", [s("look", how="strike")]),
+    ("text", "bold", "Жирный", "Каждая программа по-своему", "bold", "ctrl+alt+B", [s("look", how="bold")]),
+    ("text", "strike", "Зачеркнуть", "Даже в Instagram", "strike", "ctrl+alt+X", [s("look", how="strike")]),
     ("text", "layout", "Забыл раскладку", "ghbdtn станет «привет»", "swap", "ctrl+alt+L", [s("change", how="layout")]),
     ("text", "fix", "Сделай красиво", "Ошибки и стиль на месте", "ai", "ctrl+alt+E", [s("ai", how="fix", back=True)]),
     ("text", "answer", "Ответь за меня", "Черновик ответа на письмо", "ask", "ctrl+alt+Y", [s("take"), s("ai", how="reply", back=False), s("copy", text="{текст}"), s("say", text="Ответ в буфере, вставь его")]),
@@ -132,7 +132,10 @@ def part(all_, settings):
 def load():
     try:
         saved = json.loads(path().read_text(encoding="utf-8"))
-        return [tidy(one) for one in saved if isinstance(one, dict)]
+        made = [tidy(one) for one in saved if isinstance(one, dict)]
+        for one in made:                    # раньше эти двое звались длиннее
+            one["name"] = {"Жирный везде": "Жирный", "Зачеркнуть везде": "Зачеркнуть"}.get(one["name"], one["name"])
+        return made
     except (OSError, ValueError, TypeError):
         return []
 

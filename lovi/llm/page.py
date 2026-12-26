@@ -35,7 +35,7 @@ from . import cards
 from .bridgecard import BridgeCard
 from . import forms, qrwords, shelf
 from .edges import Edges
-from .roll import SmoothScroll
+from ..glidescroll import GlideScroll
 from .erasecard import EraseCard
 from . import notescard, notesjob
 from .. import convert
@@ -1016,7 +1016,7 @@ class LlmPage(FullPage):
         main = QVBoxLayout(self.center)
         main.setContentsMargins(0, 0, 0, 0)
         main.setSpacing(8)
-        self.scroll = SmoothScroll()
+        self.scroll = GlideScroll()
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.NoFrame)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -1785,7 +1785,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 shelf.write(self.models.folder, {k: self.shelf[k] for k in ("checked", "list", "state")})
             self.choose(key)
             name = (catalog.find(key) or media.find(key))["name"]
-            self.box.say(f"{name} скачана")
+            soon = self.wake_model(key)             # только что скачали: значит, сейчас спросят
+            self.box.say(f"{name} скачана" + (", готовлю к первому вопросу" if soon else ""))
         waiting, self.after_download = self.after_download, None
         if waiting and waiting[0] == key and isValid(waiting[1].card):
             if result:
@@ -1800,6 +1801,16 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if self.queue:   # очередь: следующая модель сразу после этой, даже если эту остановили
             following = self.queue.pop(0)
             QTimer.singleShot(0, self, lambda: self.begin_download(following))
+
+    def wake_model(self, key):
+        """Поднять модель в память и дать ей прочитать наставления, не дожидаясь вопроса."""
+        model = catalog.find(key)
+        path = self.models.path(key) if model else None
+        if not path or key != self.model or store.fit(model["gb"], self.ram) == "no":
+            return False
+        self.server.warm(path)
+        self.rest()
+        return True
 
     def remove_model(self, key):
         warning = "\n\nОсторожно: на сервере её больше нет, скачать снова не получится." \
@@ -2284,6 +2295,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         start = QRect(self.dock.mapTo(self, QPoint(0, 0)), QSize(self.dock.width(), 62))
         if target.width() < 20:
             return
+        shot = flow.snapshot(self, message)
+        view = self.scroll.viewport()
+        seen = QRect(view.mapTo(self, QPoint(0, 0)), view.size())
         flow.keep_room(message)     # место в ленте за ней, а рисует её пока призрак
         message.hide()
 
@@ -2292,7 +2306,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 message.show()
 
         field = "#000000" if QColor(T["bg"]).lightness() < 128 else T["card"]
-        flow.Fly(self, message.content, start, target, field, land)
+        flow.Fly(self, shot, start, target, seen, field, land)
 
     def place(self, message, at=-1, fade=True):
         """Свои реплики справа, ответы слева. at — куда вставить (по умолчанию в конец).

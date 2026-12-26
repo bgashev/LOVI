@@ -4,6 +4,7 @@ from PySide6.QtCore import (QEasingCurve, QEvent, QObject, QPoint, QPointF, QRec
 from PySide6.QtGui import QColor, QCursor, QFontMetrics, QGuiApplication, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QAbstractItemView, QApplication, QWidget
 
+from . import coast
 from .parts import font
 from .widgets import T
 
@@ -186,6 +187,7 @@ class Tips(QObject):
             self.say(under, words, under.mapFromGlobal(spot), None, True)
 
     def attach(self, widget):
+        coast.under(widget)                 # заодно: списки под мышью получают прокрутку с весом
         while widget is not None:
             if widget.toolTip() or hasattr(widget, "tip_at") or isinstance(widget.parentWidget(), QAbstractItemView):
                 widget.installEventFilter(self)  # повторная установка не дублирует фильтр

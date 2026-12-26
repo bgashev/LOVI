@@ -256,7 +256,15 @@ class Places(QWidget):
         return max(0, len(self.rows) * self.HIGH - self.height())
 
     def wheelEvent(self, event):
-        self.scroll = max(0, min(self.far(), self.scroll - event.angleDelta().y() * .5))
+        if self.coast is None:
+            from ..coast import Coast
+            self.coast = Coast(self, lambda: self.scroll, self.slide_to, lambda: (0, self.far()))
+        self.coast.wheel(event, 96)
+
+    coast = None
+
+    def slide_to(self, value):
+        self.scroll = value
         self.update()
 
     def spot(self, point):

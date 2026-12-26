@@ -170,7 +170,12 @@ class Paper(QWidget):
             super().keyPressEvent(event)
 
     def wheelEvent(self, event):
-        self.roll(-event.angleDelta().y() / 2)
+        if self.coast is None:
+            from .coast import Coast
+            self.coast = Coast(self, lambda: self.scroll, lambda v: self.roll(v - self.scroll), lambda: (0, self.limit))
+        self.coast.wheel(event)
+
+    coast = None
 
     def roll(self, delta):
         self.scroll = max(0.0, min(self.limit, self.scroll + delta))
