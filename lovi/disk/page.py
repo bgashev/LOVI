@@ -421,7 +421,7 @@ QHeaderView {{ background: transparent; }}
                 self.result = None
                 self.home()
         else:
-            if result is not None:
+            if result is not None and self.result is not None:
                 self.dupes = self.result.dupes = result
             self.page_index(2)
             self.fill()

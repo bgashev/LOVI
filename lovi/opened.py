@@ -2,10 +2,13 @@
 import os
 import sys
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtGui import QColor, QPixmap, QRegion
+from PySide6.QtWidgets import QWidget
 
 from . import drafts as keep
 from .island import COMPRESSOR, CONVERTER, LOADER, TOOLS
+from .widgets import T
 
 SECTIONS = {"loader": LOADER, "convert": CONVERTER, "compress": COMPRESSOR}
 CARD = {"lphoto": "viewphoto", "lookphoto": "viewphoto"}          # ключ страницы → ключ карточки: имя и рисунок
@@ -41,7 +44,7 @@ def memory():
 class State:
     """busy — идёт работа, share — её доля или None, unsaved — закроешь и потеряешь, draft — черновик сохранит сам."""
 
-    def __init__(self, note="Открыт", busy=False, share=None, unsaved=False, draft=False):
+    def __init__(self, note="", busy=False, share=None, unsaved=False, draft=False):
         self.note, self.busy, self.share, self.unsaved, self.draft = note, busy, share, unsaved, draft
 
 
@@ -117,7 +120,7 @@ class Opened:
     def state(self, key):
         host = self.host
         if key in SECTIONS:
-            return State("Работает" if self.working(key) else "Открыт", self.working(key))
+            return State("Работает" if self.working(key) else "", self.working(key))
         if key.startswith("view:"):
             return State("В отдельном окне")
         page = host.tools.pages.get(key)
@@ -138,7 +141,21 @@ class Opened:
         edits = getattr(page, "edits", None) if key == "viewpdf" else None
         if edits is not None and edits.changed:
             return State("Не сохранено" + (" · " + name if name else ""), unsaved=True)
-        return State("Открыт" + (" · " + name if name else ""))
+        return State(name)
+
+    def shot(self, key):
+        """Снимок экрана инструмента, каким его оставили. None — показать нечего."""
+        host = self.host
+        page = host.viewers.get(key[5:]) if key.startswith("view:") else {"convert": getattr(host, "converter", None), "compress": getattr(host, "compressor", None)}.get(key) or (
+            None if key == "loader" else host.tools.pages.get(key))
+        if page is None or page.width() < 60 or page.height() < 60:
+            return None
+        k = page.devicePixelRatioF()
+        shot = QPixmap(page.size() * k)
+        shot.setDevicePixelRatio(k)
+        shot.fill(QColor(T["bg"]))                   # фон у страниц прозрачный: его рисует окно
+        page.render(shot, QPoint(), QRegion(), QWidget.DrawChildren)
+        return shot
 
     # --- перейти и закрыть ---
     def go(self, key):

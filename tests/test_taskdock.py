@@ -201,6 +201,29 @@ class Tools(unittest.TestCase):
                 self.assertNotIn(key, self.dock.kept.keys)
         self.assertIsNone(self.box.page)
 
+    def test_rows_in_groups_and_window_by_the_row(self):
+        """Текущий сверху, остальные узкими строками; под мышью рядом появляется экран инструмента и сам уходит."""
+        self.visit("timer", "metro")
+        self.box.open("disk")
+        self.spin(.4)
+        self.window.setFixedSize(1200, 760)
+        self.dock.toggle()
+        self.spin(.5)
+        self.assertEqual([one.entry.name for one in self.dock.living if one.entry.sort == "title"], ["Сейчас", "Ещё открыто"])
+        self.assertEqual(self.dock.living[1].entry.key, ("tool", "disk"))
+        self.assertLess(self.dock.high(self.dock.living[3]), self.dock.high(self.dock.living[1]))
+        self.assertNotIn("Открыт", [one.entry.note for one in self.dock.living])
+        self.dock.look_at(self.entry("timer"))
+        self.spin(.8)
+        self.assertEqual((self.dock.view[-1][0], self.dock.view_at), (("tool", "timer"), 1.0))
+        self.assertFalse(self.dock.frames.isActive())           # приехало и стоит: кадры зря не идут
+        self.dock.look_at(self.entry("metro"))
+        self.spin(.6)
+        self.assertEqual([one[0][1] for one in self.dock.view], ["metro"])
+        self.dock.look_at(None)
+        self.spin(.5)
+        self.assertEqual((self.dock.view, self.dock.view_at), ([], 0.0))
+
     def test_memory_is_real(self):
         self.assertGreater(opened.memory(), 20 * 2 ** 20)
 

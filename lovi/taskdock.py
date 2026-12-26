@@ -18,9 +18,11 @@ from .island import COMPRESSOR, CONVERTER, LOADER, TOOLS
 from .opened import CARD, SECTIONS, Opened, memory
 from .parts import font
 from .widgets import T, reduced_motion
-from .toolparts import draw_icon, heading, painter
+from .toolparts import draw_icon, painter
 
-WIDE, ROW, HEAD, FOOT, SPLIT = 430, 60, 52, 54, 32
+WIDE, ROW, HEAD, FOOT, SPLIT = 410, 62, 8, 54, 30
+SLIM = 46                                  # строка без дел: только имя и файл
+LOOK, SHOW = 330, .16                      # окошко с экраном инструмента: ширина и сколько подождать под мышью
 PATIENCE = .8    # короткие дела не мелькают
 LINGER = 600.0   # готовое ждёт в списке, пока не откроют
 TOAST = 3.2
@@ -193,6 +195,7 @@ class Entry:
         self.key, self.sort, self.icon, self.name, self.note = key, sort, icon, name, note
         self.share, self.mark, self.busy = share, mark, busy
         self.go, self.close, self.sure = go, close, sure     # sure — что переспросить перед закрытием
+        self.tall = SPLIT if sort == "title" else SLIM if sort == "draft" else ROW
 
 
 class Living:
@@ -208,6 +211,21 @@ class Living:
         if self.at != self.goal:
             by = passed / (SLOW if self.goal else LEAVE)
             self.at = min(self.goal, self.at + by) if self.goal > self.at else max(self.goal, self.at - by)
+
+
+def ranked(entries, here):
+    """Сверху то, что открыто сейчас, ниже то, что работает, дальше остальное узкими строками."""
+    now, runs, rest, drafts = [], [], [], []
+    for one in entries:
+        if one.sort != "title":
+            (now if one.key == here else runs if one.busy or one.share is not None else drafts if one.sort == "draft" else rest).append(one)
+    for one in rest:
+        one.tall = SLIM
+    out = []
+    for name, group in (("Сейчас", now), ("Работает", runs), ("Ещё открыто" if now or runs else "Открыто", rest), ("Не закончено", drafts)):
+        if group:
+            out += [Entry(("title", name.split()[-1].lower()), "title", "", name, ""), *group]
+    return out
 
 
 def merge(old, entries, calm=False):
@@ -447,6 +465,8 @@ class TaskDock(QWidget):
         self.stamp = time.monotonic()
         self.hits, self.hot, self.scroll = [], None, 0.0
         self.ask, self.ask_at = None, 0.0     # какую строку переспросили
+        self.lit = {}                         # ключ → насколько проступил крестик
+        self.shots, self.view, self.view_at, self.over, self.spot = {}, [], 0.0, None, None     # снимки; окошко: что в нём, насколько видно; над чем мышь; где стоит
         self.setFocusPolicy(Qt.StrongFocus)
         self.setMouseTracking(True)
         self.setAccessibleName("Открытые инструменты")
@@ -529,7 +549,7 @@ class TaskDock(QWidget):
                 share = sum(r.shown for r in mine) / len(mine) if any(r.state == "run" for r in mine) else None
                 note = mine[0].line(now) if len(mine) == 1 else f"Идёт {len(mine)}"
             if share is not None and "%" not in note:
-                note += f" · {share * 100:.0f}%"
+                note = " · ".join(q for q in (note, f"{share * 100:.0f}%") if q)
             out.append(Entry(("tool", key), "tool", icon, self.kept.name(key), note, share, state.unsaved or state.draft, state.busy,
                              lambda key=key: self.kept.go(key), lambda key=key: self.kept.close(key),
                              "Остановить?" if state.busy else "Без сохранения?" if state.unsaved else ""))
@@ -538,8 +558,6 @@ class TaskDock(QWidget):
             out.append(Entry(("job", row.job.key), "job", row.job.icon, row.job.name, row.line(now), row.shown if running else None, False, running,
                              lambda row=row: self.open_job(row), lambda row=row: self.drop_job(row), "Остановить?" if running else ""))
         drafts = self.unfinished()
-        if drafts and out:
-            out.append(Entry(("title",), "title", "", "Не закончено", ""))
         for draft in drafts:
             out.append(Entry(("draft", draft["id"]), "draft", self.kept.card(draft["tool"]), os.path.basename(draft["path"]),
                              f"{keep.NAMES[draft['tool']]} · {ago(draft['when'], time.time())}", None, False, False,
@@ -580,7 +598,7 @@ class TaskDock(QWidget):
         if ok:
             icons = [e for e in entries if e.sort in ("tool", "job")] or [e for e in entries if e.sort == "draft"][:1]
             self.strip.put(icons, calm or self.strip.at <= 0)
-            self.living = merge(self.living, entries, calm or not self.opened)
+            self.living = merge(self.living, ranked(entries, self.here), calm or not self.opened)
         self.strip.words = self.toast if now - self.toast_at < TOAST and not self.opened else ""
         self.strip.goal = 1.0 if want else 0.0
         count = len([e for e in entries if e.sort != "title"])
@@ -662,7 +680,10 @@ class TaskDock(QWidget):
         self.opened, self.scroll = True, 0.0
         now = time.monotonic()
         self.stamp, self.weighed, self.weight = now, now, memory()
-        self.living = merge([], self.entries(now), True)
+        here = self.kept.current()
+        self.here = ("tool", here) if here else ""
+        self.living = merge([], ranked(self.entries(now), self.here), True)
+        self.shots.clear()
         self.place()
         self.show()
         self.raise_()
@@ -672,7 +693,7 @@ class TaskDock(QWidget):
         self.refresh(now)
 
     def close_panel(self):
-        self.opened, self.ask = False, None
+        self.opened, self.ask, self.over = False, None, None
         if self.isHidden() or reduced_motion() or not self.host.isVisible():
             self.grow = 0.0
             self.hide()
@@ -704,9 +725,10 @@ class TaskDock(QWidget):
             one.step(passed)
         self.living = [one for one in self.living if one.at > 0 or one.goal > 0]
         self.strip.step(passed)
+        self.glance(now, passed)
         self.adapt()
         self.update()
-        if not self.busy() and not (self.opened and any(r.state == "run" for r in self.rows.values())):
+        if not self.busy() and not (self.opened and self.glancing()) and not (self.opened and any(r.state == "run" for r in self.rows.values())):
             self.frames.stop()
 
     # --- действия ---
@@ -765,7 +787,7 @@ class TaskDock(QWidget):
 
     @staticmethod
     def high(one):
-        whole = SPLIT if one.entry.sort == "title" else ROW
+        whole = one.entry.tall
         # сначала строка отъезжает, и только потом под ней плавно смыкается место
         return whole * (ease(one.at) if one.goal else soft(one.at / .72))
 
@@ -788,7 +810,56 @@ class TaskDock(QWidget):
         self.setCursor(Qt.PointingHandCursor if action else Qt.ArrowCursor)
         if hot != self.hot:
             self.hot = hot
+            self.look_at(one if isinstance(one, Entry) and one.sort == "tool" else None)
             self.update()
+
+    def leaveEvent(self, _):
+        self.hot = None
+        self.look_at(None)
+        self.update()
+
+    def look_at(self, entry):
+        """Мышь на строке: чуть погодя рядом появится экран этого инструмента."""
+        key = entry.key if entry else None
+        if key != (self.over[0] if self.over else None):
+            self.over = (key, time.monotonic()) if key else None
+        if not self.frames.isActive():
+            self.stamp = time.monotonic()
+            self.frames.start()
+
+    def glance(self, now, passed):
+        """Окошко с экраном: один кадр его жизни."""
+        key = self.over[0] if self.over and self.opened else None
+        if key and (now - self.over[1] >= SHOW or self.view_at > .3):
+            if key not in self.shots:
+                shot = self.kept.shot(key[1])
+                k = self.devicePixelRatioF()
+                self.shots[key] = shot.scaledToWidth(round(LOOK * k), Qt.SmoothTransformation) if shot is not None and not shot.isNull() else None
+            if self.shots[key] is not None and (not self.view or self.view[-1][0] != key):
+                self.view = [*self.view[-1:], [key, 0.0]]
+        shown = bool(key and self.shots.get(key) is not None and self.view and self.view[-1][0] == key)
+        self.view_at = min(1.0, self.view_at + passed / .2) if shown else max(0.0, self.view_at - passed / .16)
+        for one in self.view:
+            one[1] = min(1.0, one[1] + passed / .2)
+        if self.view and self.view[-1][1] >= 1:
+            del self.view[:-1]
+        if not self.view_at and not shown:
+            self.view, self.spot = [], None
+        lit = self.hot[1] if self.hot else None
+        for name in {*self.lit, *([lit] if lit else [])}:
+            at = self.lit.get(name, 0.0)
+            at = min(1.0, at + passed / .14) if name == lit else at - passed / .14
+            if at > 0:
+                self.lit[name] = at
+            else:
+                self.lit.pop(name, None)
+
+    def glancing(self):
+        """Есть ли чему двигаться: крестики, окошко, ожидание под мышью."""
+        lit = self.hot[1] if self.hot else None
+        key = self.over[0] if self.over else None
+        waits = key and self.shots.get(key, 1) is not None and not (self.view and self.view[-1][0] == key and self.view_at >= 1 and self.view[-1][1] >= 1)
+        return bool(waits or not key and self.view_at > 0 or any(at < 1 or name != lit for name, at in self.lit.items()) or lit and lit not in self.lit)
 
     def mousePressEvent(self, event):
         if not self.body().contains(event.position()):
@@ -836,13 +907,6 @@ class TaskDock(QWidget):
         p.setPen(QPen(QColor(T["line"]), 1))
         p.drawRoundedRect(body, 26, 26)
         self.hits = []
-        p.setPen(QColor(T["fg"]))
-        p.setFont(heading(16))
-        p.drawText(QRectF(body.left() + 20, body.top() + 2, 200, HEAD), Qt.AlignLeft | Qt.AlignVCenter, "Открыто")
-        tools = sum(1 for one in self.living if one.goal and one.entry.sort != "title")
-        p.setPen(QColor(T["mu"]))
-        p.setFont(font(12))
-        p.drawText(QRectF(body.right() - 80, body.top() + 2, 60, HEAD), Qt.AlignRight | Qt.AlignVCenter, str(tools) if tools else "")
         area = QRectF(body.left(), body.top() + HEAD, body.width(), body.height() - HEAD - FOOT)
         p.save()
         p.setClipRect(area, Qt.IntersectClip)
@@ -876,18 +940,59 @@ class TaskDock(QWidget):
             p.drawText(QRectF(x + 34, y - 12, wide + 6, 24), Qt.AlignLeft | Qt.AlignVCenter, words)
             p.setOpacity(come)
         self.foot(p, body)
+        if self.view and self.view_at > 0:
+            self.window_(p, body, come)
+
+    def window_(self, p, body, come):
+        """Окошко рядом со списком: экран инструмента, как его оставили. Едет следом за строкой."""
+        k = ease(self.view_at)
+        k_ = self.devicePixelRatioF()
+        shot = self.shots[self.view[-1][0]]
+        after, ahead = self.width() - body.right() - 26, body.left() - 26
+        right = after >= ahead
+        wide = min(LOOK, max(after, ahead))
+        if wide < 180:
+            return                                              # узкое окно: места рядом нет, список не закрываем
+        part = wide / LOOK
+        high = min(wide * .72, shot.height() / k_ * part)
+        x = body.right() + 12 if right else body.left() - 12 - wide
+        row = next((box for box, action, one in self.hits if action == "go" and one.key == self.view[-1][0]), None)
+        if row is not None:
+            want = max(body.top(), min(row.center().y() - high / 2, self.height() - high - 16))
+            self.spot = want if self.spot is None else self.spot + (want - self.spot) * .3
+        box = QRectF(x + (1 - k) * (-10 if right else 10), self.spot if self.spot is not None else body.top(), wide, high)
+        p.setOpacity(come * k)
+        p.setPen(Qt.NoPen)
+        for spread, alpha in ((12, 8), (7, 12), (3, 16)):
+            p.setBrush(QColor(0, 0, 0, alpha))
+            p.drawRoundedRect(box.adjusted(-spread, -spread + 6, spread, spread + 6), 18 + spread, 18 + spread)
+        shape = QPainterPath()
+        shape.addRoundedRect(box, 18, 18)
+        p.fillPath(shape, QColor(T["bg"]))
+        p.save()
+        p.setClipPath(shape, Qt.IntersectClip)
+        for key, at in self.view:
+            pix = self.shots.get(key)
+            if pix is not None:
+                p.setOpacity(come * k * ease(at))
+                p.drawPixmap(QRectF(box.x(), box.y(), wide, pix.height() / k_ * part), pix, QRectF(pix.rect()))
+        p.restore()
+        p.setOpacity(come * k)
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor(T["line"]), 1))
+        p.drawPath(shape)
 
     def row(self, p, box, one, come, area):
         from .home import draw_thing
         entry, k = one.entry, ease(one.at) if one.goal else soft((one.at - .4) / .6)
         p.setOpacity(come * k * k)
-        whole = SPLIT if entry.sort == "title" else ROW
+        whole = entry.tall
         away = 14 * (k - 1) if one.goal else 46 * (1 - k)       # новая приходит слева, ненужная уезжает вправо
         box = QRectF(box.left() + away, (box.center().y() if one.goal else box.top() + box.height() / 2) - whole / 2, box.width(), whole)
         if entry.sort == "title":
             p.setPen(QColor(T["mu"]))
             p.setFont(font(11))
-            p.drawText(box.adjusted(12, 6, 0, 0), Qt.AlignLeft | Qt.AlignVCenter, entry.name)
+            p.drawText(box.adjusted(12, 5, 0, 0), Qt.AlignLeft | Qt.AlignVCenter, entry.name)
             return
         action, key = self.hot or (None, None)
         lit = key == entry.key
@@ -895,8 +1000,10 @@ class TaskDock(QWidget):
         if lit or entry.key == self.here:
             p.setPen(Qt.NoPen)
             p.setBrush(voiceparts.cool() if lit else voiceparts.fill())
-            p.drawRoundedRect(plate, 18, 18)
-        draw_thing(p, entry.icon, QRectF(box.left() + 11, box.center().y() - 16, 32, 32))
+            p.drawRoundedRect(plate, 18 if entry.tall > SLIM else 15, 18 if entry.tall > SLIM else 15)
+        big = whole > SLIM
+        side = 32 if big else 24
+        draw_thing(p, entry.icon, QRectF(box.left() + 27 - side / 2, box.center().y() - side / 2, side, side))
         asked = self.ask == entry.key
         p.setFont(font(12))
         wide = p.fontMetrics().horizontalAdvance(entry.sure) + 26 if asked else 30
@@ -911,16 +1018,32 @@ class TaskDock(QWidget):
                 p.setPen(QColor(T["on"]))
                 p.drawText(cross, Qt.AlignCenter, entry.sure)
             else:
-                glyph(p, "close", cross.center(), QColor(T["fg" if hot else "mu"]))
+                seen = self.lit.get(entry.key, 0.0)             # крестик проступает под мышью, а не стоит у каждой строки
+                if seen > .01:
+                    was = p.opacity()
+                    p.setOpacity(was * ease(seen))
+                    glyph(p, "close", cross.center(), QColor(T["fg" if hot else "mu"]))
+                    p.setOpacity(was)
         left = box.left() + 54
         room = cross.left() - 10 - left
         line = entry.share is not None
         p.setPen(QColor(T["fg"]))
         p.setFont(font(13))
-        p.drawText(QRectF(left, box.center().y() - (22 if line else 19), room, 19), Qt.AlignLeft | Qt.AlignVCenter, p.fontMetrics().elidedText(entry.name, Qt.ElideMiddle, int(room)))
-        p.setPen(QColor(T["ac" if entry.mark else "mu"]))
-        p.setFont(font(11, False))
-        p.drawText(QRectF(left, box.center().y() - (4 if line else 0), room, 17), Qt.AlignLeft | Qt.AlignVCenter, p.fontMetrics().elidedText(entry.note, Qt.ElideRight, int(room)))
+        metrics, middle = p.fontMetrics(), box.center().y()
+        dim = QColor(T["ac" if entry.mark else "mu"])
+        if big:
+            top = middle - (22 if line else 19) if entry.note else middle - 10
+            p.drawText(QRectF(left, top, room, 19), Qt.AlignLeft | Qt.AlignVCenter, metrics.elidedText(entry.name, Qt.ElideMiddle, int(room)))
+            p.setPen(dim)
+            p.setFont(font(11, False))
+            p.drawText(QRectF(left, middle - (4 if line else 0), room, 17), Qt.AlignLeft | Qt.AlignVCenter, p.fontMetrics().elidedText(entry.note, Qt.ElideRight, int(room)))
+        else:                                                   # имя, а за ним в ту же строку файл
+            name = metrics.elidedText(entry.name, Qt.ElideMiddle, int(room * (.62 if entry.note else 1)))
+            used = metrics.horizontalAdvance(name) + 12
+            p.drawText(QRectF(left, middle - 12, room, 24), Qt.AlignLeft | Qt.AlignVCenter, name)
+            p.setPen(dim)
+            p.setFont(font(11, False))
+            p.drawText(QRectF(left + used, middle - 11, max(0.0, room - used), 24), Qt.AlignLeft | Qt.AlignVCenter, p.fontMetrics().elidedText(entry.note, Qt.ElideRight, max(0, int(room - used))))
         if line:
             track = QRectF(left, box.center().y() + 17, room, 3)
             p.setPen(Qt.NoPen)
