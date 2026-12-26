@@ -12,7 +12,7 @@ jobs:
         run: |
           Copy-Item ins C:\ins -Recurse -Force; New-Item C:\ins\data -ItemType Directory -Force | Out-Null
           C:\ins\run.exe -2; Get-ChildItem C:\ins\data | ForEach-Object { "$($_.Name) $($_.Length)" }
-          foreach ($n in 'update','updated') { "SHOT$n " + [Convert]::ToBase64String([IO.File]::ReadAllBytes("C:\ins\data\half-$n.png")) }
+          foreach ($n in ,'updated') { "SHOT$n " + [Convert]::ToBase64String([IO.File]::ReadAllBytes("C:\ins\data\half-$n.png")) }
           Remove-Item C:\ins\log.txt -ErrorAction SilentlyContinue
           $t = [Diagnostics.Stopwatch]::StartNew(); C:\ins\run.exe -1; "ВСЕГО $($t.ElapsedMilliseconds)"; Get-Content C:\ins\log.txt -Encoding utf8 | ForEach-Object { "ЖУРНАЛ $_" }
           Get-Process LOVI -ErrorAction SilentlyContinue | ForEach-Object { "ЖИВА $($_.Id)" }
