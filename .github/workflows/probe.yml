@@ -12,9 +12,9 @@ jobs:
         with: {ref: editor, path: src}
       - uses: actions/setup-python@v5
         with: {python-version: '3.12'}
-      - run: pip install -q PySide6 numpy Pillow cryptography websockets pi-heif segno
+      - run: pip install -q PySide6 numpy Pillow cryptography websockets pi-heif segno scipy onnxruntime zxing-cpp pikepdf mutagen
       - shell: pwsh
         run: |
           $env:PYTHONIOENCODING='utf-8'; $env:QT_QPA_PLATFORM='offscreen'
-          python -W ignore real.py 2>&1 | Select-String -NotMatch 'ERROR:' | ForEach-Object { "$_" }
+          python -W ignore real.py 2>&1 | Select-String -CaseSensitive -NotMatch 'ERROR:' | ForEach-Object { "$_" }
           exit 0
