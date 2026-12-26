@@ -279,6 +279,7 @@ class TypeAnywhere(unittest.TestCase):
             self.assertFalse(page.typer.eventFilter(page, shut))
             page.gate.unlock()
             page.gate.locked = False
+            page.gate.lock = lambda *a, **k: None   # фоновая проверка модели не закроет поле посреди теста
             app.processEvents()
         page.input.clearFocus()
         page.setFocus()
@@ -289,7 +290,8 @@ class TypeAnywhere(unittest.TestCase):
         pg.QApplication.activeWindow = staticmethod(lambda: page.window())
         try:
             event = QKeyEvent(QEvent.KeyPress, Qt.Key_H, Qt.NoModifier, "h")
-            self.assertTrue(filt.eventFilter(page, event))
+            seen = page.isVisible(), page.input.isVisible(), repr(QApplication.focusWidget()), repr(QApplication.activePopupWidget()), repr(QApplication.activeModalWidget())
+            self.assertTrue(filt.eventFilter(page, event), seen)
             self.assertIn("h", page.input.toPlainText())
             ctrl = QKeyEvent(QEvent.KeyPress, Qt.Key_H, Qt.ControlModifier, "h")
             self.assertFalse(filt.eventFilter(page, ctrl))

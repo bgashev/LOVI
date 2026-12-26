@@ -68,6 +68,21 @@ def paw(p, x, y, look, tone):
         p.drawEllipse(QPointF(x, y), r, r)
 
 
+def busy(s):
+    """Какими лапами занят: у кого есть свои руки, этих не рисуем."""
+    if len(s.paws) == 2:
+        return ("l", "r")
+    return ("r" if (s.paws[0][0] > s.x) == (s.dir > 0) else "l",) if s.paws else ()
+
+
+def fur(one):
+    """Цвет лап: как у рук самого героя, а если их нет, как у тела."""
+    for part in (one.data or {}).get("parts", ()):
+        if part["role"] == "arm":
+            return next((f["fill"] for f in part["draw"] if "fill" in f), one.c)
+    return one.c
+
+
 def arms(p, s, tone):
     """Лапы от плеч: рисуем позади героя, поэтому подходят любому телу."""
     if not s.paws:
@@ -268,7 +283,7 @@ def head(s):
 
 def act(p, s, hero, clock, look, k, box):
     """Вся сценка целиком. box — видимая часть стола, k — точек экрана в единице."""
-    m, tone = s.m, body.HEROES[hero].c
+    m, tone = s.m, fur(body.HEROES[hero])
     if isinstance(s, scenes.Strong) and s.shot is not None:         # на месте значка обои: он же у него в лапах
         to = s.target
         p.drawImage(QRectF(to.x, to.y, to.w, to.h), s.shot[1])
@@ -280,7 +295,9 @@ def act(p, s, hero, clock, look, k, box):
     p.translate(s.x, s.y)
     p.rotate(math.degrees(s.rot))
     p.scale(1 + (1 - s.ky) * .25, s.ky)
-    looks.draw(p, hero, m.pose(), clock, look, k)
+    pose = m.pose()
+    pose.bare = busy(s)
+    looks.draw(p, hero, pose, clock, look, k)
     p.restore()
     p.setRenderHints(looks.SMOOTH)
     if isinstance(s, scenes.Strong) and s.shot is not None:

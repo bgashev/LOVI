@@ -290,7 +290,7 @@ class Strong(Scene):
             q = seg(t, 2.5, 2.95)
             self.lift(q)
             self.sheet = self.sheet[0] + math.sin(t * 60) * 1.4, self.sheet[1]
-            self.st, self.sq, self.drops = "push" if t < 3 else "held", .92 + .04 * math.sin(t * 46), 1.0
+            self.st, self.sq, self.drops = "push" if t < 3 else "idle", .92 + .04 * math.sin(t * 46), 1.0
             self.turn = math.sin(t * 13) * .07 * q
             self.hold()
             if t > 2.95:

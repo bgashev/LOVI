@@ -427,7 +427,7 @@ class Guard(QObject):
         self.board.put(now)
         if tongue(word) != lang:
             self.board.switch(lang)
-            limit = time.monotonic() + .15               # программа переключается не сразу: до этого буквы человека придерживаем
+            limit = time.monotonic() + .25               # программа переключается не сразу: до этого буквы человека придерживаем
             while self.board.current() != lang and time.monotonic() < limit:
                 time.sleep(.004)
         if caps and self.board.held()[1]:

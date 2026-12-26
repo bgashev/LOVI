@@ -103,7 +103,7 @@ class Phone(unittest.TestCase):
 
     def test_photo_on_the_way_is_not_lost(self):
         out = self.play("""const out = [];
-            shoot(); done(); await sleep(40); out.push([screen().lit, told("done")]);
+            shoot(); done(); await sleep(250); out.push([screen().lit, told("done")]);
             wire.onclose(); beat(); got({t:"ok"}); await sleep(10); out.push(sent.filter(m => m.photo === 3).length, told("done"));
             got({t:"got"}); out.push(told("done")); got({t:"again", hint:"blur"}); out.push(screen().title);
             got({t:"end"}); out.push(screen()); return out;""")

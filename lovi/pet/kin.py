@@ -424,6 +424,9 @@ def pet(x, h, o, t, shade):
     born = getattr(o, "born", 1.0)
     poses = {q["id"]: ({**state(q.get("always"), t, 3.0), **(state(act["parts"].get(q["id"]), t, loop) if act else {})}, common(q, o, t, bool(act and q["id"] in act["parts"]))) for q in d["parts"]}
     by = {q["id"]: q for q in d["parts"]}
+    for one in d["parts"]:                      # в сценке лапы держат верёвку или файл: их рисует props.py
+        if one["role"] == "arm" and one["side"] in getattr(o, "bare", ()):
+            poses[one["id"]][0]["show"] = 0.0
     if born < 1:
         for n, one in enumerate(d["parts"]):
             v = clamp((born - .5 * n / len(d["parts"])) / .5, 0, 1)
