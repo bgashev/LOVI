@@ -217,8 +217,16 @@ class Segments(GlassSegmented):
         p.setPen(Qt.NoPen)
         p.setBrush(self.tone())
         p.drawRoundedRect(QRectF(self.rect()), self.high / 2, self.high / 2)
-        glass_lens(p, QRectF(self.pos_ * self.cell + 4, 4, self.cell - 8, self.high - 8),
-                   (self.high - 8) / 2)
+        lens = self.lens()
+        glass_lens(p, lens, lens.height() / 2)
+
+    def lens(self):
+        return QRectF(self.pos_ * self.cell + 4, 4, self.cell - 8, self.high - 8)
+
+    def round_lens(self):
+        """Под одиноким значком линза — ровный круг, какой бы ширины ни была ячейка."""
+        side = min(self.cell, self.high) - 8
+        return QRectF(self.pos_ * self.cell + (self.cell - side) / 2, (self.high - side) / 2, side, side)
 
 
 class Icons(Segments):
@@ -230,6 +238,8 @@ class Icons(Segments):
         for item, (_, _, tip) in zip(self.buttons, options):
             item.setToolTip(tip)
             item.setAccessibleName(tip)
+
+    lens = Segments.round_lens
 
     def paintEvent(self, event):
         super().paintEvent(event)
@@ -254,6 +264,9 @@ class Marked(Segments):
         for item, (word, _) in zip(self.buttons, self.marks):
             item.setAccessibleName(word)
             item.setFocusPolicy(Qt.NoFocus)        # иначе после нажатия вокруг слова остаётся квадратная рамка
+
+    def lens(self):
+        return super().lens() if any(word for word, _ in self.marks) else self.round_lens()
 
     def paintEvent(self, event):
         from .hotkey import art
