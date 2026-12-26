@@ -258,11 +258,11 @@ class Own(unittest.TestCase):
     def test_cut_text_is_eased_and_reported(self):
         from lovi.widget import web
         page_ = ("<!DOCTYPE html><style>*{box-sizing:border-box}html,body{margin:0;width:100%;height:100vh;overflow:hidden;font:700 15px sans-serif}.r{display:flex;gap:8px;width:46vw}"
-                 ".r span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}</style><div class=r><span>Павлодар</span><span %s>переменная облачность</span></div></html>")
+                 ".r span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}</style><div class=r><span>Павлодар</span><span DROP>переменная облачность</span></div></html>")
         got = []
         ruler = web.Measure()
         ruler.done.connect(got.append)
-        ruler.take(page_ % 'data-drop="2"')
+        ruler.take(page_.replace("DROP", 'data-drop="2"'))
         spin(20, lambda: got)
         self.assertNotIn("M", got[0].get("cut", {}))                     # второстепенное уступило место
         self.assertIn("«переменная облачность»", ask.troubles({"M": ["переменная облачность"]}))
