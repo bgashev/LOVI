@@ -28,7 +28,7 @@ from ..toolbox import Work, suits
 from ..toolwork import Cancelled, Failed
 from ..widgets import T, button, reduced_motion
 from . import beforeafter, chain, chips, catalog, listen, engine, guides, lens, media, parts, plaque, skills, store
-from . import ears, glasscard, hear, memos, metrocard, modelpop, persona, sure, tunercard, speechask
+from . import ears, glasscard, hear, memos, metrocard, modelpop, nocode, persona, squeeze, sure, tunercard, speechask
 from .ask import Card
 from .. import photo
 from . import cards
@@ -923,6 +923,22 @@ class Message(QFrame):
 
 RAIL_X = 162      # сразу за «LOVI Studio» в шапке
 SYSTEM = persona.PERSONA
+SQUASH = "Сжимаю начало разговора в конспект"
+
+
+def squash(server, chat, upto, progress, cancelled):
+    """Начало разговора → конспект. Ход настоящий: сначала сколько прочитано, потом сколько записано."""
+    count = [0]
+
+    def piece(*_):
+        count[0] += 1
+        progress(.6 + .4 * (1 - .985 ** count[0]), SQUASH)
+    progress(0.0, SQUASH)
+    server.reading = lambda share: progress(.6 * share, SQUASH)
+    try:
+        return server.chat(recap.request(chat, upto), False, piece, cancelled, temperature=.2)[0]
+    finally:
+        server.reading = None
 
 
 class Generation(QObject):
@@ -1103,6 +1119,8 @@ class LlmPage(FullPage):
         hold.setContentsMargins(0, 0, 0, 0)
         hold.setSpacing(8)
         hold.addWidget(self.status_line)
+        self.squeeze = squeeze.Squeeze(self.holder)
+        hold.addWidget(self.squeeze)
 
         self.dock = lens.Glass(32)
         self.dock.black = True
@@ -1213,6 +1231,7 @@ class LlmPage(FullPage):
         self.dict_before = ""
         self.ears = ears.Ears(self)
         self.document = None  # (формат, просьба): ответ сохранить в файл
+        self.coded = False    # модель начала писать код: ответ остановлен
         self.ears.level.connect(self.sky.hear)
         self.ears.words.connect(self.dictation_words)
         self.ears.ready.connect(lambda: setattr(self.sky, "note", "Слушаю…"))
@@ -1916,6 +1935,18 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
     def system_prompt(self):
         return SYSTEM
 
+    def squeezing_shown(self, share):
+        """Разговор сжимается: капсула над полем и кольцо живут вместе."""
+        if self.squeeze.state != "run":
+            self.squeeze.begin()
+            self.ctx_ring.press(True)
+        self.squeeze.tell(share)
+
+    def squeezed(self, was, now):
+        self.ctx_ring.set(now)
+        self.ctx_ring.press(False)
+        self.squeeze.end("Готово, суть сохранил", f"Память разговора: было {round(min(1, was) * 100)}%, стало {round(min(1, now) * 100)}%")
+
     def compress_now(self):
         """Нажали на кольцо памяти: начало разговора сжимается в конспект."""
         if self.reply.running or not self.model or not self.models.path(self.model):
@@ -1925,26 +1956,29 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             return self.status_line.setText("Сжимать пока нечего: разговор ещё короткий")
         if getattr(self, "squeezer", None) is None:
             self.squeezer = Work(self)
+            self.squeezer.progress.connect(lambda share, _: self.squeezing_shown(share))
 
             def got(result, error, stopped):
                 if result and not error and not stopped:
                     chat, upto_, text = self.squeezing
+                    was = recap.usage(chat)
                     recap.keep(chat, upto_, text)
                     self.save_chats()
-                    self.status_line.setText("Начало разговора сжато в конспект")
+                    self.squeezed(was, recap.usage(chat))
                 else:
-                    self.status_line.setText("Не получилось сжать: " + (error or "остановлено"))
+                    self.ctx_ring.press(False)
+                    self.squeeze.end("Не получилось сжать", error or "Остановлено", False)
                 self.sync()
 
             self.squeezer.finished.connect(lambda r, e, s: got(r, e, s))
         chat, server, path = self.chat, self.server, self.models.path(self.model)
-        self.status_line.setText("Сжимаю начало разговора…")
+        self.status_line.setText("")
+        self.squeezing_shown(0.0)
 
         def job(progress, cancelled):
-            server.await_warm(path, progress, cancelled)
-            server.start(path, progress, cancelled)
-            text = server.chat(recap.request(chat, upto), False, lambda *_: None, cancelled,
-                               temperature=.2)[0]
+            server.await_warm(path, lambda *_: None, cancelled)
+            server.start(path, lambda *_: None, cancelled)
+            text = squash(server, chat, upto, progress, cancelled)
             self.squeezing = (chat, upto, text)
             return text
 
@@ -2742,6 +2776,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if quoted:   # вопрос о выделенном: цитата идёт вместе с ним
             question = "> " + " ".join(self.cite.text.split()) + "\n\n" + question
         self.rewind(question)
+        if question and nocode.task(question):      # задание виджета или персонажа для большого ИИ
+            return self.say_fixed("Задание для ИИ", nocode.TASK)
         if self.wants_words(question, files):
             return
         if not question and not self.attached:
@@ -2794,6 +2830,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 if self.hint_first(question, steps):
                     return
                 return self.run_steps(question, steps)
+        if question and not files and not document and nocode.asked(question):
+            return self.say_fixed(question, nocode.WORDS)
         path = self.models.path(self.model) if self.model else None
         if not path:
             self.status_line.setText("Сначала скачай модель для текста.")
@@ -2868,9 +2906,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             recap.set_room(getattr(server, "ctx", engine.CONTEXT * 2))
             upto = recap.cut(chat)
             if upto:
-                progress(.9, "Сжимаю начало разговора в конспект")
-                recap.keep(chat, upto, server.chat(recap.request(chat, upto), False,
-                                                   lambda *_: None, cancelled, temperature=.2)[0])
+                recap.keep(chat, upto, squash(server, chat, upto, progress, cancelled))
                 if cancelled():
                     raise Cancelled()
             progress(1.0, reading_words(0))
@@ -4230,6 +4266,21 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.save_chats()
         self.sync()
 
+    def say_fixed(self, question, answer):
+        """Ответ, для которого модель не нужна: сразу и всегда одинаково."""
+        if not self.chat["messages"]:
+            self.clean(self.feed)
+            self.feed.setAlignment(Qt.AlignTop)
+            self.chat["title"] = question.splitlines()[0][:60]
+        self.chat["messages"] += [{"role": "user", "content": question, "shown": question}, {"role": "assistant", "content": answer}]
+        self.place(Message("user", question))
+        self.input.clear()
+        self.place(Message("assistant", answer))
+        self.stick = True
+        self.status_line.setText("")
+        self.save_chats()
+        self.sync()
+
     # --- подсказка, какую нейросеть взять ------------------------------------------
     def suggest(self, hint, question):
         """Просьба остаётся в разговоре, под ней плашка; выбрали — выполняем просьбу."""
@@ -4459,6 +4510,12 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             if self.reply.running and self.answer and self.answer.plaque:
                 self.answer.plaque.progress(share, caption, self.task["made"])
             return
+        if caption == SQUASH:
+            self.fullness = getattr(self, "fullness", None) or recap.usage(self.chat)
+            return self.squeezing_shown(share)
+        if self.squeeze.state == "run":
+            self.squeezed(self.fullness, recap.usage(self.chat))
+            self.fullness = None
         if self.reply.running and not any(self.buffer):
             if self.answer and self.answer.wait:
                 return self.answer.wait.say(caption)
@@ -4466,6 +4523,11 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
 
     def on_piece(self, thought, text):
         self.buffer[0] += text
+        if not self.document and not self.coded and nocode.started(self.buffer[0]):
+            self.coded = True               # модель всё-таки начала писать код: останавливаем
+            self.reply.cancel()
+        if self.coded:
+            return
         self.buffer[1] += thought
         if self.status_line.text():
             self.status_line.setText("")
@@ -4483,6 +4545,13 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.flush.stop()
         if self.task:
             return self.task_done(error, stopped, result)
+        if self.squeeze.state == "run":
+            self.ctx_ring.press(False)
+            self.squeeze.end("Не получилось сжать", error or "Остановлено", False)
+            self.fullness = None
+        if self.coded:
+            self.coded, self.buffer[0] = False, nocode.cut(self.buffer[0])
+            result, error, stopped = None, "", False
         text, thought = self.buffer
         calls = result[2] if result and len(result) > 2 else []
         if calls:  # позвала инструмент: «Хорошо, сжимаю» рядом с ним не нужно, ответ — сама карточка
