@@ -527,6 +527,11 @@ class Tile(QWidget):
             p.scale(self.k, self.k)
             self.kind.paint(p, box, size, look)
 
+    def corner_of(self, box):
+        """Скругление угла на экране. Готовый виджет увеличивается целиком, вместе с углами: подложка обязана
+        круглиться так же, иначе из-под рисунка торчат тёмные уголки."""
+        return ROUND if self.own else ROUND * shelf.plan(self.kind.sizes, box.width(), box.height())[1]
+
     def plate(self, p, box, look, at):
         """Подложка в box; at — где это место на экране: стекло показывает обои именно оттуда."""
         paper = spot = None
@@ -536,7 +541,7 @@ class Tile(QWidget):
             if paper is not None:
                 at, k = at - QPointF(screen.geometry().topLeft()), paper.width() / max(1, screen.geometry().width())
                 spot = QRectF(at.x() * k, at.y() * k, box.width() * k, box.height() * k)
-        plate(p, box, look, paper, spot)
+        plate(p, box, look, paper, spot, self.corner_of(box))
 
 
 class Desk(QObject):
@@ -911,10 +916,14 @@ class Desk(QObject):
             from .field import Field
             self.field = Field()
         screen = QGuiApplication.screenAt(goal.center() if goal is not None else box.center()) or QGuiApplication.primaryScreen()
-        if self.field.follow(screen.availableGeometry(), self.origin(screen), self.grid(screen), box, goal, ROUND, self.ink(screen, box)):
+        if self.field.follow(screen.availableGeometry(), self.origin(screen), self.grid(screen), box, goal, self.roundness(goal if goal is not None else box), self.ink(screen, box)):
             desktop_level(self.field)              # сетка под всеми виджетами, даже под тем, что несут
             return True
         return False
+
+    def roundness(self, box):
+        """Скругление рамки на сетке: такое же, как у виджета, который сейчас тянут."""
+        return self.pulling[0].corner_of(box) if self.pulling is not None else ROUND
 
     def aim(self, tile):
         """Куда виджет встанет, если отпустить его сейчас: (экран, клетка или None)."""
