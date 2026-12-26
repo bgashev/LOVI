@@ -408,9 +408,9 @@ class Hall:
     """Помещение вживую: свёртка маленькими блоками, задержка 12 мс спрятана в самом отклике."""
     BLOCK = 512
 
-    def __init__(self, space, pedal):
+    def __init__(self, space, pedal, look=None):
         size = self.BLOCK
-        tail = piano.answer(space, pedal)[:, size:]
+        tail = piano.answer(space, pedal, look)[:, size:]
         count = max(1, -(-tail.shape[1] // size))
         padded = np.zeros((2, count * size), np.float32)
         padded[:, :tail.shape[1]] = tail
@@ -461,6 +461,7 @@ class Piano(QObject):
         self.lock, self.wake, self.alive = threading.Lock(), threading.Event(), True
         self.wanted = []
         self.space, self.pedal, self.hall = piano.DEFAULT, False, None
+        self.look, self.polish = dict(piano.PLAIN), piano.Polish()
         self.timer = QTimer(self)
         self.timer.setInterval(8)
         self.timer.timeout.connect(self.flush)
@@ -534,7 +535,20 @@ class Piano(QObject):
         pedal = self.pedal if pedal is None else pedal
         if (space, pedal) != (self.space, self.pedal) or self.hall is None:
             self.space, self.pedal = space, pedal
-            self.hall = Hall(space, pedal)
+            self.hall = Hall(space, pedal, self.look)
+
+    def set_look(self, look):
+        """Настройка звучания: помещение, хвост, яркость, ширина. Слышно со следующего кусочка звука."""
+        heavy = any(look[k] != self.look[k] for k in ("space", "echo", "length", "strings"))
+        self.look, self.space = dict(look), look["space"]
+        self.polish.look = self.look
+        if heavy:
+            fresh = Hall(self.space, self.pedal, self.look)
+            if self.hall is not None and self.hall.parts.shape == fresh.parts.shape:      # хвост прошлых нот не обрываем
+                fresh.past, fresh.at = self.hall.past, self.hall.at
+            if self.hall is not None:
+                fresh.rest, fresh.came, fresh.gone = self.hall.rest, self.hall.came, self.hall.gone
+            self.hall = fresh
 
     def close(self):
         self.timer.stop()
@@ -583,7 +597,7 @@ class Piano(QObject):
         keys = [self.key(*n[1:]) for n in line]
         self.zero = self.at + int(.12 * RATE)
         self.queue = [(self.zero + int((n[0] - begin) * RATE), k, level) for n, k in zip(line, keys)]
-        self.queue += [(self.zero + int((at - begin) * RATE), ("pedal", up), level) for at, up in moves if at >= begin]
+        self.queue += [(self.zero + int((at - begin) * RATE), ("pedal", up), level * self.look["knock"] / 100) for at, up in moves if at >= begin]
         self.queue += [(self.zero + int((at - begin) * RATE), ("click", strong), 1.0) for at, strong in clicks
                        if begin - .006 <= at < finish]
         for part, rows, *force in band:            # смычок начинает чуть раньше доли: звуку нужно раскрыться
@@ -684,7 +698,7 @@ class Piano(QObject):
         self.at = b
         if self.hall is None:
             self.set_space(self.space)
-        out = out + self.hall.feed(out)
+        out = self.polish(out + self.hall.feed(out))
         # мягкий потолок вместо хрипа на громких аккордах
         out = np.where(np.abs(out) > .8, np.sign(out) * (.8 + .2 * np.tanh((np.abs(out) - .8) / .2)), out)
         return (out.T * 32767).astype("<i2").tobytes()

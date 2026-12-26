@@ -157,10 +157,11 @@ def midi(score):
 
 
 # --- звук ---------------------------------------------------------------------------------
-def audio(score, progress=lambda *_: None, cancelled=lambda: False, space="hall"):
+def audio(score, progress=lambda *_: None, cancelled=lambda: False, look=None):
     from ..analysis.score import bows, piano
     from ..analysis.score.strings import Part
-    clock = Clock(score)
+    look = {**piano.PLAIN, **(look or {})}
+    space, clock = look["space"], Clock(score)
     line, bank = piano.touch(notes(score, clock)), piano.available()
     moves = pedal_moves(score, clock)
     everyone = [(score.part(staff), rows, gain(score, score.kind(staff))) for staff, rows in bowed(score, clock).items() if rows]
@@ -171,7 +172,7 @@ def audio(score, progress=lambda *_: None, cancelled=lambda: False, space="hall"
     line = line if own_level else []
     if not line and not band and not others or not bank:
         raise toolwork.Failed("играть нечего" if bank else "звуки рояля не найдены")
-    out = np.zeros((2, int((max(n[0] + n[1] for n in [*line, *(n for _, rows in band for n in rows), *(n for _, rows, _ in others for n in rows)]) + 2 + min(4.5, piano.SPACES[space][0])) * RATE)), np.float32)
+    out = np.zeros((2, int((max(n[0] + n[1] for n in [*line, *(n for _, rows in band for n in rows), *(n for _, rows, _ in others for n in rows)]) + 2 + min(4.5, piano.SPACES[space][0] * look["length"] / 100)) * RATE)), np.float32)
     made = {}
     for n, (begin, seconds, key, loud) in enumerate(line):
         if n % 40 == 0:
@@ -196,8 +197,8 @@ def audio(score, progress=lambda *_: None, cancelled=lambda: False, space="hall"
     for at, up in moves if line else ():
         a, sound = int(at * RATE), piano.press(0, up)[1]
         stop = min(out.shape[1], a + sound.shape[1])
-        out[:, a:stop] += sound[:, :max(0, stop - a)]
-    out = piano.room(out, space, bool(moves))
+        out[:, a:stop] += sound[:, :max(0, stop - a)] * look["knock"] / 100
+    out = piano.room(out, space, bool(moves), look)
     if band:
         def gone():
             if cancelled():
@@ -207,6 +208,7 @@ def audio(score, progress=lambda *_: None, cancelled=lambda: False, space="hall"
                            lambda v: progress(.6 + v * .35))
         mine, level = piano.loudness(out), piano.loudness(wave)
         out = out + wave * (mine * .8 / level if mine and level else 1)
+    out = piano.Polish(look)(out)
     peak = float(np.abs(out).max())
     return out * (.89 / peak) if peak else out
 

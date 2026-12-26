@@ -261,7 +261,7 @@ class Marked(Segments):
         p = painter(self)
         for n, (item, (_, mark)) in enumerate(zip(self.buttons, self.marks)):
             wide = item.fontMetrics().horizontalAdvance(item.text())
-            x = n * self.cell + (self.cell - wide) / 2 - 2
+            x = n * self.cell + ((self.cell - wide) / 2 - 2 if item.text().strip() else (self.cell - 16) / 2)      # без слова — ровно по центру
             art.sign(p, mark, QRectF(x, (self.height() - 16) / 2, 16, 16), T["fg" if n == self.index else "mu"], 2)
 
 
