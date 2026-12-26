@@ -303,6 +303,8 @@ class Bar(QWidget):
         alive = moving or ready or self.jumps or self.drag or self.coming or self.moving or self.level > .01 or self.state["clock"] and row.shown > .05
         self.moving = False
         want = self.quick if alive and not (self.state["clock"] and not moving and not self.jumps and not self.drag) else 100 if self.state["clock"] and row.shown > .05 else 70
+        if self.scene and want == self.quick and row.hot < .02 and not any(self.clock - t < 2 for t in self.hits.values()):
+            want = max(want, 16)                                  # сцена просто живёт: 120 кадров в секунду ей ни к чему
         if self.timer.interval() != want:
             self.timer.setInterval(want)
         if alive:

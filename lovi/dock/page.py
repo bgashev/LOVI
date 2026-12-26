@@ -757,7 +757,7 @@ class DockPage(FullPage):
         self.where = where
         self.build()
         if move is not None:
-            seen, port = self.area.geometry(), self.area.viewport()
+            seen = self.area.geometry()
             cards = [QRect(card.mapTo(self, QPoint(0, 0)), card.size()) for card in self.body_.findChildren(Card)]
             move.go(sorted((c.intersected(seen) for c in cards if c.intersects(seen)), key=lambda c: c.y()))
 
