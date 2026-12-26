@@ -54,7 +54,7 @@ The user resizes the tile and the wallpaper stays the same. Do not scale one lay
 - X 670×330: a hero on the left (45%), a richer second layer on the right: forecast, history, a list. New information, not the same three words with more air.
 Every larger size shows MORE USEFUL CONTENT, and no size has an empty quarter. The larger sizes need data that the small ones hide: fetch it all once, show what fits.
 - Build with CSS grid and named areas. Children that hold text get min-width: 0. Sizes come from clamp(), vw, vh and vmin.
-- Names, cities and statuses are shown in full: place them on their own line with the full width available. Two texts never compete for one line unless both fit with the longest realistic value. Test with «Петропавловск-Камчатский», «переменная облачность», «−38°», «1 250 000 ₸».
+- Names, cities and statuses are shown in full: place them on their own line with the full width available. Two texts never compete for one line unless both fit with the longest realistic value. Test with «Петропавловск-Камчатский», «переменная облачность», «−38°», «1 250 000 ₽».
 - Prefer a short natural wording to a cut one: «облачно» instead of «переменная обла…».
 - Mark everything that can disappear with data-drop="1", "2" or "3" (3 goes first). When a text does not fit, the app shrinks it slightly and then hides these elements. The main figure never has data-drop.
 - Controls are quieter than content. A refresh or settings control is a 28–32 px icon without a frame in a corner, visible on hover or focus. It must never be the largest or brightest shape in the tile.
@@ -81,13 +81,14 @@ LIVE DATA (weather, rates, crypto and anything that changes by itself)
 Never invent numbers and never use random placeholders: an honest "no data" is better. The app fetches real data:
 const data = await lovi.get("https://…")   // a parsed object for JSON, otherwise a string; throws on failure
 - Write full https addresses in the code: the app only allows hosts that are visible in the file. Use only services without keys or sign-up.
-- City: https://geocoding-api.open-meteo.com/v1/search?name=Астана&count=1&language=ru → results[0].latitude, longitude, name
-- Weather: https://api.open-meteo.com/v1/forecast?latitude=51.17&longitude=71.43&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,is_day&daily=temperature_2m_max,temperature_2m_min&wind_speed_unit=ms&timezone=auto → current.temperature_2m, current.weather_code (WMO codes)
+The cities, countries and currencies below only show the format: take the real ones from the request. When it names none, let the user type the city or currency on the first launch instead of guessing.
+- City: https://geocoding-api.open-meteo.com/v1/search?name=Paris&count=1&language=ru → results[0].latitude, longitude, name
+- Weather: https://api.open-meteo.com/v1/forecast?latitude=48.85&longitude=2.35&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,is_day&daily=temperature_2m_max,temperature_2m_min&wind_speed_unit=ms&timezone=auto → current.temperature_2m, current.weather_code (WMO codes)
 - Hours and days ahead for the large sizes: add &hourly=temperature_2m,weather_code,precipitation_probability&forecast_days=7 and read hourly.time, daily.time
-- Air: https://air-quality-api.open-meteo.com/v1/air-quality?latitude=51.17&longitude=71.43&current=european_aqi,pm2_5
-- Sunrise and sunset: daily=sunrise,sunset in the weather request. Public holidays: https://date.nager.at/api/v3/PublicHolidays/2026/KZ
-- Time in another city needs no network: new Intl.DateTimeFormat("ru", {{timeZone: "Asia/Almaty", timeStyle: "short"}})
-- Currency: https://open.er-api.com/v6/latest/USD → rates.KZT, rates.RUB, rates.EUR
+- Air: https://air-quality-api.open-meteo.com/v1/air-quality?latitude=48.85&longitude=2.35&current=european_aqi,pm2_5
+- Sunrise and sunset: daily=sunrise,sunset in the weather request. Public holidays: https://date.nager.at/api/v3/PublicHolidays/2026/FR
+- Time in another city needs no network: new Intl.DateTimeFormat("ru", {{timeZone: "Europe/Paris", timeStyle: "short"}})
+- Currency: https://open.er-api.com/v6/latest/USD → rates.EUR, rates.RUB, rates.GBP
 - Crypto: https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd&include_24hr_change=true → bitcoin.usd
 - While loading, show a calm placeholder. On failure keep the last real data (store it with lovi.save) and show the time it is valid for. With no data at all, say there is no connection and offer a retry button.
 - Refresh every 15 minutes by itself, the refresh button asks for fresh data again. Let the user change the city or currency with a click and remember it.
