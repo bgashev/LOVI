@@ -24,7 +24,7 @@ SHUT = 62                                        # высота свёрнуто
 def invite(p, box, hot, t, high=50):
     """«Свой»: пустое место, где по пунктиру бежит свет."""
     soft = QColor(T["ac"])
-    soft.setAlphaF(.17 if hot else .10)
+    soft.setAlphaF(.10 + .07 * hot)
     p.setPen(Qt.NoPen)
     p.setBrush(soft)
     p.drawRoundedRect(box.adjusted(1, 1, -1, -1), 24, 24)

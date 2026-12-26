@@ -3,6 +3,7 @@ import os
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 home = tempfile.mkdtemp()
 os.environ.update(HOME=home, XDG_DATA_HOME=home, APPDATA=home, QT_QPA_PLATFORM="offscreen", QTWEBENGINE_DISABLE_SANDBOX="1")
@@ -526,6 +527,30 @@ class Tabs(unittest.TestCase):
         self.assertEqual((one.where, one.crafting), ("ready", False))
         if os.environ.get("SHOT"):
             one.grab().save(os.environ["SHOT"] + "gallery.png")
+        with mock.patch("lovi.widget.page.reduced_motion", lambda: False):                         # карточка отзывается плавно и так же успокаивается
+            QTest.mouseMove(one.gallery, one.gallery.cell(1).center().toPoint())
+            spin(.06)
+            self.assertTrue(0 < one.gallery.warm[1] < .9)
+            spin(.6)
+            self.assertGreater(one.gallery.warm[1], .9)
+            at = one.gallery.phases[1]
+            one.gallery.leaveEvent(None)
+            self.assertGreater(one.gallery.warm[1], .9)
+            spin(1.3)
+            self.assertFalse(one.gallery.warm)
+            self.assertGreaterEqual(one.gallery.phases[1], at)                                     # рисунок замер на месте, а не прыгнул в начало
+        from lovi.llm.sure import Ask
+        from lovi.widget import shelf
+        one.desk.state["mine"] = [{"id": "m1", "name": "Погода", "s": "M", "shot": "", "code": ""}]
+        one.gallery.fit()
+        gone = one.gallery.zones(1, one.gallery.items()[1])["gone"].center().toPoint()
+        with mock.patch.object(shelf, "save"):
+            QTest.mouseClick(one.gallery, Qt.LeftButton, pos=gone)                                    # случайный щелчок ничего не удаляет
+            self.assertEqual(len(one.desk.state["mine"]), 1)
+            [ask] = one.window().findChildren(Ask)
+            ask.on_yes()
+        self.assertFalse(one.desk.state["mine"])
+        ask.deleteLater()
         QTest.mouseClick(one.gallery, Qt.LeftButton, pos=one.gallery.cell(0).center().toPoint())      # первая карточка «Свой»
         spin(.6)
         self.assertEqual(one.where, "own")

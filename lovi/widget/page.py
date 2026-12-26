@@ -1,5 +1,6 @@
 """Widget: галерея готовых виджетов и мастерская своих."""
 import base64
+import math
 import time
 import uuid
 
@@ -38,7 +39,8 @@ class Gallery(QWidget):
     def __init__(self, page):
         super().__init__(page)
         self.page, self.hot, self.pick, self.demos = page, None, {}, {k: kind(page.box.host, {}, True) for k, kind in KINDS.items()}
-        self.shots, self.flash, self.phase = {}, {}, 0.0
+        self.shots, self.flash = {}, {}
+        self.warm, self.phases = {}, {}      # насколько отозвались карточка (n) и кнопка (n, имя), 0…1; {n: ход рисунка, с}
         self.frozen, self.until, self.beat = None, 0.0, 0.0
         self.alive = QTimer(self)            # карточка под мышью живёт, остальные стоят
         tune(self.alive)
@@ -96,26 +98,50 @@ class Gallery(QWidget):
     def mouseMoveEvent(self, event):
         hot = self.hit(event.position())
         if hot != self.hot:
-            if not hot or not self.hot or hot[0] != self.hot[0]:
-                self.phase = 0.0
             self.hot = hot
-            if hot and not reduced_motion():
-                self.alive.start()
+            self.stir()
             self.setCursor(Qt.PointingHandCursor if hot else Qt.ArrowCursor)
             self.setToolTip({"add": "Поставить на стол", "gone": "Удалить из своих"}.get(hot[1], "") if hot else "")
             self.update()
 
     def leaveEvent(self, _):
         self.hot = None
-        self.alive.stop()
+        self.stir()
         self.update()
 
+    def aims(self):
+        """Что под мышью: сама карточка и кнопка в ней."""
+        return {self.hot[0], self.hot} if self.hot and self.hot[1] else {self.hot[0]} if self.hot else set()
+
+    def stir(self):
+        if reduced_motion():
+            self.warm = {name: 1.0 for name in self.aims()}
+            return
+        for name in self.aims():
+            self.warm.setdefault(name, 0.0)
+        if not self.alive.isActive():
+            self.beat = time.monotonic()
+            self.alive.start()
+
     def live(self):
-        if not self.hot or not self.isVisible():
+        """Карточка отзывается и успокаивается плавно, рисунок в ней разгоняется и замирает там, где был, без скачка в начало."""
+        if not self.isVisible():
             return self.alive.stop()
-        now = time.monotonic()
-        self.phase, self.beat = self.phase + min(.05, now - self.beat), now
-        self.update(self.cell(self.hot[0]).toAlignedRect())
+        now, aims = time.monotonic(), self.aims()
+        passed, self.beat = min(.05, now - self.beat), now
+        for name, value in list(self.warm.items()):
+            value += (float(name in aims) - value) * (1 - math.exp(-passed * (9 if name in aims else 7)))
+            if name in aims or value > .004:
+                self.warm[name] = value
+            else:
+                self.warm.pop(name)
+        for n in {name if isinstance(name, int) else name[0] for name in self.warm}:
+            self.phases[n] = self.phases.get(n) or float(int(now))
+            self.phases[n] += passed * self.warm.get(n, 0.0)
+            self.update(self.cell(n).toAlignedRect())
+        if not self.warm:
+            self.alive.stop()
+            self.update()
 
     def mouseReleaseEvent(self, event):
         found = self.hit(event.position())
@@ -176,7 +202,7 @@ class Gallery(QWidget):
                 continue
             (sort, one), size = item, self.size_of(item)
             if sort == "new":
-                invite(p, box, bool(self.hot and self.hot[0] == n), self.phase)
+                invite(p, box, self.warm.get(n, 0.0), self.phases.get(n, 0.0))
                 continue
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(T["card"]))
@@ -185,10 +211,10 @@ class Gallery(QWidget):
             scene(p, stage, clear)
             w, h = shelf.SIZES[size]
             k = min(1.0, (stage.width() - 28) / w, (stage.height() - 24) / h)
-            on = self.hot and self.hot[0] == n
+            on = self.warm.get(n, 0.0)
             look = Look(look_name, sort == "kind" and one.hero, self.page.desk.state["style"], tones)
             p.save()
-            p.translate(stage.center().x() - w * k / 2, stage.center().y() - h * k / 2 - (2 if on else 0))
+            p.translate(stage.center().x() - w * k / 2, stage.center().y() - h * k / 2 - 3 * on)
             p.scale(k, k)
             inner = QRectF(0, 0, w, h)
             if paper is not None:
@@ -204,7 +230,7 @@ class Gallery(QWidget):
                     p.drawImage(inner, shot)
             else:
                 demo = self.demos[one.key]
-                demo.spots, demo.hot, demo.phase = {}, "", self.phase if on else 0.0
+                demo.spots, demo.hot, demo.phase = {}, "", self.phases.get(n, 0.0)
                 demo.paint(p, inner, size, look)
                 for name, place, hint, many in demo.fields(inner, size, look.style):
                     if not many:
@@ -217,21 +243,24 @@ class Gallery(QWidget):
             text(p, QRectF(box.left() + 20, box.bottom() - 32, room, 18), note, 12, T["mu"], 500, align=LEFT, elide=True)
             key_id = one["id"] if sort == "mine" else one.key
             for key, zone in zones.items():
-                hot = self.hot == (n, key)
+                hot = self.warm.get((n, key), 0.0)
                 p.setPen(Qt.NoPen)
                 if key == "add":
                     done = self.flash.get(key_id, 0) > time.monotonic()
-                    p.setBrush(blend(T["ac"], T["fg"], .12 if hot else 0) if on or done else cool())
+                    lit = 1.0 if done else on
+                    p.setBrush(blend(blend(cool(), T["ac"], lit), T["fg"], .12 * hot))
                     p.drawEllipse(zone)
-                    art.sign(p, "ok" if done else "plus", zone.adjusted(10, 10, -10, -10), "#FFFFFF" if on or done else T["fg"])
+                    art.sign(p, "ok" if done else "plus", zone.adjusted(10, 10, -10, -10), blend(T["fg"], "#FFFFFF", lit))
                 elif key == "gone":
                     if on:
-                        p.setBrush(QColor(20, 18, 17, 230 if hot else 170))
+                        p.setOpacity(on)
+                        p.setBrush(QColor(20, 18, 17, int(170 + 60 * hot)))
                         p.drawEllipse(zone)
                         art.sign(p, "x", zone.adjusted(7, 7, -7, -7), "#FFFFFF")
+                        p.setOpacity(1)
                 else:
                     chosen = key[2:] == size
-                    p.setBrush(blend(cool(), T["fg"], .1) if chosen else blend(T["card"], T["fg"], .05 if hot else 0))
+                    p.setBrush(blend(cool(), T["fg"], .1) if chosen else blend(T["card"], T["fg"], .06 * hot))
                     p.drawRoundedRect(zone, 15, 15)
                     text(p, zone, shelf.NAMES[key[2:]], 11.5, T["fg"] if chosen else T["mu"], 700)
 
@@ -280,7 +309,7 @@ class WidgetPage(FullPage):
         self.shop = self.room = None
         self.gallery.put.connect(self.put)
         self.gallery.put_mine.connect(self.put_mine)
-        self.gallery.forget.connect(self.forget)
+        self.gallery.forget.connect(self.ask_forget)
         self.gallery.create.connect(lambda: self.turn("own"))
         self.desk.changed.connect(self.sync)
         self.desk.changed.connect(self.summoned)
@@ -497,6 +526,14 @@ class WidgetPage(FullPage):
         if one is not None:
             self.turn("own")
             self.shop.take(one)
+
+    def ask_forget(self, name):
+        """Крестик стоит рядом с кнопкой «поставить»: по случайному щелчку ничего не пропадает."""
+        from ..llm.sure import Ask
+        one = next((m for m in self.desk.state["mine"] if m["id"] == name), None)
+        if one is not None:
+            Ask(self.window(), f"Удалить «{one['name'] or 'Свой виджет'}»?", ["Из списка своих, вернуть не получится. На столе он останется, пока не уберёшь"],
+                on_yes=lambda: self.forget(name))
 
     def forget(self, name):
         self.desk.state["mine"] = [m for m in self.desk.state["mine"] if m["id"] != name]
