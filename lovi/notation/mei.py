@@ -2,7 +2,7 @@
 from xml.sax.saxutils import quoteattr
 
 from .model import DRUMS, JUMPS, MARKS, PARTS, STRINGS, RIGHT, TAB, TUNING, VOICES, WHOLE, key_alter, moved
-from .derive import bars as notate
+from .derive import bars as notate, silent
 from .tempi import pace_of
 
 ACCID = {-2: "ff", -1: "f", 0: "n", 1: "s", 2: "x"}
@@ -175,6 +175,7 @@ class Writer:
             signs = self.accidentals(one, staff, fifths)
             second = any(one.voices[staff, v] for v in range(1, VOICES))
             layers = []
+            self.quiet = silent(one.voices, staff)
             for voice in range(VOICES):
                 items = one.voices[staff, voice]
                 if items:
@@ -244,6 +245,8 @@ class Writer:
     def item(self, item, bar, staff, voice, signs, stem):
         if item.event is None:
             name = f'xml:id="r{bar}_{staff}{voice}_{item.t}"'
+            if voice in self.quiet:
+                return "", "<mSpace/>" if item.whole else f"<space{_attributes(item)}/>"
             return "", f"<mRest {name}/>" if item.whole else f"<rest {name}{_attributes(item)}/>"
         event = item.event
         names = [head(event, item.part, k) for k in range(len(event.pitches))]
@@ -284,9 +287,11 @@ class Writer:
         small = ""
         if opening and event.grace:
             shown = lambda k, p: f' accid="{ACCID[p.alter]}"' if signs.get((event.id, "g", k)) else f' accid.ges="{ACCID[p.alter]}"' if p.alter else ""
-            many = len(event.grace) > 1                       # один перечёркнут, несколько — под своим ребром
+            many = len(event.grace) > 1 and "gch" not in event.arts      # один или аккорд перечёркнут, несколько подряд — под своим ребром
             look = 'grace="acc" dur="16" stem.dir="up"' if many else 'grace="unacc" dur="8" stem.dir="up" stem.mod="1slash"'
             small = "".join(f'<note xml:id="g{event.id}_{k}" {look} pname="{p.step.lower()}" oct="{p.octave - lift}"{shown(k, p)}/>' for k, p in enumerate(event.grace))
+            if len(event.grace) > 1 and not many:
+                small = f'<chord xml:id="gc{event.id}" {look}>' + small.replace(f" {look}", "") + "</chord>"
             if many:
                 small = f"<graceGrp><beam>{small}</beam></graceGrp>"
         if len(notes) == 1:

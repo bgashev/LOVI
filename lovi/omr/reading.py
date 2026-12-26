@@ -51,8 +51,16 @@ def recognise(image, progress=lambda *_: None, cancelled=lambda: False):
     detector, evidence = nets()
     if cancelled():
         raise toolwork.Cancelled()
-    image = unbend.straight(image.convert("L"))         # дальше весь разбор идёт по ровному листу
+    whole = image.convert("L")
+    image = unbend.straight(whole)         # дальше весь разбор идёт по ровному листу
     dets = net.find(image, detector, lambda s: progress(.08 + s * .72, "Ищу ноты"))
+    turned = False
+    if not keys(dets, image.width) and not cancelled():         # ни одного ключа слева: лист, похоже, вверх ногами
+        from PIL import Image
+        other = unbend.straight(whole.transpose(Image.ROTATE_180))
+        again = net.find(other, detector, lambda s: progress(.44 + s * .36, "Переворачиваю лист"))
+        if keys(again, other.width) > 1:
+            image, dets, turned = other, again, True
     if cancelled():
         raise toolwork.Cancelled()
     if sum(d["cls"].startswith("note_") and d["conf"] > .4 for d in dets) < 2:
@@ -69,7 +77,12 @@ def recognise(image, progress=lambda *_: None, cancelled=lambda: False):
         raise toolwork.Cancelled()
     progress(.97, "Записываю")
     xml = write.write(rd, texts, image=image, lyrics=lyrics)
-    return {"xml": xml, "bars": bars(rd), "head": heading(image, rd), "fixes": rd.fixes, "numbers": numbers(image, rd)}
+    return {"xml": xml, "bars": bars(rd), "head": heading(image, rd), "fixes": rd.fixes, "numbers": numbers(image, rd), "turned": turned}
+
+
+def keys(dets, wide):
+    """Сколько ключей стоит в начале строк."""
+    return sum(d["cls"].startswith("clef") and d["conf"] > .6 and d["xyxy"][0] < .3 * wide for d in dets)
 
 
 def numbers(image, rd):
@@ -175,6 +188,16 @@ def written(image, rd):
         return [], {}
 
 
+NAMES = {"Frangois": "François", "Francois": "François", "Frédéric Francois": "Frédéric François", "Dvorak": "Dvořák", "Faure": "Fauré", "Saint-Saens": "Saint-Saëns"}
+
+
+def spelled(line):
+    """Хвостики и чёрточки у букв движок часто теряет: известные имена пишем правильно."""
+    for wrong, right in NAMES.items():
+        line = re.sub(rf"\b{wrong}\b", right, line)
+    return line
+
+
 def heading(image, rd):
     """Название и автор над первой строкой: самая крупная надпись посередине и та, что прижата вправо."""
     out = {}
@@ -207,10 +230,15 @@ def heading(image, rd):
         if middle:
             tall = max(one[0] for one in middle)
             box, line = min(((b, t) for h, b, t, _ in middle if h > .6 * tall), key=lambda one: one[0][1])      # из крупных верхняя
-            out["title"] = line[:90]
+            out["title"] = spelled(line)[:90]
+            under = [(b, t) for h, b, t, _ in seen if b is not box and .3 < (b[0] + b[2]) / 2 / image.width < .7
+                     and -.3 * sp < b[1] - box[3] < 4 * sp and .8 * sp < h < .95 * tall]
+            if under:                       # строка под названием: опус, номер, прозвище
+                out["subtitle"] = spelled(min(under, key=lambda one: one[0][1])[1])[:90]
             right = [one for one in seen if one[1] is not box and (one[1][0] + one[1][2]) / 2 > .6 * image.width]
             if right:
-                out["author"] = max(right, key=lambda one: one[0])[2][:90]
+                out["author"] = max(right, key=lambda one: one[0])[2]
+                out["author"] = spelled(out["author"])[:90]
     except Exception:
         pass            # заголовок — приятная мелочь: без него ноты не хуже
     return out
@@ -235,7 +263,14 @@ def page(image, progress=lambda *_: None, cancelled=lambda: False):
     from ..analysis import apart
     grey = image.convert("L")
     alphabet()
+    ask = lambda: apart.run("score", {}, None, progress, cancelled, stay=True, arrays={"in": np.asarray(grey)})[0]
     try:
-        return apart.run("score", {}, None, progress, cancelled, stay=True, arrays={"in": np.asarray(grey)})[0]
+        try:
+            return ask()
+        except apart.Crashed:                   # чаще всего падает видеодрайвер: тот же лист ещё раз, уже на процессоре
+            from .. import store
+            from ..neural import device
+            device.verdicts.update({str(store.data_dir() / "models" / name): "cpu" for name, *_ in FILES})
+            return ask()
     except apart.Unavailable:
         return recognise(grey, progress, cancelled)

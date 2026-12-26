@@ -6,22 +6,23 @@ import time
 
 from PySide6.QtCore import QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QFileDialog, QFrame, QLineEdit, QScrollArea
+from PySide6.QtWidgets import QFileDialog, QFrame, QLineEdit
 
 from .. import stats, store
 from ..analysis.icons import IconButton
-from ..analysis.score.piano import DEFAULT, ROOMS
+from ..analysis.score.piano import ROOMS
+from ..glidescroll import GlideScroll
 from ..studio import TOP, FullPage, drop_menu
 from ..toolparts import painter
 from ..voiceparts import cool
 from ..widgets import T
-from . import edit, files, midi_in, take, templates
+from . import edit, files, midi_in, soundlook, take, templates
 from ..omr.check import Check
 from .keys_in import KeysIn
 from .model import CREDITS, LEFT, PARTS, Q, RIGHT, STRINGS, TUNING, VOICES, WHOLE, Pitch, Score, at_place, moved, spell
 from .paper import Layout, Press
 from .paper import FIELDS, said
-from .parts import Looks, Mixer, NoteCard, Signs, Song, Tool, Transport, tiny
+from .parts import EDGE, INNER, Looks, Mixer, NoteCard, Signs, Song, Tool, Transport, tiny
 from .sheet import Sheet, dress
 from .sound import Clock, Piano, bowed, gain, notes, pedal_moves
 
@@ -117,8 +118,8 @@ class NotesPage(FullPage):
         self.held, self.chord = set(), None          # клавиши MIDI-клавиатуры, нажатые вместе
         self.second = 0.0
         self.piano = Piano(self)
-        space = store.load_settings().get("notes_space")
-        self.piano.space = space if space in ROOMS else DEFAULT
+        kept = store.load_settings()
+        self.piano.set_look(soundlook.clean(kept.get("notes_sound") or kept.get("notes_space")))
         self.piano.moved.connect(self.follow)
         self.piano.stopped.connect(self.halted)
         self.piano.failed.connect(self.say)
@@ -128,7 +129,7 @@ class NotesPage(FullPage):
         self.taking = None                           # идёт запись: (Take, место, стан)
 
         self.sheet = Sheet(self)
-        self.scroll = QScrollArea(self)
+        self.scroll = GlideScroll(self)
         self.scroll.setWidget(self.sheet)
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.NoFrame)
@@ -150,6 +151,9 @@ class NotesPage(FullPage):
         self.looks = Looks(self)
         self.looks.sheet.connect(self.sheet_look)
         self.looks.whole.connect(lambda mode: self.box.host.set_theme(mode))
+        self.sounds = soundlook.Sounds(self)
+        self.sounds.changed.connect(self.set_sound)
+        self.sounds.heard.connect(self.try_sound)
         self.mixer = Mixer(self)
         self.mixer.moved.connect(lambda key, value: self.mix(lambda: edit.set_setup(self.score, mix={**self.score.setup.get("mix", {}), key: value})))
         self.mixer.mute.connect(lambda key: self.mix(lambda: self.flip("mute", key)))
@@ -177,6 +181,8 @@ class NotesPage(FullPage):
         self.check.went.connect(self.go_bar)
         self.check.ended.connect(self.checked)
         self.head = (self.look_btn, self.back_song, self.scan_btn, self.song_btn, self.file_btn)
+        for one in self.head:
+            one.corner = INNER
         self.transport = Transport(self)
         self.play_btn = self.transport.play
         tool = lambda *a: Tool(*a)
@@ -348,7 +354,7 @@ class NotesPage(FullPage):
 
     def write_out(self, kind, target):
         if kind in ("mp3", "wav"):                             # звук считается в стороне, писать ноты можно дальше
-            score, stop, space = Score.parse(self.score.dump()), threading.Event(), self.piano.space
+            score, stop, space = Score.parse(self.score.dump()), threading.Event(), dict(self.piano.look)
             self.busy = stop
 
             def work():
@@ -431,16 +437,15 @@ class NotesPage(FullPage):
         self.setFocus()
 
     def scanned(self, score, places):
-        from ..omr import reading
         self.guard(lambda: self.open_score(score))
         self.pen = False
         self.leave_desk()
         self.paint_state()
         self.arrange()
-        self.check.begin(places, reading.DOUBT)
+        self.check.begin(places)
         self.arrange()
         if self.check.isHidden():
-            self.say(f"Готово: {score.bars} тактов, сомнительных нет")
+            self.say(f"Готово: {score.bars} тактов, проверять нечего")
         if getattr(score, "paceless", False):
             self.ask_tempo()
 
@@ -1177,6 +1182,7 @@ class NotesPage(FullPage):
     def close_song(self):
         self.song.hide()
         self.mixer.hide()
+        self.sounds.hide()
 
     def show_song(self):
         if self.song.isHidden():
@@ -1216,7 +1222,9 @@ class NotesPage(FullPage):
             to = max(60, min(130, self.score.setup.get("size", 100) + (5 if name[-1] == "+" else -5)))
             self.do(lambda: edit.set_setup(self.score, size=to if to != 100 else None))
         elif name == "space":
-            drop_menu(self.song.pick["space"], [(title, lambda key=key: self.set_space(key)) for key, title in ROOMS.items()])
+            box = self.song.geometry()
+            self.song.hide()
+            self.sounds.show_at(box.right(), box.top(), self.piano.look, self.height())
         elif name in ("shift+", "shift-"):
             n = 1 if name[-1] == "+" else -1
             self.do(lambda: edit.transpose(self.score, set(self.picked), n))
@@ -1299,12 +1307,18 @@ class NotesPage(FullPage):
         if gone:
             self.say("Партии с нотами убраны. Вернуть: Ctrl+Z")
 
-    def set_space(self, space):
-        self.piano.set_space(space)
+    def set_sound(self, look):
+        """Звучание меняется на ходу: играющая пьеса не прерывается."""
+        self.piano.set_look(look)
         settings = store.load_settings()
-        settings["notes_space"] = space
+        settings["notes_sound"] = look
+        settings.pop("notes_space", None)
         store.save_settings(settings)
-        self.show_song()
+
+    def try_sound(self):
+        """Проба: если пьеса не играет, рояль сам берёт аккорд снизу вверх."""
+        if not self.piano.on:
+            self.piano.ping((40, 47, 52, 56, 59, 64, 68), .62)
 
     def other_keys(self, at, minor):
         QTimer.singleShot(0, lambda: drop_menu(self.song.pick["key"], self.key_entries(at, minor)))
@@ -1431,8 +1445,8 @@ class NotesPage(FullPage):
         box = self.sheet.row_box(int(self.sheet.playing))
         bar, high = self.scroll.verticalScrollBar(), self.scroll.viewport().height()
         if box.top() < bar.value() or box.bottom() > bar.value() + high:
-            goal = max(0, int(box.top() - 40))
-            bar.setValue(bar.value() + int((goal - bar.value()) * .2) if abs(goal - bar.value()) > 4 else goal)
+            if not self.scroll.mine_now():
+                self.scroll.go(max(0, int(box.top() - 40)))
         self.sheet.update()
         self.transport.update()
 
@@ -1683,7 +1697,7 @@ class NotesPage(FullPage):
         box = self.sheet.row_box(min(self.caret, self.score.end - 1))
         bar, high = self.scroll.verticalScrollBar(), self.scroll.viewport().height()
         if box.top() < bar.value() or box.bottom() > bar.value() + high:
-            bar.setValue(max(0, int(box.top() - 40)))
+            self.scroll.go(max(0, int(box.top() - 40)))
 
     def paste(self):
         if not self.piece:
@@ -1750,6 +1764,8 @@ class NotesPage(FullPage):
             self.end_take()
         elif not self.looks.isHidden():
             self.looks.hide()
+        elif not self.sounds.isHidden():
+            self.sounds.hide()
         elif not self.mixer.isHidden():
             self.mixer.hide()
         elif not self.song.isHidden():
@@ -1795,9 +1811,9 @@ class NotesPage(FullPage):
         self.caps = []
         x = self.width() - 22
         head = [i for i in self.head if not i.isHidden()]
-        wides = [i.sizeHint().width() - 6 for i in head]
-        x -= sum(wides) + 10
-        self.caps.append(QRectF(x, TOP + 4, sum(wides) + 10, 44))
+        wides = [i.sizeHint().width() + (2 if i.text() else -6) for i in head]
+        x -= sum(wides) + 10 + 2 * (len(head) - 1)
+        self.caps.append(QRectF(x, TOP + 4, sum(wides) + 10 + 2 * (len(head) - 1), 44))
         self.head_edge = x - 8
         # пульт посередине шапки; тесно — без времени и вплотную к кнопкам справа
         for wide in (True, False):
@@ -1847,7 +1863,7 @@ class NotesPage(FullPage):
         p.setPen(Qt.NoPen)
         p.setBrush(cool())
         for box in self.caps:
-            p.drawRoundedRect(box, box.height() / 2, box.height() / 2)
+            p.drawRoundedRect(box, EDGE, EDGE)
 
     def refresh(self):
         super().refresh()
@@ -1858,7 +1874,7 @@ class NotesPage(FullPage):
 
     def retheme(self):
         super().retheme()
-        self.scroll.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }"
+        self.scroll.setStyleSheet("QScrollArea > QWidget > QWidget { background: transparent; }"
                                   "QScrollBar:vertical { background: transparent; width: 8px; margin: 0; }"
                                   f"QScrollBar::handle:vertical {{ background: {T['line']}; border-radius: 4px; min-height: 48px; }}"
                                   "QScrollBar::add-line, QScrollBar::sub-line { height: 0; }"

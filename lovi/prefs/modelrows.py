@@ -5,9 +5,9 @@ import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetricsF, QImage, QLinearGradient, QPainter, QPen
-from PySide6.QtWidgets import QToolTip, QWidget
+from PySide6.QtWidgets import QWidget
 
-from .. import pace, voiceparts
+from .. import pace, tips, voiceparts
 from ..dust import Dust
 from ..hotkey import art
 from ..studio import face, rounded, text
@@ -274,7 +274,7 @@ class Rows(QWidget):
             if row is not None:
                 words = {"key": {"have": "Удалить", "no": "Скачать", "wait": "Убрать из очереди", "load": "Остановить"}.get(row.state, ""),
                          "no": "Оставить", "row": row.tip}.get(hover[0], "")
-            QToolTip.showText(event.globalPosition().toPoint(), words, self) if words else QToolTip.hideText()
+            tips.show(self, words, event.globalPosition().toPoint()) if words else tips.hide()
             self.wake()
 
     def leaveEvent(self, _):

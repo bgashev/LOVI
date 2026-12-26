@@ -213,11 +213,11 @@ function rounded(q, r) {
 }
 // свечение слоями: размытая тень на весь экран роняла телефону кадры
 function glow(width) { const was = dx.globalAlpha; for (const [wide, light] of [[26, .07], [16, .12], [9, .22]]) { dx.globalAlpha = was * light; dx.lineWidth = width + wide; dx.stroke(); } dx.globalAlpha = was; dx.lineWidth = width; dx.stroke(); }
-let before = 0;
+let before = 0, gone = -9999;
 /* «Магнит»: без листа уголки дышат посередине, нашёлся — с пружиной садятся на него и дальше едут следом. */
 function idle(now) { const b = Math.sin(now / 420) * .012, x = .23 - b, y = .23 - b; return [[x, y], [1 - x, y], [1 - x, 1 - y], [x, 1 - y]]; }
-function ahead(now) {  // кадр разбирают после того, как его показали: догоняем лист по его скорости
-  const late = Math.min(90, now - seenAt + cost + 25) / 1000; return speed ? goal.map((p, i) => p.map((v, j) => v + speed[i][j] * late)) : goal;
+function ahead(now) {  // кадр разбирают после того, как его показали: догоняем лист по его скорости, всеми углами разом
+  const late = Math.min(110, now - seenAt + 45) / 1000; return speed ? goal.map(p => p.map((v, j) => v + speed[j] * late)) : goal;
 }
 function pull(aim, dt, k, d) {
   if (!quad) { quad = aim.map(p => p.slice()); pace = aim.map(() => [0, 0]); }
@@ -233,10 +233,10 @@ function paint(now) {
   shownShare = mix(shownShare, share, 1 - Math.pow(.8, dt));
   document.querySelector("#shot .go").style.strokeDashoffset = 245 * (1 - shownShare);
   if (!allowed || fixing || resting) { quad = null; caught = grip = 0; return; }
-  if (goal && !caught) caught = now; else if (!goal) caught = 0;
-  const fresh = caught && now - caught < 480;
-  if (goal) pull(ahead(now), ms / 1000, fresh ? 420 : 1500, fresh ? 23 : 72); else pull(idle(now), ms / 1000, 70, 14);
-  grip = mix(grip, goal ? 1 : 0, 1 - Math.pow(.84, dt));
+  if (goal && !caught) caught = now; else if (!goal) { if (caught) gone = now; caught = 0; }
+  const fresh = caught && now - caught < 480 && caught - gone > 1200;           // «магнит» — только когда листа давно не было
+  if (goal) pull(ahead(now), ms / 1000, fresh ? 300 : 420, fresh ? 24 : 41); else pull(idle(now), ms / 1000, 26, 10.2);
+  grip = mix(grip, goal ? 1 : 0, 1 - Math.pow(goal ? .86 : .92, dt));
   const q = quad.map(place), round = 16, pop = fresh ? 1 + .5 * Math.sin(Math.PI * Math.min(1, (now - caught) / 330)) : 1;
   dx.save(); dx.beginPath(); dx.roundRect ? dx.roundRect(F[0], F[1], F[2], F[3], 26) : dx.rect(...F); dx.clip();
   if (grip > .02) { dx.fillStyle = `rgba(8,7,6,${.42 * grip})`; dx.beginPath(); dx.rect(...F); q.slice().reverse().forEach((p, i) => i ? dx.lineTo(...p) : dx.moveTo(...p)); dx.closePath(); dx.fill("evenodd"); }
@@ -298,18 +298,41 @@ function wake() {
 function blind() { if (eye) eye.terminate(); eye = null; looking = sending = false; window.OffscreenCanvas = undefined; if (allowed) ready(); }
 const ready = () => tell({t:"ready", auto, own:!!eye});
 async function ship(buffer) { try { if (allowed) await push(1, buffer); } catch (e) {} finally { sending = false; } }
+/* Две рамки. mark — где лист на самом деле: по нему решаем, замерла ли рука, и его шлём со снимком.
+   goal — что видит человек. Сдвиг листа целиком берём из среднего по четырём углам (оно почти не шумит) и пускаем
+   быстро, а каждый угол сам по себе правим медленно: мелкая дрожь сети до экрана не доходит. */
+let mark = null, slip = [0, 0], odd = null, oddN = 0;
+const spread = (a, b) => Math.max(...a.map((p, i) => Math.hypot(p[0] - b[i][0], p[1] - b[i][1])));
+const ease = (hz, sec) => 1 - Math.exp(-6.283 * hz * sec);
+function smooth(q, sec) {
+  if (!goal) { goal = q.map(p => p.slice()); slip = [0, 0]; speed = null; return; }
+  const move = [0, 1].map(j => q.reduce((s, p, i) => s + p[j] - goal[i][j], 0) / 4), rate = ease(1.6, sec);
+  slip = slip.map((v, j) => mix(v, move[j] / sec, rate));                          // как быстро едет лист
+  const fast = Math.hypot(...slip), whole = Math.hypot(...move) < .0022 && fast < .03 ? 0 : ease(1.1 + fast * 26, sec);   // стоит — стоит намертво
+  goal = goal.map((p, i) => p.map((v, j) => {
+    const own = q[i][j] - v - move[j], free = Math.abs(own) < .004 ? 0 : ease(.32 + Math.max(0, Math.abs(own) - .008) * 160, sec);
+    return v + move[j] * whole + own * free;
+  }));
+  speed = fast > .09 ? slip : null;
+}
 function follow(q) {
   const now = performance.now();
   if (fixing) return;
-  if (!q) { if (now - seenAt > 260) { goal = speed = null; trail = []; still = 0; calm = false; if (!shooting) share = 0; } else if (!shooting) still = Math.max(0, still - 40); return; }
-  const gap = Math.min(120, now - seenAt), was = goal; seenAt = now;
-  // дрожь в пару точек глушим, движение листа пускаем сразу
-  const far = goal ? Math.max(...q.map((p, i) => Math.hypot(p[0] - goal[i][0], p[1] - goal[i][1]))) : 1, near = Math.min(1, .22 + far * 34);
-  goal = goal ? q.map((p, i) => p.map((v, j) => mix(goal[i][j], v, near))) : q;
-  const run = was && far > .006 && far < .2 ? goal.map((p, i) => p.map((v, j) => (v - was[i][j]) / Math.max(16, gap) * 1000)) : null;
-  speed = run ? speed ? run.map((p, i) => p.map((v, j) => mix(speed[i][j], v, .5))) : run : null;
-  trail.push([now, goal]); while (trail.length > 2 && now - trail[1][0] > 170) trail.shift();
-  const old = trail[0], moved = Math.max(...goal.map((p, i) => Math.hypot(p[0] - old[1][i][0], p[1] - old[1][i][1])));
+  if (!q) {      // сеть моргнула: рамка ждёт на месте, а не улетает к середине
+    if (now - seenAt > 260) { still = 0; calm = false; trail = []; mark = null; if (!shooting) share = 0; } else if (!shooting) still = Math.max(0, still - 40);
+    if (now - seenAt > 750) goal = speed = odd = null; return;
+  }
+  if (goal && spread(q, goal) > .09 && now - seenAt < 750) {      // одинокий прыжок угла — ошибка; повторился там же — лист правда переложили
+    const same = odd && spread(q, odd) < .05; oddN = odd ? oddN + (same ? 2 : 1) : 0; odd = q;
+    if (oddN < 2) return;
+    if (spread(q, goal) > .25) goal = mark = null;
+  } else odd = null;
+  const gap = Math.min(120, now - seenAt); seenAt = now;
+  smooth(q, Math.max(.016, gap / 1000));
+  const far = mark ? spread(q, mark) : 1, near = Math.min(1, .22 + far * 34);
+  mark = mark ? q.map((p, i) => p.map((v, j) => mix(mark[i][j], v, near))) : q;
+  trail.push([now, mark]); while (trail.length > 2 && now - trail[1][0] > 170) trail.shift();
+  const old = trail[0], moved = Math.max(...mark.map((p, i) => Math.hypot(p[0] - old[1][i][0], p[1] - old[1][i][1])));
   if (shooting) return;
   // руки живые: замерли — строже, уже считаем — мягче, поэтому кольцо не сбрасывается от вздоха
   const heard = can && now - canAt < 1200 && now > holdOff, steady = now - old[0] > 90 && moved < (calm ? .024 : .013);
@@ -325,7 +348,7 @@ async function frames(now) {
   if (!allowed || shooting && !eye || resting || !view.videoWidth) return;
   const line = posting || ws && ws.readyState === 1 && inflight < 2 && ws.bufferedAmount < 200000;
   if (eye) {
-    if (looking || now - last < Math.max(28, cost * 2)) return;
+    if (looking || now - last < Math.max(50, cost * 5)) return;      // разбору — не больше пятой части времени: экран важнее
     last = now; looking = true;
     const send = line && !shooting && !sending && now - sentAt > (fixing ? 150 : 380), k = Math.min(1, (send ? fixing ? 1080 : 720 : 360) / Math.max(view.videoWidth, view.videoHeight));
     if (send) { sending = true; sentAt = now; }      // крупно и часто — только когда переснимаем кусок, а так компьютеру хватает мелкого кадра узнать новый лист
@@ -387,7 +410,7 @@ async function take() {
   shooting = true; body.classList.add("busy"); share = 1;
   $("flash").animate([{opacity:.0}, {opacity:.75, offset:.25}, {opacity:0}], {duration:320, easing:"ease-out"});
   if (navigator.vibrate) navigator.vibrate(18);
-  sweep = 0; const mine = eye && goal && !fixing ? goal : null;      // контур того мига, когда снимали
+  sweep = 0; const mine = eye && !fixing ? mark || goal : null;      // контур того мига, когда снимали
   try {
     let blob = null;
     const long = Math.max(view.videoWidth, view.videoHeight);
@@ -482,7 +505,7 @@ const END = ["Ноты на компьютере", "Собираю партит�
 function cover(title, note, icon = "ok") { $("overt").textContent = title; $("overn").textContent = note; document.querySelector("#over svg").innerHTML = I[icon]; body.classList.add("dead"); }
 function dark() {  // камера и фонарик гаснут, телефону можно спать
   if (view.srcObject) view.srcObject.getTracks().forEach(t => t.stop());
-  view.srcObject = null; torch = false; $("torch").classList.remove("on"); goal = speed = null; trail = [];
+  view.srcObject = null; torch = false; $("torch").classList.remove("on"); goal = mark = speed = odd = null; trail = [];
   if (lock) { lock.release().catch(() => {}); lock = null; }
 }
 function finish(title, note) {

@@ -94,6 +94,25 @@ def worth(rows, times, bar, faith):
     return total + close(ends, bar)
 
 
+def sound(voices, bar):
+    """Каждый стан и так складывается: голоса идут встык, а вступают и умолкают только там, где на том же стане есть нота
+    другого голоса. Тогда сдвиг нот по бумаге — это обычная разводка соседних секунд и двух голосов, а не ошибка."""
+    staves = {}
+    for v in voices:
+        spans = [(round(s * GRID), round(s * GRID) + long(e)) for e, s in v.roots]
+        staves.setdefault(v.key[:2], []).append(spans)
+    for lines in staves.values():
+        if not any(spans[0][0] <= 1 and abs(spans[-1][1] - bar) <= 1 and all(abs(a[1] - b[0]) <= 1 for a, b in zip(spans, spans[1:])) for spans in lines):
+            return False
+        for n, spans in enumerate(lines):
+            marks = {0, bar} | {t for k, other in enumerate(lines) if k != n for one in other for t in one}
+            holes = [(0, spans[0][0]), *((a[1], b[0]) for a, b in zip(spans, spans[1:])), (spans[-1][1], bar)]
+            for a, b in holes:
+                if b < a - 1 or b > a + 1 and not (any(abs(a - t) <= 1 for t in marks) and any(abs(b - t) <= 1 for t in marks)):
+                    return False
+    return True
+
+
 def solve(rows, bar, faith):
     """Лучшая расстановка столбцов: (счёт, {id: время}) или None."""
     import numpy as np
@@ -210,6 +229,43 @@ def undo(one):
     e.tup, e.dur, e.tuplet_mark = tup, dur, mark
 
 
+PLAIN = [(Fraction(4, 2 ** k) * (2 - Fraction(1, 2 ** dots)), t, dots) for k, t in enumerate(("whole", "half", "quarter", "eighth", "16th", "32nd")) for dots in (0, 1)]
+
+
+def untangle(built, starts_of, length_of, blank):
+    """Голос не может наезжать сам на себя: такую запись редактор рассыпает на паузы и огрызки. Нота, которая не кончилась
+    к началу следующей, кончается вместе с ней; если такой длительности в нотах нет, следующая ждёт конца предыдущей."""
+    changed = 0
+    for ms in built:
+        for m in ms:
+            for st in m["staves"]:
+                for number, events in list(st["voices"].items()) if st else ():
+                    if any(e.kind == "mrest" or e.copied or "/" in e.tup and e.tup not in square.USUAL for e in events):
+                        continue
+                    bar = length_of(st["state"]["time"])
+                    roots = [(e, s) for e, s in zip(events, starts_of(events, bar)[0]) if e.kind in ("note", "rest") and not e.chord and e.grace == "none"]
+                    if not any(s + e.dur > t + Fraction(1, GRID) for (e, s), (_, t) in zip(roots, roots[1:])):
+                        continue
+                    parts, times, bad = groups(events), {}, False
+                    for n, (e, s) in enumerate(roots):
+                        after_ = roots[n + 1][1] if n + 1 < len(roots) else None
+                        times[id(e)] = round(s * GRID)
+                        if after_ is None or s + e.dur <= after_ + Fraction(1, GRID):
+                            continue
+                        room = after_ - s
+                        near = next(((t, d, tup) for size, t, d in PLAIN for tup, k in (("none", 1), ("3/2", Fraction(2, 3))) if room > 0 and abs(size * k - room) < Fraction(1, GRID)), None)
+                        if near is None:
+                            bad = True
+                            break
+                        for one in next(all_ for r, all_ in parts if r is e):
+                            if one.grace == "none":
+                                one.typ, one.dots, one.tup, one.dur, one.beams, one.tuplet_mark = *near, room, [], ""
+                    if not bad:
+                        st["voices"][number] = string(parts, times, number, blank)
+                        changed += 1
+    return changed
+
+
 def settle(built, starts_of, length_of, blank):
     """built — такты партий, как их держит write. Правит только места нот, и только где стало складнее."""
     moved = 0
@@ -241,7 +297,7 @@ def settle(built, starts_of, length_of, blank):
         now = {id(e): round(s * GRID) for v in voices for e, s in v.roots}
         faith = {id(e): belief(e) if size <= 16 * GRID else None for v in voices for e, _ in v.roots}
         calm = worth(rows, now, size, {k: None for k in faith})
-        if calm > -1.0:                         # всё и так стоит ровно
+        if calm > -1.0 or sound(voices, size):   # всё и так стоит ровно
             continue
         before = worth(rows, now, size, faith)
         found = solve(rows, size, faith)

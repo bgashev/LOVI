@@ -28,6 +28,10 @@ live = set()
 inside = False      # мы и есть дочерний процесс
 
 
+class Crashed(toolwork.Failed):
+    """Дочерний процесс упал посреди счёта: сама работа, может быть, ни при чём."""
+
+
 class Unavailable(Exception):
     """Дочерний процесс не поднялся: считать придётся здесь."""
 
@@ -215,7 +219,7 @@ def _follow(process, progress, cancelled, event=None):
         if line is None:
             if not up:
                 raise Unavailable("процесс не ответил")
-            raise toolwork.Failed("счёт неожиданно прервался: возможно, не хватило памяти")
+            raise Crashed("счёт неожиданно прервался: возможно, не хватило памяти")
         if not line.startswith(MARK):
             continue
         said = json.loads(line[len(MARK):])

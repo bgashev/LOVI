@@ -88,7 +88,7 @@ QMessageBox QPushButton, QInputDialog QPushButton {{ background: {T['soft']}; co
 QMessageBox QPushButton:default, QInputDialog QPushButton:default {{ background: {T['ac']}; color: {T['on']}; }}
 QInputDialog QLineEdit, QInputDialog QSpinBox, QInputDialog QPlainTextEdit {{ background: {T['card']}; color: {T['fg']}; border: 1px solid {T['line']}; border-radius: 12px; padding: 7px 10px; min-width: 300px; }}
 QInputDialog QLineEdit:focus, QInputDialog QPlainTextEdit:focus {{ border: 1px solid {T['ac']}; }}
-QToolTip {{ background: {T['card']}; border: 1px solid {T['line']}; padding: 5px; }}
+QToolTip {{ background: {T['bg']}; color: {T['bg']}; border: none; padding: 0; opacity: 0; }}
 QLabel {{ background: transparent; }}
 QLabel#title {{ font-family: '{DISPLAY}'; font-size: 22px; font-weight: 800; }}
 QLabel#logo {{ font-family: '{LOGO}'; font-size: 13px; font-weight: 900; letter-spacing: 4px; }}

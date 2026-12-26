@@ -6,7 +6,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtGui import QGuiApplication
 
 from ..hotkey import system
-from . import keeper, shelf, win
+from . import keeper, shelf, signs, win
 
 HIDDEN = "dock_taskbar"           # в настройках: панель спрятали мы, и каким было её состояние
 
@@ -52,9 +52,24 @@ class Dock(QObject):
                 what["pos"] = "b"
         elif what.get("pos", "b") not in ("b", "t") or "style" in what:       # поставили сбоку или выбрали обычный стиль
             what["wild"] = ""
+        if what.get("sign"):                                     # перерисованные уже в одном стиле
+            what["mono"] = False
+        elif what.get("mono"):
+            what["sign"] = ""
         self.state.update(what)
         self.keep()
         self.refresh()
+
+    def resign(self, name):
+        """Другой знак этой программе: сам знак, буква, свой значок серым."""
+        item = next((i for i in self.state["items"] if i["id"] == name), None)
+        if item is None:
+            return
+        row = [v for v in signs.VARIANTS if v != "letter" or signs.find(item)]          # знака нет: он и так буква
+        item["sg"] = row[(row.index(item.get("sg", "")) + 1) % len(row)] if item.get("sg", "") in row else ""
+        self.keep()
+        if self.bar is not None:
+            self.bar.moving = True
 
     def keep(self):
         self.later.start()

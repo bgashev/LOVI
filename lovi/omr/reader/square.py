@@ -10,6 +10,7 @@ SURE = .97                  # среднее по группе: выше это�
 HABIT = {}                  # {длительность: доля триолей} по всему листу: цифру «3» пишут в начале, дальше её подразумевают
 FINAL = True                # размер такта уже выбран: можно переставлять ноты
 MOST = 8                    # групп в такте, больше не перебираем
+SMALL_TYPES = ("eighth", "16th")
 
 
 def runs(events):
@@ -60,6 +61,24 @@ def flowing(order, bar, duration):
     if size > 1 or size * len(events) != bar * Fraction(3, 2):
         return False
     put(events, [("3/2", float(size * n * Fraction(2, 3))) for n in range(len(events))])
+    return True
+
+
+def stream(order, bar, duration):
+    """В ровном потоке триолей у нескольких нот есть второй штиль: четверть или половинная верхнего голоса. Сеть отдаёт длинную
+    длительность, и голос наезжает сам на себя. Если нот ровно столько, сколько триолей в такте, поток остаётся ровным."""
+    events = [e for e in order if e.grace == "none"]
+    if not bar or len(events) < 6 or any(e.kind != "note" for e in events) or fits(events, [duration(e.typ, e.dots, e.tup) for e in events], bar):
+        return False
+    usual = max(SMALL_TYPES, key=lambda t: sum(e.typ == t and not e.dots for e in events))
+    alike = [e for e in events if e.typ == usual and not e.dots]
+    if len(alike) < .75 * len(events) or len(events) % 3 or duration(usual, 0, "3/2") * len(events) != bar:
+        return False
+    if sum(e.tup in ("3/2", "6/4") for e in alike) < .6 * len(alike) or any(e.typ not in ("quarter", "half", usual) for e in events):
+        return False
+    for n, e in enumerate(events):
+        e.typ, e.dots, e.tup = usual, 0, "3/2"
+        e.onset, e.onset_p = float(n * duration(usual, 0, "3/2")), 1.0
     return True
 
 
@@ -248,6 +267,8 @@ def retype(order, bar, duration):
     events = [e for e in order if e.grace == "none"]
     if not bar or not 3 <= len(events) <= 24 or not usable(events) or any(e.tup == "other" for e in events):
         return False
+    if twins(events, bar, duration):
+        return True
     total = sum(duration(e.typ, e.dots, "none") for e in events)
     limit = 7.0 if total > bar else 3.2
     found = []
@@ -275,6 +296,32 @@ def retype(order, bar, duration):
     best[2].typ, best[2].dots = best[3], best[4]
     put(events, best[5])
     return True
+
+
+def twins(events, bar, duration):
+    """Две мелкие ноты под одним ребром стоят вплотную, а длительности прочитаны разными: у них она общая. Если разница набегает
+    на ноту перед ними, у неё не разглядели вторую точку. «Соль с двумя точками и две тридцатьвторые» — одна такая фигура."""
+    sums = lambda: sum((duration(e.typ, e.dots, e.tup) for e in events), Fraction(0))
+    for i in range(1, len(events) - 1):
+        a, b, long = events[i], events[i + 1], events[i - 1]
+        if {a.kind, b.kind, long.kind} != {"note"} or a.typ == b.typ or a.tup != "none" or b.tup != "none" or a.dots or b.dots:
+            continue
+        if b.typ not in FAST or a.typ not in TYPES or TYPES.index(a.typ) >= TYPES.index(b.typ) or a.stem and b.stem and a.stem != b.stem:
+            continue
+        gaps = [q.x - p.x for p, q in zip(events, events[1:]) if q.x > p.x]
+        if b.x - a.x > .45 * sorted(gaps)[len(gaps) // 2]:
+            continue
+        was = a.typ, long.dots
+        for dots in (was[1], 1, 2):
+            a.typ, long.dots = b.typ, dots
+            if dots >= was[1] and sums() == bar:
+                at = Fraction(0)
+                for e in events:
+                    e.onset, e.onset_p = float(at), 1.0
+                    at += duration(e.typ, e.dots, e.tup)
+                return True
+        a.typ, long.dots = was
+    return False
 
 
 # --- кому из голосов нота ------------------------------------------------------------------

@@ -245,6 +245,7 @@ class IconButton(QAbstractButton):
         super().__init__(parent)
         self.icon_name, self.look, self.on = icon, look, False
         self.compact = False   # только значок, хотя подпись есть
+        self.corner = None     # скругление: без него капсула
         self.setText(text)
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.TabFocus)
@@ -284,7 +285,8 @@ class IconButton(QAbstractButton):
         p.setPen(QPen(QColor(T["fg"]), 1.5) if self.hasFocus() else
                  QPen(QColor(T["ac"]), 1.2) if hot and self.look != "go" else Qt.NoPen)
         p.setBrush(fill)
-        p.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
+        round_ = self.corner or rect.height() / 2
+        p.drawRoundedRect(rect, round_, round_)
         size = 22 if self.look == "go" else 20
         if self.text() and not self.icon_name:      # только подпись: по центру
             p.setPen(ink)

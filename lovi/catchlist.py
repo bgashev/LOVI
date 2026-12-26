@@ -4,11 +4,12 @@ import math
 import os
 import time
 
-from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QRectF, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QMimeData, QPoint, QPointF, QRectF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDrag, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import QApplication, QToolTip, QWidget
+from PySide6.QtWidgets import QApplication, QWidget
 
 from . import pace
+from . import tips
 from . import voiceparts
 from .parts import font
 from .toolparts import heading, painter
@@ -247,7 +248,7 @@ class Catch(QWidget):
             changed = action != self.key or task is not self.hover
             self.hover, self.key = task, action
             if changed:
-                QToolTip.hideText()
+                tips.hide()
             self.wake()
         ready = task is not None and (action or task.status == "run" or self.can_drag(task))
         self.setCursor(Qt.PointingHandCursor if ready else Qt.ArrowCursor)
@@ -257,13 +258,9 @@ class Catch(QWidget):
         from .feed import there
         return task.status == "done" and there(task)
 
-    def event(self, event):
-        if event.type() == QEvent.ToolTip:
-            task, action, tip = self.at(QPointF(event.pos()))
-            text = tip or (task.title if task is not None else "")
-            QToolTip.showText(event.globalPos(), text, self) if text else QToolTip.hideText()
-            return True
-        return super().event(event)
+    def tip_at(self, point):
+        task, action, tip = self.at(QPointF(point))
+        return tip or (task.title if task is not None else ""), None
 
     def mouseMoveEvent(self, event):
         spot = event.position()

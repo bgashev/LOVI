@@ -45,9 +45,31 @@ def mend(rd, image=None):
     if image is not None:
         import numpy as np
         grey = np.asarray(image.convert("L") if hasattr(image, "convert") else image)
+        smudges(rd, grey)
         octaves(rd, front.ink_mask(grey), faint(grey, rd.layout.sp), grey)
         brackets(rd, grey)
     return rd
+
+
+def smudges(rd, grey):
+    """Пятно или тень у ноты сеть принимает за диез. У настоящего знака тонкие чёрные палочки, а пятно серое и размытое:
+    сверяем чёрноту с уверенными знаками этого же листа."""
+    import numpy as np
+    L, sure, shaky = rd.layout, [], []
+
+    def black(s):
+        x0, y0, x1, y1 = (int(round(v)) for v in s.box)
+        part = grey[max(0, y0):y1, max(0, x0):x1]
+        return float(np.percentile(part, 8)) if part.size else 0.0
+    for s in L.syms:
+        if real(rd, s) and cls(rd, s).startswith("accid"):
+            (shaky if rd.tok[s.i]["real"]["p"] < .97 else sure).append(s)
+    if len(sure) < 3 or not shaky:
+        return
+    ink, paper = float(np.median([black(s) for s in sure])), float(np.percentile(grey, 80))
+    for s in shaky:
+        if black(s) > ink + .28 * (paper - ink):
+            rd.tok[s.i]["real"] = {**rd.tok[s.i]["real"], "p": .02}
 
 
 # --- вставки ---------------------------------------------------------------------------

@@ -14,9 +14,13 @@ LAYERS = {3: (0, .133, .28), 6: (.36, .269, .42), 9: (.49, .335, .54), 11: (.60,
           16: (.85, .851, .92)}
 KNOCK = .02                  # как слышно возврат молоточка и демпфера
 DEFAULT = "hall"
-ROOMS = {"dry": "Сухо", "room": "Комната", "hall": "Зал", "church": "Собор"}
+ROOMS = {"dry": "Студия", "room": "Комната", "salon": "Салон", "hall": "Зал", "church": "Собор", "arena": "Арена"}
+MAIN = ("dry", "room", "hall", "church")
+# как звучит без настройки: всё в процентах, яркость от −100 до 100
+PLAIN = {"space": DEFAULT, "echo": 100, "length": 100, "bright": 0, "wide": 100, "strings": 100, "knock": 100}
 # эхо убывает на 60 дБ за столько секунд; сколько его; когда приходит; ранние отражения (мс)
 SPACES = {"dry": (.25, .05, 4, (7, 12, 19)), "room": (.75, .15, 9, (9, 15, 23, 31)),
+          "salon": (1.25, .19, 14, (12, 19, 29, 41)), "arena": (3.3, .27, 62, (48, 73, 99, 137, 171)),
           "hall": (2.1, .22, 24, (17, 26, 38, 55, 71)), "church": (4.6, .32, 40, (31, 47, 68, 92, 120))}
 STRINGS = .018               # насколько подпевают свободные струны, пока нажата педаль
 cache = {}
@@ -154,9 +158,10 @@ def touch(line):
     return sorted(out)
 
 
-def _walls(space):
+def _walls(space, length=1.0):
     """Отклик помещения (2, n): отражения от стен, потом хвост, где верх гаснет раньше низа."""
     fall, _, late, early = SPACES[space]
+    fall *= length
     rng = np.random.default_rng(11)
     n = int(min(4.8, fall * 1.15 + .1) * RATE)
     time = np.arange(n) / RATE
@@ -205,27 +210,51 @@ def _strings():
 answers = {}
 
 
-def answer(space=DEFAULT, pedal=False):
+def answer(space=DEFAULT, pedal=False, look=None):
     """Всё, что добавляется к прямому звуку, одним откликом (2, n)."""
-    key = space if space in SPACES else DEFAULT, bool(pedal)
+    look = {**PLAIN, **(look or {})}
+    key = space if space in SPACES else DEFAULT, bool(pedal), look["echo"], look["length"], look["strings"] if pedal else 0
     if key not in answers:
-        walls = _walls(key[0]) * SPACES[key[0]][1]
+        walls = _walls(key[0], look["length"] / 100) * SPACES[key[0]][1] * look["echo"] / 100
         size = 1 << int(np.ceil(np.log2(walls.shape[1] * 2)))
         freq = np.fft.rfftfreq(size, 1 / RATE)                # самый низ в зал не пускаем: басы остаются чёткими
         out = np.fft.irfft(np.fft.rfft(walls, size) * (freq / 150) ** 2 / (1 + (freq / 150) ** 2), size)[:, :walls.shape[1]]
         if pedal:
-            strings = _strings() * STRINGS
+            strings = _strings() * STRINGS * look["strings"] / 100
             wide = np.zeros((2, max(out.shape[1], strings.shape[1])))
             wide[:, :out.shape[1]] += out
             wide[:, :strings.shape[1]] += strings
             out = wide
+        while len(answers) > 6:                               # ползунок оставляет за собой много откликов
+            answers.pop(next(iter(answers)))
         answers[key] = out.astype(np.float32)
     return answers[key]
 
 
-def room(audio, space=DEFAULT, pedal=False):
+class Polish:
+    """Яркость и ширина поверх готового звука. Помнит прошлый кусок, поэтому годится и на ходу."""
+    EDGE = 900.0                                              # ниже — тело, выше — блеск
+
+    def __init__(self, look=None):
+        self.look, self.state = {**PLAIN, **(look or {})}, None
+
+    def __call__(self, audio):
+        from scipy.signal import lfilter
+        bright, wide = self.look["bright"] / 100, self.look["wide"] / 100
+        if bright:
+            k = 1 - np.exp(-2 * np.pi * self.EDGE / RATE)
+            state = self.state if self.state is not None else np.zeros((2, 1))
+            low, self.state = lfilter([k], [1, k - 1], audio, axis=1, zi=state)
+            audio = low * (1 - .16 * bright) + (audio - low) * 10 ** (bright * (9 if bright < 0 else 5.5) / 20)
+        if wide != 1:
+            middle, side = (audio[0] + audio[1]) / 2, (audio[0] - audio[1]) / 2 * wide
+            audio = np.stack([middle + side, middle - side])
+        return audio.astype(np.float32)
+
+
+def room(audio, space=DEFAULT, pedal=False, look=None):
     """Рояль в помещении: прямой звук и всё, что на него отозвалось."""
-    tail = answer(space, pedal)
+    tail = answer(space, pedal, look)
     out = audio.copy()
     block = 1 << 17
     size = 1 << int(np.ceil(np.log2(block + tail.shape[1])))
