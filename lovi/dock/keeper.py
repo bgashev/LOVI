@@ -63,8 +63,8 @@ def seen():
 
 def post(was):
     """Поставить сторожа за этой программой."""
-    own = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, os.path.abspath(sys.argv[0])]
-    return subprocess.Popen([*own, "--dock-keeper", str(os.getpid()), str(was)], creationflags=HIDDEN | 0x00000008 if WINDOWS else 0, stdin=subprocess.DEVNULL,
+    from .. import roles
+    return subprocess.Popen(roles.command("dock", "--dock-keeper", str(os.getpid()), str(was)), creationflags=HIDDEN | 0x00000008 if WINDOWS else 0, stdin=subprocess.DEVNULL,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
 
 

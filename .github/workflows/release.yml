@@ -106,6 +106,8 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           python installer/launchers.py build $env:VERSION
           if ($LASTEXITCODE) { exit 1 }
+          python installer/roles.py build $env:VERSION
+          if ($LASTEXITCODE) { exit 1 }
 
       - name: Add FFmpeg
         shell: pwsh
@@ -123,6 +125,8 @@ jobs:
         shell: pwsh
         run: |
           python installer/get_llama.py dist/LOVI/llm
+          if ($LASTEXITCODE) { exit 1 }
+          python installer/roles.py engine dist/LOVI/llm/llama-server.exe $env:VERSION
           if ($LASTEXITCODE) { exit 1 }
           python installer/get_audio.py dist/LOVI/audio
           if ($LASTEXITCODE) { exit 1 }
@@ -194,7 +198,10 @@ jobs:
           $dir = "$env:LOCALAPPDATA\Programs\LOVI"
           $names = Get-ChildItem "$dir\LOVI*.exe" | ForEach-Object { "$($_.Name)=$($_.VersionInfo.FileDescription)" }
           $names
-          if ($names.Count -ne 7 -or $names -notcontains 'LOVI.exe=LOVI Studio' -or $names -notcontains 'LOVI-Player.exe=LOVI Плеер') { throw 'names' }
+          $engine = (Get-Item "$dir\llm\llama-server.exe").VersionInfo.FileDescription
+          $engine
+          # 7 — сама программа и просмотрщики, ещё 7 — помощники из lovi/roles.py
+          if ($names.Count -ne 14 -or $names -notcontains 'LOVI-Dock.exe=LOVI Dock: панель задач' -or $engine -ne 'LOVI AI: нейросеть' -or $names -notcontains 'LOVI.exe=LOVI Studio' -or $names -notcontains 'LOVI-Player.exe=LOVI Плеер') { throw 'names' }
           $command = (Get-ItemProperty 'HKCU:\Software\Classes\LOVI.mp4\shell\open\command').'(default)'
           if ($command -notlike '*LOVI-Player.exe*') { throw "command: $command" }
           Add-Type -AssemblyName System.Drawing

@@ -9,6 +9,8 @@ import sys
 import tempfile
 import time
 
+from .. import roles
+
 WINDOWS, MAC = sys.platform == "win32", sys.platform == "darwin"
 HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
@@ -353,7 +355,7 @@ def _table():
     return [(0, os.path.basename(line.strip()).lower()) for line in out.splitlines() if line.strip()]
 
 
-SACRED = {"explorer", "csrss", "wininit", "winlogon", "services", "lsass", "smss", "svchost", "dwm", "system", "lovi"}
+SACRED = {"explorer", "csrss", "wininit", "winlogon", "services", "lsass", "smss", "svchost", "dwm", "system", "lovi"} | roles.names()
 
 
 def shut(names, hard=False, sleep=time.sleep, patience=6.0):

@@ -8,7 +8,7 @@ import subprocess
 import sys
 import threading
 
-from . import engine
+from . import engine, roles
 
 MARK = "@@LOVI@@"
 _lock = threading.Lock()
@@ -16,10 +16,7 @@ _spare = None
 
 
 def command():
-    base = [sys.executable]
-    if not getattr(sys, "frozen", False):
-        base.append(str(engine.ENTRY))
-    return base + ["--probe"]
+    return roles.command("loader", "--probe")
 
 
 def _spawn():

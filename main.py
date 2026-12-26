@@ -68,6 +68,10 @@ if __name__ == "__main__":
         attach_streams()
         from lovi.llm.media import speak_child
         sys.exit(speak_child(sys.argv[2]))
+    if len(sys.argv) > 1 and sys.argv[1] == "--role-check":        # помощник со своим именем завёлся и видит код программы
+        attach_streams()
+        print(os.path.basename(sys.executable))
+        sys.exit(0)
     if len(sys.argv) > 1 and sys.argv[1] == "--voice-check":
         attach_streams()
         import sherpa_onnx  # noqa: F401  озвучка доехала до сборки

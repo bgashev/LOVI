@@ -61,7 +61,7 @@ class Apart(unittest.TestCase):
         self.assertFalse(apart.live)
 
     def test_silent_child_means_unavailable(self):
-        with mock.patch.object(apart, "command", lambda _: [sys.executable, "-c", "pass"]):
+        with mock.patch.object(apart, "command", lambda *_: [sys.executable, "-c", "pass"]):
             with self.assertRaises(apart.Unavailable):
                 apart.run("read", self.ask("x"))
 
