@@ -1,4 +1,4 @@
-"""HotKey: большое окно инструмента. Полотно «Нити», рядом раздел «Клавиатура», внизу строка «опиши словами»."""
+"""HotKey: большое окно инструмента. Полотно «Нити», рядом раздел «Мои клавиши», внизу строка «опиши словами»."""
 import threading
 
 from PySide6.QtCore import QPoint, QRectF, Qt, Signal
@@ -46,7 +46,7 @@ class HotKeyPage(FullPage):
         self.shorts = Shorts(self.service, self)
         self.store = Store(self.board)
         self.together = share.wake(self.service)
-        self.tabs = voiceparts.Marked((("threads", "Нити", "threads"), ("keyboard", "Клавиатура", "key"), ("shorts", "Сокращения", "short"), ("fix", "Раскладка", "swap")), "threads", 124)
+        self.tabs = voiceparts.Marked((("threads", "Нити", "threads"), ("keyboard", "Мои клавиши", "key"), ("shorts", "Сокращения", "short"), ("fix", "Раскладка", "swap")), "threads", 124)
         self.tabs.setParent(self)
         self.tabs.changed.connect(self.turn)
         self.fix = FixPage(self.service, self)

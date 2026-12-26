@@ -1,11 +1,11 @@
-"""Раздел «Клавиатура»: где какой сценарий живёт и какие клавиши ещё свободны. Ctrl, Alt, Shift и Win нажимаются
-прямо на ней, и клавиатура показывает сценарии для этого набора."""
+"""Раздел «Мои клавиши»: что уже делает каждая клавиша и какие ещё свободны. Сверху сказано, зачем он, справа список
+своих сочетаний: наведи, и клавиатура покажет, где они. Ctrl, Alt, Shift и Win нажимаются прямо на ней."""
 from PySide6.QtCore import QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
 from ..dictate import keys
-from ..studio import text
+from ..studio import face, text
 from ..widgets import T, reduced_motion
 from . import art
 from .board import blend
@@ -27,18 +27,71 @@ class Keyboard(QWidget):
         super().__init__(parent)
         self.service, self.mods = service, ["ctrl", "alt"]
         self.over, self.state, self.goal = None, {}, {}
+        self.row, self.slid = None, 0.0        # строка списка под мышью и прокрутка списка
         self.setMouseTracking(True)
         self.clock = QTimer(self)
         self.clock.setInterval(16)
         self.clock.timeout.connect(self.beat)
         service.changed.connect(self.update)
 
+    def held(self):
+        """Что зажато на картинке: своё или то, что нужно сценарию под мышью."""
+        one = self.row and self.service.find(self.row)
+        return [m for m in one["when"]["combo"].split(":", 2)[1].split("+") if m] if one else self.mods
+
     def layer(self):
-        return "+".join(m for m in ("ctrl", "alt", "shift", "win") if m in self.mods)
+        return "+".join(m for m in ("ctrl", "alt", "shift", "win") if m in self.held())
+
+    # --- список своих сочетаний ---
+    def mine(self):
+        return [one for one in self.service.all if one["when"]["kind"] == "keys" and keys.custom(one["when"]["combo"])]
+
+    def side(self):
+        wide = max(220.0, min(300.0, self.width() * .24))
+        return QRectF(self.width() - wide - 18, 18, wide, self.height() - 36)
+
+    def rows(self):
+        box = self.side()
+        return [(one, QRectF(box.left() + 10, box.top() + 54 + n * 62 - self.slid, box.width() - 20, 56)) for n, one in enumerate(self.mine())]
+
+    def window(self):
+        box = self.side()
+        return QRectF(box.left(), box.top() + 50, box.width(), box.height() - 60)
+
+    def wheelEvent(self, event):
+        if self.side().contains(event.position()):
+            self.slid = max(0.0, min(max(0.0, len(self.mine()) * 62 - self.window().height()), self.slid - event.angleDelta().y() * .5))
+            self.update()
+
+    def combo(self, name):
+        return "+".join([*(NAMES[m] for m in ("ctrl", "alt", "shift", "win") if m in self.held()), "Пробел" if name == "SPACE" else name])
+
+    def talk(self):
+        """Строка под клавиатурой: что будет, если нажать."""
+        name = self.over
+        if self.row:
+            one = self.service.find(self.row)
+            return keys.label(one["when"]["combo"]), one["name"] + (". Нажми, чтобы открыть" if one["on"] else ". Сейчас выключен")
+        if name is None:
+            return "", "Зажми Ctrl, Alt, Shift или Win прямо здесь, потом нажми свободную клавишу и выбери, что она сделает"
+        if name.rstrip("2") in NAMES:
+            mod = name.rstrip("2")
+            return NAMES[mod], "отпустить" if mod in self.held() else "зажать и посмотреть сочетания с ней"
+        one = self.taken().get(name)
+        if one:
+            return self.combo(name), one["name"] + ". Нажми, чтобы открыть"
+        if self.busy(name):
+            return self.combo(name), "занято самой Windows или программами, лучше не трогать"
+        if not self.usable(name):
+            return self.combo(name), "просто буква. Сначала зажми Ctrl, Alt, Shift или Win"
+        return self.combo(name), "свободно. Нажми и выбери, что она сделает"
+
+    def usable(self, name):
+        return bool(keys.custom(f"custom:{self.layer()}:{name}"))
 
     def taken(self):
         """{клавиша: сценарий} для зажатых сейчас модификаторов."""
-        found, mine = {}, set(self.mods)
+        found, mine = {}, set(self.held())
         for one in self.service.all:
             if one["when"]["kind"] == "keys" and keys.custom(one["when"]["combo"]):
                 _, mods, last = one["when"]["combo"].split(":", 2)
@@ -48,15 +101,17 @@ class Keyboard(QWidget):
 
     def boxes(self):
         """[(клавиша, место)]"""
-        gap, tall = 8, max(34.0, min(64.0, (self.height() - 70 - 5 * 8) / 6))
-        unit = min(76.0, (self.width() - 60 - 11 * gap) / 12)
-        out, y = [], (self.height() - 6 * tall - 5 * gap) / 2 + 12
+        gap, room = 8, self.side().left() - 24 - 22             # слева клавиатура, справа список
+        top, low = 96, self.height() - 92
+        tall = max(30.0, min(64.0, (low - top - 5 * gap) / 6))
+        unit = min(76.0, (room - 11 * gap) / 12)
+        out, y = [], top + max(0.0, (low - top - 6 * tall - 5 * gap) / 2)
         whole = 12 * unit + 11 * gap
         for row in ROWS:
             sizes = sum(size for _, size in row)
             k = (whole - gap * (len(row) - 1)) / sizes if len(row) in (6, 9, 12) else unit * 1.06
             wide = k * sizes + gap * (len(row) - 1)
-            x = (self.width() - wide) / 2
+            x = 24 + (room - wide) / 2
             for name, size in row:
                 out.append((name, QRectF(x, y, k * size, tall)))
                 x += k * size + gap
@@ -84,23 +139,24 @@ class Keyboard(QWidget):
         return self.state.get(key, goal)
 
     def mouseMoveEvent(self, event):
-        name = self.hit(event.position())
-        if name != self.over:
-            self.over = name
-            one = self.taken().get(name)
-            self.setToolTip(one["name"] if one else "Свободна: нажми, чтобы сделать сценарий" if name and name.rstrip("2") not in NAMES and not self.busy(name) else
-                            "Это сочетание уже занято Windows или программами" if name and self.busy(name) else "")
-            self.setCursor(Qt.PointingHandCursor if name else Qt.ArrowCursor)
+        at = event.position()
+        row = next((one["id"] for one, box in self.rows() if box.contains(at)), None) if self.window().contains(at) else None
+        name = None if row else self.hit(at)
+        if (name, row) != (self.over, self.row):
+            self.over, self.row = name, row
+            self.setCursor(Qt.PointingHandCursor if name or row else Qt.ArrowCursor)
             self.update()
 
     def leaveEvent(self, _):
-        self.over = None
+        self.over = self.row = None
         self.update()
 
     def busy(self, name):
         return name in SYSTEM.get(self.layer(), ())
 
     def mousePressEvent(self, event):
+        if self.row:
+            return self.open.emit(self.row)
         name = self.hit(event.position())
         if name is None:
             return
@@ -121,12 +177,16 @@ class Keyboard(QWidget):
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["card"]))
         p.drawRoundedRect(QRectF(self.rect()), 26, 26)
-        taken, usable = self.taken(), bool(self.mods)
+        taken, usable, held = self.taken(), bool(self.held()), self.held()
+        left = Qt.AlignLeft | Qt.AlignVCenter
+        end = self.side().left() - 24
+        text(p, QRectF(28, 20, end - 28, 32), "Что делает каждая клавиша", 21, T["fg"], 800, True, left)
+        text(p, QRectF(28, 53, end - 28, 22), "Цветные уже работают на тебя в любой программе, серые свободны и ждут дела", 13.5, T["mu"], 500, align=left, elide=True)
         for name, box in self.boxes():
             mod = name.rstrip("2") if name.rstrip("2") in NAMES else None
             one = taken.get(name)
             lit = self.to(("o", name), 1.0 if self.over == name else 0.0)
-            on = self.to(("n", name), 1.0 if mod in self.mods and mod else 0.0)
+            on = self.to(("n", name), 1.0 if mod in held and mod else 0.0)
             full = self.to(("f", name), 1.0 if one else 0.0)
             body = QRectF(box).translated(0, -2 * lit)
             p.setPen(Qt.NoPen)
@@ -150,3 +210,57 @@ class Keyboard(QWidget):
                 text(p, QRectF(body.right() - 20, body.bottom() - 18, 14, 14), RUS[name], 9, tinted(T["mu"], .3 if dull else .7), 600)
             if lit > .3 and not mod and not dull:
                 art.dot(p, body.right() - 9, body.top() + 9, 3.2 * lit, T["ac"])
+        self.paint_talk(p, end)
+        self.paint_side(p)
+
+    def paint_talk(self, p, end):
+        """Под клавиатурой: что будет от нажатия и что значат цвета."""
+        left = Qt.AlignLeft | Qt.AlignVCenter
+        y, x = self.height() - 76, 28.0
+        combo, words = self.talk()
+        if combo:
+            wide = QFontMetricsF(face(13, 700)).horizontalAdvance(combo) + 24
+            p.setPen(Qt.NoPen)
+            p.setBrush(blend(T["card"], T["ac"], .22))
+            p.drawRoundedRect(QRectF(x, y, wide, 28), 14, 14)
+            text(p, QRectF(x, y, wide, 28), combo, 13, T["fg"], 700)
+            x += wide + 10
+        text(p, QRectF(x, y, end - x, 28), words, 13.5, T["fg"] if combo else T["mu"], 600, align=left, elide=True)
+        x, y = 28.0, self.height() - 38
+        for ink, words in ((blend(T["soft"], T["ac"], .30), "твой сценарий"), (blend(T["soft"], T["fg"], .10), "свободна"), (None, "держит Windows")):
+            p.setPen(Qt.NoPen if ink is not None else QPen(tinted(T["mu"], .6), 1.4))
+            p.setBrush(ink if ink is not None else Qt.NoBrush)
+            p.drawRoundedRect(QRectF(x, y + 2, 14, 14), 5, 5)
+            text(p, QRectF(x + 21, y, 140, 18), words, 12, T["mu"], 600, align=left)
+            x += 21 + QFontMetricsF(face(12, 600)).horizontalAdvance(words) + 22
+
+    def paint_side(self, p):
+        left, box, mine = Qt.AlignLeft | Qt.AlignVCenter, self.side(), self.mine()
+        p.setPen(Qt.NoPen)
+        p.setBrush(blend(T["card"], T["soft"], .55))
+        p.drawRoundedRect(box, 20, 20)
+        art.sign(p, "key", QRectF(box.left() + 18, box.top() + 19, 17, 17), T["ac"], 2)
+        text(p, QRectF(box.left() + 44, box.top() + 14, box.width() - 90, 27), "Твои сочетания", 15, T["fg"], 700, align=left)
+        if not mine:
+            p.setFont(face(13, 500))
+            p.setPen(QColor(T["mu"]))
+            return p.drawText(QRectF(box.left() + 18, box.top() + 54, box.width() - 36, box.height() - 70), Qt.AlignLeft | Qt.AlignTop | Qt.TextWordWrap,
+                              "Пока ни одного. Нажми свободную клавишу слева, выбери действие, и оно появится здесь: скачать ролик, открыть папку, вставить готовый текст.")
+        text(p, QRectF(box.right() - 52, box.top() + 14, 34, 27), str(len(mine)), 14, T["mu"], 700, align=Qt.AlignRight | Qt.AlignVCenter)
+        p.save()
+        p.setClipRect(self.window())
+        for one, row in self.rows():
+            if not row.intersects(self.window()):
+                continue
+            lit = self.to(("r", one["id"]), 1.0 if self.row == one["id"] else 0.0)
+            p.setPen(Qt.NoPen)
+            p.setBrush(blend(blend(T["card"], T["soft"], .55), T["ac"], .16 * lit))
+            p.drawRoundedRect(row, 15, 15)
+            plate = QRectF(row.left() + 9, row.top() + 11, 34, 34)
+            p.setBrush(blend(T["soft"], T["ac"], .3 if one["on"] else 0))
+            p.drawRoundedRect(plate, 11, 11)
+            art.sign(p, one["icon"], plate.adjusted(8.5, 8.5, -8.5, -8.5), T["fg" if one["on"] else "mu"], 2)
+            room = row.width() - 62
+            text(p, QRectF(row.left() + 53, row.top() + 9, room, 20), one["name"], 13.5, T["fg" if one["on"] else "mu"], 600, align=left, elide=True)
+            text(p, QRectF(row.left() + 53, row.top() + 29, room, 18), keys.label(one["when"]["combo"]) + ("" if one["on"] else ", выключен"), 12, T["mu"], 500, align=left, elide=True)
+        p.restore()
