@@ -13,7 +13,7 @@ from ..toolparts import painter
 from ..viewers.stage import Fader
 from ..voiceparts import cool
 from ..widgets import T, reduced_motion
-from . import anim, captions, colour, titles
+from . import anim, captions, colour, titles, tunes
 from .model import SPEEDS, sort
 from .ribbon import tall_time
 
@@ -377,6 +377,10 @@ class Shelf(QWidget):
     def build(self):
         at = self.area.verticalScrollBar().value() if self.area else 0
         same = self.area and self.area.property("tab") == self.key
+        finder = getattr(self.page, "finder", None)
+        if finder is not None:                                  # поиск музыки переживает смену разделов: найденное остаётся
+            finder.setParent(self.page)
+            finder.hide()
         if self.area:
             self.area.hide()
             self.area.deleteLater()
@@ -445,7 +449,8 @@ class Shelf(QWidget):
 
     def tab_music(self):
         page = self.page
-        parts = [wide(Flat("Добавить музыку", "music", True, page.choose_music, 42))]
+        from .tunesview import Finder
+        parts = [wide(Flat("Свой файл", "music", True, page.choose_music, 42))]
         songs = [c for c in page.project.clips if page.project.music(c) and c.kind == "audio"]
         beats = page.project.beat_times()
         if songs:
@@ -454,8 +459,12 @@ class Shelf(QWidget):
             else:
                 parts += [Heading("Ритм", "Найду доли, и клипы встанут под музыку"), wide(Flat("Найти доли", "wavy", False, page.find_beats, 40))]
             parts += [Heading("Тише под голос", "Музыка опустится там, где говорят"), wide(Flat("Приглушить под речью", "vol", False, page.duck, 40))]
-        else:
-            parts.append(Heading("Музыка ляжет под весь ролик", "И не порвётся, когда режешь речь"))
+            if tunes.credits([c.path for c in songs]):
+                parts += [Heading("Подписи авторов", "Вставь их в описание ролика"), wide(Flat("Скопировать подписи", "copy", False, page.copy_credits, 40))]
+        if getattr(page, "finder", None) is None:
+            page.finder = Finder(page)
+        page.finder.show()
+        parts += [Heading("Найти музыку", "Можно в свои ролики и рекламу"), page.finder]
         return stack(*parts)
 
     def tab_say(self):

@@ -5,7 +5,7 @@ import time
 
 from PySide6.QtCore import QEasingCurve, QObject, QPoint, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetricsF, QImage, QPainterPath, QPen
-from PySide6.QtWidgets import QFileDialog, QWidget
+from PySide6.QtWidgets import QApplication, QFileDialog, QWidget
 
 from .. import convert, haze, pdfmaker, stats, toolwork, voiceparts
 from ..hotkey import art
@@ -698,6 +698,11 @@ class CutPage(FullPage):
         paths, _ = QFileDialog.getOpenFileNames(self, "Музыка", self.home(), "Звук (" + " ".join("*" + e for e in convert.AUDIO_TYPES) + ")")
         if paths:
             self.take(paths, ("sound", 0.0))
+
+    def copy_credits(self):
+        from . import tunes
+        QApplication.clipboard().setText("\n".join(tunes.credits([c.path for c in self.project.clips])))
+        self.say("Подписи скопированы")
 
     def home(self):
         return str(self.box.host.settings.get("folder") or os.path.expanduser("~"))
@@ -1524,6 +1529,8 @@ class CutPage(FullPage):
 
     def shutdown(self):
         self.work.cancel()
+        if getattr(self, "finder", None) is not None:
+            self.finder.leave()
         for _, stop in getattr(self, "waiting", {}).values():
             stop.set()
         self.saver.stop()
