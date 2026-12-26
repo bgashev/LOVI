@@ -43,8 +43,12 @@ class Edges(QGraphicsEffect):
         self.inside = False
         self.bar.valueChanged.connect(self.touch)
         self.bar.rangeChanged.connect(self.touch)
+        self.touch()
 
     def touch(self, *_):
+        # пока размывать нечего, эффект выключен: включённый, он в снимке страницы (занавес при открытии) рисует
+        # содержимое со сдвигом на положение прокрутки, и список при открытии инструмента прыгал
+        self.setEnabled(any(self.shares()))
         self.update()
 
     def shares(self):
