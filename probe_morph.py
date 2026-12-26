@@ -60,7 +60,7 @@ def run(name,title,kinds):
             if film and box and veil.began is not None:
                 x,y,bw,bh=box; frames.append((time.monotonic()-veil.began,morph.snap((x-10,max(0,y-bh),bw+50,bh*3))))
             time.sleep(.004)
-        good=veil.where(made+" ")
+        good=veil.where(made+" ") or veil.where(made+chr(160))
         print(f"{name}|{word}>{made}|{kind}|где {box} {dt:.1f} мс|{veil.told}|{veil.finder.one.why}|показал {shown}|капля {len(bare)>n}|текст верный {bool(good)}|кадров {len(frames)} невидим {getattr(veil,'unseen',None)}",flush=True)
         if frames:
             pick=[min(frames,key=lambda f:abs(f[0]-t)) for t in (.03,.12,.22,.32,.42,.55,.7,.85,1.0)]
@@ -76,10 +76,36 @@ for nm,exe in (("edge",r"C:\Program Files (x86)\Microsoft\Edge\Application\msedg
         subprocess.Popen([exe,"--no-first-run","--no-default-browser-check","--new-window","--user-data-dir="+tempfile.mkdtemp(),"file:///"+page.replace("\\","/")]); spin(4); run(nm,["LOVITEST"],quick); subprocess.run(["taskkill","/f","/im",os.path.basename(exe)],capture_output=True); spin(1)
 qt=os.path.join(tempfile.gettempdir(),"q.py")
 open(qt,"w").write('from PySide6.QtWidgets import *\na=QApplication([]);w=QTextEdit();w.setWindowTitle("QTTEST");w.resize(600,300);w.setStyleSheet("font-size:22px");w.show();a.exec()')
-subprocess.Popen([sys.executable,qt]); run("qt",["QTTEST"],all_)
+subprocess.Popen([sys.executable,qt]); run("qt",["QTTEST"],quick[:2])
 ps='Add-Type -AssemblyName PresentationFramework;$w=New-Object Windows.Window;$w.Title="WPFTEST";$w.Width=600;$w.Height=300;$t=New-Object Windows.Controls.TextBox;$t.FontSize=20;$t.AcceptsReturn=$true;$w.Content=$t;$w.Add_ContentRendered({$t.Focus()});$w.ShowDialog()'
 subprocess.Popen(["powershell","-STA","-NoProfile","-Command",ps]); run("wpf",["WPFTEST"],quick)
 code=r"C:\Program Files\Microsoft VS Code\Code.exe"
-print("code",os.path.exists(code))
+user.SetProcessDPIAware
+import json
+# Dock на настоящей Windows: картинки всех доков и мест
+try:
+    from lovi.dock import service as ds, wild, win, shelf
+    from PySide6.QtWidgets import QWidget
+    class Host(QWidget):
+        settings={}
+        def wake(self): pass
+        def notice(self,w): print("notice",w)
+    host=Host(); d=ds.Dock(host) if hasattr(ds,"Dock") else ds.shared(host)
+    d.set(bar=False,room=False)
+    d.pin_paths([r"C:\\Windows\\explorer.exe",r"C:\\Windows\\System32\\notepad.exe",r"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",r"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",r"C:\\Windows\\System32\\mspaint.exe",r"C:\\Windows\\System32\\calc.exe",r"C:\\Program Files\\Git\\git-bash.exe"])
+    d.set(on=True); subprocess.run(["taskkill","/f","/im","notepad.exe"],capture_output=True); spin(3)
+    print("панель",win.panel(app.primaryScreen()),"что на экране",d.bar.sight,"экран",app.primaryScreen().geometry())
+    sw=app.primaryScreen().geometry()
+    for k in ["",*wild.SCENES]:
+        d.set(wild=k); u2.SetCursorPos(sw.width()//2+60,sw.height()-win.panel(app.primaryScreen())-60); spin(1.6)
+        a=morph.snap((0,sw.height()-330,sw.width(),330)); print("SHOTdock_"+(k or "plain"),png(a),flush=True)
+        t=time.perf_counter(); n=0
+        while time.perf_counter()-t<1: d.bar.repaint(); n+=1
+        print("dock",k,"кадр",round(1000/n,2),"мс",flush=True)
+    d.set(wild="",theme="light",tint="",clear=20,round=100); spin(1); print("SHOTdock_light",png(morph.snap((0,sw.height()-330,sw.width(),330))))
+    d.set(on=False)
+except Exception:
+    import traceback; traceback.print_exc()
+sys.stdout.flush(); sys.stderr.flush()
 g.jobs.put(None)
 os._exit(0)

@@ -495,6 +495,8 @@ class Guard(QObject):
         self.mode = self.apps.get(system.owner(window), "") if self.apps else ""
         self.known = (False, False) if self.mode == "off" else self.look(window)
         self.ready.set()
+        if self.veil is not None and self.known[0]:
+            self.veil.warm()
 
     def do_grow(self, *job):
         self.grow(*job)
