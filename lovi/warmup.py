@@ -54,18 +54,20 @@ def start():
     from PySide6.QtGui import QGuiApplication
     screen = QGuiApplication.primaryScreen()
 
+    def paper():
+        try:                                 # обои для Dock и под стекло виджетов: прочитать первыми, иначе первый показ с рывком
+            from .widget import desk
+            desk.PAPER.clear(screen)
+            desk.PAPER.under(screen)
+        except Exception:
+            pass
+
     def work():
+        paper()
         for key in ORDER:
             if not ready(key):
                 read(key)
                 time.sleep(BREATH)
-        try:                                 # обои под стекло виджетов: размыть заранее, иначе первый показ с рывком
-            from .widget import desk
-            desk.PAPER.under(screen)
-            desk.PAPER.clear(screen)
-        except Exception:
-            pass
-
     thread = threading.Thread(target=work, name="lovi-warmup", daemon=True)
     thread.start()
     return thread

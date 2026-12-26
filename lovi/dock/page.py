@@ -624,8 +624,8 @@ class DockPage(FullPage):
 
     def clear_paper(self):
         if self.wall is None:
-            from ..widget.desk import Paper
-            self.wall = Paper()
+            from ..widget.desk import PAPER
+            self.wall = PAPER                               # общие: их прочитали ещё при запуске
         return self.wall.clear(self.screen() or QGuiApplication.primaryScreen())
 
     # --- страницы ---
@@ -815,6 +815,11 @@ class DockPage(FullPage):
 
     def showEvent(self, event):
         super().showEvent(event)
+        if reduced_motion() or getattr(self.box, "curtain", None) is None:      # открылись без занавеса
+            self.settled()
+
+    def settled(self):
+        """Инструмент открылся и встал: теперь можно читать «Пуск» и собирать остальные разделы."""
         if self.apps is None:                           # «Пуск» читаем в стороне: разбор сотни ярлыков держал бы окно
             self.apps = []
 
