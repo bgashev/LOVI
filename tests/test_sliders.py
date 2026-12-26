@@ -13,7 +13,7 @@ app = QApplication.instance() or QApplication([])
 MOST = 262
 ROOT = Path(__file__).resolve().parents[1] / "lovi"
 # где рисуют линзу «Стекло» сами. Новый файл в списке не значится — сначала проверь, что ползунок в нём не длиннее MOST
-KNOWN = """accent compressor converter cutoutparts dictate/page glide llm/cards/kit llm/chain llm/deed llm/erasecard llm/miniplayer llm/modelpop metro/orbit notation/parts
+KNOWN = """accent compressor converter cutoutparts dictate/page dock/page glide llm/cards/kit llm/chain llm/deed llm/erasecard llm/miniplayer llm/modelpop metro/orbit notation/parts
 notation/soundlook office/details office/ribbon omr/tempoask prefs/kit scan/desk screenrec/keys showcase trimparts viewers/eqpanel viewers/stage voiceparts""".split()
 
 

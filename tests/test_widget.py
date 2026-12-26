@@ -272,7 +272,10 @@ class Desktop(unittest.TestCase):
         d.pulled(tile, QPointF(-200, 100))
         show = d.effect
         self.assertTrue(show.held)
-        with mock.patch.object(things, "WINDOWS", True), mock.patch.object(things, "pressed", return_value=False):
+        held = [True]
+        with mock.patch.object(things, "WINDOWS", True), mock.patch.object(things, "pressed", lambda: held[0]):
+            spin(.2)
+            held[0] = False                                    # отпустили, а события не пришло
             spin(3, lambda: d.effect is None)
         self.assertEqual((d.effect, d.pulling, tile.windowOpacity()), (None, None, 1.0))
         self.assertAlmostEqual(tile.corner_of(QRectF(tile.rect())), desk.ROUND * tile.k)

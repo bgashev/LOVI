@@ -104,6 +104,7 @@ class Stretch(QWidget):
         self.goal, self.speed, self.pull = list(self.now), [0.0] * 4, list(self.now)
         self.asked, self.more = tile.size(), 0
         self.lost = 0                                   # сколько кадров подряд кнопка уже не нажата, а край всё «в руке»
+        self.felt = False                               # система хоть раз подтвердила нажатие: только тогда ей и верим
         self.shots = []                                 # свой виджет: снимки страницы [(снимок, когда)]
         self.plans = []                                 # готовый: раскладки [(имя, когда)]
         self.fields = {name: item.grab() for name, item in tile.inputs.items()}
@@ -135,8 +136,10 @@ class Stretch(QWidget):
 
     def dropped(self):
         """Кнопку уже отпустили, а программа об этом не узнала (переключили окно, увело захват мыши)."""
-        if not (things.WINDOWS or things.MAC) or things.pressed():
-            self.lost = 0
+        down = (things.WINDOWS or things.MAC) and things.pressed()
+        if down:
+            self.felt, self.lost = True, 0
+        if down or not self.felt:
             return False
         self.lost += 1
         return self.lost > 12
