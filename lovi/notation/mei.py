@@ -398,6 +398,9 @@ class Writer:
                 self.open.append((None, "slur", one.staff))
         for id, parts in here.items():
             event = self.score.get(id)
+            if event and event.grace and event.t >= self.starts[self.first] and self.score.kind(event.staff) != "drums":
+                small = max(range(len(event.grace)), key=lambda k: -event.grace[k].midi) if "gch" in event.arts else 0
+                out.append(f'<slur startid="#g{id}_{small}" endid="#{parts[0][0]}" curvedir="below"/>')      # форшлаг всегда слигован со своей нотой
             if "gliss" in event.arts:
                 after = next((e for e in self.score.line(event.staff, event.voice) if e.t >= event.end), None)
                 if after and after.id in here:

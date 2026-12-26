@@ -131,6 +131,33 @@ class Screen(unittest.TestCase):
         page.escape()
         self.assertTrue(page.looks.isHidden())
 
+    def test_last_chord_is_taken_not_struck(self):
+        """Точка пьесы: акцент не прибавляет удара, звуки входят снизу вверх, аккорд посреди пьесы не тронут."""
+        from lovi.notation import edit, sound
+        score = model.Score(bars=3)
+        for t in (0, 2 * 4 * Q):
+            chord = edit.put(score, 1, 0, t, 3 * Q, [spell(m, 1) for m in (40, 47, 56, 59, 64)])
+            edit.swap(score, chord, edit.moved(chord, arts=("acc",)))
+            edit.put(score, 1, 0, t + 3 * Q, Q, [spell(52, 1)]) if not t else None
+        rows = sound.notes(score)
+        first, last = rows[:5], rows[-5:]
+        self.assertLess(max(n[3] for n in last), max(n[3] for n in first) - .1)
+        self.assertEqual([n[2] for n in last], [40, 47, 56, 59, 64])
+        self.assertTrue(.05 < last[-1][0] - last[0][0] < .12)
+        self.assertEqual(first[0][0], first[-1][0])
+
+    def test_flag_of_grace_is_not_a_note(self):
+        from types import SimpleNamespace as N
+        from lovi.omr.reader.write import _lone_graces
+        small = lambda x, typ: N(kind="note", grace="acc", x=x, typ=typ, chord=0, voice=1)
+        one, ghost = small(268.4, "eighth"), small(269.7, "16th")
+        some = [one, ghost, N(kind="note", grace="none", x=293.0, typ="half", chord=0, voice=1)]
+        _lone_graces(some, 11.1)
+        self.assertEqual((len(some), some[0].grace), (2, "unacc"))
+        some = [small(820.2, "16th"), small(834.1, "16th")]
+        _lone_graces(some, 11.1)
+        self.assertEqual(len(some), 2)
+
     def point(self, t, staff, place):
         placed, x = self.page.layout_.spot(t)
         s = self.page.sheet

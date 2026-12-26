@@ -308,6 +308,46 @@ def feet(score):
     return sorted(out, key=lambda s: s.t)
 
 
+def closing(score, events):
+    """{(id, midi): (место снизу, сколько звуков)} — аккорды, которыми кончается пьеса или крупный раздел.
+
+    Такой аккорд не ударяют, а берут: рука погружается в клавиши снизу вверх, бас чуть раньше верха, середина тише,
+    акцент — это вес, а не толчок. Чем больше звуков разом, тем мягче каждый: иначе шесть нот складываются в грохот."""
+    by = {}
+    for e in events:
+        by.setdefault(e.t, []).append(e)
+    times, starts, out = sorted(by), score.starts(), {}
+    edges = {starts[b] for b, _, _ in score.keys if 0 < b < score.bars} | {starts[b] for b, _, _ in score.meters if 0 < b < score.bars}
+    edges |= {m.t for m in score.marks if m.kind in ("section", "tempo") and m.t} | {starts[b + 1] for b, k in score.repeats if k in ("end", "fine") and b < score.bars}
+    for n, t in enumerate(times):
+        some = by[t]
+        after = times[n + 1] if n + 1 < len(times) else None
+        long = max(e.d for e in some)
+        beat = 4 * Q // score.meter(score.bar_at(t))[1]
+        if after is not None:
+            if long < 2 * beat or after < t + long:
+                continue                                       # под ним ещё идёт движение: это не точка
+            quiet = after - (t + long) >= score.full(score.bar_at(t))
+            if not quiet and not any(t < edge <= after for edge in edges):
+                continue
+        tones = sorted({(p.midi, e.id) for e in some for p in e.pitches})
+        if len(tones) < 3 and after is not None:
+            continue
+        out |= {(id, midi): (k, len(tones)) for k, (midi, id) in enumerate(tones)}
+    return out
+
+
+def taken(made, e, place):
+    """Взять, а не ударить: см. closing()."""
+    out = []
+    for begin, seconds, midi, loud in made:
+        k, count = place.get((e.id, midi), (0, 1))
+        late = 0 if "arp" in e.arts else min(.10, .019 * (count - 1)) * (k / max(1, count - 1)) ** .85
+        weight = 1.0 if k == count - 1 else .95 if k == 0 else .8
+        out.append((begin + late, max(.05, seconds - late), midi, max(.12, loud * weight * min(1.0, (3 / count) ** .28))))
+    return out
+
+
 def notes(score, clock=None):
     """[(секунда, длительность, midi, сила)] всей пьесы по времени, с повторами."""
     clock = clock or Clock(score)
@@ -318,6 +358,8 @@ def notes(score, clock=None):
     events = sorted((e for e in score.sounding() if e.staff < 2), key=lambda e: e.t)      # струнные — в bowed()
     times = [e.t for e in events]
     after = _after(score) if any("gliss" in e.arts for e in events) else {}
+    place = closing(score, events)
+    ends = {id for id, _ in place}
     out = []
     for n, (at, a, b, rate) in enumerate(clock.pieces):
         for e in events[bisect_left(times, a):bisect_left(times, b)]:
@@ -327,7 +369,13 @@ def notes(score, clock=None):
                 .03 if e.t == score.starts()[score.bar_at(e.t)] else 0)
             if sudden.get(e.t):
                 loud = max(loud, .8)
-            made = _sounds(score, e, events, loud, begin, seconds, after.get(e.id))
+            point = e.id in ends and not e.loud and "stacc" not in e.arts
+            if point:                                      # точка пьесы или раздела: вес вместо удара
+                loud = min(.84, loud + .04 * bool({"acc", "marc"} & set(e.arts)))
+                made = taken(_sounds(score, replace(e, arts=tuple(a for a in e.arts if a not in ("acc", "marc"))), events, loud, begin, seconds,
+                                     after.get(e.id)), e, place)
+            else:
+                made = _sounds(score, e, events, loud, begin, seconds, after.get(e.id))
             held = next((s for s in pedals if s.t <= e.t < s.end), None)
             if held and held.end > e.end:                  # под педалью звук живёт до её снятия
                 until = clock.after(n, begin, held.end - e.t)
@@ -348,6 +396,7 @@ def bowed(score, clock=None):
         drums = score.kind(staff) == "drums"
         line = sorted((e for e in score.sounding() if e.staff == staff), key=lambda e: e.t)
         times = [e.t for e in line]
+        last = line[-1].t if line and not drums else None
         said = sorted((m.t, m.text.lower().startswith("pizz")) for m in score.marks
                       if m.kind == "words" and m.staff == staff and m.text.lower().startswith(("pizz", "arco")))
         rows = []
@@ -356,7 +405,7 @@ def bowed(score, clock=None):
                 begin = at + (e.t - a) / rate
                 seconds = clock.after(n, begin, e.d) - begin
                 loud = e.loud or levels[bisect_right(marks, e.t) - 1][1] - .04
-                loud += .13 * ("acc" in e.arts) + .19 * ("marc" in e.arts)
+                loud += (.13 * ("acc" in e.arts) + .19 * ("marc" in e.arts)) * (.3 if e.t == last else 1)      # последнюю ноту не толкают
                 ends = 0 if drums or e.loud else levels[bisect_right(marks, e.end - 1) - 1][1] - levels[bisect_right(marks, e.t) - 1][1]
                 pluck = next((on for t, on in reversed(said) if t <= e.t), False)
                 share = .5 if "stacc" in e.arts else .78 if "breath" in e.arts else 1.0

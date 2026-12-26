@@ -503,11 +503,27 @@ def _decode_alters(rd: Reading, syms: list, events: list[Event], sp: float, key=
             e.accidental = ACCID_XML[kind]
 
 
+def _lone_graces(events: list[Event], sp: float) -> None:
+    """LOVI: флажок и чёрточка перечёркнутого форшлага порой читаются второй мелкой нотой. Две подряд так близко не
+    печатают: если длина у них разная, вторая — это флажок; если одинаковая, это форшлаг-аккорд."""
+    small = sorted((e for e in events if e.kind == "note" and e.grace != "none"), key=lambda e: e.x)
+    gone = set()
+    for one, two in zip(small, small[1:]):
+        if id(one) in gone or two.chord or abs(two.x - one.x) > .45 * sp or one.voice != two.voice:
+            continue
+        if one.typ != two.typ:
+            ghost, real = (two, one) if one.typ == "eighth" else (one, two)
+            gone.add(id(ghost))
+            real.grace = "unacc"
+    events[:] = [e for e in events if id(e) not in gone]
+
+
 def _voices(events: list[Event], sp: float, single_staff_part: bool = True,
             bar_len: Fraction | None = None, score: list | None = None) -> dict[int, list[Event]]:
     """Events per voice, in time order. A chord member (chord head > 0.5) joins the root nearest it in x within
     1.5 staff spaces in its voice (a root is a note the model did not call a member); without one it stands alone."""
     vs: dict[int, list[Event]] = {}
+    _lone_graces(events, sp)
     # LOVI: пауза на весь такт среди нот — это молчит другой голос. В голосе с нотами она занимала целый такт, и
     # всё, что стоит после неё, вылетало за черту
     silent = [e for e in events if e.kind == "mrest"]
