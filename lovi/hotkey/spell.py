@@ -8,6 +8,7 @@ import json
 import lzma
 import re
 import threading
+import zlib
 from pathlib import Path
 
 from .textwork import EN, RU
@@ -32,11 +33,18 @@ _data, _lock = {}, threading.Lock()
 
 
 def data():
-    """Словари с диска: 0.2 секунды, один раз за запуск."""
+    """Словари с диска: доли секунды, один раз за запуск."""
     with _lock:
         if not _data:
-            head, *rows = lzma.decompress(Path(__file__).with_name("spell.bin").read_bytes()).decode("utf-8").split("\0")
+            import numpy as np
+            raw = Path(__file__).with_name("spell.bin").read_bytes()
+            at = 4 + int.from_bytes(raw[:4], "little")
+            head, *rows = lzma.decompress(raw[4:at]).decode("utf-8").split("\0")
             made = {"grams": json.loads(head)}
+            for lang, (many, count, size) in zip(("ru", "en", "kk"), made["grams"].pop("known")):      # отпечатки остальных слов
+                low, high = np.frombuffer(raw, np.uint8, count, at), np.frombuffer(raw, np.uint8, size - count, at + count)
+                made["all " + lang] = many, (np.flatnonzero(np.unpackbits(high))[:count] - np.arange(count) << 8 | low).astype(np.uint32)
+                at += size
             for lang, body in zip(("ru", "en", "kk"), rows):
                 words, last = {}, ""
                 for line in body.split("\n")[:-1]:
@@ -47,7 +55,21 @@ def data():
     return _data
 
 
-@functools.lru_cache(maxsize=4096)
+KNOWN = 1.4                  # «частота» слова, которое есть в языке, но встречается редко
+
+
+@functools.lru_cache(maxsize=8192)
+def real(word, lang):
+    """Есть ли такое слово среди миллионов редких форм. Ошибается раз в четыреста, поэтому сверяемся с тройками букв."""
+    if not 4 <= len(word) <= 26:
+        return False
+    many, marks = data()["all " + lang]
+    mark = zlib.crc32(word.encode("utf-8")) * many >> 32
+    spot = marks.searchsorted(mark)
+    return spot < len(marks) and marks[spot] == mark and odd(word, lang) < 15.5
+
+
+@functools.lru_cache(maxsize=8192)
 def often(word, lang):
     """Как часто слово встречается: 0 — не знаем, 7 — на каждом шагу. Составное не чаще своей самой редкой части."""
     table = data()[lang]
@@ -64,7 +86,7 @@ def often(word, lang):
         for cut in range(len(word) - 1, 3, -1):
             if word[:cut] in table and odd(word, "kk") < 13.5:
                 return 2.6
-    return 0.0
+    return KNOWN if real(word, lang) else 0.0
 
 
 @functools.lru_cache(maxsize=4096)
@@ -251,3 +273,73 @@ EDGE = " .,!?…:;()\"«»"
 def plain(word):
     """Слово для белого списка: без знаков по краям и без разницы в буквах."""
     return word.strip(EDGE).lower()
+
+
+# --- опечатки ---------------------------------------------------------------------
+ROWS = {"ru": ("ё1234567890-=", "йцукенгшщзхъ", "фывапролджэ", "ячсмитьбю"), "en": ("`1234567890-=", "qwertyuiop[]", "asdfghjkl;'", "zxcvbnm,.")}
+LETTERS = {"ru": "абвгдежзийклмнопрстуфхцчшщъыьэюяё", "en": "abcdefghijklmnopqrstuvwxyz"}
+# ошибки, которые делают не пальцы, а привычка: по буквам до верного слова далеко
+HABIT = dict(pair.split("=") for pair in """вообщем=в общем|вобщем=в общем|вообще-то=вообще-то|ихний=их|ихние=их|прийдется=придется|прийдётся=придётся|прийти́=прийти|придти=прийти|зделать=сделать|зделал=сделал|зделала=сделала|зделаю=сделаю
+сдесь=здесь|здраствуйте=здравствуйте|здравствуте=здравствуйте|пожалуста=пожалуйста|пожалуйсто=пожалуйста|пожайлуста=пожалуйста|извените=извините|извени=извини|спосибо=спасибо|спасиба=спасибо
+сегодьня=сегодня|сиводня=сегодня|севодня=сегодня|щас=сейчас|сечас=сейчас|сейчяс=сейчас|завтро=завтра|вчира=вчера|кагда=когда|тагда=тогда|тоесть=то есть|какбудто=как будто|какбы=как бы|потомучто=потому что|потамучто=потому что
+немогу=не могу|незнаю=не знаю|нехочу=не хочу|небыло=не было|небудет=не будет|небуду=не буду|нету=нету|всмысле=в смысле|вкурсе=в курсе|впринципе=в принципе|всеравно=все равно|всёравно=всё равно|наврядли=навряд ли|врятли=вряд ли|врядли=вряд ли
+агенство=агентство|агенства=агентства|граммотно=грамотно|рассчет=расчет|рассчёт=расчёт|расчитать=рассчитать|расчитываю=рассчитываю|координально=кардинально|кординально=кардинально|конкурентноспособный=конкурентоспособный|компания=компания
+девченка=девчонка|девченки=девчонки|попробывать=попробовать|попробывал=попробовал|учавствовать=участвовать|учавствую=участвую|будующий=будущий|будующем=будущем|следущий=следующий|следующе=следующее|чтото=что-то|ктото=кто-то|гдето=где-то|какойто=какой-то|почемуто=почему-то|когданибудь=когда-нибудь|чтонибудь=что-нибудь|изза=из-за|изпод=из-под
+програма=программа|програмы=программы|колличество=количество|адресс=адрес|коментарий=комментарий|коментарии=комментарии|комерческий=коммерческий|рекламма=реклама|росписание=расписание|расспродажа=распродажа|скидачный=скидочный|дизаин=дизайн|дезайн=дизайн|макит=макет|оффициальный=официальный|офицальный=официальный|паралельно=параллельно|приемущество=преимущество|симпотичный=симпатичный|сообшение=сообщение|успеть=успеть
+teh=the|recieve=receive|recieved=received|definately=definitely|seperate=separate|occured=occurred|untill=until|wich=which|becuase=because|beleive=believe|adress=address|tommorow=tomorrow|tommorrow=tomorrow|alot=a lot|goverment=government|enviroment=environment|occurence=occurrence|thier=their|freind=friend|wierd=weird|dont=don't|doesnt=doesn't|cant=can't|wont=won't|didnt=didn't|isnt=isn't|im=I'm|ive=I've""".replace("\n", "|").split("|"))
+HABIT = {a: b for a, b in HABIT.items() if a != b and "\u0301" not in a}
+
+
+@functools.lru_cache(maxsize=2)
+def near(lang):
+    """Соседние клавиши каждой буквы."""
+    at = {c: (x + y * .45, y) for y, row in enumerate(ROWS[lang]) for x, c in enumerate(row)}
+    return {a: {b for b, (u, v) in at.items() if b != a and abs(u - x) < 1.2 and abs(v - y) <= 1} for a, (x, y) in at.items()}
+
+
+def slips(word, lang):
+    """Куда ведёт одна промашка пальца: {слово: цена}. Дешевле всего поменять местами две буквы или задеть соседнюю клавишу."""
+    out, by, n = {}, near(lang), len(word)
+
+    def put(made, price, spot):
+        price += .8 if spot == 0 else 0                              # в первой букве ошибаются редко
+        if made != word and price < out.get(made, 9):
+            out[made] = price
+    for i in range(n):
+        a, b, rest = word[:i], word[i], word[i + 1:]
+        side = set(word[max(0, i - 1):i] + word[i + 1:i + 2])
+        put(a + rest, .7 if b in side else .85 if by.get(b, set()) & side else 1.25, i)                   # лишняя буква
+        if i + 1 < n:
+            put(a + word[i + 1] + b + word[i + 2:], .6, i)
+        for c in LETTERS[lang]:
+            put(a + c + rest, .8 if c in by.get(b, ()) else 1.5, i)
+    for i in range(1, n + 1):
+        for c in LETTERS[lang]:
+            put(word[:i] + c + word[i:], .7 if c == word[i - 1] or word[i:i + 1] == c else 1.05, i)        # пропущенная
+    return out
+
+
+def typo(word, kazakh=False, calm=0.0):
+    """Слово с одной опечаткой → верное. None — слово настоящее, незнакомое или вариантов несколько."""
+    core = word.strip(EDGE)
+    low = core.lower()
+    lang = "ru" if re.fullmatch("[а-яё]+", low) else "en" if re.fullmatch("[a-z]+", low) else ""
+    if not lang or not (core == low or core == low.capitalize()):
+        return None
+    made = HABIT.get(low)
+    if made is None:
+        if not 4 <= len(low) <= 24 or any(often(low, q) for q in (("ru", "kk") if lang == "ru" else ("en",))):
+            return None
+        if re.search(r"(.)\1\1", low):                                # «даааа» пишут нарочно
+            return None
+        ranked = sorted(((often(w, lang) - price * 1.7, w, price) for w, price in slips(low, lang).items() if data()[lang].get(w)), reverse=True)[:2]
+        if not ranked:
+            return None
+        score, made, price = ranked[0]
+        need = {4: 3.1, 5: 2.3, 6: 1.6}.get(len(low), 1.1) + calm + (1.2 if core != low else 0)         # с большой буквы чаще имя, чем ошибка
+        if score < need or len(ranked) > 1 and score - ranked[1][0] < .55:
+            return None
+    if core != low:
+        made = made[0].upper() + made[1:]
+    spot = word.index(core)
+    return word[:spot] + made + word[spot + len(core):]
