@@ -45,7 +45,7 @@ class Finder:
     """Место последних букв перед курсором. Своя на поток: COM не переносит чужих рук."""
 
     def __init__(self):
-        self.maker = None
+        self.maker, self.why = None, ""              # why — на чём остановились, для проверки
 
     def open(self):
         if self.maker is None:
@@ -75,11 +75,14 @@ class Finder:
             maker = self.open()
             if maker is None:
                 return None
+            self.why = "поле"
             field = ask(maker, 8)
+            self.why = "не текст"
             kind, pattern = system.Guid("32EBA289-3583-42C9-9C59-3B6D9A1E9B6A"), void()
             if system.method(field, 14, ctypes.c_int, void, ctypes.POINTER(void))(10014, ctypes.addressof(kind), ctypes.byref(pattern)) or not pattern:
-                return None
+                return self.old_field(words)
             bin_.append(pattern)
+            self.why = "выделение"
             part = ask(ask(ask(pattern, 5), 4, 0), 3)                       # выделение, первый кусок, его копия
             moved = ctypes.c_int()
             move = system.method(part, 14, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.POINTER(ctypes.c_int))
@@ -91,8 +94,10 @@ class Finder:
             oil.SysFreeString.argtypes = oil.SysStringLen.argtypes = [void]
             said = ctypes.wstring_at(line, oil.SysStringLen(line)) if line else ""
             oil.SysFreeString(line)
+            self.why = f"слышу {said!r}"
             if said != words:
                 return None
+            self.why = "прямоугольник"
             pack = void()
             if system.method(part, 10, ctypes.POINTER(void))(ctypes.byref(pack)) or not pack:
                 return None
@@ -111,6 +116,43 @@ class Finder:
         finally:
             for one in reversed(bin_):
                 system.method(one, 2)()
+
+
+    def old_field(self, words):
+        """Простые поля старых программ (Блокнот Windows 10): про буквы они отвечают сами, без UI Automation."""
+        from ctypes import wintypes
+
+        class Info(ctypes.Structure):
+            _fields_ = [("size", wintypes.DWORD), ("flags", wintypes.DWORD), *((n, wintypes.HWND) for n in ("active", "focus", "capture", "menu", "move", "caret")), ("rect", wintypes.RECT)]
+        user, info, void = ctypes.WinDLL("user32"), Info(), ctypes.c_void_p
+        info.size = ctypes.sizeof(info)
+        if not user.GetGUIThreadInfo(user.GetWindowThreadProcessId(void(user.GetForegroundWindow()), None), ctypes.byref(info)) or not info.caret:
+            return None
+        name = ctypes.create_unicode_buffer(40)
+        user.GetClassNameW(void(info.caret), name, 40)
+        if name.value != "Edit":
+            return None
+        send, left = user.SendMessageTimeoutW, ctypes.c_size_t()
+        send.argtypes = [void, wintypes.UINT, ctypes.c_size_t, void, wintypes.UINT, wintypes.UINT, ctypes.POINTER(ctypes.c_size_t)]
+        tell = lambda what, w=0, l=None: left.value if send(info.caret, what, w, l, 2, 60, ctypes.byref(left)) else None
+        long, place = tell(0x000E), tell(0x00B0)
+        if long is None or place is None or not 0 < long < 60000:                       # дальше 65 535 знаков ответ не помещается
+            return None
+        end = place >> 16 & 0xFFFF
+        said = ctypes.create_unicode_buffer(long + 1)
+        tell(0x000D, long + 1, ctypes.cast(said, void))
+        if place & 0xFFFF != end or said[max(0, end - len(words)):end] != words:
+            return None
+        spot = tell(0x00D6, end - len(words))
+        if spot is None or spot & 0xFFFFFFFF == 0xFFFFFFFF:
+            return None
+        x, y = ctypes.c_int16(spot & 0xFFFF).value, ctypes.c_int16(spot >> 16 & 0xFFFF).value
+        if abs(info.rect.top - y) > 3:
+            return None
+        at = wintypes.POINT(x, info.rect.top)
+        user.ClientToScreen(void(info.caret), ctypes.byref(at))
+        box = at.x, at.y, info.rect.left - x, info.rect.bottom - info.rect.top
+        return box if box[2] > 3 and box[3] > 5 else None
 
 
 def snap(box):
@@ -464,6 +506,9 @@ class Veil(Over):
         self.settings, self.finder, self.up = settings, threading.local(), threading.Event()
         self.old = self.new = self.show_ = None
         self.origin, self.k, self.began, self.looked, self.told = (0, 0), 1.0, None, 0.0, ""
+        self.ready = False
+        if system.WINDOWS:
+            self.winId()                                # окно заранее: первое слово не должно его ждать
         self.cover_.connect(self.cover)
         self.open_.connect(self.reveal)
         self.drop_.connect(self.away)
@@ -478,6 +523,16 @@ class Veil(Over):
         if not hasattr(self.finder, "one"):
             self.finder.one = Finder()
         return self.finder.one.word(words)
+
+    def warm(self):
+        """Слово только начали: разбудить доступ к тексту. Chrome включает его с первого вопроса, и тот ждёт дольше."""
+        if self.kind:
+            self.where("?")
+            if not self.ready:                          # первый разбор снимка поднимает шрифты: пусть это будет не посреди печати
+                self.ready = True
+                blank = np.full((20, 40, 3), 255, np.uint8)
+                blank[6:14, 5:33:7] = 0
+                cut(blank, "абвг")
 
     # из потока сторожа
     def before(self, words, now):

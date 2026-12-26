@@ -3,7 +3,7 @@ import os
 import time
 
 from PySide6.QtCore import QEasingCurve, QPoint, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFontMetricsF, QPainter
+from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPen
 from PySide6.QtWidgets import QAbstractButton, QFileDialog, QWidget
 
 from ..llm.edges import Edges
@@ -13,7 +13,7 @@ from ..prefs.kit import glass_switch
 from ..studio import face, menu, text
 from ..voiceparts import Marked, cool
 from ..widgets import T, animate, reduced_motion
-from . import art, guard, system
+from . import art, guard, morph, system
 from .board import blend
 from .hud import Drop, ease, tinted
 from .panel import LEFT, Flat, scroller
@@ -323,7 +323,105 @@ class Offer(QWidget):
                    "Имена, бренды и термины, которые ты часто пишешь, сами попадут в белый список, и я перестану их трогать. Записываю только такие незнакомые слова, и только после третьего раза. Пароли не вижу, в сеть ничего не уходит.")
 
 
-art.PATHS.update({"fix:learn": "M12 4L2.500 9l9.500 5l9.500-5zM6 11v5c3.500 3 8.500 3 12 0v-5M21.500 9v6", "fix:typo": "M4 17l5-12l5 12M6 13h6M15 19l2 2l4-5", "fix:flip": "M4 9h13l-3-3M20 15H7l3 3"})
+class Kinds(QWidget):
+    """Как показать починку: живые образцы. Рисует их тот же код, что накрывает слово в чужом окне."""
+    picked = Signal(str)
+    HIGH, WORDS = 78, (("ghbdtn", "привет"), ("rfr", "как"), ("ltkf", "дела"))
+
+    def __init__(self, value):
+        super().__init__()
+        self.value, self.hot, self.t, self.beat, self.shows = value, None, 0.0, 0.0, {}
+        self.setMouseTracking(True)
+        self.setAccessibleName("Анимация починки")
+        self.timer = QTimer(self)
+        tune(self.timer)
+        self.timer.timeout.connect(self.live)
+
+    def showEvent(self, _):
+        self.beat = time.monotonic()
+        self.timer.start()
+
+    def hideEvent(self, _):
+        self.timer.stop()
+
+    def live(self):
+        now = time.monotonic()
+        self.t, self.beat = self.t + min(.05, now - self.beat), now
+        if not self.window().isMinimized() and not self.visibleRegion().isEmpty():
+            self.update(self.visibleRegion())
+
+    def columns(self):
+        return max(2, self.width() // 148)
+
+    def resizeEvent(self, _):
+        self.setMinimumHeight(-(-len(morph.KINDS) // self.columns()) * (self.HIGH + 8) - 2)
+
+    def cell(self, n):
+        c = self.columns()
+        w = (self.width() - (c - 1) * 8 - 6) / c
+        return QRectF(n % c * (w + 8), n // c * (self.HIGH + 8), w, self.HIGH)
+
+    def mouseMoveEvent(self, event):
+        hot = next((n for n in range(len(morph.KINDS)) if self.cell(n).contains(event.position())), None)
+        if hot != self.hot:
+            self.hot = hot
+            self.setCursor(Qt.PointingHandCursor if hot is not None else Qt.ArrowCursor)
+
+    def leaveEvent(self, _):
+        self.hot = None
+
+    def mousePressEvent(self, event):
+        if self.hot is not None:
+            self.value = morph.KINDS[self.hot][0]
+            self.picked.emit(self.value)
+            self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing | QPainter.SmoothPixmapTransform)
+        for n, (key, name) in enumerate(morph.KINDS):
+            box = self.cell(n)
+            if not box.intersects(QRectF(event.rect())):
+                continue
+            on = key == self.value
+            p.setPen(QPen(QColor(T["ac"]), 1.8) if on else Qt.NoPen)
+            p.setBrush(blend(cool(), T["fg"], .07 if self.hot == n else 0))
+            p.drawRoundedRect(box.adjusted(1, 1, -1, -1), 18, 18)
+            text(p, QRectF(box.left(), box.bottom() - 26, box.width(), 18), name, 12, T["fg" if on else "mu"], 700)
+            turn = self.t / 3 + n * .29
+            which, t = int(turn) % len(self.WORDS), (turn % 1) * 3 - .7
+            was, now = self.WORDS[which]
+            middle, y = box.center().x(), box.top() + 12
+            if key not in morph.LONG:                        # капля и «без» просто меняют слово
+                word = was if t < 0 else now
+                text(p, QRectF(box.left(), y, box.width(), 26), word, 17, T["mu" if t < 0 else "fg"], 600)
+                if key == "drop" and 0 <= t < 1.4:
+                    out = min(1.0, t / .15) * min(1.0, (1.4 - t) / .2)
+                    p.setOpacity(out)
+                    chip = QRectF(box.right() - 40, box.top() + 6, 32, 19)
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(blend(T["card"], T["ac"], .25))
+                    p.drawRoundedRect(chip, 9.5, 9.5)
+                    text(p, chip, "EN" if t < .4 else "РУ", 10.5, T["mu" if t < .4 else "ac"], 800)
+                    p.setOpacity(1)
+                continue
+            name_ = key, which, T["fg"], T["ac"]
+            if name_ not in self.shows:
+                k = max(1.0, self.devicePixelRatioF())
+                if len(self.shows) > 60:
+                    self.shows.clear()
+                a, b = (morph.typed(w, face(17, 600), T[c], k) for w, c in ((was, "mu"), (now, "fg")))
+                self.shows[name_] = morph.Show(key, a, b), k
+            show, k = self.shows[name_]
+            p.save()
+            p.setClipRect(box.adjusted(4, 3, -4, -26), Qt.IntersectClip)
+            p.translate(middle - show.wide / k / 2, y)
+            p.scale(1 / k, 1 / k)
+            show.draw(p, t)
+            p.restore()
+
+
+art.PATHS.update({"fix:show": "M12 3l2.500 6.500L21 12l-6.500 2.500L12 21l-2.500-6.500L3 12l6.500-2.500z", "fix:learn": "M12 4L2.500 9l9.500 5l9.500-5zM6 11v5c3.500 3 8.500 3 12 0v-5M21.500 9v6", "fix:typo": "M4 17l5-12l5 12M6 13h6M15 19l2 2l4-5", "fix:flip": "M4 9h13l-3-3M20 15H7l3 3"})
 FLIPS = (("shift", "Два Shift", "fix:flip"), ("pause", "Pause", "pause"), ("", "Нет", "x"))
 
 
@@ -356,7 +454,11 @@ class FixPage(QWidget):
         self.app_area.viewport().setGraphicsEffect(Edges(self.app_area, 40))
         self.more = Flat("Добавить программу", "plus", True, self.pick_app, 46)
         self.more.setParent(self)
-        self.lists = Marked((("words", "Слова", "text"), ("apps", "Программы", "app")), "words", 126)
+        self.lists = Marked((("words", "Слова", "text"), ("apps", "Программы", "app"), ("show", "Анимация", "fix:show")), "words", 116)
+        self.kinds = Kinds(self.service.smart("show"))
+        self.kinds.picked.connect(self.choose_show)
+        self.kind_area = scroller(self.kinds, self)
+        self.kind_area.viewport().setGraphicsEffect(Edges(self.kind_area, 40))
         self.lists.setParent(self)
         self.lists.changed.connect(self.swap)
         from ..dock.page import Line
@@ -407,6 +509,7 @@ class FixPage(QWidget):
         self.plus.move(x + wide - self.plus.width(), y)
         self.word.setGeometry(x, y, wide - self.plus.width() - 8, 46)
         self.more.move(x, y)
+        self.kind_area.setGeometry(x, y, wide + 12, max(30, round(white.bottom()) - 14 - y))
         for area in (self.area, self.app_area):
             area.setGeometry(x, y + 60, wide + 12, max(30, round(white.bottom()) - 14 - y - 60))
 
@@ -417,7 +520,8 @@ class FixPage(QWidget):
         for item in (self.word, self.plus, self.area):
             item.setVisible(words)
         for item in (self.more, self.app_area):
-            item.setVisible(not words)
+            item.setVisible(where == "apps")
+        self.kind_area.setVisible(where == "show")
         self.update()
 
     def flip(self, on):
@@ -427,6 +531,9 @@ class FixPage(QWidget):
         if on and self.service.smart("learn") is None and self.isVisible():     # спрашиваем один раз, само не включается
             self.offer.come()
         self.update()
+
+    def choose_show(self, key):
+        self.service.set_smart("show", key)
 
     def answered(self, yes):
         self.service.set_smart("learn", yes)
@@ -569,10 +676,11 @@ class FixPage(QWidget):
         text(p, QRectF(x, box.center().y() - 21, box.right() - x - 16, 21), "исправил сегодня", 14, T["fg"], 700, align=LEFT, elide=True)
         text(p, QRectF(x, box.center().y() + 1, box.right() - x - 16, 19), f"За всё время: {whole}", 12.5, T["mu"], 500, align=LEFT, elide=True)
         box = cards["white"]
-        mine = self.white.words if self.where == "words" else self.apps.words
+        mine = {"words": self.white.words, "apps": self.apps.words, "show": []}[self.where]
         if mine and self.lists.geometry().right() < box.right() - 70:
             text(p, QRectF(box.right() - 82, box.top() + 23, 60, 28), str(len(mine)), 15, T["mu"], 700, align=Qt.AlignRight | Qt.AlignVCenter)
-        text(p, QRectF(box.left() + 22, box.top() + 70, box.width() - 44, 19), "Белый список: эти слова не трогаю, как бы они ни выглядели" if self.where == "words" else "Молчу там, где скажешь, или правлю только явное", 12.5, T["mu"], 500, align=LEFT, elide=True)
+        text(p, QRectF(box.left() + 22, box.top() + 70, box.width() - 44, 19), {"words": "Белый список: эти слова не трогаю, как бы они ни выглядели", "apps": "Молчу там, где скажешь, или правлю только явное",
+                                                                                 "show": "Слово меняется прямо в строке. Не выйдет, покажу каплю"}[self.where], 12.5, T["mu"], 500, align=LEFT, elide=True)
         box = cards["quiet"]
         text(p, QRectF(box.left() + 22, box.top() + 13, box.width() - 44, 18), "Здесь всегда молчу", 12.5, T["mu"], 600, align=LEFT)
         x, size = box.left() + 22, QFontMetricsF(face(12.5, 600))

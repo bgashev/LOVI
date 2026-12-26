@@ -369,8 +369,8 @@ class Service(QObject):
         self.keep_smart()
 
     def smart(self, key):
-        """typos — чинить опечатки; learn — запоминать свои слова (None — ещё не спрашивали); flip — чем перевернуть слово."""
-        return self.host.settings.get("layout_" + key, {"typos": False, "learn": None, "flip": "shift"}[key])
+        """typos — чинить опечатки; learn — запоминать свои слова (None — ещё не спрашивали); flip — чем перевернуть слово; show — как показать починку."""
+        return self.host.settings.get("layout_" + key, {"typos": False, "learn": None, "flip": "shift", "show": "wave"}[key])
 
     def set_smart(self, key, value):
         self.host.settings["layout_" + key] = value
