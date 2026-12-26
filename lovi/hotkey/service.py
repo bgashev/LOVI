@@ -358,6 +358,49 @@ class Service(QObject):
         """Белый список: слова, которые не исправляем."""
         return [str(w) for w in self.host.settings.get("layout_white") or []]
 
+    @property
+    def apps(self):
+        """Программы со своим правилом: {имя: {"title", "path", "mode"}}. off — молчать, calm — править только явное."""
+        kept = self.host.settings.get("layout_apps")
+        return {str(k): v for k, v in kept.items() if isinstance(v, dict) and v.get("mode") in ("off", "calm")} if isinstance(kept, dict) else {}
+
+    def keep_apps(self, apps):
+        self.host.settings["layout_apps"] = dict(list(apps.items())[:60])
+        self.keep_smart()
+
+    def smart(self, key):
+        """typos — чинить опечатки; learn — запоминать свои слова (None — ещё не спрашивали); flip — чем перевернуть слово."""
+        return self.host.settings.get("layout_" + key, {"typos": False, "learn": None, "flip": "shift"}[key])
+
+    def set_smart(self, key, value):
+        self.host.settings["layout_" + key] = value
+        self.keep_smart()
+
+    def keep_smart(self):
+        store.save_settings(self.host.settings)
+        self.tune_layout()
+        self.changed.emit()
+
+    def tune_layout(self):
+        one = self.layout
+        if one is not None:
+            one.typos, one.learn, one.flipkey = bool(self.smart("typos")), bool(self.smart("learn")), self.smart("flip")
+            one.apps = {name: app["mode"] for name, app in self.apps.items()}
+            one.known = None
+
+    def flip_chosen(self):
+        """Перевернуть выделенное. Зовёт сторож из своего потока."""
+        from .spell import flip
+        context = Context(self, {"id": "", "name": "Раскладка", "steps": []})
+        try:
+            text = context.selection()
+            if text and len(text) < 20000:
+                context.paste(flip(text, bool(self.layout and self.layout.kazakh)))
+        except (Stopped, Trouble):
+            pass
+        finally:
+            context.give_back()
+
     def keep_white(self, words):
         from .guard import plain
         words = list({plain(w): w.strip()[:40] for w in reversed(words) if plain(w)}.values())[::-1][:400]
@@ -398,7 +441,9 @@ class Service(QObject):
             self.layout.spared.connect(self.spare)
             from .guard import plain
             self.layout.leave = {plain(w) for w in self.white}
-            self.layout.expand = self.expand
+            self.layout.expand, self.layout.choose = self.expand, self.flip_chosen
+            self.layout.learned.connect(lambda word: self.keep_white([word, *self.white]))
+            self.tune_layout()
         if self.layout is not None:
             self.layout.layout, self.layout.short = self.guarding, live
             self.layout.start() if self.guarding or live else self.layout.stop()

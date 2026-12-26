@@ -152,6 +152,73 @@ class Typing(unittest.TestCase):
                 self.rest(one)
                 self.assertEqual(board.screen, "Я пришла вчера в офис ", (pause, slow))
 
+    def test_flip_key(self):
+        """Два Shift: слово, вся фраза, как было. Печатать дальше можно сразу."""
+        def twice(one, board):
+            for _ in range(2):
+                one.heard(0xA0, 0)
+                one.lifted(0xA0)
+            self.rest(one)
+        one, board = self.born()
+        self.press(one, board, "Vbf Rfcgb ")                             # марку словарь не знает
+        self.rest(one)
+        board.screen, one.line, one.word = "Vbf Rfcgb ", ["Vbf", "Rfcgb"], ""
+        for wanted in ("Vbf Каспи ", "Миа Каспи ", "Vbf Rfcgb "):
+            twice(one, board)
+            self.assertEqual(board.screen, wanted)
+        twice(one, board)
+        self.press(one, board, "lf ")
+        self.rest(one)
+        self.assertEqual(board.screen, "Vbf Каспи да ")
+        one, board = self.born()
+        self.press(one, board, "ghbd")                                   # слово ещё не дописано
+        twice(one, board)
+        self.press(one, board, "tn")
+        self.assertEqual(board.screen, "привет")
+        one, board = self.born()                                         # заглавные буквы Shift-ом — не просьба
+        self.press(one, board, "HTML ")
+        one.heard(0xA0, 0)
+        self.press(one, board, "ok")
+        one.lifted(0xA0)
+        self.assertFalse(one.hold)
+        one, board = self.born()                                         # ничего не набирали: берём выделенное
+        asked = []
+        one.choose = lambda: asked.append(1)
+        twice(one, board)
+        self.assertEqual(asked, [1])
+
+    def test_typos(self):
+        for word, wanted in (("првиет", "привет"), ("Превет,", "Привет,"), ("зделать", "сделать"), ("незнаю", "не знаю"), ("recieve", "receive"), ("дизаин", "дизайн")):
+            self.assertEqual(spell.typo(word), wanted, word)
+        for word in ("привет", "дизайн", "Каспи", "Меломан", "крч", "спс", "дааааа", "Павлодар", "переподвыподверт", "лакшери", "кринж", "рахмет", "сәлем", "iPhone", "Bgashev", "CorelDRAW", "kaspi"):
+            self.assertIsNone(spell.typo(word), word)
+        one, board = self.born(layout="ru")
+        self.press(one, board, "ghbdtn rfr ltkf ")
+        one.typos = True
+        self.press(one, board, "ghdbtn dctv ")
+        self.rest(one)
+        self.assertEqual(board.screen, "привет как дела привет всем ")
+        self.press(one, board, "⌫")
+        self.assertEqual(board.layout, "ru")
+
+    def test_programs_and_learning(self):
+        one, board = self.born()
+        one.apps = {"photoshop": "off", "telegram": "calm"}
+        with mock.patch.object(system, "owner", lambda _: "photoshop", create=True):
+            self.press(one, board, "ghbdtn ", .01)
+            self.rest(one)
+        self.assertEqual(board.screen, "ghbdtn ")
+        one, board = self.born(layout="ru")
+        got = []
+        one.learned.connect(got.append)
+        for learn, wanted in ((False, []), (True, ["хромка"])):
+            one.learn = learn
+            for _ in range(4):
+                self.press(one, board, "[hjvrf ")
+            self.rest(one)
+            self.assertEqual(got, wanted)
+        self.assertIn("хромка", one.leave)
+
     def test_enter_and_password(self):
         one, board = self.born()
         self.press(one, board, "ghbdtn⏎")

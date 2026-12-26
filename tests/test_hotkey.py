@@ -249,6 +249,53 @@ class Chain(unittest.TestCase):
         view.grab()
         self.assertFalse(self.mine.guarding)                     # клавиатуру без спроса никто не слушает
 
+    def test_plus_comes_to_hand(self):
+        """Плюс появляется у того края плашки, к которому подвели мышь, и новый шаг встаёт туда."""
+        from PySide6.QtCore import QPointF
+        self.host.set_option = self.host.settings.__setitem__
+        box = QWidget(self.host)
+        box.host, box.back = self.host, lambda: None
+        view = page.HotKeyPage(box)
+        view.resize(1240, 780)
+        box.resize(1240, 780)
+        self.host.resize(1240, 780)
+        self.host.show()
+        box.show()
+        view.show()
+        view.adopt("minus")                                      # запуск и три шага
+        board = view.board
+        self.until(lambda: False, .8)
+
+        def near(n, side, far=22):
+            b = board.box(n)
+            at = {"r": QPointF(b.right() + far, b.center().y()), "l": QPointF(b.left() - far, b.center().y()), "b": QPointF(b.center().x(), b.bottom() + far), "t": QPointF(b.center().x(), b.top() - far), "in": b.center()}[side]
+            board.plus = None
+            board.lure(at)
+            return board.plus and board.plus[0]
+        self.assertIsNone(near(1, "in"))                         # над самой плашкой не мешает
+        self.assertIsNone(near(1, "b", 90))
+        self.assertEqual([near(0, "r"), near(1, "l"), near(1, "r")], [0, 0, 1])       # между плашками вклинивается в нить
+        self.assertEqual(near(3, "b"), 3)
+        near(1, "r")
+        self.until(lambda: False, .5)
+        if os.environ.get("SHOT"):
+            view.grab().save(os.environ["SHOT"] + "plus_mid.png")
+        was = [s["do"] for s in view.now["steps"]]
+        what = board.hit(board.spot)
+        self.assertEqual(what, ("plus", 1))
+        QTest.mouseClick(board, Qt.LeftButton, Qt.NoModifier, board.spot.toPoint())
+        self.assertTrue(view.store.isVisible())
+        view.append("volume")
+        self.assertEqual([s["do"] for s in view.now["steps"]], [was[0], "volume", *was[1:]])
+        view.store.hide()
+        near(4, "b")
+        self.until(lambda: False, .6)
+        if os.environ.get("SHOT"):
+            view.grab().save(os.environ["SHOT"] + "plus_end.png")
+        view.append("volume")                                    # без плюса — в конец
+        self.assertEqual(view.now["steps"][-1]["do"], "volume")
+        view.close()
+
     def test_layout_page(self):
         """Вкладка «Раскладка»: проба правит вместе с прошлым словом, белый список живёт и сильнее всего."""
         self.host.set_option = self.host.settings.__setitem__
