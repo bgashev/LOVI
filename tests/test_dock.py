@@ -312,6 +312,37 @@ class Live(unittest.TestCase):
                 d.bar.tick()
         self.assertGreater(d.bar.row.shown, .9)
 
+    def test_place(self):
+        """Высота над краем, сдвиг вдоль края и панель задач: док стоит где просили и весь на экране."""
+        d = self.dock
+        d.pin_paths([self.file(n) for n in ("a.exe", "b.exe", "c.exe")])
+        d.set(on=True, name=False)
+        b, area = d.bar, d.bar.screen_().geometry()
+
+        def slab():
+            b.row.settle(b.state, b.length())
+            box = b.slabs()[0]
+            return box.translated(b.geometry().topLeft())
+        for pos in "lbr":
+            for rise in (0, 10, 160, 300):
+                for along in (0, 50, 100):
+                    d.set(pos=pos, rise=rise, along=along)
+                    box = slab()
+                    gap = {"b": area.bottom() + 1 - box.bottom(), "l": box.left() - area.left(), "r": area.right() + 1 - box.right()}[pos]
+                    self.assertAlmostEqual(gap, rise, delta=1.5)
+                    self.assertTrue(area.adjusted(-1, -1, 1, 1).contains(box.toAlignedRect()), (pos, rise, along, box))
+                    a, z, whole = (box.left() - area.left(), box.right() - area.left(), area.width()) if pos == "b" else (box.top() - area.top(), box.bottom() - area.top(), area.height())
+                    if along == 50:
+                        self.assertAlmostEqual(a, whole - z, delta=3)
+                    else:
+                        self.assertLess(a if along == 0 else whole - z, 45)
+        d.set(pos="b", rise=10, along=50)
+        with mock.patch.object(win, "panel", return_value=48):                   # панель задач на месте: док над ней
+            b.clock += 5
+            b.slow()
+            self.assertAlmostEqual(area.bottom() + 1 - slab().bottom(), 58, delta=1.5)
+        d.set(on=False)
+
     def test_taskbar(self):
         """Панель прячем только со сторожем и всегда возвращаем: выключили, закрыли, прошлый раз упали."""
         calls, dog = [], mock.Mock(poll=mock.Mock(return_value=None))

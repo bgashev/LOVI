@@ -15,9 +15,9 @@ from ..toolparts import painter
 from ..widgets import T, animate, reduced_motion
 from . import faces, shelf, win
 from .extra import FLAGS, Fan, Ghost, Preview, float_
-from .row import Row, drop, hop, squish
+from .row import THIN, Row, drop, hop, squish
 
-PAD, AWAY = 10, 10                    # воздух внутри подложки и до края экрана
+PAD = 10                              # воздух внутри подложки
 TAKES = {"hop": .9, "drop": .82, "ring": 1.0}
 # что умеет LOVI с файлом: расширения → [(слово, значок, инструмент)]
 DEEDS = (((".jpg", ".jpeg", ".png", ".webp", ".heic", ".bmp"), (("Убрать фон", "wand", "cutout"), ("Увеличить", "up", "upscale"), ("Сжать", "crop", "compress"))),
@@ -50,7 +50,7 @@ class Bar(QWidget):
         self.deed_t, self.deed_anim = 0.0, None
         self.last, self.clock, self.moving, self.level, self.full = time.monotonic(), 0.0, True, 0.0, False
         self.shown, self.hidden_by, self.dwell, self.dwell_at = True, False, None, 0.0
-        self.sheet, self.meter = None, win.Meter()
+        self.sheet, self.meter, self.panel = None, win.Meter(), win.panel(self.screen_())
         self.heard.connect(self.windows)
         self.preview.picked.connect(self.raise_window)
         self.preview.closed.connect(lambda w: system.close(w) if win.WINDOWS else None)
@@ -82,15 +82,30 @@ class Bar(QWidget):
 
     def deep(self):
         """Высота полосы: место под выросший значок, подпись и кнопки действий."""
-        return round(self.state["size"] * 2.2 + 150)
+        return round(self.state["size"] * 2.2 + 150 + self.away())
+
+    def away(self):
+        """Сколько от края экрана до подложки: высота из настроек, а снизу ещё и панель задач Windows."""
+        return self.state["rise"] + (self.panel if self.state["pos"] == "b" else 0)
+
+    def aside(self):
+        """Сдвиг вдоль края: 0 — по центру. Док всегда остаётся на экране целиком."""
+        icons = sum(k[0] != "|" for k in self.row.keys)
+        long = icons * (self.state["size"] + self.state["gap"]) + (len(self.row.keys) - icons) * (THIN + self.state["gap"]) + 2 * PAD
+        return round((self.state["along"] - 50) / 100 * max(0.0, self.length() - long - 40))
+
+    def stand(self):
+        """Окно дока на своё место. Вдоль края едет оно само, поэтому подписи и миниатюры едут следом."""
+        area, deep, pos, by = self.screen_().geometry(), self.deep(), self.state["pos"], self.aside()
+        wide = max(deep, 300 + self.away()) if self.upright() else deep          # подписи сбоку длиннее
+        box = (QRect(area.left() + by, area.bottom() + 1 - deep, area.width(), deep) if pos == "b" else
+               QRect(area.left() if pos == "l" else area.right() + 1 - wide, area.top() + by, wide, area.height()))
+        if box != self.geometry():
+            self.setGeometry(box)
+            self.sheet, self.moving = None, True
 
     def restyle(self):
         """Поменяли вид, место или состав."""
-        area, deep = self.screen_().geometry(), self.deep()
-        pos = self.state["pos"]
-        wide = max(deep, 300) if self.upright() else deep          # подписи сбоку длиннее
-        self.setGeometry(QRect(area.left(), area.bottom() + 1 - deep, area.width(), deep) if pos == "b" else
-                         QRect(area.left() if pos == "l" else area.right() + 1 - wide, area.top(), wide, area.height()))
         self.sheet = None
         self.compose()
         self.moving = True
@@ -115,6 +130,7 @@ class Bar(QWidget):
         while keys and keys[-1][0] == "|":
             keys.pop()
         self.row.put(keys)
+        self.stand()
         self.moving = True
 
     def item(self, key):
@@ -181,7 +197,7 @@ class Bar(QWidget):
     # --- места ---
     def base(self):
         """Насколько подложка ушла за край."""
-        return AWAY - (1 - self.row.shown) * (self.row.size + 2 * PAD + AWAY + 6)
+        return self.away() - (1 - self.row.shown) * (self.row.size + 2 * PAD + self.away() + 6)
 
     def spot(self, along, depth, size, other=None):
         """Прямоугольник по месту вдоль края и высоте над ним."""
@@ -224,11 +240,11 @@ class Bar(QWidget):
         dt, self.last = min(.05, now - self.last), now
         self.clock += dt
         at = QPointF(self.mapFromGlobal(QCursor.pos()))
-        along, depth, row = self.along(at), self.depth(at), self.row
+        along, depth, row, away = self.along(at), self.depth(at), self.row, self.away()
         near = row.start - 40 < along < row.end + 40
-        touch = near and -2 <= depth < row.size * (1.9 if row.hot > .3 else 1.0) + 2 * PAD + AWAY
+        touch = near and away - 12 <= depth < row.size * (1.9 if row.hot > .3 else 1.0) + 2 * PAD + away
         busy = bool(self.drag or self.coming or self.menu_ or self.preview.isVisible() or self.fan.isVisible())
-        edge = near and depth < (row.size * 2 + 30 if row.shown > .5 else 4)
+        edge = near and depth < (row.size * 2 + 20 + away if row.shown > .5 else 4)
         self.shown = not self.hidden_by and (busy or not self.state["hide"] or edge)
         hot = along if touch and row.shown > .6 and not self.drag and not self.coming and not self.menu_ and not self.hidden_by else None
         if self.drag:
@@ -252,6 +268,11 @@ class Bar(QWidget):
         if self.clock - getattr(self, "looked", -9) < .5:
             return
         self.looked = self.clock
+        panel = win.panel(self.screen_())
+        if panel != self.panel:                                   # панель задач появилась, спряталась или сменила размер
+            self.panel = panel
+            self.stand()
+            self.dock.reserve()
         area = self.screen_().geometry()
         k = self.screen_().devicePixelRatio()
         hidden = win.covered((round(area.left()), round(area.top()), round(area.width() * k), round(area.height() * k)))
@@ -487,7 +508,7 @@ class Bar(QWidget):
             after = next((n for n, k in enumerate(keys) if items[place:] and k.lstrip("|") == items[place]["id"]), None)
             count = sum(k.lstrip("|") in {i["id"] for i in items} for k in keys)
             self.row.hole = after if after is not None else count
-            if self.depth(at) < self.row.size + 2 * PAD + AWAY:
+            if self.depth(at) < self.row.size + 2 * PAD + self.away():
                 self.open_deeds(False)
         event.setDropAction(self.gentle(event))
         event.accept()
@@ -603,22 +624,22 @@ class Bar(QWidget):
             p.fillPath(path, QColor("#0B0B0C"))
 
     def ray(self, p):
-        """Стиль «Линия»: у самого края светится черта, под мышью ярче."""
+        """Стиль «Линия»: под значками светится черта, под мышью ярче."""
         row = self.row
         a, b = row.start - 14, row.end + 14
         at = self.along(QPointF(self.mapFromGlobal(QCursor.pos()))) if row.hot > .02 else (a + b) / 2
         tone, soft = QColor("#FFFFFF"), QColor(255, 255, 255, 70)
-        off = (1 - row.shown) * 12
+        off, low = (1 - row.shown) * (12 + self.away()), self.away() - 8
         p.setPen(Qt.NoPen)
         p.setBrush(soft)
-        p.drawRoundedRect(self.spot(a, 2 - off, b - a, 3), 1.5, 1.5)
+        p.drawRoundedRect(self.spot(a, low - off, b - a, 3), 1.5, 1.5)
         fill = QLinearGradient(QPointF(0, at - 90) if self.upright() else QPointF(at - 90, 0), QPointF(0, at + 90) if self.upright() else QPointF(at + 90, 0))
         clear = QColor(tone)
         clear.setAlpha(0)
         for stop, c in ((0, clear), (.5, tone), (1, clear)):
             fill.setColorAt(stop, c)
         p.setBrush(fill)
-        p.drawRoundedRect(self.spot(max(a, at - 90), 2 - off, min(b, at + 90) - max(a, at - 90), 3), 1.5, 1.5)
+        p.drawRoundedRect(self.spot(max(a, at - 90), low - off, min(b, at + 90) - max(a, at - 90), 3), 1.5, 1.5)
 
     def paintEvent(self, _):
         p, row, state = painter(self), self.row, self.state

@@ -82,6 +82,25 @@ def resolve(link):
     return os.path.normpath(QFileInfo(link).symLinkTarget()) if QFileInfo(link).symLinkTarget() else ""
 
 
+def panel(screen):
+    """Сколько точек снизу этого экрана занимает панель задач Windows. 0 — её нет, спрятана или прячется сама."""
+    if not WINDOWS:
+        return 0
+    from . import keeper
+    try:
+        area, k = screen.geometry(), screen.devicePixelRatio()
+        low, left, right = area.top() + area.height() * k, area.left(), area.left() + area.width() * k
+        if keeper.state() == 1:
+            return 0
+        for window in keeper.bars():
+            x, y, wide, high = system.rect(window)
+            if system.user.IsWindowVisible(window) and wide > high and left - 4 <= x < right and abs(y + high - low) < 4:
+                return round(high / k)
+    except (OSError, AttributeError):
+        pass
+    return 0
+
+
 def covered(screen):
     """Развёрнута ли на этом экране программа без рамки: фильм, игра, презентация."""
     if not WINDOWS:

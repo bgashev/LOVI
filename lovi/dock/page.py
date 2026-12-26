@@ -265,7 +265,7 @@ class Show(QWidget):
 
     def __init__(self, page):
         super().__init__()
-        self.page, self.row, self.clock, self.pics = page, Row(), 0.0, {}
+        self.page, self.row, self.clock, self.aside = page, Row(), 0.0, 0.0
         self.setAccessibleName("Как выглядит док")
         self.timer = QTimer(self)
         tune(self.timer)
@@ -299,10 +299,13 @@ class Show(QWidget):
         wave = math.sin(self.clock * .9)
         inside = math.sin(self.clock * .33) > -.35
         self.row.step(dt, self.state(), length, length / 2 + wave * (self.row.end - self.row.start) * .5 if inside else None, True)
+        wide = self.row.end - self.row.start + 14
+        self.aside = (self.page.dock.state["along"] - 50) / 100 * max(0.0, length - wide - 20)
         self.update()
 
     def spot(self, along, depth, size, other=None):
         w, h, tall, pos = self.width(), self.height(), size if other is None else other, self.page.dock.state["pos"]
+        along += self.aside
         return QRectF(along, h - depth - tall, size, tall) if pos == "b" else QRectF(depth if pos == "l" else w - depth - tall, along, tall, size)
 
     def paintEvent(self, _):
@@ -314,7 +317,7 @@ class Show(QWidget):
         p.setClipPath(path)
         if not state["bar"] and state["pos"] == "b":
             p.fillRect(QRectF(0, box.height() - 13, box.width(), 13), QColor(20, 20, 24, 170))
-        low = 8 + (13 if not state["bar"] and state["pos"] == "b" else 0)
+        low = 3 + state["rise"] * self.k() + (13 if not state["bar"] and state["pos"] == "b" else 0)
         slab = self.spot(row.start - 7, low, row.end - row.start + 14, row.size + 14)
         r = min(slab.width(), slab.height()) * .34
         if state["style"] != "line":
@@ -324,7 +327,7 @@ class Show(QWidget):
         else:
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(255, 255, 255, 200))
-            p.drawRoundedRect(self.spot(row.start - 7, 2, row.end - row.start + 14, 2), 1, 1)
+            p.drawRoundedRect(self.spot(row.start - 7, low - 4, row.end - row.start + 14, 2), 1, 1)
         table = {i["id"]: i for i in state["items"]}
         for n, key in enumerate(row.keys):
             cell = row.cells[key]
@@ -435,10 +438,14 @@ class DockPage(FullPage):
         self.power.setParent(self)
         self.place = Choice("pos", shelf.PLACES, self.dock.state["pos"])
         self.place.setParent(self)
-        self.place.picked.connect(lambda key: self.dock.set(pos=key))
+        self.place.picked.connect(self.move_to)
         self.body_, self.area, self.library, self.find = None, None, None, None
         self.dock.changed.connect(self.sync)
         self.dock.said.connect(self.tell)
+        self.settle = QTimer(self)
+        self.settle.setSingleShot(True)
+        self.settle.setInterval(350)
+        self.settle.timeout.connect(self.dock.reserve)
         self.quiet = QTimer(self)
         self.quiet.setSingleShot(True)
         self.quiet.timeout.connect(lambda: self.tell(""))
@@ -460,19 +467,40 @@ class DockPage(FullPage):
 
     def slide(self, key, value):
         self.dock.state[key] = value
-        if self.dock.bar is not None and key == "size":
+        if self.dock.bar is not None and key in ("size", "rise", "along"):
             self.dock.bar.restyle()
+            self.settle.start()                              # место для окон меняем, когда ползунок остановился
         self.dock.keep()
+
+    def along_words(self):
+        return ("Отступ от края", "Выше или ниже") if self.dock.state["pos"] != "b" else ("Высота над краем", "Левее или правее")
+
+    def where_along(self):
+        low, high, _ = shelf.RANGE["along"]
+        line = Fader(self.along_words()[1], low, high, self.dock.state["along"], lambda v: "По центру" if v == 50 else f"{v}%", lambda v: self.slide("along", v))
+        line.home = 50
+        return line
 
     def choice(self, key):
         item = Choice(key, shelf.CHOICE[key], self.dock.state[key])
         item.picked.connect(lambda value, key=key: self.dock.set(**{key: value}))
         return item
 
+    def move_to(self, key):
+        self.dock.set(pos=key)
+        if self.where == "look":                             # слова у ползунков зависят от стороны
+            for line in self.body_.findChildren(Fader):
+                words = {"Отступ от края": 0, "Высота над краем": 0, "Выше или ниже": 1, "Левее или правее": 1}
+                if line.title in words:
+                    line.title = self.along_words()[words[line.title]]
+                    line.setAccessibleName(line.title)
+                    line.update()
+
     def pages(self):
         s = self.switch
         if self.where == "look":
             return [Card("Стиль", self.choice("style")), Card("Размер", self.slider("size", "Значки"), self.slider("gap", "Расстояние")),
+                    Card("Положение", self.slider("rise", *self.along_words()[:1]), self.where_along()),
                     Card("Цвет", s("mono", "d:mono", "Одноцветные значки", "Все в один тон: спокойнее на ярких обоях"))]
         if self.where == "move":
             return [Card("Под мышью", self.choice("hover"), self.slider("power", "Сила", "%")), Card("Запуск программы", self.choice("launch")), Card("Что открыто", self.choice("mark"))]
