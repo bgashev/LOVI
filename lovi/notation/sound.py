@@ -422,6 +422,14 @@ class Hall:
         self.gone = np.zeros((2, size), np.float32)
         self.quiet = 0
 
+    def follow(self, old):
+        """Принять дела у прежнего помещения: всё, что уже прозвучало, дозвучит в новом."""
+        order = np.concatenate([old.past[:, old.at:], old.past[:, :old.at]], axis=1)
+        n = min(order.shape[1], self.past.shape[1])
+        self.past[:, :n], self.at = order[:, :n], 0
+        self.rest, self.came, self.gone, self.quiet = old.rest.copy(), old.came.copy(), old.gone.copy(), 0
+        return self
+
     def feed(self, dry):
         """Сухой звук → столько же отклика."""
         size, count = self.BLOCK, self.parts.shape[1]
@@ -465,7 +473,9 @@ class Piano(QObject):
         self.timer = QTimer(self)
         self.timer.setInterval(8)
         self.timer.timeout.connect(self.flush)
+        self.rebuild, self.order_, self.next_hall = threading.Event(), None, None
         threading.Thread(target=self.prepare, daemon=True).start()
+        threading.Thread(target=self.architect, daemon=True).start()
 
     # --- звуки готовятся в фоне ---
     @staticmethod
@@ -535,6 +545,7 @@ class Piano(QObject):
         pedal = self.pedal if pedal is None else pedal
         if (space, pedal) != (self.space, self.pedal) or self.hall is None:
             self.space, self.pedal = space, pedal
+            self.order_, self.next_hall = None, None
             self.hall = Hall(space, pedal, self.look)
 
     def set_look(self, look):
@@ -542,13 +553,37 @@ class Piano(QObject):
         heavy = any(look[k] != self.look[k] for k in ("space", "echo", "length", "strings"))
         self.look, self.space = dict(look), look["space"]
         self.polish.look = self.look
-        if heavy:
-            fresh = Hall(self.space, self.pedal, self.look)
-            if self.hall is not None and self.hall.parts.shape == fresh.parts.shape:      # хвост прошлых нот не обрываем
-                fresh.past, fresh.at = self.hall.past, self.hall.at
-            if self.hall is not None:
-                fresh.rest, fresh.came, fresh.gone = self.hall.rest, self.hall.came, self.hall.gone
-            self.hall = fresh
+        if heavy:                                   # отклик зала считается до четверти секунды: в стороне, звук его не ждёт
+            self.order_ = self.space, self.pedal, self.look
+            self.rebuild.set()
+
+    def architect(self):
+        """Строит помещения по последнему заказу: пока ползунок едет, промежуточные пропускаем."""
+        while self.alive:
+            self.rebuild.wait(1.0)
+            if not self.rebuild.is_set():
+                continue
+            self.rebuild.clear()
+            order = self.order_
+            try:
+                made = Hall(*order)
+            except Exception:
+                continue
+            if order is self.order_:
+                self.next_hall = made
+            elif self.next_hall is None:            # тянут без остановки: пусть слышно и по дороге
+                self.next_hall = made
+
+    def echo(self, dry):
+        """Отклик помещения. Новое подхватывает плавно: кусочек звука звучат оба."""
+        fresh, self.next_hall = self.next_hall, None
+        if fresh is None:
+            return self.hall.feed(dry)
+        fresh.follow(self.hall)
+        was, now = self.hall.feed(dry), fresh.feed(dry)
+        self.hall = fresh
+        ramp = np.linspace(0, 1, dry.shape[1], dtype=np.float32)
+        return was * (1 - ramp) + now * ramp
 
     def close(self):
         self.timer.stop()
@@ -561,6 +596,7 @@ class Piano(QObject):
     def shutdown(self):
         self.alive = False
         self.wake.set()
+        self.rebuild.set()
         self.on = False
         self.close()
 
@@ -698,7 +734,7 @@ class Piano(QObject):
         self.at = b
         if self.hall is None:
             self.set_space(self.space)
-        out = self.polish(out + self.hall.feed(out))
+        out = self.polish(out + self.echo(out))
         # мягкий потолок вместо хрипа на громких аккордах
         out = np.where(np.abs(out) > .8, np.sign(out) * (.8 + .2 * np.tanh((np.abs(out) - .8) / .2)), out)
         return (out.T * 32767).astype("<i2").tobytes()

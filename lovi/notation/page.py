@@ -10,13 +10,13 @@ from PySide6.QtWidgets import QFileDialog, QFrame, QLineEdit
 
 from .. import stats, store
 from ..analysis.icons import IconButton
-from ..analysis.score.piano import ROOMS
+
 from ..glidescroll import GlideScroll
 from ..studio import TOP, FullPage, drop_menu
 from ..toolparts import painter
 from ..voiceparts import cool
 from ..widgets import T
-from . import edit, files, midi_in, soundlook, take, templates
+from . import bandsigns, edit, files, midi_in, soundlook, take, templates
 from ..omr.check import Check
 from .keys_in import KeysIn
 from .model import CREDITS, LEFT, PARTS, Q, RIGHT, STRINGS, TUNING, VOICES, WHOLE, Pitch, Score, at_place, moved, spell
@@ -180,7 +180,10 @@ class NotesPage(FullPage):
         self.check = Check(self)                     # сверка сомнительных тактов с бумагой
         self.check.went.connect(self.go_bar)
         self.check.ended.connect(self.checked)
-        self.head = (self.look_btn, self.back_song, self.scan_btn, self.song_btn, self.file_btn)
+        self.tone_btn = IconButton("tone", "Настроить звук", self.toggle_sounds, "flat", self)
+        self.tone_btn.setToolTip("Где стоит рояль, эхо, яркость, струны и механика")
+        self.tone_btn.setFocusPolicy(Qt.NoFocus)
+        self.head = (self.look_btn, self.back_song, self.scan_btn, self.tone_btn, self.song_btn, self.file_btn)
         for one in self.head:
             one.corner = INNER
         self.transport = Transport(self)
@@ -1179,6 +1182,14 @@ class NotesPage(FullPage):
         else:
             self.close_song()
 
+    def toggle_sounds(self):
+        """Панель «Настройка звука» под своей кнопкой."""
+        if not self.sounds.isHidden():
+            return self.sounds.hide()
+        self.close_song()
+        box = self.tone_btn.geometry()
+        self.sounds.show_at(max(box.right(), self.sounds.WIDE + 14), box.bottom() + 10, self.piano.look, self.height())
+
     def close_song(self):
         self.song.hide()
         self.mixer.hide()
@@ -1190,7 +1201,7 @@ class NotesPage(FullPage):
         bar = self.score.bar_at(self.spot())
         values = {"key": key_name(*self.score.key(bar)), "meter": "%d/%d" % self.score.meter(bar),
                   "bpm": str(self.score.bpm), "bars": str(self.score.bars), "shift": "½ тона",
-                  "band": self.band_name(), "space": ROOMS[self.piano.space],
+                  "band": self.band_name(),
                   "pickup": next((n for n, d in PICKUPS if d == self.score.setup.get("pickup", 0)), "Свой"),
                   "row": str(self.score.setup.get("row") or "Авто"), "size": f"{self.score.setup.get('size', 100)}%"}
         box = self.song_btn.geometry()
@@ -1221,10 +1232,6 @@ class NotesPage(FullPage):
         elif name in ("size+", "size-"):
             to = max(60, min(130, self.score.setup.get("size", 100) + (5 if name[-1] == "+" else -5)))
             self.do(lambda: edit.set_setup(self.score, size=to if to != 100 else None))
-        elif name == "space":
-            box = self.song.geometry()
-            self.song.hide()
-            self.sounds.show_at(box.right(), box.top(), self.piano.look, self.height())
         elif name in ("shift+", "shift-"):
             n = 1 if name[-1] == "+" else -1
             self.do(lambda: edit.transpose(self.score, set(self.picked), n))
@@ -1253,8 +1260,8 @@ class NotesPage(FullPage):
         """Кто играет: отмеченные есть, щелчок добавляет или убирает."""
         here, tick = {k for k, _ in self.score.parts}, lambda on: tiny("check" if on else "blank")
         grand = 0 in self.score.staves
-        out = [("Рояль", lambda: self.change_band(lambda: edit.set_piano(self.score, not grand)), tick(grand))]
-        out += [(PARTS[key][1], lambda key=key: self.change_band(lambda: edit.toggle_part(self.score, key)), tick(key in here)) for key in PARTS]
+        out = [("Рояль", lambda: self.change_band(lambda: edit.set_piano(self.score, not grand)), bandsigns.row("piano", grand))]
+        out += [(PARTS[key][1], lambda key=key: self.change_band(lambda: edit.toggle_part(self.score, key)), bandsigns.row(key, key in here)) for key in PARTS]
         if here & set(TUNING):
             tabs = bool(self.score.setup.get("tabs"))
             out.append(("Табы под гитарой", lambda: self.do(lambda: edit.set_setup(self.score, tabs=0 if tabs else 1)), tick(tabs)))
@@ -1310,8 +1317,17 @@ class NotesPage(FullPage):
     def set_sound(self, look):
         """Звучание меняется на ходу: играющая пьеса не прерывается."""
         self.piano.set_look(look)
+        self.look_kept = look
+        if not hasattr(self, "look_saver"):                 # на диск, когда рука остановилась, а не на каждом шаге ползунка
+            self.look_saver = QTimer(self)
+            self.look_saver.setSingleShot(True)
+            self.look_saver.setInterval(600)
+            self.look_saver.timeout.connect(self.keep_look)
+        self.look_saver.start()
+
+    def keep_look(self):
         settings = store.load_settings()
-        settings["notes_sound"] = look
+        settings["notes_sound"] = self.look_kept
         settings.pop("notes_space", None)
         store.save_settings(settings)
 
@@ -1810,6 +1826,7 @@ class NotesPage(FullPage):
             item.setStyleSheet(f"QPushButton {{ background: {cool().name()}; border: none; border-radius: 22px; }}")
         self.caps = []
         x = self.width() - 22
+        self.tone_btn.setText("Настроить звук" if self.width() > 1380 else "Звук" if self.width() > 1080 else "")
         head = [i for i in self.head if not i.isHidden()]
         wides = [i.sizeHint().width() + (2 if i.text() else -6) for i in head]
         x -= sum(wides) + 10 + 2 * (len(head) - 1)

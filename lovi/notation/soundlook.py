@@ -335,7 +335,7 @@ class Sounds(QWidget):
         from ..showcase import glass_lens
         p, boxes = painter(self), self.boxes()
         card(p, QRectF(self.rect()), 16)
-        text(p, QRectF(18, 12, 200, 30), "Звучание", 16, T["fg"], 800, True, LEFT)
+        text(p, QRectF(18, 12, 200, 30), "Настройка звука", 16, T["fg"], 800, True, LEFT)
         box = boxes["listen"]
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["ac2"] if self.hot == "listen" else T["ac"]))

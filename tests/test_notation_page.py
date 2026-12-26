@@ -64,6 +64,29 @@ class Screen(unittest.TestCase):
                 QTest.qWait(8)
             self.page.grab().save(os.path.join(os.environ["LOVI_SHOTS"], name + ".png"))
 
+    def test_numbers_roll_and_sound_has_its_button(self):
+        """Темп катится цифрами, у звука своя кнопка, у инструментов в «Составе» значки."""
+        page = self.page
+        page.toggle_song()
+        APP.processEvents()
+        roll = page.song.rolls["bpm"]
+        now = roll.now
+        page.on_song("bpm+")
+        self.assertEqual((roll.was, roll.now, roll.up), (now, str(int(now) + 1), True))
+        QTest.qWait(90)
+        self.assertTrue(0 < roll.t < 1)
+        self.shot("notes_roll")
+        QTest.qWait(300)
+        self.assertEqual(roll.t, 1.0)
+        page.on_song("size-")
+        self.assertFalse(page.song.rolls["size"].up)
+        self.assertTrue(all(callable(row[2]) for row in page.band_entries()))
+        page.tone_btn.click()
+        self.assertTrue(page.sounds.isVisible() and page.song.isHidden())
+        self.shot("notes_tone")
+        page.tone_btn.click()
+        self.assertTrue(page.sounds.isHidden())
+
     def point(self, t, staff, place):
         placed, x = self.page.layout_.spot(t)
         s = self.page.sheet

@@ -1,16 +1,17 @@
 """Кнопки и плашки редактора."""
 import sys
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QPainterPath, QPen
+from PySide6.QtCore import QEasingCurve, QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFontMetricsF, QPainterPath, QPen
 from PySide6.QtWidgets import QAbstractButton, QWidget
 
 from ..analysis.icons import IconButton, draw
 from ..parts import font
+from ..smart import halt
 from ..studio import card, face, text
 from ..toolparts import painter
 from ..voiceparts import cool
-from ..widgets import T
+from ..widgets import T, animate, reduced_motion
 from . import glyphs
 
 
@@ -568,12 +569,58 @@ class Transport(QWidget):
             text(p, QRectF(self.edge + 58, 1, 56, 52), "/ " + stamp(whole), 12, T["mu"], 600, align=Qt.AlignLeft | Qt.AlignVCenter)
 
 
+class Roll:
+    """Число, которое перекатывается: сменились только те цифры, что изменились, больше едет вверх, меньше вниз."""
+    TIME = 240
+
+    def __init__(self, owner):
+        self.owner, self.now, self.was, self.up, self.t, self.anim = owner, "", "", True, 1.0, None
+
+    @staticmethod
+    def number(words):
+        digits = "".join(c for c in words if c.isdigit())
+        return int(digits) if digits else 0
+
+    def set(self, words, smooth=True):
+        if words == self.now:
+            return
+        self.was, self.up, self.now = self.now, self.number(words) > self.number(self.now), words
+        halt(self.anim)
+        if not smooth or not self.was or reduced_motion() or not self.owner.isVisible():
+            self.t = 1.0
+            return
+        self.anim = animate(self.owner, 0.0, 1.0, self.TIME, self.go, QEasingCurve.OutCubic)
+
+    def go(self, value):
+        self.t = value
+        self.owner.update()
+
+    def paint(self, p, box, size, weight):
+        p.save()
+        p.setClipRect(box.adjusted(0, 4, 0, -4))
+        p.setFont(face(size, weight))
+        width = QFontMetricsF(p.font()).horizontalAdvance
+        full = width(self.was) + (width(self.now) - width(self.was)) * self.t if self.was else width(self.now)
+        right, ink, far = box.center().x() + full / 2, QColor(T["fg"]), box.height() * .5
+        old, new = self.was[::-1], self.now[::-1]              # справа налево: единицы под единицами
+        for n in range(max(len(new), len(old) if self.t < 1 else 0)):
+            a, b = old[n:n + 1], new[n:n + 1]
+            wide = width(a or b) + (width(b or a) - width(a or b)) * self.t
+            for word, seen, shift in ((b, 1.0, 0.0),) if a == b or self.t >= 1 else ((a, 1 - self.t, -self.t), (b, self.t, 1 - self.t)):
+                if word and seen > .01:
+                    ink.setAlphaF(seen)
+                    p.setPen(ink)
+                    p.drawText(QRectF(right - wide, box.top() + shift * far * (1 if self.up else -1), wide + 1, box.height()), Qt.AlignCenter, word)
+            right -= wide
+        p.restore()
+
+
 class Song(QWidget):
-    """«Пьеса»: тональность, размер, темп, такты, транспонирование и помещение."""
+    """«Пьеса»: тональность, размер, темп, такты и транспонирование."""
     asked = Signal(str)
     ROWS = (("key", "Тональность"), ("meter", "Размер"), ("bpm", "Темп"), ("bars", "Такты"), ("pickup", "Затакт"), ("shift", "Сдвинуть"),
-            ("band", "Состав"), ("row", "Тактов в строке"), ("size", "Размер нот"), ("space", "Звучит в"))
-    PICK = ("key", "meter", "band", "pickup", "row", "space")
+            ("band", "Состав"), ("row", "Тактов в строке"), ("size", "Размер нот"))
+    PICK = ("key", "meter", "band", "pickup", "row")
     STEP = 45
 
     def __init__(self, parent):
@@ -589,11 +636,14 @@ class Song(QWidget):
                 self.more[name] = Tool("in", title + ": больше", lambda name=name: self.asked.emit(name + "+"), self)
                 for item in (self.less[name], self.more[name]):
                     item.setAutoRepeat(True)
-        self.values = {}
+        self.values, self.rolls = {}, {name: Roll(self) for name in self.less}
         self.hide()
 
     def show_values(self, values, right, top):
+        fresh = self.isHidden()
         self.values = values
+        for name, roll in self.rolls.items():
+            roll.set(values.get(name, ""), not fresh)
         w, h = 340, 20 + self.STEP * len(self.ROWS)
         self.setGeometry(int(right - w), int(top), w, h)
         for n, (name, _) in enumerate(self.ROWS):
@@ -631,7 +681,7 @@ class Song(QWidget):
                 p.drawRoundedRect(QRectF(self.pick[name].geometry()).adjusted(-2, -2, 2, 2), 10, 10)
             else:
                 p.drawRoundedRect(QRectF(self.width() - 150, y + 3, 132, 40), 10, 10)
-                text(p, QRectF(self.width() - 110, y, 50, self.STEP), self.values.get(name, ""), 14, None, 700)
+                self.rolls[name].paint(p, QRectF(self.width() - 112, y, 54, self.STEP), 14, 700)
 
 
 class Looks(QWidget):
