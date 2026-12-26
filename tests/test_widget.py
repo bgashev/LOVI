@@ -504,7 +504,7 @@ class Tabs(unittest.TestCase):
         host.show()
         one.show()
         for where in ("own", "pet", "ready", "own"):
-            one.tabs.select(where)
+            one.turn(where)
             spin(.6)
             one.arrange()
             self.assertEqual(one.where, where)
@@ -514,6 +514,21 @@ class Tabs(unittest.TestCase):
                 self.assertTrue(one.rect().contains(a.geometry()), where)
                 for b in seen[n + 1:]:
                     self.assertFalse(a.geometry().intersects(b.geometry()), where)
+        self.assertEqual([b.text().strip() for b in one.tabs.buttons], ["Виджеты", "Персонажи"])
+        self.assertTrue(one.leave_shop.isVisible() and not one.area.isVisible())
+        one.tabs.select("pet")                                        # заглянули к персонажам и вернулись: мастерская на месте
+        spin(.6)
+        one.tabs.select("ready")
+        spin(.6)
+        self.assertEqual(one.where, "own")
+        one.leave_shop.click()
+        spin(.6)
+        self.assertEqual((one.where, one.crafting), ("ready", False))
+        if os.environ.get("SHOT"):
+            one.grab().save(os.environ["SHOT"] + "gallery.png")
+        QTest.mouseClick(one.gallery, Qt.LeftButton, pos=one.gallery.cell(0).center().toPoint())      # первая карточка «Свой»
+        spin(.6)
+        self.assertEqual(one.where, "own")
         one.desk.shutdown()
 
 

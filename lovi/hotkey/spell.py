@@ -11,6 +11,7 @@ import threading
 import zlib
 from pathlib import Path
 
+from . import slang
 from .textwork import EN, RU
 
 KK_KEYS = {"2": "ә", "3": "і", "4": "ң", "5": "ғ", "8": "ү", "9": "ұ", "0": "қ", "-": "ө", "=": "һ", "@": "Ә", "#": "І", "$": "Ң", "%": "Ғ", "*": "Ү", "(": "Ұ", ")": "Қ", "_": "Ө", "+": "Һ"}
@@ -74,6 +75,8 @@ def often(word, lang):
     """Как часто слово встречается: 0 — не знаем, 7 — на каждом шагу. Составное не чаще своей самой редкой части."""
     table = data()[lang]
     found = table.get(word)
+    if lang == "ru" and word in slang.words():
+        return max(found or 0.0, 2.8 if slang.rare(word) else 4.0)       # сленг: в больших словарях его нет
     if found:
         return found
     parts = [q for q in re.split(r"['-]", word) if q]
@@ -166,6 +169,9 @@ def weigh(word, kazakh=False):
     digits = bool(re.search(r"\d", word))
     if not lang or digits and not (kazakh and lang == "en") or odd_case(word) or lang == "kk" and not kazakh:
         return None
+    core = word.strip(EDGE)
+    if lang == "ru" and core.lower() in slang.words():
+        return None                                                    # «ИИшка», «ща», «пруфы»: так и задумано
     own = max(native(word, lang), native(word, "kk") if lang == "ru" and kazakh else 0.0)
     if lang == "ru" and not own and kazakh is False and often(word.lower().strip("!?.,:;()\"«»"), "kk"):
         own = 2.0                                                      # казахское слово русскими буквами: не трогаем
@@ -196,6 +202,8 @@ def weigh(word, kazakh=False):
             rank = -3 + min(2.0, sure * .3) - signs * .3
         if best is None or rank > best[0]:
             best = rank, before + made + after, sure
+    if best and lang == "ru" and re.match("[А-ЯЁ]{2,}[а-яё]", core) and best[0] < 3.4:
+        return None                                                    # «СММщик», «ДНКшный»: сокращение с окончанием, а не забытая раскладка
     return (best[1], best[2]) if best else None
 
 
@@ -240,6 +248,8 @@ def lean(word, kazakh=False):
         return ALONE["en" if lang == "en" else "ru"].get(word)
     if NAMES.fullmatch(word) or odd_case(word):
         return None
+    if lang == "ru" and slang.rare(word) and word.lower() in slang.words() and often(word.lower().translate(TO_EN), "en") >= 6:
+        return word.translate(TO_EN)                                   # рядом английская фраза: «ща» здесь это «of»
     own = native(word, lang)
     found = weigh(word, kazakh)
     if found is None:

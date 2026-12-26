@@ -47,8 +47,9 @@ READY FIGURE (use it for every animal, beast or furry creature: fox, cat, dog, b
 Drawing an animal by numbers without seeing it almost always ends in an ugly one: bulging eyes, a crooked muzzle, stick legs. So the app has a charming hand-drawn figure: a big head, large eyes set low and wide, a tiny nose, short paws, a living face. You choose and colour it, then add what makes this character unique.
 "figure": {{"ears": "fox" | "cat" | "bear" | "bunny" | "dog" (floppy) | "mouse" | "horns" | "none", "tail": "fluffy" (huge, foxlike) | "long" | "puff" | "short" | "dragon" | "none", "face": "mask" (fox, red panda: light cheeks with tufts) | "muzzle" | "patches" (panda, raccoon) | "beak" (penguin, owl, chick) | "plain", "marks": any of "belly", "socks", "stripes", "spots", "brow"}}
 With "figure" set these colours: "main" (fur, saturated and warm, not dirty), "light" (cheeks, belly, tail tip), "dark" (paws, stripes, inner ear), "accent", optional "blush" and "ink". Do NOT send legs, eyes, mouth or cheeks. The figure already has the parts body, head, face, nose, earL, earR, armL, armR, tail: move them in acts, never redraw them.
-Reference points of the figure: top of the head y = -46, ears up to y = -57, eyes at (±7.6, -28.8), nose (0, -24.5), chin y = -16, neck y = -18, hands at (±13.5, -9), belly (0, -10), the big tail reaches x = -34.
-In "parts" add 1 to 4 things of your own that tell who this is: a hat ("in": "head"), glasses, a scarf ("in": "body", y about -17), a backpack ("back": true), a flower behind the ear. They must not cover the eyes.
+Reference points of the figure: top of the head y = -46, ears up to y = -57 (the bunny's up to -76), eyes at (±7.6, -28.8), nose (0, -24.5), chin y = -16, neck y = -18, hands at (±13.5, -9), belly (0, -10), the big tail reaches x = -34.
+THE ANIMAL MUST BE RECOGNISED AT A GLANCE. When the request names one, "ears", "tail" and "face" must be exactly that animal: a rabbit or hare is "bunny" + "puff" + "muzzle", a panda is "bear" + "short" + "patches", a raccoon is "bear" + "fluffy" + "patches". Never swap the species. Its ears are its signature: nothing may cover them. Colour the fur the way that animal is in life (a rabbit: cream, white with a warm shade, soft grey or light brown; a bear: brown), brightened a little; pink, blue or green fur only if the user asks. The bold colour goes to the things it wears.
+In "parts" add 1 to 4 things of your own that tell who this is: a small hat that sits BETWEEN the ears ("in": "head", at most 18 wide, bottom at y = -42; one with "ears": "none" may be up to 34 wide), glasses, a scarf ("in": "body", y about -17), a backpack ("back": true), a flower behind the ear. They must not cover the eyes.
 Example of the beginning of such an answer (acts are still required): {figure}
 Draw freely, without "figure", only what is not an animal: a teapot, a ghost, a robot, a planet, a person, a blot.
 
@@ -65,7 +66,7 @@ DRAWING
 - Style: flat, rounded, soft vector shapes, 2 to 4 main colours plus one accent, one darker tone of the main colour for depth. No outlines around the whole figure, no gradients, no text.
 - It must read on both a light and a dark wallpaper: no body that is almost white or almost black without a contrasting part.
 - 6 to 16 parts. Build shapes from curves (C, Q, A), not from polygons with sharp accidental corners.
-- The app has four looks (flat, clay, comic, pixel) and shades the parts itself, so do not draw light and shadow.
+- The app has three looks (flat, comic, pixel) and shades the parts itself, so do not draw light and shadow.
 
 JSON FORMAT
 {{
@@ -95,7 +96,7 @@ EXAMPLE of the format only (one act instead of five; do not copy the character o
 BEFORE YOU ANSWER
 Draw it in your mind and check as a strict art director, twice:
 - Is the silhouette clear and charming? Would someone show it to a friend?
-- If it is an animal, did you use "figure"? Do your own things sit exactly on its reference points?
+- If it is an animal, did you use "figure" with the ears, tail and face of exactly that animal? Would a child name it correctly in one second? Do your own things sit exactly on its reference points?
 - Do all parts touch each other, is nothing floating, are the eyes inside the face?
 - Does every hand reach the prop it uses? Do props sit on the ground instead of hanging in the air?
 - Are there exactly five acts, each moving, each with its own idea and its own icon?

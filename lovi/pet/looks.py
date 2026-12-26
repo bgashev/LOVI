@@ -1,14 +1,14 @@
-"""Четыре стиля одного и того же персонажа: плоский, пластилин, комикс, пиксель."""
+"""Три стиля одного и того же персонажа: плоский, комикс, пиксель."""
 import math
 
 import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPicture, QRadialGradient
+from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPicture, QRadialGradient
 
 from . import body
 from .ink import Ink
 
-LOOKS = (("flat", "Плоский"), ("clay", "Пластилин"), ("comic", "Комикс"), ("pixel", "Пиксель"))
+LOOKS = (("flat", "Плоский"), ("comic", "Комикс"), ("pixel", "Пиксель"))
 WIDE, HIGH, FOOT_X, FOOT_Y = 164, 146, 82, 124         # лист, на котором помещается всё, даже парашют
 GRAIN = 1.65                                            # одна «точка» пиксельного стиля
 RINGS = [(math.cos(q * math.pi / 4), math.sin(q * math.pi / 4)) for q in range(8)]
@@ -57,28 +57,12 @@ def shade(look, i):
         p.save()
         p.setCompositionMode(QPainter.CompositionMode_SourceAtop)
         whole = QRectF(-90, -95, 180, 130)
-        if look == "clay":
-            light = QRadialGradient(QPointF(-1, -20), 31, QPointF(-7, -31), 2)
-            for at, c in ((0, tint(255, 255, 255, .34 if cat else .62)), (.34, tint(255, 255, 255, .12 if cat else .16)), (.62, tint(60, 15, 40, 0)),
-                          (1, tint(0, 0, 0, .26) if cat else tint(70, 15, 50, .42))):
-                light.setColorAt(at, c)
-            p.fillRect(whole, light)
-            warm = QLinearGradient(0, -10, 0, 2)
-            warm.setColorAt(0, tint(255, 190, 160, 0))
-            warm.setColorAt(1, tint(255, 190, 160, .3))
-            p.fillRect(QRectF(-90, -10, 180, 16), warm)
-            p.translate(-7, -31)
-            p.rotate(-28.6)
-            p.setPen(Qt.NoPen)
-            p.setBrush(tint(255, 255, 255, .28 if cat else .6))
-            p.drawEllipse(QPointF(0, 0), 5, 2.7)
-        else:
-            comic = look == "comic"
-            p.fillRect(whole, tint(255, 255, 255, .13 if cat else .1))
-            p.fillPath(outside(-4, -25, 17 if comic else 16, 21), tint(0, 0, 0, .2) if cat else tint(50, 10, 60, .2 if comic else .3))
-            if comic:
-                p.setClipPath(outside(-6, -27, 14, 17), Qt.IntersectClip)
-                halftone(cat).play(p)
+        comic = look == "comic"
+        p.fillRect(whole, tint(255, 255, 255, .13 if cat else .1))
+        p.fillPath(outside(-4, -25, 17 if comic else 16, 21), tint(0, 0, 0, .2) if cat else tint(50, 10, 60, .2 if comic else .3))
+        if comic:
+            p.setClipPath(outside(-6, -27, 14, 17), Qt.IntersectClip)
+            halftone(cat).play(p)
         p.restore()
     return paint
 

@@ -14,6 +14,7 @@ from ..studio import face, text
 from ..toolparts import painter
 from ..voiceparts import cool
 from ..widgets import T, reduced_motion
+from ..widget.steps import invite
 from . import body, looks, own, roam, signs  # noqa: F401  signs раздаёт значки
 
 LEFT = Qt.AlignLeft | Qt.AlignVCenter
@@ -128,26 +129,7 @@ class Cast(QWidget):
                 self.invite(p, box) if n < 0 else self.card(p, box, n, body.HEROES[n], paper)
 
     def invite(self, p, box):
-        """«Свой»: пустое место, где по пунктиру бежит свет."""
-        hot, t = bool(self.hot and self.hot[0] < 0), self.room.clock
-        soft = QColor(T["ac"])
-        soft.setAlphaF(.17 if hot else .10)
-        p.setPen(Qt.NoPen)
-        p.setBrush(soft)
-        p.drawRoundedRect(box.adjusted(1, 1, -1, -1), 24, 24)
-        pen = QPen(QColor(T["ac"]), 1.8, Qt.CustomDashLine, Qt.RoundCap)
-        pen.setDashPattern([4, 4])
-        pen.setDashOffset(-t * 5)
-        p.setPen(pen)
-        p.setBrush(Qt.NoBrush)
-        p.drawRoundedRect(box.adjusted(8, 8, -8, -8), 18, 18)
-        c, r = QPointF(box.center().x(), box.top() + (box.height() - 50) / 2 + 4), 23 + math.sin(t * 2.4) * 1.2 + 2 * hot
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["ac"]))
-        p.drawEllipse(c, r, r)
-        art.sign(p, "plus", QRectF(c.x() - 10, c.y() - 10, 20, 20), T["on"], 2.4)
-        text(p, QRectF(box.left(), box.bottom() - 50, box.width(), 20), "Свой", 14, T["fg"], 700)
-        text(p, QRectF(box.left() + 3, box.bottom() - 30, box.width() - 6, 17), "Придумай через ИИ", 11.5 if box.width() > 130 else 10.5, T["mu"], 500, elide=True)
+        invite(p, box, bool(self.hot and self.hot[0] < 0), self.room.clock)
 
     def card(self, p, box, n, one, paper):
         from ..widget.page import scene

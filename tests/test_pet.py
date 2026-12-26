@@ -365,11 +365,11 @@ class OnDesk(unittest.TestCase):
         self.assertTrue(pet.isVisible())
         self.assertEqual(len(pet.mind.walls), 1)                        # виджет для него стена
         self.assertTrue(QApplication.primaryScreen().geometry().contains(pet.geometry().center()))
-        d.pet_set(who="cloud", look="clay", mood="quick")
+        d.pet_set(who="cloud", look="comic", mood="quick")
         self.run_for(.2)
         self.assertEqual((pet.mind.hero, pet.mind.mood), (9, "quick"))
         kept = self.shelf.load()["pet"]
-        self.assertEqual((kept["on"], kept["who"], kept["look"], kept["mood"]), (True, "cloud", "clay", "quick"))
+        self.assertEqual((kept["on"], kept["who"], kept["look"], kept["mood"]), (True, "cloud", "comic", "quick"))
         d.turn(False)                                                   # спрятали виджеты: он остаётся
         self.assertIs(d.pet, pet)
         d.pet_set(on=False)

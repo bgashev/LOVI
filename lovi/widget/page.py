@@ -21,6 +21,7 @@ from ..pet import signs  # noqa: F401  значки вкладок и стиле
 from .desk import plate, shared
 from .kinds import KINDS, Look
 from .shop import Shop, scene
+from .steps import invite
 from .styles import inks
 
 SIDE, GAP = 22, 14
@@ -31,6 +32,7 @@ class Gallery(QWidget):
     put = Signal(str, str)
     put_mine = Signal(str)
     forget = Signal(str)
+    create = Signal()
     HIGH, STAGE = 262, 196
 
     def __init__(self, page):
@@ -45,7 +47,7 @@ class Gallery(QWidget):
         self.setAccessibleName("Галерея виджетов")
 
     def items(self):
-        return [("mine", m) for m in self.page.desk.state["mine"]] + [("kind", KINDS[k]) for k in KINDS]
+        return [("new", None)] + [("mine", m) for m in self.page.desk.state["mine"]] + [("kind", KINDS[k]) for k in KINDS]
 
     def columns(self):
         return max(2, min(4, self.width() // 300))
@@ -65,11 +67,15 @@ class Gallery(QWidget):
 
     def size_of(self, item):
         sort, one = item
+        if sort == "new":
+            return "M"
         return one["s"] if sort == "mine" else self.pick.get(one.key, one.sizes[0] if one.key in ("clock", "mic") else one.sizes[-1] if one.key == "pcs" else one.sizes[0])
 
     def zones(self, n, item):
         """Размеры и кнопка «поставить» внутри карточки."""
         box, (sort, one) = self.cell(n), item
+        if sort == "new":
+            return {}
         out, x = {"add": QRectF(box.right() - 52, box.bottom() - 52, 38, 38)}, box.right() - 60
         if sort == "mine":
             out["gone"] = QRectF(box.right() - 40, box.top() + 14, 26, 26)
@@ -117,6 +123,8 @@ class Gallery(QWidget):
             return
         n, key = found
         sort, one = self.items()[n]
+        if sort == "new":
+            return self.create.emit()
         if key.startswith("s:"):
             self.pick[one.key] = key[2:]
             return self.update()
@@ -167,6 +175,9 @@ class Gallery(QWidget):
             if not box.intersects(QRectF(area)):
                 continue
             (sort, one), size = item, self.size_of(item)
+            if sort == "new":
+                invite(p, box, bool(self.hot and self.hot[0] == n), self.phase)
+                continue
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(T["card"]))
             p.drawRoundedRect(box, 26, 26)
@@ -240,9 +251,13 @@ class WidgetPage(FullPage):
         self.consent.hide()
         self.desk = shared(box.host)
         self.note, self.where = "", "ready"
-        self.tabs = voiceparts.Marked((("ready", "Готовые", "grid"), ("pet", "Персонаж", "tab:pet"), ("own", "Свой", "code")), "ready", 106)
+        self.tabs = voiceparts.Marked((("ready", "Виджеты", "grid"), ("pet", "Персонажи", "tab:pet")), "ready", 126)
         self.tabs.setParent(self)
-        self.tabs.changed.connect(self.turn)
+        self.tabs.changed.connect(self.pick_tab)
+        self.crafting = False                       # ушли из мастерской на другую вкладку: вернёмся в неё же
+        self.leave_shop = Flat("К виджетам", "back", slot=lambda: self.turn("ready"), high=38)
+        self.leave_shop.setParent(self)
+        self.leave_shop.hide()
         # подложка — значками: так вся строка управления помещается на одном уровне даже в узком окне
         self.looks = voiceparts.Marked([(k, "", "shelf:" + k) for k, _ in shelf.LOOKS], self.desk.state["look"], 42)
         for item, (_, name) in zip(self.looks.buttons, shelf.LOOKS):
@@ -266,6 +281,7 @@ class WidgetPage(FullPage):
         self.gallery.put.connect(self.put)
         self.gallery.put_mine.connect(self.put_mine)
         self.gallery.forget.connect(self.forget)
+        self.gallery.create.connect(lambda: self.turn("own"))
         self.desk.changed.connect(self.sync)
         self.desk.changed.connect(self.summoned)
         self.sync()
@@ -291,6 +307,8 @@ class WidgetPage(FullPage):
         self.looks.setVisible(self.where != "pet")
         self.tone.setVisible(self.where != "pet")
         self.tone.move(w - SIDE - self.tone.width(), line)
+        self.leave_shop.move(SIDE, line)
+        self.leave_shop.setVisible(self.where == "own")
         self.looks.move(self.tone.x() - 8 - self.looks.width(), line)
         wide = self.tabs.width()                    # узко: вкладки сдвигаются, чтобы соседи не задели
         middle = max(SIDE + self.styles.width() + 10, min((w - wide) // 2, self.looks.x() - 10 - wide))
@@ -351,8 +369,16 @@ class WidgetPage(FullPage):
         """Тумблер внизу: на вкладке персонажа прячет его, на остальных виджеты."""
         self.desk.pet_set(on=on) if self.where == "pet" else self.desk.turn(on)
 
+    def pick_tab(self, where):
+        self.turn("own" if where == "ready" and self.crafting else where)
+
     def turn(self, where):
-        order, move = ("ready", "pet", "own"), None
+        """ready — виджеты, own — мастерская внутри них, pet — персонажи."""
+        self.crafting = where == "own" or where == "pet" and self.where == "own"
+        self.tabs.blockSignals(True)
+        self.tabs.select("pet" if where == "pet" else "ready")
+        self.tabs.blockSignals(False)
+        order, move = ("ready", "own", "pet"), None
         if where != self.where:
             # вкладки остаются поверх, под ними едет всё остальное вместе со строкой настроек
             move = pageturn.Glide.catch(self, QRect(0, TOP + 50, self.width(), self.height() - TOP - 50 - 4), 1 if order.index(where) > order.index(self.where) else -1, (self.tabs,))
@@ -449,20 +475,18 @@ class WidgetPage(FullPage):
         self.sync()
 
     def keep(self, one):
-        """Свой готов: ложится в «Готовые» и сразу на стол."""
+        """Свой готов: ложится в «Виджеты» и сразу на стол."""
         old, self.shop.edits = self.shop.edits, None
         if old is not None and old in self.desk.state["all"]:
             was = old["data"]["code"]
             self.desk.state["mine"] = [m for m in self.desk.state["mine"] if m["code"] != was]
             self.desk.state["mine"].insert(0, one)
             self.desk.rewrite(old, one)
-            self.tabs.select("ready")
             self.turn("ready")
             return
         self.desk.state["mine"].insert(0, one)
         del self.desk.state["mine"][40:]
         shelf.save(self.desk.state)
-        self.tabs.select("ready")
         self.turn("ready")
         self.put_mine(one["id"])
         self.area.verticalScrollBar().setValue(0)
@@ -471,7 +495,6 @@ class WidgetPage(FullPage):
         """На столе нажали «Изменить» у своего виджета."""
         one, self.desk.wanted = self.desk.wanted, None
         if one is not None:
-            self.tabs.select("own")
             self.turn("own")
             self.shop.take(one)
 
