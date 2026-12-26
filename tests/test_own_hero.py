@@ -15,7 +15,7 @@ from PySide6.QtGui import QGuiApplication, QImage, QPainter
 from PySide6.QtWidgets import QApplication
 
 app = QApplication.instance() or QApplication([])
-from lovi.pet import body, five, kin, looks, own, roam, tell
+from lovi.pet import figure, body, five, kin, looks, own, roam, tell
 
 
 def sample():
@@ -45,6 +45,22 @@ def draw(hero, st="sit", look="flat", t=1.7, **more):
 
 
 class Reading(unittest.TestCase):
+    def test_ready_figure_is_sweet_and_reads_back(self):
+        """Готовая фигура: любой набор ушей, хвоста и мордочки без огрехов, а щёки и глаза на лице."""
+        act = {**tell.SAMPLE["acts"][0], "props": [], "parts": {"hero": {"y": [[0, 0], [.5, -8], [1, 0]]}, "tail": {}}}
+        for ears in figure.EARS:
+            for tail, face, marks in (("fluffy", "mask", ["belly", "socks"]), ("long", "muzzle", ["stripes"]), ("none", "beak", []), ("dragon", "patches", ["spots", "brow"]), ("puff", "plain", ["чушь"])):
+                raw = {**tell.FIGURE, "figure": {"ears": ears, "tail": tail, "face": face, "marks": marks}, "acts": [{**act, "parts": {"hero": act["parts"]["hero"]}}] * 5}
+                got = kin.check(raw)
+                self.assertEqual(kin.flaws(got), [], (ears, tail, face))
+                self.assertEqual(own.read(tell.pack(got)), got)
+                self.assertNotIn('"earL"', tell.pack(got))               # ИИ видит только то, что добавил сам
+                self.assertIn("scarf", [q["id"] for q in got["parts"]])
+
+    def test_side_face_is_noticed(self):
+        got = kin.check({**tell.SAMPLE, "acts": tell.SAMPLE["acts"] * 5, "eyes": {"x": [8, 17], "y": -26, "r": [4, 5], "ink": "ink", "in": "body"}})
+        self.assertIn("глаза вылезают за край головы", kin.flaws(got))
+
     def test_wrapped_answer(self):
         words = "Держи персонажа!\n```json\n" + json.dumps(sample(), ensure_ascii=False, indent=1)[:-2] + ",\n}\n```\nНравится?"
         got = own.read(words)

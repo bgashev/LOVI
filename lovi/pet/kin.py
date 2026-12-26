@@ -12,6 +12,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QPainterPath
 
 from ..hotkey import art
+from . import figure
 
 GAITS = ("step", "waddle", "hop", "glide")
 ROLES = ("body", "head", "arm", "leg", "tail", "extra")
@@ -142,8 +143,10 @@ def motion(v, what):
 
 def check(raw):
     """Чужое описание → чистое. Лишнее выкидываем, числа зажимаем, непонятное — Bad с понятными словами."""
-    raw = table(raw, "Персонаж")
+    raw = figure.build(table(raw, "Персонаж"))
     out = {"name": words(raw.get("name"), 18, "Имя"), "note": words(raw.get("note"), 34, "Характер"), "gait": raw.get("gait") if raw.get("gait") in GAITS else "step"}
+    if raw.get("figure"):
+        out["figure"] = raw["figure"]
     colours = {}
     for key, value in list(table(raw.get("colors"), "Палитра").items())[:24]:
         colours[str(key)[:20]] = paint(value, {}, f"Цвет {str(key)[:20]}")
@@ -181,7 +184,7 @@ def check(raw):
         out["eyes"] = {"x": [number(a, -30, 30, "Глаза") for a in many(eyes.get("x"), 4, "Глаза") or [-6.5, 6.5]], "y": number(eyes.get("y", -20), -80, 0, "Глаза"),
                        "r": [number(a, .8, 14, "Глаза") for a in (eyes.get("r") if isinstance(eyes.get("r"), list) and len(eyes["r"]) == 2 else [3.1, 4.4])],
                        "ink": paint(eyes.get("ink", "#221815"), colours, "Глаза"), "white": paint(eyes["white"], colours, "Глаза") if eyes.get("white") else "",
-                       "shine": eyes.get("shine", True) is not False, "box": bool(eyes.get("box")), "in": eyes.get("in") if eyes.get("in") in known else None}
+                       "shine": eyes.get("shine", True) is not False, "box": bool(eyes.get("box")), "sweet": bool(eyes.get("sweet")), "glow": paint(eyes["glow"], colours, "Глаза") if eyes.get("glow") else "", "in": eyes.get("in") if eyes.get("in") in known else None}
     mouth = raw.get("mouth")
     if mouth:
         mouth = table(mouth, "Рот")
@@ -238,8 +241,13 @@ def flaws(data):
         said.append("стоит боком от середины")
     if data.get("eyes"):
         eyes = data["eyes"]
+        solid = skin(dict(data))
         if not all(box.contains(QPointF(x, eyes["y"])) for x in eyes["x"]):
             said.append("глаза мимо лица")
+        elif not all(solid.contains(QPointF(x + s * eyes["r"][0], eyes["y"])) for x in eyes["x"] for s in (-.9, .9)):
+            said.append("глаза вылезают за край головы")
+        if len(eyes["x"]) == 2 and abs(sum(eyes["x"]) / 2 - solid.boundingRect().center().x()) > 6:
+            said.append("лицо съехало набок")
     return said
 
 
@@ -298,6 +306,20 @@ def edge(data):
         for f in one["draw"]:
             whole = whole.united(outline(f)) if "fill" in f else whole
     return whole.simplified()
+
+
+def skin(data):
+    """Сплошное лицо: деталь, на которой глаза, и всё, что ближе к ней."""
+    if "_skin" not in data:
+        whole, holds = QPainterPath(), (data.get("eyes") or {}).get("in")
+        whole.setFillRule(Qt.WindingFill)
+        for one in data["parts"]:
+            if (one["id"] == holds or one["in"] == holds) if holds else one["role"] in ("body", "head"):
+                for f in one["draw"]:
+                    if "fill" in f:
+                        whole = whole.united(outline(f))
+        data["_skin"] = whole
+    return data["_skin"]
 
 
 def top(data):
@@ -554,7 +576,7 @@ def face(x, d, o, t, act, into, alpha):
         cx, cy = at + dx, eyes["y"] + dy
         if eyes["white"]:
             x.path = QPainterPath()
-            x.path.addEllipse(QPointF(at + dx * .3, eyes["y"] + dy * .3), a * 1.75, b * 1.5)
+            x.path.addEllipse(QPointF(at + dx * .3, eyes["y"] + dy * .3), min(a * 1.75, a + 1.7), min(b * 1.5, b + 1.7))
             x.paint = eyes["white"]
             x.fill()
         if mood == "pain":
@@ -563,7 +585,7 @@ def face(x, d, o, t, act, into, alpha):
         elif mood in ("happy", "shut", "sleepy") or blink:
             x.begin()
             x.arc(cx, cy + (1.6 if mood == "happy" else -1.4), a + .7, 3.5, 5.92) if mood == "happy" else x.arc(cx, cy - 1.2, a + .7, .36, 2.78)
-            x.wide, x.cap, x.ink = 2.0, "round", eyes["ink"]
+            x.wide, x.cap, x.ink = 2.0, "round", eyes.get("glow") or eyes["ink"]
             x.stroke()
         else:
             k = 1.18 if mood == "wow" else 1.0
@@ -574,7 +596,10 @@ def face(x, d, o, t, act, into, alpha):
                 x.path.addEllipse(QPointF(cx, cy), a * k, b * k)
                 x.paint = eyes["ink"]
                 x.fill()
-            if eyes["shine"]:
+            if eyes.get("sweet"):                       # большой блик сверху и маленький снизу: взгляд живой
+                x.dot(cx + a * .3, cy - b * .4, a * .42, "#ffffff")
+                x.dot(cx - a * .34, cy + b * .42, a * .2, "#ffffffb0")
+            elif eyes["shine"]:
                 x.dot(cx + a * .32, cy - b * .42, a * .36, "#ffffff")
             if mood == "angry":
                 s = 1 if at < 0 else -1
@@ -582,8 +607,14 @@ def face(x, d, o, t, act, into, alpha):
     if d.get("cheeks"):
         c = d["cheeks"]
         x.alpha = alpha * .55
+        mid = sum(eyes["x"]) / max(1, len(eyes["x"]))            # щёки по сторонам от глаз, а не от середины листа: голова бывает сбоку
+        solid = skin(d)
         for s in (-1, 1):
-            x.dot(s * c["x"] + dx * .6, c["y"] + dy * .5, 2.3, c["ink"])
+            if solid.contains(QPointF(mid + s * c["x"], c["y"])):       # мимо лица щека не висит
+                x.path = QPainterPath()
+                x.path.addEllipse(QPointF(mid + s * c["x"] + dx * .6, c["y"] + dy * .5), 2.7, 1.8)
+                x.paint = c["ink"]
+                x.fill()
         x.alpha = alpha
     m = d.get("mouth")
     if m and mood != "shut":

@@ -5,7 +5,7 @@
 Интерфейс как у прежней шторки (open_for, build, sync, hide, kind), чтобы страница не менялась."""
 from PySide6.QtCore import (QAbstractAnimation, QEasingCurve, QPoint, QPointF, QPropertyAnimation, QRectF, Qt,
                             QTimer, Signal)
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QFontMetricsF, QColor, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QAbstractButton, QFrame, QScrollArea, QWidget
 
 from .. import voiceparts
@@ -339,6 +339,10 @@ class Go(QAbstractButton):
         self.setEnabled(enabled and not quiet)
         self.update()
 
+    def need(self):
+        """Ширина, при которой словам просторно."""
+        return round(QFontMetricsF(font(14, True)).horizontalAdvance(self.text())) + 25 + 2 * 24
+
     def enterEvent(self, _):
         self.update()
 
@@ -472,7 +476,8 @@ class Foot(QWidget):
         self.update()
 
     def place(self):
-        wide = min(230, max(190, self.width() // 3)) if not self.pop.narrow else 178
+        base = min(230, max(190, self.width() // 3)) if not self.pop.narrow else 178
+        wide = max(base, self.go.need())                # по словам: значку и подписи нужен воздух по краям
         x = self.width() - wide
         self.go.setGeometry(x, (self.height() - 46) // 2, wide, 46)
         for button in (self.trash, self.fresh):
