@@ -8,7 +8,7 @@ import os
 import time
 
 from PySide6.QtCore import QPointF, QRect, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QFontMetricsF, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFontMetricsF, QLinearGradient, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
 from . import pace
@@ -20,7 +20,7 @@ from .parts import font
 from .widgets import T, reduced_motion
 from .toolparts import draw_icon, painter
 
-WIDE, ROW, HEAD, FOOT, SPLIT = 410, 62, 8, 54, 30
+WIDE, ROW, HEAD, FOOT, SPLIT = 410, 64, 8, 64, 30
 SLIM = 46                                  # строка без дел: только имя и файл
 LOOK, SHOW = 330, .16                      # окошко с экраном инструмента: ширина и сколько подождать под мышью
 PATIENCE = .8    # короткие дела не мелькают
@@ -188,6 +188,39 @@ def ease(t):
     return t * t * (3 - 2 * t)
 
 
+# свой цвет и белый значок у каждого инструмента: в списке их находят по цвету, не читая
+LOOKS = {"qwerty": ("#6D70E8", "M5 6h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2M7 10h.1M11 10h.1M15 10h.1M8 14h8"),
+         "clicker": ("#E0628F", "M5 4h10a2 2 0 0 1 2 2v4M3 12V6a2 2 0 0 1 2-2M3 12a2 2 0 0 0 2 2h4M13 11l8 3-4 2-2 4z"),
+         "dock": ("#2FA8B8", "M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2M8 15h.1M12 15h.1M16 15h.1"),
+         "widget": ("#E9A23B", "M4 3h16v7H4zM4 14h6v7H4zM17.500 14a3.500 3.500 0 1 0 0 7a3.500 3.500 0 1 0 0-7"),
+         "hotkey": ("#3FB37F", "M5 8h6a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2M18 3a3 3 0 1 0 0 6a3 3 0 1 0 0-6M13 12h5V9")}
+TONES = ("#5A7BFF", "#8A5CF0", "#E5604D", "#2FA8B8", "#3FB37F", "#E9A23B")
+
+
+def look_of(icon):
+    """(цвет, белый значок или None — тогда рисуем картинку инструмента)."""
+    colour, path = LOOKS.get(icon, (TONES[sum(map(ord, str(icon))) % len(TONES)], None))
+    if path:
+        from .hotkey import art as art_
+        art_.PATHS.setdefault("task:" + icon, path)
+    return QColor(colour), ("task:" + icon if path else None)
+
+
+def background(host, key):
+    """Что инструмент делает, пока на него не смотрят. Пусто — просто открыт."""
+    hotkey, dock, desk = (getattr(host, name, None) for name in ("hotkey", "dock", "desk"))
+    if key == "qwerty" and hotkey is not None and hotkey.guarding:
+        return "Следит за раскладкой"
+    if key == "hotkey" and hotkey is not None:
+        on = sum(one["on"] for one in hotkey.all)
+        return f"Сценариев включено: {on}" if on else ""
+    if key == "dock" and dock is not None and dock.state["on"]:
+        return f"На экране · значков: {sum(i['k'] != 'gap' for i in dock.state['items'])}"
+    if key == "widget" and desk is not None and desk.state["on"] and desk.tiles:
+        return f"На столе · виджетов: {len(desk.tiles)}"
+    return ""
+
+
 class Entry:
     """Строка диспетчера и её значок. sort: tool, job, draft, title."""
 
@@ -195,6 +228,7 @@ class Entry:
         self.key, self.sort, self.icon, self.name, self.note = key, sort, icon, name, note
         self.share, self.mark, self.busy = share, mark, busy
         self.go, self.close, self.sure = go, close, sure     # sure — что переспросить перед закрытием
+        self.live = busy                                    # работает в фоне: рядом пляшут полоски
         self.tall = SPLIT if sort == "title" else SLIM if sort == "draft" else ROW
 
 
@@ -214,13 +248,11 @@ class Living:
 
 
 def ranked(entries, here):
-    """Сверху то, что открыто сейчас, ниже то, что работает, дальше остальное узкими строками."""
+    """Сверху то, что открыто сейчас, ниже то, что работает, дальше остальное такими же лентами."""
     now, runs, rest, drafts = [], [], [], []
     for one in entries:
         if one.sort != "title":
             (now if one.key == here else runs if one.busy or one.share is not None else drafts if one.sort == "draft" else rest).append(one)
-    for one in rest:
-        one.tall = SLIM
     out = []
     for name, group in (("Сейчас", now), ("Работает", runs), ("Ещё открыто" if now or runs else "Открыто", rest), ("Не закончено", drafts)):
         if group:
@@ -422,7 +454,7 @@ class Strip(QWidget):
         p.drawPolyline([c + QPointF(-4.6, -by), c + QPointF(0, by), c + QPointF(4.6, -by)])
 
     def bead(self, p, bead, cell, k):
-        from .home import draw_thing
+        from .home import dark_theme, draw_thing
         entry = bead.entry
         p.setOpacity(ease(self.at) * k)
         c = cell.center()
@@ -550,9 +582,12 @@ class TaskDock(QWidget):
                 note = mine[0].line(now) if len(mine) == 1 else f"Идёт {len(mine)}"
             if share is not None and "%" not in note:
                 note = " · ".join(q for q in (note, f"{share * 100:.0f}%") if q)
+            running = "" if state.busy or share is not None else background(self.host, key)
+            note = running or note
             out.append(Entry(("tool", key), "tool", icon, self.kept.name(key), note, share, state.unsaved or state.draft, state.busy,
                              lambda key=key: self.kept.go(key), lambda key=key: self.kept.close(key),
                              "Остановить?" if state.busy else "Без сохранения?" if state.unsaved else ""))
+            out[-1].live = bool(running) or state.busy or share is not None
         for row in jobs:
             running = row.state == "run"
             out.append(Entry(("job", row.job.key), "job", row.job.icon, row.job.name, row.line(now), row.shown if running else None, False, running,
@@ -728,7 +763,8 @@ class TaskDock(QWidget):
         self.glance(now, passed)
         self.adapt()
         self.update()
-        if not self.busy() and not (self.opened and self.glancing()) and not (self.opened and any(r.state == "run" for r in self.rows.values())):
+        dancing = not reduced_motion() and any(one.entry.live for one in self.living)
+        if not self.busy() and not (self.opened and (self.glancing() or dancing)) and not (self.opened and any(r.state == "run" for r in self.rows.values())):
             self.frames.stop()
 
     # --- действия ---
@@ -983,7 +1019,7 @@ class TaskDock(QWidget):
         p.drawPath(shape)
 
     def row(self, p, box, one, come, area):
-        from .home import draw_thing
+        from .home import dark_theme, draw_thing
         entry, k = one.entry, ease(one.at) if one.goal else soft((one.at - .4) / .6)
         p.setOpacity(come * k * k)
         whole = entry.tall
@@ -992,18 +1028,49 @@ class TaskDock(QWidget):
         if entry.sort == "title":
             p.setPen(QColor(T["mu"]))
             p.setFont(font(11))
-            p.drawText(box.adjusted(12, 5, 0, 0), Qt.AlignLeft | Qt.AlignVCenter, entry.name)
+            words = entry.name
+            if words == "Открыто":
+                words += f": {sum(o.entry.sort == 'tool' and bool(o.goal) for o in self.living)}"
+            p.drawText(box.adjusted(12, 5, 0, 0), Qt.AlignLeft | Qt.AlignVCenter, words)
+            if one is next((o for o in self.living if o.entry.sort == "title"), None):
+                alive = sum(bool(o.entry.live and o.goal) for o in self.living)
+                if alive:                                       # справа от первого заголовка: сколько трудится само
+                    p.drawText(box.adjusted(12, 0, -12, -4), Qt.AlignRight | Qt.AlignBottom, f"в фоне: {alive}")
             return
         action, key = self.hot or (None, None)
         lit = key == entry.key
-        plate = box.adjusted(0, 2, 0, -2)
-        if lit or entry.key == self.here:
-            p.setPen(Qt.NoPen)
-            p.setBrush(voiceparts.cool() if lit else voiceparts.fill())
-            p.drawRoundedRect(plate, 18 if entry.tall > SLIM else 15, 18 if entry.tall > SLIM else 15)
         big = whole > SLIM
-        side = 32 if big else 24
-        draw_thing(p, entry.icon, QRectF(box.left() + 27 - side / 2, box.center().y() - side / 2, side, side))
+        plate = box.adjusted(0, 3, 0, -3) if big else box.adjusted(0, 2, 0, -2)
+        tone, mark = look_of(entry.icon)
+        p.setPen(Qt.NoPen)
+        if big:                                                 # лента своего цвета, тает к правому краю
+            p.setBrush(voiceparts.cool())
+            p.drawRoundedRect(plate, 20, 20)
+            wash = QLinearGradient(plate.left(), 0, plate.left() + plate.width() * .7, 0)
+            for at, alpha in ((0, 1.0), (1, 0.0)):
+                c = QColor(tone)
+                c.setAlphaF(alpha * (.38 if lit or entry.key == self.here else .17))
+                wash.setColorAt(at, c)
+            p.setBrush(wash)
+            p.drawRoundedRect(plate, 20, 20)
+        elif lit or entry.key == self.here:
+            p.setBrush(voiceparts.cool() if lit else voiceparts.fill())
+            p.drawRoundedRect(plate, 15, 15)
+        side = 40 if big else 24
+        spot = QRectF(box.left() + 29 - side / 2, box.center().y() - side / 2, side, side)
+        if big and mark:
+            p.setBrush(tone)
+            p.drawRoundedRect(spot, 13, 13)
+            from .hotkey import art as art_
+            art_.sign(p, mark, spot.adjusted(9, 9, -9, -9), "#FFFFFF", 1.9)
+        elif big:
+            soft_tone = QColor(tone)
+            soft_tone.setAlphaF(.3)
+            p.setBrush(soft_tone)
+            p.drawRoundedRect(spot, 13, 13)
+            draw_thing(p, entry.icon, spot.adjusted(5, 5, -5, -5))
+        else:
+            draw_thing(p, entry.icon, spot)
         asked = self.ask == entry.key
         p.setFont(font(12))
         wide = p.fontMetrics().horizontalAdvance(entry.sure) + 26 if asked else 30
@@ -1024,9 +1091,17 @@ class TaskDock(QWidget):
                     p.setOpacity(was * ease(seen))
                     glyph(p, "close", cross.center(), QColor(T["fg" if hot else "mu"]))
                     p.setOpacity(was)
-        left = box.left() + 54
+        left = box.left() + (60 if big else 54)
         room = cross.left() - 10 - left
         line = entry.share is not None
+        if entry.live and big and not asked:                    # идёт в фоне: полоски пляшут
+            room -= 30
+            beat = 0.0 if reduced_motion() else time.monotonic() * 5.2
+            p.setPen(Qt.NoPen)
+            p.setBrush(tone.lighter(125) if dark_theme() else tone)
+            for n, phase in enumerate((0.0, 1.9, 4.1, 2.8)):
+                high = 7 + 13 * abs(math.sin(beat * (.8 + n * .13) + phase))
+                p.drawRoundedRect(QRectF(cross.left() - 30 + n * 7, box.center().y() + 10 - high, 4, high), 2, 2)
         p.setPen(QColor(T["fg"]))
         p.setFont(font(13))
         metrics, middle = p.fontMetrics(), box.center().y()
@@ -1063,7 +1138,12 @@ class TaskDock(QWidget):
         if self.weight:
             size = self.weight / 2 ** 20
             words = f"{size / 1024:.1f} ГБ".replace(".", ",") if size >= 1000 else f"{size:.0f} МБ"
-            p.drawText(line, Qt.AlignLeft | Qt.AlignVCenter, f"Память программы: {words}")
+            p.setPen(QColor(T["fg"]))
+            p.setFont(font(17))
+            p.drawText(line.adjusted(0, 6, 0, -line.height() / 2 + 2), Qt.AlignLeft | Qt.AlignVCenter, words)
+            p.setPen(QColor(T["mu"]))
+            p.setFont(font(11, False))
+            p.drawText(line.adjusted(0, line.height() / 2 + 2, 0, -6), Qt.AlignLeft | Qt.AlignVCenter, "память программы")
         if self.spare():
             p.setFont(font(12))
             wide = p.fontMetrics().horizontalAdvance("Закрыть лишние") + 32
