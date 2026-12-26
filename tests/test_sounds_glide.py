@@ -18,10 +18,10 @@ from lovi.notation import sound, soundlook
 class Sounding(unittest.TestCase):
     def test_clean(self):
         self.assertEqual(soundlook.clean("church")["space"], "church")            # старая настройка переезжает
-        self.assertEqual(soundlook.clean({"space": "луна", "echo": 9000, "bright": "х", "wide": True}), {**piano.PLAIN, "echo": 200})
-        self.assertEqual(soundlook.clean(None), piano.PLAIN)
+        self.assertEqual(soundlook.clean({"space": "луна", "echo": 9000, "bright": "х", "wide": True, "knock": 7}), {**soundlook.USUAL, "echo": 200})
+        self.assertEqual(soundlook.clean(None), {**piano.PLAIN, "echo": 120, "wide": 160})
         for _, _, look in soundlook.SETS:
-            self.assertEqual(soundlook.clean({**piano.PLAIN, **look}), {**piano.PLAIN, **look})
+            self.assertEqual(soundlook.clean({**soundlook.USUAL, **look}), {**soundlook.USUAL, **look})
 
     def test_live(self):
         """Ползунки меняют звук, а не рвут его: куски подряд дают то же, что целиком."""
@@ -41,6 +41,10 @@ class Sounding(unittest.TestCase):
     def test_switch_while_playing(self):
         one = sound.Piano()
         try:
+            started = time.perf_counter()
+            one.set_space("hall", True)
+            self.assertLess(time.perf_counter() - started, .05)                   # зал строится в стороне
+            self.assertEqual(len(one.mix(700)), 700 * 4)
             one.hall = sound.Hall("hall", False, one.look)
             one.set_look({**piano.PLAIN, "space": "arena", "bright": -40})
             self.assertEqual((one.space, one.polish.look["bright"]), ("arena", -40))
@@ -63,7 +67,7 @@ class Sounding(unittest.TestCase):
         self.assertEqual(panel.look["bright"], 100)
         panel.pull(boxes["line.bright"].center().x() + 2)
         self.assertEqual(panel.look["bright"], 0)                                 # защёлка у обычного значения
-        self.assertIn("Стук", panel.tip_at(QPoint(30, int(boxes["line.knock"].center().y())))[0])
+        self.assertIn("сторонам", panel.tip_at(QPoint(30, int(boxes["line.wide"].center().y())))[0])
         image = QImage(panel.size(), QImage.Format_ARGB32)
         for key in piano.ROOMS:
             panel.look["space"] = key
@@ -71,6 +75,24 @@ class Sounding(unittest.TestCase):
 
 
 class Glide(unittest.TestCase):
+    def test_leaps_far_without_flying_over(self):
+        """С конца в начало: страницы по дороге не рисуются, прежний вид тает поверх нового."""
+        area, page, was = glidescroll.GlideScroll(), QWidget(), glidescroll.reduced_motion
+        glidescroll.reduced_motion = lambda: False
+        self.addCleanup(setattr, glidescroll, "reduced_motion", was)
+        page.setFixedSize(300, 9000)
+        area.setWidget(page)
+        area.resize(320, 700)
+        area.show()
+        bar = area.verticalScrollBar()
+        bar.setValue(bar.maximum())
+        area.leap(0)
+        self.assertLess(bar.value(), 700)
+        self.assertEqual(len(area.viewport().findChildren(glidescroll.Veil)), 1)
+        for _ in range(200):
+            area.step(.016)
+        self.assertEqual(bar.value(), 0)
+
     def test_rolls_on_and_stops_softly(self):
         area, page, was = glidescroll.GlideScroll(), QWidget(), glidescroll.reduced_motion
         glidescroll.reduced_motion = lambda: False

@@ -543,10 +543,11 @@ class Piano(QObject):
     def set_space(self, space, pedal=None):
         """Сменить помещение на ходу: новое подхватывает со следующего звука."""
         pedal = self.pedal if pedal is None else pedal
-        if (space, pedal) != (self.space, self.pedal) or self.hall is None:
+        if (space, pedal) != (self.space, self.pedal) or self.hall is None and self.order_ is None:
             self.space, self.pedal = space, pedal
-            self.order_, self.next_hall = None, None
-            self.hall = Hall(space, pedal, self.look)
+            self.next_hall = None                   # зал строится до полусекунды: в стороне, нажатие и страница его не ждут
+            self.order_ = space, pedal, self.look
+            self.rebuild.set()
 
     def set_look(self, look):
         """Настройка звучания: помещение, хвост, яркость, ширина. Слышно со следующего кусочка звука."""
@@ -559,8 +560,12 @@ class Piano(QObject):
 
     def architect(self):
         """Строит помещения по последнему заказу: пока ползунок едет, промежуточные пропускаем."""
+        warmed = False
         while self.alive:
             self.rebuild.wait(1.0)
+            if not warmed and self.rebuild.is_set():
+                warmed = True
+                import scipy.signal  # noqa: F401 — грузится до секунды: здесь, а не на первом звуке с «Яркостью»
             if not self.rebuild.is_set():
                 continue
             self.rebuild.clear()
@@ -578,7 +583,10 @@ class Piano(QObject):
         """Отклик помещения. Новое подхватывает плавно: кусочек звука звучат оба."""
         fresh, self.next_hall = self.next_hall, None
         if fresh is None:
-            return self.hall.feed(dry)
+            return self.hall.feed(dry) if self.hall is not None else dry * 0
+        if self.hall is None:
+            self.hall = fresh
+            return fresh.feed(dry) * np.linspace(0, 1, dry.shape[1], dtype=np.float32)
         fresh.follow(self.hall)
         was, now = self.hall.feed(dry), fresh.feed(dry)
         self.hall = fresh

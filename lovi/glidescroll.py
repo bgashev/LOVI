@@ -5,13 +5,40 @@
 import math
 import time
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEasingCurve, Qt
+from PySide6.QtGui import QPainter
+from PySide6.QtWidgets import QWidget
 
 from .llm.roll import SmoothScroll
-from .widgets import reduced_motion
+from .widgets import animate, reduced_motion
 
 STIFF = 9.5                   # чем меньше, тем длиннее докат
 QUICK, MOST = .11, 2.6        # щелчки чаще этого (с) набирают ход; во сколько раз самое большее
+
+
+class Veil(QWidget):
+    """Снимок того, что было на экране: тает, пока под ним подъезжает новое место."""
+
+    def __init__(self, area):
+        self.shot, self.t = area.grab(), 1.0
+        super().__init__(area)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setGeometry(area.rect())
+        self.show()
+        self.raise_()
+
+    def melt(self):
+        animate(self, 1.0, 0.0, 240, self.step, QEasingCurve.OutQuad, self.deleteLater)
+
+    def step(self, t):
+        self.t = t
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setOpacity(self.t)
+        p.drawPixmap(0, 0, self.shot)
+        p.end()
 
 
 class GlideScroll(SmoothScroll):
@@ -52,6 +79,22 @@ class GlideScroll(SmoothScroll):
             return bar.setValue(round(self.target))
         if abs(self.target - self.spot) > .5:
             self.clock.start()
+
+    def leap(self, goal):
+        """Далёкое место: не пролетать все страницы (каждая рисуется), а растворить нынешний вид и доехать последний экран."""
+        self.take()
+        bar, high = self.verticalScrollBar(), self.viewport().height()
+        goal = min(max(goal, bar.minimum()), bar.maximum())
+        way = goal - self.spot
+        if abs(way) <= 1.8 * high or reduced_motion() or not self.isVisible():
+            return self.go(goal)
+        veil = Veil(self.viewport())
+        near = goal - math.copysign(.45 * high, way)
+        bar.setValue(round(near))
+        self.take()
+        self.pace = 0.0
+        self.go(goal)
+        veil.melt()
 
     def busy(self):
         return self.clock.isActive()

@@ -183,7 +183,7 @@ class NotesPage(FullPage):
         self.check.went.connect(self.go_bar)
         self.check.ended.connect(self.checked)
         self.tone_btn = IconButton("tone", "Настроить звук", self.toggle_sounds, "flat", self)
-        self.tone_btn.setToolTip("Где стоит рояль, эхо, яркость, струны и механика")
+        self.tone_btn.setToolTip("Где стоит рояль, сколько эха, яркость и ширина")
         self.tone_btn.setFocusPolicy(Qt.NoFocus)
         self.head = (self.look_btn, self.back_song, self.scan_btn, self.tone_btn, self.song_btn, self.file_btn)
         for one in self.head:
@@ -1522,7 +1522,7 @@ class NotesPage(FullPage):
         bar, high = self.scroll.verticalScrollBar(), self.scroll.viewport().height()
         if box.top() < bar.value() or box.bottom() > bar.value() + high:
             if not self.scroll.mine_now():
-                self.scroll.go(max(0, int(box.top() - 40)))
+                self.scroll.leap(max(0, int(box.top() - 40)))
         self.sheet.update()
         self.transport.update()
 
@@ -1773,7 +1773,7 @@ class NotesPage(FullPage):
         box = self.sheet.row_box(min(self.caret, self.score.end - 1))
         bar, high = self.scroll.verticalScrollBar(), self.scroll.viewport().height()
         if box.top() < bar.value() or box.bottom() > bar.value() + high:
-            self.scroll.go(max(0, int(box.top() - 40)))
+            self.scroll.leap(max(0, int(box.top() - 40)))
 
     def paste(self):
         if not self.piece:

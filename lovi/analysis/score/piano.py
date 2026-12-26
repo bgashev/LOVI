@@ -239,9 +239,9 @@ class Polish:
         self.look, self.state = {**PLAIN, **(look or {})}, None
 
     def __call__(self, audio):
-        from scipy.signal import lfilter
         bright, wide = self.look["bright"] / 100, self.look["wide"] / 100
         if bright:
+            from scipy.signal import lfilter
             k = 1 - np.exp(-2 * np.pi * self.EDGE / RATE)
             state = self.state if self.state is not None else np.zeros((2, 1))
             low, self.state = lfilter([k], [1, k - 1], audio, axis=1, zi=state)
