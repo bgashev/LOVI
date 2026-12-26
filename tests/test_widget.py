@@ -12,7 +12,10 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
 QCoreApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
+from lovi import widgets
 from lovi.widget import ask, desk, kinds, page, shelf
+
+widgets._still = False           # на серверах анимации выключены
 
 app = QApplication.instance() or QApplication([])
 

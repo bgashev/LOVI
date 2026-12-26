@@ -14,9 +14,14 @@ from PySide6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent, QImage, Q
 from PySide6.QtWidgets import QApplication, QWidget
 
 app = QApplication.instance() or QApplication([])
+from lovi import widgets
 from lovi.dock import bar, faces, keeper, row, service, shelf, win
 from lovi.hotkey import system
 
+widgets._still = False           # на серверах анимации выключены
+
+
+DOOM = "x:" + os.path.normcase("/games/Doom.exe")       # на Windows путь станет строчным и с обратными чертами
 
 class Tools:
     def __init__(self):
@@ -202,7 +207,7 @@ class Live(unittest.TestCase):
         spot = boxes[2].center()
         b.dragMoveEvent(QDragMoveEvent(spot.toPoint(), Qt.CopyAction, data, Qt.LeftButton, Qt.NoModifier))
         b.dropEvent(QDropEvent(spot, Qt.CopyAction, data, Qt.LeftButton, Qt.NoModifier))
-        self.assertEqual(self.host.tools.sent, [([path], "compress")])
+        self.assertEqual([([os.path.normpath(p) for p in paths], key) for paths, key in self.host.tools.sent], [([os.path.normpath(path)], "compress")])
         self.assertEqual(self.items(), [])
 
     def mouse(self, kind, at, button=Qt.LeftButton, held=Qt.LeftButton):
@@ -242,22 +247,22 @@ class Live(unittest.TestCase):
         b, (chrome, notes) = d.bar, [i["id"] for i in d.state["items"]]
         road = lambda name: os.path.join(self.box, name)
         b.windows([(11, "(4) Чат", road("Chrome.exe")), (12, "Почта", road("Chrome.exe")), (13, "Игра", "/games/Doom.exe")])
-        self.assertEqual({k: len(v) for k, v in b.run.items()}, {chrome: 2, "x:/games/Doom.exe": 1})
-        self.assertIn("x:/games/Doom.exe", b.row.keys)
+        self.assertEqual({k: len(v) for k, v in b.run.items()}, {chrome: 2, DOOM: 1})
+        self.assertIn(DOOM, b.row.keys)
         with mock.patch.object(b, "raise_window", calls.append), mock.patch.object(system, "launch", lambda *a, **k: calls.append(a[0])), mock.patch.object(system, "user", mock.Mock(), create=True) as user:
             b.press(chrome)
             b.front = 11
             b.press(chrome)                                                # впереди уже она: следующее окно
-            b.press("x:/games/Doom.exe")
+            b.press(DOOM)
             b.front = 13
-            b.press("x:/games/Doom.exe")                                   # одно окно и оно впереди: свернуть
+            b.press(DOOM)                                   # одно окно и оно впереди: свернуть
             b.press(notes)
             b.press(chrome, True)
         self.assertEqual(calls, [11, 12, 13, road("Notes.exe"), road("Chrome.exe")])
         user.ShowWindow.assert_called_once_with(13, 6)
         self.assertIn(notes, b.jumps)
         b.windows([])
-        self.assertNotIn("x:/games/Doom.exe", b.row.keys)
+        self.assertNotIn(DOOM, b.row.keys)
         self.assertTrue(b.belongs({"target": "/a/Discord/Update.exe", "path": ""}, "/a/Discord/app-1/Discord.exe"))
 
     def test_lost_file(self):

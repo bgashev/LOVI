@@ -164,7 +164,8 @@ def renderer(body, view):
 
 def draw_thing(p, key, box):
     paper = "#e9e4db" if dark_theme() else "#ece6dc"
-    body = things(obj_colour(), paper, T["card"])[key]
+    known = things(obj_colour(), paper, T["card"])
+    body = known.get(key) or known["photo"]         # режимы внутри «Фото» своего рисунка не имеют
     renderer(body, "48 48").render(p, box)
 
 

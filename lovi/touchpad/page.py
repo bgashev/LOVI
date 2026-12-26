@@ -343,7 +343,7 @@ class TouchPadPage(FullPage):
                          ("t_phone", "Как без Wi-Fi: по Bluetooth",
                           lambda: QToolTip.showText(QCursor.pos(), BLUETOOTH, self)))
         self.firewall_btn = button("Открыть доступ в брандмауэре", "chip", self.firewall)
-        self.firewall_btn.setVisible(inject.WINDOWS)
+        self.firewall_btn.hide()
         base = QHBoxLayout()
         base.setSpacing(8)
         base.addWidget(self.dock)
@@ -351,6 +351,7 @@ class TouchPadPage(FullPage):
         stack.addWidget(self.firewall_btn)
         stack.addLayout(base)
         pair.addWidget(right)
+        self.firewall_btn.setVisible(inject.WINDOWS)    # после того, как встала на место: иначе мелькнёт отдельным окном
         self.paint_style()
 
     def paint_style(self):

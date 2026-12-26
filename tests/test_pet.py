@@ -13,7 +13,7 @@ from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QApplication
 
 app = QApplication.instance() or QApplication([])
-from lovi.pet import body, looks, mind
+from lovi.pet import body, looks, mind, props, scenes, things
 
 FLOOR = 640
 
@@ -149,6 +149,193 @@ class Drawing(unittest.TestCase):
                         self.assertTrue(any(image.pixelColor(x, y).alpha() for x in range(100, 260, 6) for y in range(180, 310, 6)), (hero, look, st))
 
 
+class Scenes(unittest.TestCase):
+    """Сценки с файлами и виджетами."""
+
+    def ready(self, hero=1, seed=1, **more):
+        one = born(seed, hero, **more)
+        one.tall, one.half = props.size(hero)
+        one.fun = 9999
+        return one
+
+    def play(self, one, kind, most=40):
+        """Досмотреть сценку; заодно проверить, что он всё время на экране и в кадре."""
+        self.assertIsInstance(one.scene, kind)
+        for n in range(60 * most):
+            now = one.scene
+            if not isinstance(now, kind):
+                return n / 60
+            self.assertTrue(-60 < one.x < 1150 and -100 < one.y <= FLOOR + 1, (one.x, one.y, now.t))
+            self.assertTrue(all(abs(v) < 5000 for spot in now.points() for v in spot))
+            one.step(1 / 60)
+        self.fail("сценка не кончилась")
+
+    def test_lasso_climbs_on_folder(self):
+        for hero, _ in enumerate(body.HEROES):
+            one = self.ready(hero)
+            one.x = 360
+            to = one.icons[4]
+            one.scene = scenes.Lasso(one, to)
+            self.play(one, scenes.Lasso)
+            self.assertIs(one.on, to, body.HEROES[hero].key)
+            self.assertEqual(one.y, to.y)
+
+    def test_lasso_target_is_reachable(self):
+        one = self.ready()
+        seen = 0
+        for x in range(30, 1080, 25):
+            one.x = x
+            to = scenes.lasso_for(one)
+            if to:
+                seen += 1
+                self.assertGreater(one.y - to.y, one.tall)
+                one.scene, one.on = None, one.floor
+                one.scene = scenes.Lasso(one, to)
+                self.play(one, scenes.Lasso)
+                self.assertIs(one.on, to)
+                one.y, one.on = FLOOR, one.floor
+        self.assertGreater(seen, 5)
+
+    def test_light_and_heavy(self):
+        for size, heavy in ((2000, False), (8 * 2 ** 30, True), (0, True)):
+            for hero, _ in enumerate(body.HEROES):
+                one = self.ready(hero)
+                to = one.icons[5]
+                one.on, one.x, one.y = to, to.x + to.w / 2, to.y
+                one.scene = scenes.Strong(one, to, {"size": size})
+                self.assertEqual(one.scene.heavy, heavy)
+                self.play(one, scenes.Strong)
+                self.assertIs(one.on, to)
+
+    def test_strong_walks_there_itself(self):
+        came = 0
+        for seed in range(12):
+            one = self.ready(seed=seed)
+            asked = []
+            one.ask = lambda to: (asked.append(to.key), one.facts.update({to.key: {"size": 10}}))
+            one.fun = 0
+            self.assertTrue(one.trick("strong"))
+            self.assertEqual(len(asked), 1)
+            for _ in range(60 * 40):
+                one.step(1 / 60)
+                if isinstance(one.scene, scenes.Strong):
+                    came += 1
+                    self.assertFalse(one.scene.heavy)
+                    break
+        self.assertGreater(came, 8)
+
+    def test_new_file(self):
+        """Испугался, подкрался, потыкал и забрал себе."""
+        claimed = 0
+        for n in range(9):
+            one = self.ready(seed=n)
+            new = one.icons[n]
+            one.notice(new)
+            self.play(one, scenes.Startle)
+            for _ in range(60 * 45):
+                one.step(1 / 60)
+                if isinstance(one.scene, scenes.Poke):
+                    self.play(one, scenes.Poke)
+                    claimed += one.on is new
+                    break
+        self.assertGreater(claimed, 6)
+
+    def test_hangs_on_dragged_file(self):
+        import math
+        for hero, _ in enumerate(body.HEROES):
+            one = self.ready(hero)
+            one.x, hung = 330, 0
+            for n in range(60 * 4):
+                one.drag = 300 + math.sin(n / 60 * 3) * 80, 400 if n < 200 else 380
+                one.step(1 / 60)
+                hung += isinstance(one.scene, scenes.Hang) and one.scene.mode == "hang"
+            self.assertGreater(hung, 100, body.HEROES[hero].key)
+            one.drag = None
+            for _ in range(60 * 12):
+                one.step(1 / 60)
+                if one.on is not None:
+                    break
+            self.assertIsNotNone(one.on)
+        one = self.ready()                                              # дёрнули изо всех сил: слетел, но цел
+        one.x, flung = 330, False
+        for n in range(60 * 6):
+            one.drag = 540 + (420 if n // 12 % 2 else -420), 250
+            one.step(1 / 60)
+            flung |= one.miss > 0
+            self.assertTrue(-60 < one.x < 1150)
+        self.assertTrue(flung)
+
+    def test_target_gone_or_grabbed(self):
+        one = self.ready()
+        one.x = 360
+        one.scene = scenes.Lasso(one, one.icons[4])
+        for _ in range(60 * 7):
+            one.step(1 / 60)
+        one.world(0, 0, 1090, FLOOR, one.icons[:4], one.walls)           # папку убрали, пока висел
+        self.assertIsNone(one.scene)
+        self.assertEqual(one.st, "air")
+        one = self.ready()
+        one.x = 360
+        one.scene = scenes.Lasso(one, one.icons[4])
+        one.step(1 / 60)
+        one.grab()
+        self.assertEqual((one.scene, one.st), (None, "held"))
+
+    def test_drawn_for_everyone(self):
+        """Каждый герой в каждом стиле, на нескольких мгновениях каждой сценки."""
+        from PySide6.QtCore import QRectF
+        area = QRectF(0, 0, 1090, 700)
+        for hero, _ in enumerate(body.HEROES):
+            for look, _ in looks.LOOKS:
+                for kind in ("lasso", "light", "heavy", "poke"):
+                    one = self.ready(hero)
+                    to = one.icons[5]
+                    if kind == "lasso":
+                        one.x = 360
+                        one.scene = scenes.Lasso(one, one.icons[4])
+                    elif kind == "poke":
+                        one.x = to.x - 40
+                        one.on, one.y = one.floor, FLOOR
+                        one.scene = scenes.Poke(one, to)
+                    else:
+                        one.on, one.x, one.y = to, to.x + to.w / 2, to.y
+                        one.scene = scenes.Strong(one, to, {"size": 9 if kind == "light" else 2 ** 34})
+                    for step in range(3):
+                        for _ in range(110):
+                            one.step(1 / 60)
+                        if one.scene is None:
+                            break
+                        image = QImage(545, 350, QImage.Format_ARGB32_Premultiplied)
+                        image.fill(0)
+                        p = QPainter(image)
+                        p.scale(.5, .5)
+                        props.act(p, one.scene, hero, step, look, .5, area)
+                        p.end()
+                        x, y = round(one.x / 2), round((one.y - 14 * one.scene.ky) / 2)
+                        self.assertTrue(any(image.pixelColor(x + a, y + b).alpha() for a in (-4, 0, 4) for b in (-4, 0, 4)), (hero, look, kind))
+
+    def test_size_words(self):
+        for words, wanted in (("1 234 КБ", 1234 * 1024), ("1,234 KB", 1234 * 1024), ("1,5 МБ", int(1.5 * 2 ** 20)), ("8 GB", 8 * 2 ** 30), ("512 байт", 512), ("", 0), ("Папка с файлами", None), ("?", None)):
+            self.assertEqual(things.weight(words), wanted, words)
+        self.assertEqual([things.heavy("12, missing value, 4,5E+6", n, 3) for n in range(3)], [12, 0, 4500000])
+        self.assertIsNone(things.heavy("12, 5", 0, 3))
+        self.assertEqual([props.weigh(v) for v in (300, 2048, int(1.5 * 2 ** 20), 8 * 2 ** 30)], ["300 Б", "2 КБ", "1,5 МБ", "8 ГБ"])
+
+    def test_icon_is_cut_from_wallpaper(self):
+        from PySide6.QtGui import QColor
+        wall = QImage(60, 60, QImage.Format_RGB32)
+        wall.fill(QColor("#4A6A8A"))
+        shot = wall.copy()
+        p = QPainter(shot)
+        p.fillRect(14, 10, 30, 40, QColor("#FFD25E"))
+        p.fillRect(24, 20, 6, 6, QColor("#4A6A8A"))                      # внутри цвет как у обоев: не дырка
+        p.end()
+        icon, _ = things.cut(shot, wall)
+        self.assertEqual([icon.pixelColor(*at).alpha() for at in ((3, 3), (20, 14), (27, 23))], [0, 255, 255])
+        wall.fill(QColor("#101010"))
+        self.assertIsNone(things.cut(shot, wall))                       # обои другие: не выдумываем
+
+
 class OnDesk(unittest.TestCase):
     """Настоящее окошко на столе вместе с виджетами."""
 
@@ -189,6 +376,51 @@ class OnDesk(unittest.TestCase):
         self.assertIsNone(d.pet)
         self.run_for(1)
         self.assertFalse(self.shelf.load()["pet"]["on"])
+
+    def test_scenes_on_desk(self):
+        """Новый значок и перетаскивание замечены, окошко обнимает всю сценку, потом возвращается к своему размеру."""
+        from unittest import mock
+        d = self.desk
+        d.pet_set(on=True, who="cat", folders=True)
+        pet = d.pet
+        self.run_for(1)
+        usual = pet.size()
+        pet.asked = 1e12
+        spots = [(300, 200, 48, 48), (300, 300, 48, 48)]
+        pet.placed(spots)
+        keys = [k for k, _ in pet.boxes]
+        pet.placed([spots[0], (300, 420, 48, 48)])                       # переложили: тот же значок, не новый
+        self.assertEqual([k for k, _ in pet.boxes], keys)
+        self.assertIsNone(pet.mind.errand)
+        pet.mind.on, pet.mind.y, pet.mind.scene = pet.mind.floor, pet.mind.floor.y, None
+        pet.mind.go("idle", 5)
+        pet.placed([spots[0], (420, 300, 48, 48), (300, 420, 48, 48)])
+        self.assertEqual(pet.boxes[0][0], keys[0])
+        self.assertIsInstance(pet.mind.scene, scenes.Startle)
+        pet.mind.scene = pet.mind.errand = None
+        pet.mind.on = pet.mind.floor
+        to = pet.mind.icons[0]
+        pet.mind.x = to.x + 150
+        pet.mind.scene = scenes.Lasso(pet.mind, to)
+        self.run_for(.3)
+        self.assertGreater(pet.height(), usual.height())
+        self.assertTrue(pet.grab().toImage().pixelColor(5, 5).alpha() == 0)
+        pet.mind.scene.drop()
+        self.run_for(.2)
+        self.assertEqual(pet.size(), usual)
+        from PySide6.QtCore import QPoint
+        at = [QPoint(320, 220)]
+        with mock.patch.object(things, "pressed", lambda: at[0] is not None and len(at) > 1), mock.patch("lovi.pet.roam.QCursor.pos", lambda: at[0]):
+            self.run_for(.1)
+            at.append(1)
+            self.run_for(.1)
+            self.assertIsNone(pet.mind.drag)                             # просто нажали
+            at[0] = QPoint(420, 260)
+            self.run_for(.1)
+            self.assertIsNotNone(pet.mind.drag)
+            at.pop()
+            self.run_for(.1)
+            self.assertIsNone(pet.mind.drag)
 
     def test_broken_settings(self):
         path = self.shelf.store.data_dir() / self.shelf.FILE
