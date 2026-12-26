@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 QCoreApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
 from lovi import widgets
+from lovi import mirror
 from lovi.widget import ask, desk, kinds, page, shelf
 
 widgets._still = False           # на серверах анимации выключены
@@ -353,6 +354,25 @@ class Own(unittest.TestCase):
             self.assertFalse(any(a.intersects(b) for n, a in enumerate(boxes) for b in boxes[n + 1:]))
             if shot:
                 one.grab().save(shot + f"{size[0]}.png")
+        one.setGeometry(0, 0, 1180, 780)
+        box.resize(1180, 780)
+        box.show()
+        one.show()
+        spin(.4)
+        shop.copy_shot()                                               # снимок для ИИ: все пять размеров на одном листе, и размер возвращается
+        home = shop.size
+        shop.copy_shot()                                               # второй щелчок ничего не ломает
+        spin(12, lambda: shop.shooting is None)
+        sheet = QApplication.clipboard().image()
+        self.assertEqual((sheet.width(), shop.size, shop.stage.size_, shop.waiting), (1500, home, home, True))
+        self.assertGreater(sheet.height(), 1200)
+        self.assertTrue(all(mirror.room(line) for line in ask.LOOKS))
+        if shot:
+            sheet.save(shot + "sheet.png")
+            one.grab().save(shot + "c2.png")
+        QApplication.clipboard().setText(self.TIMER.replace("Таймер", "Таймер два") + " " * 3)
+        spin(4, lambda: "Таймер два" in shop.ready_code)                # исправленный ответ подхватился сам
+        self.assertIn("Таймер два", shop.ready_code)
         shop.start_over()
         spin(.8)
         self.assertFalse(shop.code.isHidden() or shop.ready_code)

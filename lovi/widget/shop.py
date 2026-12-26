@@ -7,9 +7,10 @@ import uuid
 from collections import OrderedDict
 
 from PySide6.QtCore import QBuffer, QByteArray, QEasingCurve, QIODevice, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFontMetricsF, QGuiApplication, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import QColor, QFontMetricsF, QGuiApplication, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QPlainTextEdit, QWidget
 
+from .. import mirror
 from ..hotkey import art
 from ..hotkey.board import blend
 from ..hotkey.panel import LEFT, Flat
@@ -30,7 +31,7 @@ IDEAS = (("Помодоро", "Таймер помодоро: 25 минут ра
          ("До события", "Сколько дней осталось до 1 января, крупно, с названием события", "day"),
          ("Вода за день", "Сколько стаканов воды выпито сегодня из восьми, плюс и минус, вода плещется", "shop:drop"),
          ("Погода", "Погода в моём городе: живое небо, температура и ветер", "sun"),
-         ("Курс", "Курс доллара и евро к тенге, стрелка вверх или вниз за день", "shop:coin"),
+         ("Курс", "Курс доллара и евро к моей валюте, стрелка вверх или вниз за день", "shop:coin"),
          ("Секундомер", "Секундомер с кругами: старт, круг, сброс", "again"),
          ("Мысль дня", "Короткая мысль дня, новая каждый день из встроенного списка", "quote"),
          ("Решить за меня", "Монетка, которая решает за меня: да или нет, красиво крутится", "shop:coin"))
@@ -404,10 +405,23 @@ class Stage(QWidget):
         self.setCursor(Qt.OpenHandCursor if self.shop.part is not None else Qt.ArrowCursor)
 
     # --- вид ---
+    def under(self, p, whole=True):
+        """Стол и подложка плитки: на них ляжет сама страница."""
+        box, page = QRectF(self.rect()), self.shop.page
+        paper, spot = page.paper(), None
+        if whole:
+            scene(p, box, page.clear_paper(), 22)
+        place = QRectF(self.view.geometry()) if self.view is not None else self.ghost()
+        if paper is not None:
+            s = max(box.width() / paper.width(), box.height() / paper.height())
+            spot = QRectF(paper.width() / 2 + (place.x() - box.center().x()) / s, paper.height() / 2 + (place.y() - box.center().y()) / s, place.width() / s, place.height() / s)
+        look = Look(page.desk.state["look"], tones=page.desk.tones())
+        plate(p, place, look, paper, spot, 28)
+        return place, look, paper, spot
+
     def paintEvent(self, _):
         p = painter(self)
         box, page = QRectF(self.rect()), self.shop.page
-        paper = page.paper()
         scene(p, box, page.clear_paper(), 22)
         if self.teaches:
             which, t = self.shop.scene_now()
@@ -415,13 +429,7 @@ class Stage(QWidget):
             veil.addRoundedRect(box, 22, 22)
             p.fillPath(veil, QColor(14, 12, 18, 120))
             return lesson.draw(p, box, which, t)
-        place = QRectF(self.view.geometry()) if self.view is not None else self.ghost()
-        spot = None
-        if paper is not None:
-            s = max(box.width() / paper.width(), box.height() / paper.height())
-            spot = QRectF(paper.width() / 2 + (place.x() - box.center().x()) / s, paper.height() / 2 + (place.y() - box.center().y()) / s, place.width() / s, place.height() / s)
-        look = Look(page.desk.state["look"], tones=page.desk.tones())
-        plate(p, place, look, paper, spot, 28)
+        place, look, *_ = self.under(p, False)
         if self.view is not None:
             if self.birth is not None:
                 if self.birth < self.SEED:
@@ -511,7 +519,10 @@ class Shop(Steps, QWidget):
         self.go = Flat("На рабочий стол", "ok", True, self.finish, 44)
         self.piece = Flat("Показать часть", "crop", slot=self.turn_part, high=44)
         self.fix = Flat("Переделать через ИИ", "copy", slot=self.copy_fix, high=44)
-        for item in (self.paste, self.again, self.hand, self.mend, self.look, self.anew, self.go, self.piece, self.fix):
+        self.show_ai = Flat("Показать ИИ", "image", slot=self.copy_shot, high=44)
+        self.show_ai.setToolTip("Снимок виджета во всех размерах. Вставь его в тот же чат: ИИ увидит, что вышло, и сам исправит")
+        self.shooting = None
+        for item in (self.paste, self.again, self.hand, self.mend, self.look, self.anew, self.go, self.piece, self.fix, self.show_ai):
             item.setParent(self)
         self.clock = QTimer(self)
         self.clock.setSingleShot(True)
@@ -698,6 +709,61 @@ class Shop(Steps, QWidget):
         self.fix.icon_name = "ok"
         self.fix.update()
         QTimer.singleShot(2600, self.fix, lambda: (self.fix.setText("Переделать через ИИ"), setattr(self.fix, "icon_name", "copy"), self.fix.update()))
+
+    # --- снимок для ИИ: плитка сама проходит все размеры ---
+    def copy_shot(self):
+        if self.shooting is not None or not self.found:
+            return
+        self.stage.hurry()
+        self.shooting = {"code": self.ready_code, "home": self.size, "left": list(shelf.SIZES), "got": {}}
+        self.show_ai.setText("Снимаю…")
+        self.sync()
+        self.next_shot()
+
+    def next_shot(self):
+        now = self.shooting
+        if now is None:
+            return
+        if not now["left"] or now["code"] != self.ready_code or not self.isVisible():
+            return self.shots_done()
+        size = now["left"].pop(0)
+        self.stage.show_code(self.ready_code, self.fit_now(size), size)
+        QTimer.singleShot(1100, self, lambda: self.take_shot(size))           # превращение, раскладка и спокойный кадр
+
+    def take_shot(self, size):
+        now = self.shooting
+        if now is None or self.stage.view is None or now["code"] != self.ready_code:
+            return self.shots_done()
+        view, d = self.stage.view, self.stage.devicePixelRatioF()
+        place = QRectF(view.geometry())
+        image = QImage((place.size() * d).toSize(), QImage.Format_RGB32)
+        image.setDevicePixelRatio(d)
+        p = painter(image)
+        p.translate(-place.topLeft())
+        self.stage.under(p)
+        seen = view.grab()
+        p.drawPixmap(place, seen, QRectF(seen.rect()))
+        p.end()
+        w, h = shelf.SIZES[size]
+        image.setDevicePixelRatio(1)
+        now["got"][size] = image.scaled(w * 2, h * 2, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+        self.next_shot()
+
+    def shots_done(self):
+        now, self.shooting = self.shooting, None
+        whole = now is not None and len(now["got"]) == len(shelf.SIZES) and now["code"] == self.ready_code
+        if whole:
+            cell = lambda s: (f"{s}  {shelf.SIZES[s][0]}×{shelf.SIZES[s][1]}", now["got"][s])
+            self.sent, self.waiting = "", True
+            QGuiApplication.clipboard().setImage(mirror.sheet(ask.LOOKS, [[cell("S"), cell("M")], [cell("L"), cell("T")], [cell("X")]]))
+            if self.asked:
+                self.browse(self.asked)
+        if self.found:
+            self.show_it()
+        self.show_ai.setText("Снимок скопирован" if whole else "Показать ИИ")
+        self.show_ai.icon_name = "ok" if whole else "image"
+        QTimer.singleShot(2600, self.show_ai, lambda: (self.show_ai.setText("Показать ИИ"), setattr(self.show_ai, "icon_name", "image"), self.sync()))
+        self.sync()
 
     # --- буфер: ответ уже скопирован, осталось нажать ---
     def sniff(self):
@@ -920,8 +986,9 @@ class Shop(Steps, QWidget):
         self.piece.setText("Уместить" if self.part is not None else "Показать часть")
         self.go.setText("Обновить на столе" if self.edits else "На рабочий стол")
         self.fix.setVisible(bool(good and self.part is None and self.verdict()[2]))
+        self.show_ai.setVisible(good and self.part is None)
         x, y = round(self.right.right()) - 18, self.height() - 60
-        for item in (self.go, self.piece, self.fix):
+        for item in (self.go, self.piece, self.fix, self.show_ai):
             if not item.isHidden():
                 x -= item.width()
                 item.move(x, y)

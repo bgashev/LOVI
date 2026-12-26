@@ -5,6 +5,11 @@
 from .shelf import SIZES
 
 START, REMAKE, TWEAK, REAL = "You are a senior product designer", "Rebuild this widget to fit", "Revise this widget", "Rebuild this widget on real data"
+LOOKS = ("You built this widget without seeing it. This picture is a real screenshot of your code in all sizes. Judge it as a strict art director:",
+         "1) Is the main figure the first thing you see in each size? Is any text cut, pale, too small, touching the edge or lying on something?",
+         "2) Is there an empty quarter, a crooked margin, two left edges instead of one? Do the big sizes really show more than the small ones?",
+         "3) Does the idea read in one second, or is it just a card with text? Then make the metaphor bolder and larger.",
+         "Fix the weakest places, keep what is good, and send the WHOLE file again in one code block, with no other text.")
 CODE = "\n\nCURRENT CODE\n"
 LOOK = {"glass": "frosted glass over the user's wallpaper. Keep the page background fully transparent, the app draws the glass itself. Text is {ink}",
         "black": "a solid {ground} tile without borders or shadows. Text is {ink}",
@@ -66,6 +71,21 @@ FLEXIBILITY
 - Pressing the main figure switches to the next useful view of the same data where that makes sense (today → week, sum → rate).
 - Colours come from CSS variables on :root: --ink, --soft, --accent, --ground. No other place holds a raw colour of the text or the background.
 
+MECHANICS THAT WORK HERE (copy the way it is done, not the look; the layout and the concept are yours)
+```
+<body><main class="stage"><canvas id="art" aria-hidden="true"></canvas><p class="cap">…</p><button class="main" aria-label="…">…</button><p class="more" data-drop="2">…</p></main>
+<style>.stage{{position:relative;width:100%;height:100%;padding:16px;display:grid;gap:4px 12px;color:var(--ink)}} #art{{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}} .stage>*{{min-width:0}}
+html[data-size="S"] .stage{{grid-template:"cap" auto "main" 1fr/1fr}} html[data-size="X"] .stage{{grid-template:"cap more" auto "main more" 1fr/45% 1fr}} /* and M, L, T */</style>
+<script>
+const spring=(x=0,k=170,c=18)=>({{x,to:x,v:0,step(dt){{this.v+=((this.to-this.x)*k-this.v*c)*dt;this.x+=this.v*dt;return Math.abs(this.v)+Math.abs(this.to-this.x)>.002}}}});
+let last=0,on=false;const wake=()=>{{if(!on&&!document.hidden){{on=true;last=0;requestAnimationFrame(loop)}}}};
+function loop(t){{const dt=last?Math.min(.033,(t-last)/1000):.016;last=t;if(draw(dt)&&!document.hidden)requestAnimationFrame(loop);else on=false}} // draw returns true while something moves
+new ResizeObserver(()=>{{const d=devicePixelRatio||1,b=art.getBoundingClientRect();art.width=b.width*d;art.height=b.height*d;wake()}}).observe(art);
+document.addEventListener("visibilitychange",wake);
+(async()=>{{state=await lovi.load()||state;render();try{{await refresh()}}catch(e){{offline()}}}})();
+</script>
+```
+
 TECHNICAL RULES (all mandatory)
 1. One HTML file. CSS in <style>, JavaScript in <script>.
 2. No external files: no libraries, CDNs, web fonts or linked images. fetch and XMLHttpRequest are blocked, data comes only through the method in LIVE DATA.
@@ -116,6 +136,7 @@ Write a first version, then review it as a strict art director and fix what you 
 
 ANSWER
 Return only the finished code in one block, from <!DOCTYPE html> to </html>, with no text before or after it.
+If I later send a picture titled "HOW IT LOOKS IN THE APP", it is a screenshot of your work: look at it carefully, fix what is weak and send the whole file again.
 When I ask for changes later, send the whole file again, not a fragment."""
 
 

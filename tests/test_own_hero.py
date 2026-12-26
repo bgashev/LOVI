@@ -17,6 +17,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 app = QApplication.instance() or QApplication([])
+from lovi import mirror
 from lovi.widget import steps
 from lovi.pet import dream, figure, body, five, kin, looks, own, roam, tell
 
@@ -215,6 +216,11 @@ class Keeping(unittest.TestCase):
         self.assertEqual(own.mine(), [])
         self.assertEqual(len(body.HEROES), body.READY)
 
+    def test_example_act_is_real(self):
+        """Пример занятия из задания сам читается программой и чист."""
+        one = {**copy.deepcopy(tell.FIGURE), "acts": [copy.deepcopy(tell.ACT) for _ in range(5)]}
+        self.assertEqual(kin.flaws(own.read(json.dumps(one))), [])
+
     def test_prompt(self):
         words = tell.rules("сова, которая не выспалась")
         self.assertIn("сова, которая не выспалась", words)
@@ -294,6 +300,10 @@ class Workshop(unittest.TestCase):
             self.shot(f"birth{n}")
         self.wait(.6)
         self.assertTrue(forge.data and forge.scene.birth is None and not forge.go.isHidden())
+        forge.copy_shot()                                          # снимок для ИИ: позы и все занятия по три кадра
+        sheet = QGuiApplication.clipboard().image()
+        self.assertTrue(sheet.width() == 1500 and sheet.height() > 1000 and forge.waiting and all(mirror.room(line) for line in tell.LOOK))
+        forge.waiting = False
         forge.pose = "own0"
         self.wait(.3)
         self.shot("forge1")

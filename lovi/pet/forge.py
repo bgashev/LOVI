@@ -5,7 +5,7 @@ import re
 import time
 
 from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFontMetricsF, QGuiApplication, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFontMetricsF, QGuiApplication, QImage, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QPlainTextEdit, QWidget
 
 from ..hotkey import art
@@ -21,6 +21,7 @@ from ..widget import lesson
 from ..widget.shop import Wide, Wish, scene
 from ..widget.steps import SHUT, Steps
 from ..widgets import T, animate, reduced_motion
+from .. import mirror
 from . import body, dream, kin, looks, own, tell
 
 GAP = 14
@@ -247,9 +248,11 @@ class Forge(Steps, QWidget):
         self.back = Flat("К персонажам", "back", slot=self.left_.emit, high=38)
         self.go = Flat("Выпустить на стол", "ok", True, self.finish, 44)
         self.fix = Flat("Переделать через ИИ", "copy", slot=self.copy_fix, high=44)
+        self.show_ai = Flat("Показать ИИ", "image", slot=self.copy_shot, high=44)
+        self.show_ai.setToolTip("Снимок всех поз и занятий. Вставь его в тот же чат: ИИ увидит, что вышло, и сам исправит")
         self.fond = Flat("", "sun", slot=self.next_ground, high=38)
         self.scene = Scene(self)
-        for item in (self.make, self.paste, self.mend, self.anew, self.back, self.go, self.fix, self.fond):
+        for item in (self.make, self.paste, self.mend, self.anew, self.back, self.go, self.fix, self.show_ai, self.fond):
             item.setParent(self)
         self.clock = QTimer(self)
         self.clock.setSingleShot(True)
@@ -359,8 +362,9 @@ class Forge(Steps, QWidget):
         self.go.setVisible(good)
         self.go.setText("Обновить на столе" if self.edits else "Выпустить на стол")
         self.fix.setVisible(bool(self.faults or self.bad and self.raw))
+        self.show_ai.setVisible(good)
         x = round(self.right.right()) - 18
-        for item in (self.go, self.fix):
+        for item in (self.go, self.fix, self.show_ai):
             if not item.isHidden():
                 x -= item.width()
                 item.move(x, self.height() - 60)
@@ -481,6 +485,35 @@ class Forge(Steps, QWidget):
         self.fix.setText("Скопировано")
         self.fix.icon_name = "ok"
         QTimer.singleShot(2600, self.fix, lambda: (self.fix.setText("Переделать через ИИ"), setattr(self.fix, "icon_name", "copy"), self.sync()))
+        self.sync()
+
+    def shot(self, pose, t, ground, k=2.4):
+        """Один кадр для снимка: персонаж на светлом или тёмном столе."""
+        image = QImage(230, 230, QImage.Format_RGB32)
+        image.fill(QColor(ground))
+        p = QPainter(image)
+        p.translate(115, 196)
+        p.scale(k, k)
+        self.someone(p, t, pose, "flat", k)
+        p.end()
+        return image
+
+    def portrait(self):
+        """Лист для ИИ: позы на двух фонах и каждое занятие в трёх мгновениях."""
+        light, dark, acts = "#F1ECE4", "#1B1A20", self.data["acts"]
+        rows = [[(name, self.shot(key, 2.0, light if n % 2 == 0 else dark, 1.6 if key == "para" else 2.4)) for n, (name, key) in enumerate((("standing", "sit"), ("standing, dark", "sit"), ("walking", "walk"), ("sleeping", "sleep"), ("dancing", "dance"), ("parachute", "para")))]]
+        cells = [(f"{act['name']} {n + 1}/3", self.shot(f"own{i}", act["loop"] * at, light, 1.75)) for i, act in enumerate(acts) for n, at in enumerate((.18, .5, .8))]
+        return mirror.sheet(tell.LOOK, rows + [cells[i:i + 6] for i in range(0, len(cells), 6)])
+
+    def copy_shot(self):
+        """ИИ рисует вслепую: показываем ему, что вышло."""
+        self.sent, self.waiting = "", True
+        QGuiApplication.clipboard().setImage(self.portrait())
+        if self.asked:
+            self.browse(self.asked)
+        self.show_ai.setText("Снимок скопирован")
+        self.show_ai.icon_name = "ok"
+        QTimer.singleShot(2600, self.show_ai, lambda: (self.show_ai.setText("Показать ИИ"), setattr(self.show_ai, "icon_name", "image"), self.sync()))
         self.sync()
 
     def sniff(self):
