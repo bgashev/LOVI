@@ -8,7 +8,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QFile, QRect, QRectF, QSize, Qt, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication, QPainter
-from PySide6.QtWidgets import (QAbstractItemView, QFileDialog, QFrame, QHBoxLayout, QHeaderView,
+from PySide6.QtWidgets import (QAbstractItemView, QFileDialog, QFrame, QHeaderView,
                                QLabel, QMenu, QProgressBar, QScrollArea,
                                QStackedWidget, QStyledItemDelegate, QTreeWidgetItem, QVBoxLayout,
                                QWidget)
@@ -96,7 +96,7 @@ class DiskPage(FullPage):
         self.start_column = QVBoxLayout(inner)
         self.start_column.setContentsMargins(0, 4, 8, 4)
         self.start_column.setSpacing(10)
-        self.start_column.setAlignment(Qt.AlignTop)
+        self.start_column.setAlignment(Qt.AlignVCenter)
         start.setWidget(inner)
         self.stack.addWidget(start)
 
@@ -273,7 +273,7 @@ QHeaderView {{ background: transparent; }}
             return
         self.result, self.dupes = None, None
         while self.start_column.count():
-            widget = self.start_column.takeAt(0).widget()
+            widget = self.start_column.takeAt(0).widget()   # у отступа виджета нет
             if widget:
                 widget.hide()
                 widget.deleteLater()
@@ -287,41 +287,24 @@ QHeaderView {{ background: transparent; }}
         title.setObjectName("head")
         title.setAlignment(Qt.AlignCenter)
         column.addWidget(title)
+        column.addSpacing(8)
         for path, name, total, free in scan.volumes()[:6]:
             plate = Plate("d_disk", name, f"свободно {scan.human(free)} из {scan.human(total)}",
                           (total - free) / total)
             plate.clicked.connect(lambda _=False, path=path: self.run(path))
             column.addWidget(plate)
-        plates = []   # пять кнопок в ряд не влезали и наезжали друг на друга — ставим в два
-        for name, folder, glyph in (("Загрузки", "Downloads", "d_load"),
-                                    ("Рабочий стол", "Desktop", "folder"),
-                                    ("Документы", "Documents", "d_docs"), ("Всё моё", "", "folder")):
-            path = str(Path.home() / folder) if folder else str(Path.home())
-            if os.path.isdir(path):
-                plate = Plate(glyph, name)
-                plate.clicked.connect(lambda _=False, path=path: self.run(path))
-                plates.append(plate)
-        plate = Plate("d_more", "Папка…")
-        plate.clicked.connect(lambda _=False: self.browse())
-        plates.append(plate)
-        for part in (plates[:3], plates[3:]):
-            row = QHBoxLayout()
-            row.setSpacing(8)
-            row.addStretch()
-            for plate in part:
-                row.addWidget(plate)
-            row.addStretch()
-            column.addLayout(row)
         self.start_column.addWidget(middle, 0, Qt.AlignHCenter)
-        hint = QLabel("Ничего не удаляется само. Всё, что уберёшь отсюда, уходит в корзину, "
-                      "а системные папки защищены."
-                      + (" macOS может спросить доступ к папкам: без него они не посчитаются."
+        hint = QLabel(f'Можно разобрать одну <a href="pick" style="color:{T["ac"]}; '
+                      'text-decoration:none">папку</a>. Лишнее уходит в корзину.'
+                      + ("<br>macOS может спросить доступ: без него папки не посчитаются."
                          if sys.platform == "darwin" else ""))
         hint.setObjectName("muted")
-        hint.setWordWrap(True)
+        hint.setTextFormat(Qt.RichText)
+        hint.setTextInteractionFlags(Qt.LinksAccessibleByMouse | Qt.LinksAccessibleByKeyboard)
+        hint.linkActivated.connect(lambda _: self.browse())
         hint.setAlignment(Qt.AlignCenter)
         hint.setFixedWidth(560)
-        hint.setMinimumHeight(44)
+        self.start_column.addSpacing(8)
         self.start_column.addWidget(hint, 0, Qt.AlignHCenter)
         self.basket.clear()
         self.page_index(0)

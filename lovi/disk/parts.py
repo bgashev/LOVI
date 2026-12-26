@@ -246,36 +246,27 @@ class Hero(QWidget):
 
 
 class Plate(QAbstractButton):
-    """Диск или быстрая папка на стартовом экране."""
+    """Диск на стартовом экране."""
 
-    def __init__(self, glyph, title, note="", share=None):
+    def __init__(self, glyph, title, note, share):
         super().__init__()
         self.glyph, self.title, self.note, self.share = glyph, title, note, share
         self.setText(title)
         self.setCursor(Qt.PointingHandCursor)
         self.setAttribute(Qt.WA_Hover)
         self.setFocusPolicy(Qt.TabFocus)
-        if share is None:
-            wide = QFontMetricsF(face(13, 500)).horizontalAdvance(title)
-            self.setFixedSize(int(wide) + 64, 46)
-        else:
-            self.setFixedHeight(66)
+        self.setFixedHeight(66)
 
     def paintEvent(self, _):
         p = painter(self)
         rect = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
-        radius = 22 if self.share is None else 24
+        radius = 24
         flat(p, rect, radius)
         if self.underMouse() or self.hasFocus():
             p.setPen(QPen(QColor(T["ac"]), 1.2))
             p.setBrush(Qt.NoBrush)
             p.drawRoundedRect(rect, radius, radius)
         p.setPen(QColor(T["fg"]))
-        if self.share is None:
-            p.drawImage(QRectF(7, 4, 38, 38), badge("cut:" + self.glyph))
-            p.setFont(face(13, 500))
-            p.drawText(QRectF(48, 0, self.width() - 52, 46), Qt.AlignLeft | Qt.AlignVCenter, self.title)
-            return
         p.drawImage(QRectF(10, 7, 52, 52), badge("cut:" + self.glyph))
         wide = self.width() - 90
         p.setFont(face(15, 700))
