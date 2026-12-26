@@ -953,86 +953,6 @@ class Arc(Scene):
         return out
 
 
-class Piano(Scene):
-    """Клавиши рояля: значок сидит на своей белой клавише. Под мышью клавиша уходит вниз, щелчок выпускает ноту."""
-    tall, zoom = 1.75, 0.0
-
-    def middle(self, v):
-        return v.size * .42 + 14
-
-    def paint(self, p, v):
-        s, out, n = v.size, {}, len(v.keys)
-        if not n:
-            return out
-        xs = [v.x[k] for k in v.keys]
-        half = (s + v.gap) / 2
-        edges = [xs[0] - half, *((a + b) / 2 for a, b in zip(xs, xs[1:])), xs[-1] + half]
-        foot = v.ground - 10
-        top, long = foot - s * 1.45, s * 1.45
-        case = QRectF(edges[0] - 9, top - 11, edges[-1] - edges[0] + 18, long + 17)
-        p.setPen(Qt.NoPen)
-        for grow in (7, 4, 2):
-            p.setBrush(QColor(0, 0, 0, 16))
-            p.drawRoundedRect(case.adjusted(-grow, -grow + 4, grow, grow + 3), 16 + grow, 16 + grow)
-        p.setBrush(QColor("#17141A"))
-        p.drawRoundedRect(case, 16, 16)
-        p.setBrush(QColor("#B8323F"))                                   # полоска сукна над клавишами
-        p.drawRoundedRect(QRectF(edges[0], top - 4, edges[-1] - edges[0], 3), 1.5, 1.5)
-        downs = []
-        for i, key in enumerate(v.keys):
-            since = v.since(key)
-            down = clamp(self.spring(key, "down", max(v.near[key] ** 2.2, 1.6 if since < .16 else 0.0), 260, 21, v.dt), 0, 1.7)
-            downs.append(down)
-            sink = down * 4.5
-            box = QRectF(edges[i] + .8, top, edges[i + 1] - edges[i] - 1.6, long - 5 + sink)
-            white = QLinearGradient(0, top, 0, box.bottom())
-            white.setColorAt(0, QColor("#D9D4CC"))
-            white.setColorAt(.25, QColor("#FBF8F2"))
-            white.setColorAt(1, QColor("#EFEAE0"))
-            shape = QPainterPath()
-            shape.addRoundedRect(box, 6, 6)
-            p.fillPath(shape, white)
-            if down > .05:
-                light = QLinearGradient(0, top, 0, box.bottom())
-                light.setColorAt(0, tone(self.tint(v, key), 0))
-                light.setColorAt(1, tone(self.tint(v, key), .5 * clamp(down)))
-                p.fillPath(shape, light)
-            p.setBrush(QColor(0, 0, 0, 40))                             # торец: чем глубже нажата, тем тоньше
-            p.drawRoundedRect(QRectF(box.left() + 2, box.bottom(), box.width() - 4, max(0.0, 5 - sink)), 2, 2)
-            place = QPointF(v.x[key], foot - self.middle(v) + 10 + sink)
-            self.blend(p, v, key, place, s * .70, clamp(down * 1.5), 0, "#35303A", .84)
-            out[key] = QPointF(v.x[key], place.y()), s
-        p.setPen(Qt.NoPen)
-        wide = min(s * .46, half * .95)
-        for i in range(1, n):                                           # чёрные клавиши: как на рояле, через две и через три
-            if i % 7 in (3, 0):
-                continue
-            box = QRectF(edges[i] - wide / 2, top - 1, wide, long * .44)
-            black = QLinearGradient(box.left(), 0, box.right(), 0)
-            black.setColorAt(0, QColor("#3B3542"))
-            black.setColorAt(.35, QColor("#18151C"))
-            black.setColorAt(1, QColor("#0C0A0F"))
-            p.setBrush(QColor(0, 0, 0, 50))
-            p.drawRoundedRect(box.translated(2, 3), 4, 4)
-            p.setBrush(black)
-            p.drawRoundedRect(box, 4, 4)
-            p.setBrush(QColor(255, 255, 255, 34))
-            p.drawRoundedRect(QRectF(box.left() + 2, box.bottom() - 6, box.width() - 4, 3), 1.5, 1.5)
-        for key in v.keys:
-            since = v.since(key)
-            if since < 1.1:                                             # нота улетает вверх, покачиваясь
-                t = since / 1.1
-                at = QPointF(v.x[key] + math.sin(t * 7) * 7, top - 8 - t * s * 1.2)
-                c = tone(self.tint(v, key), 1 - t * t)
-                p.setPen(QPen(c, 2.2, Qt.SolidLine, Qt.RoundCap))
-                p.drawLine(at + QPointF(4, 0), at + QPointF(4, -15))
-                p.drawLine(at + QPointF(4, -15), at + QPointF(10, -10))
-                p.setPen(Qt.NoPen)
-                p.setBrush(c)
-                p.drawEllipse(at, 5, 3.8)
-        return out
-
-
 class Focus(Scene):
     """Видоискатель: четыре уголка обнимают весь ряд, а под мышью съезжаются на одном значке."""
     tall, zoom = 1.55, 0.0
@@ -1076,7 +996,7 @@ class Focus(Scene):
         return out
 
 
-SCENES = {"piano": Piano, "focus": Focus, "lava": Lava, "rope": Rope, "water": Water, "space": Space, "neon": Neon,
+SCENES = {"focus": Focus, "lava": Lava, "rope": Rope, "water": Water, "space": Space, "neon": Neon,
           "horizon": Horizon, "dots": Dots, "lens": Lens, "string": String, "light": Light, "fold": Fold, "arc": Arc}
 QUIET = ("horizon", "dots", "lens", "string", "light", "fold", "arc", "focus")          # минималистичные
 
