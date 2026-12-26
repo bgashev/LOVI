@@ -15,7 +15,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 APP = QApplication.instance() or QApplication([])
 
 from lovi.notation import model  # noqa: E402
-from lovi.notation.model import Q  # noqa: E402
+from lovi.notation.model import Q, spell  # noqa: E402
 
 
 class Host:
@@ -86,6 +86,50 @@ class Screen(unittest.TestCase):
         self.shot("notes_tone")
         page.tone_btn.click()
         self.assertTrue(page.sounds.isHidden())
+
+    def test_empty_part_is_composed_with_one_click(self):
+        """На пустом стане стоит кнопка: одно нажатие — и партия написана, ещё одно — другой вариант."""
+        from lovi.notation import compose, edit
+        page = self.page
+        page.do(lambda: edit.set_parts(page.score, [("cello", 1)]))
+        APP.processEvents()
+        self.assertFalse(page.invites)                         # сочинять не под что
+        for n, (bass, tune) in enumerate(((48, 76), (45, 72), (41, 69), (43, 71))):
+            t = n * 4 * Q
+            page.do(lambda: edit.put(page.score, 1, 0, t, 4 * Q, [spell(bass, 0), spell(bass + 7, 0)]))
+            page.do(lambda: edit.put(page.score, 0, 0, t, 2 * Q, [spell(tune, 0)]))
+            page.do(lambda: edit.put(page.score, 0, 0, t + 2 * Q, 2 * Q, [spell(tune - 2, 0)]))
+        self.assertEqual(list(page.invites), [2])
+        QTest.qWait(260)
+        self.shot("notes_invite")
+        page.invites[2].click()
+        first = page.notes_of(2)
+        self.assertGreater(len(first), 3)
+        self.assertEqual(page.invites[2].text(), "Другой вариант")
+        QTest.qWait(200)
+        self.shot("notes_invite_done")
+        page.invites[2].click()
+        self.assertNotEqual(page.notes_of(2), first)
+        page.undo()
+        page.undo()
+        self.assertFalse(page.notes_of(2))
+        self.assertEqual(page.invites[2].text(), "Сочинить")
+
+    def test_only_one_panel_at_a_time(self):
+        """Окошки сменяют друг друга: открыто всегда одно, закрытое тает снимком."""
+        page = self.page
+        for go, panel in ((page.toggle_look, page.looks), (page.toggle_song, page.song), (page.toggle_sounds, page.sounds),
+                          (page.toggle_mixer, page.mixer)):
+            go()
+            self.assertEqual([x for x in page.panels if not x.isHidden()], [panel])
+            QTest.qWait(40)
+        QTest.qWait(420)
+        self.assertIsNone(page.mixer.graphicsEffect())         # доехало и стало обычным
+        page.toggle_mixer()
+        self.assertTrue(page.mixer.isHidden())
+        page.toggle_look()
+        page.escape()
+        self.assertTrue(page.looks.isHidden())
 
     def point(self, t, staff, place):
         placed, x = self.page.layout_.spot(t)

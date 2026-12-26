@@ -16,12 +16,13 @@ from ..studio import TOP, FullPage, drop_menu
 from ..toolparts import painter
 from ..voiceparts import cool
 from ..widgets import T
-from . import bandsigns, edit, files, midi_in, soundlook, take, templates
+from . import bandsigns, compose, drift, edit, files, midi_in, soundlook, take, templates
 from ..omr.check import Check
 from .keys_in import KeysIn
 from .model import CREDITS, LEFT, PARTS, Q, RIGHT, STRINGS, TUNING, VOICES, WHOLE, Pitch, Score, at_place, moved, spell
 from .paper import Layout, Press
 from .paper import FIELDS, said
+from .invite import Invite
 from .parts import EDGE, INNER, Looks, Mixer, NoteCard, Signs, Song, Tool, Transport, tiny
 from .sheet import Sheet, dress
 from .sound import Clock, Piano, bowed, gain, notes, pedal_moves
@@ -134,7 +135,7 @@ class NotesPage(FullPage):
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.NoFrame)
         self.scroll.setFocusPolicy(Qt.NoFocus)
-        self.scroll.verticalScrollBar().valueChanged.connect(lambda _: self.place_card())
+        self.scroll.verticalScrollBar().valueChanged.connect(lambda _: (self.place_card(), self.place_invites()))
         self.sheet.pressed.connect(self.on_press)
         self.sheet.dragged.connect(self.on_drag)
         self.sheet.released.connect(self.on_release)
@@ -144,6 +145,7 @@ class NotesPage(FullPage):
         self.linking = ""                            # рисуем лигу мышью: "slur" или "tie"
         self.looping, self.clicking, self.pace = False, False, 1.0
         self.whole = 0.0                             # сколько пьеса длится, с
+        self.invites, self.born = {}, {}              # {стан: кнопка «Сочинить»}; {стан: [вариант, снимок нот]}
         self.card = NoteCard(self)
         self.card.asked.connect(self.on_card)
         self.song = Song(self)
@@ -421,7 +423,6 @@ class NotesPage(FullPage):
         if self.desk is None:
             self.piano.stop()
             self.close_song()
-            self.mixer.hide()
             self.check.hide()
             stats.track("tool.notes.scan")
             self.desk = Desk(self)
@@ -588,6 +589,7 @@ class NotesPage(FullPage):
         self.sheet.goal = self.sheet.ghost = None
         self.whole = Clock(self.score, self.pace).length
         self.sheet.set_layout(self.layout_)
+        self.place_invites()
         self.paint_state()
 
     def names(self, picked=None):
@@ -1175,25 +1177,36 @@ class NotesPage(FullPage):
 
     # --- пьеса -----------------------------------------------------------------------
     def toggle_song(self):
-        if self.song.isHidden():
+        def place():
             self.song.show()
             self.show_song()
-            self.place_card()
-        else:
-            self.close_song()
+        self.flip_panel(self.song, place)
+        self.place_card()
 
     def toggle_sounds(self):
         """Панель «Настройка звука» под своей кнопкой."""
-        if not self.sounds.isHidden():
-            return self.sounds.hide()
-        self.close_song()
         box = self.tone_btn.geometry()
-        self.sounds.show_at(max(box.right(), self.sounds.WIDE + 14), box.bottom() + 10, self.piano.look, self.height())
+        self.flip_panel(self.sounds, lambda: self.sounds.show_at(
+            max(box.right(), self.sounds.WIDE + 14), box.bottom() + 10, self.piano.look, self.height()))
+
+    @property
+    def panels(self):
+        return self.song, self.mixer, self.sounds, self.looks
+
+    def flip_panel(self, one, place):
+        """Открыть окошко или закрыть, если уже открыто. Остальные при этом уходят: на листе всегда одно."""
+        if not one.isHidden():
+            return drift.leave(one)
+        others = [x for x in self.panels if x is not one and not x.isHidden()]
+        for x in others:
+            drift.leave(x, quick=True)
+        place()
+        one.raise_()
+        drift.come(one, 70 if others else 0)
 
     def close_song(self):
-        self.song.hide()
-        self.mixer.hide()
-        self.sounds.hide()
+        for one in self.panels:
+            drift.leave(one)
 
     def show_song(self):
         if self.song.isHidden():
@@ -1276,12 +1289,59 @@ class NotesPage(FullPage):
         if len(self.score.events) < count:
             self.say("Партия с нотами убрана. Вернуть: Ctrl+Z")
 
+    # --- партия одной кнопкой ------------------------------------------------------------
+    def notes_of(self, staff):
+        pair = (0, 1) if staff in (0, 1) else (staff,)
+        return tuple(sorted((e.t, e.d, e.staff, tuple(p.midi for p in e.pitches)) for e in self.score.events if e.staff in pair))
+
+    def lonely(self):
+        """[(стан, свежая ли партия)] — где предложить «Сочинить» или «Другой вариант»."""
+        out = []
+        for staff in self.score.staves:
+            if staff == 1:
+                continue
+            born = self.born.get(self.score.kind(staff))
+            fresh = bool(born) and born[1] == self.notes_of(staff)
+            if (fresh or compose.empty(self.score, staff)) and compose.ready(self.score, staff):
+                out.append((staff, fresh))
+        return out
+
+    def place_invites(self):
+        """Кнопка стоит на пустом стане в верхней строке, которая сейчас видна."""
+        if not self.layout_ or not hasattr(self, "invites"):
+            return
+        busy = self.piano.on or self.taking is not None or self.desk is not None or not self.check.isHidden()
+        want = {} if busy else dict(self.lonely())
+        for staff in [s for s in self.invites if s not in want]:
+            self.invites.pop(staff).leave()
+        if not want:
+            return
+        top = self.scroll.verticalScrollBar().value()
+        rows = [r for r in self.layout_.rows if self.sheet.on_screen(r.page, r.rect).top() >= top - 4] or self.layout_.rows[-1:]
+        placed = rows[0]
+        for staff, fresh in want.items():
+            if staff not in placed.row.order:
+                continue
+            high, low = placed.row.edges[placed.row.order.index(staff)]
+            box = self.sheet.on_screen(placed.page, QRectF(placed.x + placed.row.width, placed.y + high, 1, low - high))
+            item = self.invites.get(staff)
+            if item is None:
+                item = self.invites[staff] = Invite(self.sheet, lambda staff=staff: self.compose(staff))
+            item.put(box, fresh, PARTS[self.score.kind(staff)][1] if staff > 1 else "Рояль")
+
+    def compose(self, staff):
+        """Сочинить партию под то, что уже звучит. Ещё раз — другой вариант."""
+        key = self.score.kind(staff)
+        born = self.born.get(key)
+        seed = born[0] + 1 if born and born[1] == self.notes_of(staff) else 1
+        if self.do(lambda: compose.write(self.score, staff, seed)):
+            self.born[key] = [seed, self.notes_of(staff)]
+            stats.track("tool.notes.compose")
+            self.place_invites()
+
     # --- микшер ----------------------------------------------------------------------
     def toggle_mixer(self):
-        if not self.mixer.isHidden():
-            return self.mixer.hide()
-        self.close_song()
-        self.show_mixer()
+        self.flip_panel(self.mixer, self.show_mixer)
 
     def show_mixer(self):
         setup = self.score.setup
@@ -1743,14 +1803,11 @@ class NotesPage(FullPage):
 
     def toggle_look(self):
         """Плашка «Тема»: лист и программа меняются в одном месте и друг другу не мешают."""
-        if not self.looks.isHidden():
-            return self.looks.hide()
-        self.mixer.hide()
-        self.close_song()
         at = self.look_btn.geometry()
         host = self.box.host
         right = min(self.width() - 16, max(self.looks.WIDE + 16, at.center().x() + self.looks.WIDE / 2))
-        self.looks.show_at(right, at.bottom() + 10, host.settings.get("notes_look", ""), host.settings.get("theme", "system"))
+        self.flip_panel(self.looks, lambda: self.looks.show_at(
+            right, at.bottom() + 10, host.settings.get("notes_look", ""), host.settings.get("theme", "system")))
 
     def sheet_look(self, mode):
         host = self.box.host
@@ -1778,13 +1835,7 @@ class NotesPage(FullPage):
             self.check.shut()
         elif self.taking:
             self.end_take()
-        elif not self.looks.isHidden():
-            self.looks.hide()
-        elif not self.sounds.isHidden():
-            self.sounds.hide()
-        elif not self.mixer.isHidden():
-            self.mixer.hide()
-        elif not self.song.isHidden():
+        elif any(not one.isHidden() for one in self.panels):
             self.close_song()
         elif self.piano.on:
             self.piano.stop()
@@ -1872,6 +1923,7 @@ class NotesPage(FullPage):
         if not self.mixer.isHidden():
             self.show_mixer()
         self.place_card()
+        self.place_invites()
         self.show_song()
 
     def paintEvent(self, event):
