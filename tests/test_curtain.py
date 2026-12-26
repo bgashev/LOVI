@@ -42,29 +42,29 @@ class Opening(unittest.TestCase):
                 seen()
             time.sleep(.003)
 
-    def test_grows_smoothly(self):
-        sizes, shots = [], []
-
-        def look():
-            size = self.w.width(), self.w.height()
-            if not sizes or sizes[-1] != size:
-                sizes.append(size)
-            if os.environ.get("SHOT") and self.tools.curtain is not None and self.tools.curtain.anim and self.tools.curtain.t - (shots[-1] if shots else -1) > .16:
-                shots.append(self.tools.curtain.t)
-                self.w.grab().save(f"{os.environ['SHOT']}open_{len(shots)}.png")
-        start = self.w.width(), self.w.height()
+    def test_size_stays(self):
+        """Инструмент открывается в том окне, какое есть, и после выхода размер тот же."""
+        room = self.w.screen().availableGeometry()
+        least = min(960, room.width()), min(660, room.height())
+        self.w.resize(max(900, least[0]), max(700, least[1]))
+        self.spin(.2)
+        start, sizes = (self.w.width(), self.w.height()), set()
         self.tools.open("dock")
-        self.assertIsNotNone(self.tools.curtain)
-        self.assertEqual((self.w.width(), self.w.height()), start)              # прыжка нет: сначала сборка, потом движение
-        self.spin(1.2, look)
-        self.assertIsNone(self.tools.curtain)
-        self.assertGreater(len(sizes), 5)
-        self.assertLess(max(abs(b[0] - a[0]) for a, b in zip(sizes, sizes[1:])), abs(sizes[-1][0] - start[0]) * .5)      # экран проверки узкий: там окно ужимается
-        page = self.tools.page
-        self.assertGreaterEqual(self.w.width(), min(page.want[0], self.w.screen().availableGeometry().width()))
-        self.assertTrue(page.updatesEnabled())
+        self.spin(1.2, lambda: sizes.add((self.w.width(), self.w.height())))
+        self.tools.back()
+        self.spin(.9, lambda: sizes.add((self.w.width(), self.w.height())))
+        self.assertEqual(sizes, {start})
+
+    def test_too_small_grows_to_least(self):
+        """Окно сжато так, что инструмент не помещается: подрастает только до наименьшего."""
+        self.w.resize(720, 620)
+        self.spin(.2)
+        self.tools.open("dock")
+        self.spin(1.2)
+        room, page = self.w.screen().availableGeometry(), self.tools.page
+        self.assertEqual(self.w.width(), max(720, min(page.least[0], room.width())))
+        self.assertEqual(self.w.height(), max(620, min(page.least[1], room.height())))
         self.assertEqual(page.size(), self.tools.size())
-        self.assertIn("dock", self.tools.awoken)
 
     def test_hurry(self):
         """Нажали другой инструмент или «Назад» посреди движения."""

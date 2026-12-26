@@ -1,8 +1,12 @@
 """QR для телефона: один и тот же мягкий рисунок везде. Соседние клетки слиты, одиночные — точки, уголки скруглены."""
 import math
+import time
 
-from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QPainterPath, QPen
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import QWidget
+
+from .widgets import T, reduced_motion
 
 INK, PAPER = "#161412", "#F6F1EA"             # код всегда тёмный на светлом: так его читает любая камера
 QUIET = 2.6                                    # поле вокруг, в клетках
@@ -96,3 +100,96 @@ def plate(p, box, matrix, radius=None):
     p.setPen(Qt.NoPen)
     draw_code(p, matrix, cell)
     p.restore()
+
+
+def waiting(p, box, t, radius=None):
+    """Код ещё готовится: три «глаза» уже на месте, а между ними из точек расходятся волны цвета программы."""
+    radius = box.width() * .075 if radius is None else radius
+    count = 25
+    cell = box.width() / (count + 2 * QUIET)
+    p.save()
+    p.setRenderHint(p.RenderHint.Antialiasing)
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(PAPER))
+    p.drawRoundedRect(box, radius, radius)
+    p.translate(box.left() + QUIET * cell, box.top() + QUIET * cell)
+    ink, accent, middle = QColor(INK), QColor(T["ac"]), (count - 1) / 2
+    eyes = ((0, 0), (count - 7, 0), (0, count - 7))
+    for row in range(count):
+        for col in range(count):
+            if any(x - 1 <= col < x + 8 and y - 1 <= row < y + 8 for x, y in eyes):
+                continue
+            far = math.hypot(col - middle, row - middle)
+            wave = max(0.0, math.sin(far * .55 - t * 4.2 + ((col * 7 + row * 13) % 5) * .22)) ** 3
+            colour = QColor(*(round(a + (b - a) * wave) for a, b in ((ink.red(), accent.red()), (ink.green(), accent.green()), (ink.blue(), accent.blue()))))
+            colour.setAlphaF(.10 + .85 * wave)
+            p.setBrush(colour)
+            r = cell * (.16 + .32 * wave)
+            p.drawEllipse(QPointF((col + .5) * cell, (row + .5) * cell), r, r)
+    for n, (col, row) in enumerate(eyes):
+        at = QRectF(col * cell, row * cell, 7 * cell, 7 * cell)
+        beat = .5 + .5 * math.sin(t * 3 - n * 1.3)
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(ink, cell))
+        p.drawRoundedRect(at.adjusted(cell / 2, cell / 2, -cell / 2, -cell / 2), 2.1 * cell, 2.1 * cell)
+        p.setPen(Qt.NoPen)
+        p.setBrush(accent if beat > .8 else ink)
+        grow = .25 * cell * beat
+        p.drawRoundedRect(at.adjusted(2 * cell + .25 * cell - grow, 2 * cell + .25 * cell - grow,
+                                      -2 * cell - .25 * cell + grow, -2 * cell - .25 * cell + grow), .95 * cell, .95 * cell)
+    p.restore()
+
+
+class CodeBox(QWidget):
+    """Плашка с QR. Пока кода нет (matrix = None), играет ожидание; пришёл — точки всплывают волной."""
+    BORN = .7      # секунд на появление
+
+    def __init__(self, side):
+        super().__init__()
+        self._matrix, self.since = None, 0.0
+        self.clock = QTimer(self)
+        self.clock.setInterval(33)
+        self.clock.timeout.connect(self.update)
+        self.setFixedSize(side, side)
+
+    @property
+    def matrix(self):
+        return self._matrix
+
+    @matrix.setter
+    def matrix(self, value):
+        if value == self._matrix:
+            return
+        self._matrix, self.since = value, time.monotonic()
+        if self.isVisible():
+            self.clock.start()
+        self.update()
+
+    def showEvent(self, _):
+        self.clock.start()
+
+    def hideEvent(self, _):
+        self.clock.stop()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        box, now = QRectF(self.rect()), time.monotonic()
+        still = reduced_motion()
+        if self._matrix is None:
+            if still:
+                self.clock.stop()
+            waiting(p, box, 0.0 if still else now, 16)
+        else:
+            born = 1.0 if still else (now - self.since) / self.BORN
+            if born >= 1:
+                self.clock.stop()
+                plate(p, box, self._matrix, 16)
+            else:
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(PAPER))
+                p.drawRoundedRect(box, 16, 16)
+                cell = box.width() / (len(self._matrix) + 2 * QUIET)
+                p.translate(QUIET * cell, QUIET * cell)
+                draw_code(p, self._matrix, cell, max(born, .001))
+        p.end()

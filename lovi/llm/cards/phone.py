@@ -12,20 +12,19 @@ from . import kit
 TOOL = {"cam": "webcam", "pad": "touchpad"}
 
 
-class Code(QWidget):
-    """QR-код на белой плитке (так его читает камера и в тёмной теме)."""
+class Code(softcode.CodeBox):
+    """QR-код на белой плитке (так его читает камера и в тёмной теме). Не нужен — на плитке значок телефона."""
 
     def __init__(self):
-        super().__init__()
-        self.matrix = None
-        self.setFixedSize(128, 128)
+        super().__init__(128)
+        self.wanted = False
 
-    def paintEvent(self, _):
+    def paintEvent(self, event):
+        if self.matrix or self.wanted:
+            return super().paintEvent(event)
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.setPen(Qt.NoPen)
-        if self.matrix:
-            return softcode.plate(p, QRectF(self.rect()), self.matrix, 16)
         p.setBrush(kit.inner())
         p.drawRoundedRect(QRectF(self.rect()), 16, 16)
         lens.draw(p, "phone", QRectF(self.rect()).center(), 40, "#9a948c", 1.4)
@@ -202,6 +201,7 @@ class PhoneCard(kit.Card):
             self.speed.set(round(tool.settings.get("speed", 1) * 10))
         self.off_key.setVisible(state != "off")
         self.note.setVisible(state != "off")
+        self.code.wanted = bool(tool and state == "wait")
         self.code.matrix = tool.code.matrix if tool and state in ("wait", "ask") else None
         self.code.update()
         self.link_key.setVisible(state == "wait")

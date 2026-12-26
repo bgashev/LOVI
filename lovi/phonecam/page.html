@@ -74,6 +74,7 @@ async function camera() {
     audio: wantAudio && {echoCancellation:S.echo, noiseSuppression:S.noise, autoGainControl:S.auto, channelCount:1}});
   if (mine !== capturing) { got.getTracks().forEach(t => t.stop()); return; }
   stream = got;
+  watch(got);
   view.srcObject = stream;
   view.className = S.facing === "user" ? "me" : "";
   view.play().catch(() => {});
@@ -213,6 +214,17 @@ function connect() {
     say("Переподключаюсь…"); setTimeout(connect, 700);
   };
 }
+
+// Страницу закрыли или камеру забрала система: говорим об этом сразу, чтобы на компьютере не висел замерший кадр.
+function bye() {
+  if (!allowed) return;
+  allowed = false;
+  const word = JSON.stringify({t:"bye"});
+  if (posting) fetch(base + "/say?id=" + id, {method:"POST", body:word, keepalive:true}).catch(() => {});
+  else if (ws && ws.readyState === 1) ws.send(word);
+}
+addEventListener("pagehide", bye);
+function watch(media) { media.getVideoTracks().concat(media.getAudioTracks()).forEach(t => t.addEventListener("ended", bye)); }
 
 setInterval(() => {
   if (dead || !stream) return;

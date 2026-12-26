@@ -96,7 +96,7 @@ class Halo(QWidget):
     def follow(self):
         owner = self.owner
         full = owner.isMaximized() or owner.isFullScreen() or owner.isMinimized()
-        if not owner.isVisible() or full or getattr(owner, "zoom", None):
+        if not owner.isVisible() or full or getattr(owner, "zoom", None) or getattr(owner, "sizing", False):
             return self.hide()       # пока окно летит, под ним играет снимок: тень была бы сама по себе
         frame = owner.frameGeometry()
         self.setGeometry(frame.adjusted(-REACH, -REACH, REACH, REACH + DEPTH))

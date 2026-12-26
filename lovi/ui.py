@@ -114,6 +114,7 @@ def total_size(files):
     return sum(os.path.getsize(f) for f in files if os.path.isfile(f))
 
 
+START_SIZE = (1180, 780)   # вмещает наименьший размер любого инструмента
 HANDOVER = 700  # мс тишины, после которых пачка из Проводника считается полной
 
 SECTION_PHRASES = ("", "Что во что превратим?", "Ужму до нужного размера", "")
@@ -427,7 +428,6 @@ class Window(QWidget):
         self.viewers, self.pending_view = {}, []  # отдельные окна: просмотрщики, архив, торрент
         self.packing = []
         self.torrents = None  # движок торрентов, запускается по требованию
-        self.grown = None  # размер окна до того, как оно подросло под большой инструмент
         self.bridge = Bridge()
         self.bridge.probed.connect(self.on_probed)
         self.bridge.image.connect(self.on_image)
@@ -460,8 +460,8 @@ class Window(QWidget):
         self.comeback = comeback.Comeback(self)      # файл подержали над нашим значком в панели задач
         self.setWindowIcon(make_icon())
         self.setAcceptDrops(True)
-        self.resize(936, 640)
         self.setMinimumSize(720, 620)
+        self.resize(*self.start_size())
         self.build_home()
         self.converter = Converter(self, self.settings, self.set_option)
         self.converter.compress.connect(self.compress_file)
@@ -1147,33 +1147,27 @@ class Window(QWidget):
         if self.isMaximized() or self.isFullScreen():
             self.setMinimumSize(720, 620)
             return
+        if not full:
+            self.setMinimumSize(720, 620)
+            return
+        # Инструмент открывается в том окне, какое есть. Подрасти оно может в одном случае: человек сам сжал его
+        # так, что инструмент не помещается, и тогда только до наименьшего размера. Обратно само не сжимается.
         room = self.screen().availableGeometry()
-        if full:
-            least = (min(page.least[0], room.width()), min(page.least[1], room.height()))
-            want = (min(max(self.width(), page.want[0]), room.width()),
-                    min(max(self.height(), page.want[1]), room.height()))
-            if self.grown is None:
-                self.grown = self.geometry()
-            if getattr(self.tools, "curtain", None) is None:
-                self.setMinimumSize(*least)
-            if want != (self.width(), self.height()):
-                box = QRect(0, 0, *want)
-                box.moveCenter(self.geometry().center())
-                box.moveLeft(max(room.left(), min(box.left(), room.right() - box.width() + 1)))
-                box.moveTop(max(room.top(), min(box.top(), room.bottom() - box.height() + 1)))
-                cover = getattr(self.tools, "curtain", None)
-                if cover is not None:           # инструмент открывается: окно подрастёт вместе с ним, а не прыжком
-                    cover.grow(self, box)
-                else:
-                    self.setGeometry(box)
-            if getattr(self.tools, "curtain", None) is not None:
-                self.tools.curtain.least = self, least
-        elif self.grown is not None and not (self.section == TOOLS and self.state == "home"):
-            before, self.grown = self.grown, None
-            self.setMinimumSize(720, 620)
-            self.setGeometry(QRect(self.geometry().topLeft(), before.size()))
+        least = (min(page.least[0], room.width()), min(page.least[1], room.height()))
+        cover = getattr(self.tools, "curtain", None)
+        if self.width() >= least[0] and self.height() >= least[1]:
+            self.setMinimumSize(*least)
+            return
+        box = QRect(0, 0, max(self.width(), least[0]), max(self.height(), least[1]))
+        box.moveCenter(self.geometry().center())
+        box.moveLeft(max(room.left(), min(box.left(), room.right() - box.width() + 1)))
+        box.moveTop(max(room.top(), min(box.top(), room.bottom() - box.height() + 1)))
+        if cover is not None:           # инструмент открывается: окно подрастёт вместе с ним, а не прыжком
+            cover.grow(self, box)
+            cover.least = self, least
         else:
-            self.setMinimumSize(720, 620)
+            self.setMinimumSize(*least)
+            self.setGeometry(box)
 
     def compress_file(self, path):
         """Кнопка «Сжать» у готового PDF."""
@@ -4337,6 +4331,21 @@ class Window(QWidget):
         self.set_option("gpu", bool(on))
         self.gpu_switch.set_note(gpu_note(on))
 
+    def start_size(self):
+        """Каким окно было в прошлый раз. В первый раз — таким, чтобы любой инструмент помещался без растягивания."""
+        room = QApplication.primaryScreen().availableGeometry()
+        try:
+            wide, high = (int(v) for v in self.settings.get("window_size"))
+        except (TypeError, ValueError):
+            wide, high = START_SIZE
+        return min(wide, room.width()), min(high, room.height())
+
+    def keep_size(self):
+        box = self.normalGeometry() if self.isMaximized() or self.isFullScreen() else self.geometry()
+        size = [box.width(), box.height()]
+        if size[0] >= 720 and size[1] >= 620 and size != self.settings.get("window_size"):
+            self.set_option("window_size", size)
+
     def set_option(self, key, value):
         self.settings[key] = value
         if key == "folder" and hasattr(self, "field"):
@@ -4897,6 +4906,10 @@ class Window(QWidget):
         else:
             super().keyPressEvent(event)
 
+    def hideEvent(self, event):
+        self.keep_size()
+        super().hideEvent(event)
+
     def closeEvent(self, event):
         if self.zoom:
             self.zoom.finish()
@@ -5124,6 +5137,7 @@ def run():
 
     app.on_file = opened
     def leaving():
+        window.keep_size()
         window.taskdock.look_drafts()
         for view in window.viewers.values():
             view.shutdown()

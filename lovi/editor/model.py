@@ -8,7 +8,37 @@ import os
 from dataclasses import asdict, dataclass, field, fields
 
 FPS = 30
-FORMATS = {"9:16": (1080, 1920), "16:9": (1920, 1080), "1:1": (1080, 1080), "led": (1280, 720)}
+SIDE_MIN, SIDE_MAX = 64, 7680      # свой размер кадра: стороны в этих пределах и чётные (иначе MP4 не соберётся)
+
+
+def own_size(key):
+    """«1920x540» → (1920, 540); не свой размер → None."""
+    wide, sep, high = str(key).partition("x")
+    if not (sep and wide.isdigit() and high.isdigit()):
+        return None
+    size = int(wide), int(high)
+    return size if all(SIDE_MIN <= v <= SIDE_MAX and not v % 2 for v in size) else None
+
+
+def own_key(wide, high):
+    wide, high = (max(SIDE_MIN, min(SIDE_MAX, int(v))) // 2 * 2 for v in (wide, high))
+    return f"{wide}x{high}"
+
+
+class Formats(dict):
+    """Готовые форматы по именам, а свой размер читается из самого ключа."""
+
+    def __missing__(self, key):
+        size = own_size(key)
+        if size is None:
+            raise KeyError(key)
+        return size
+
+    def __contains__(self, key):
+        return super().__contains__(key) or own_size(key) is not None
+
+
+FORMATS = Formats({"9:16": (1080, 1920), "16:9": (1920, 1080), "1:1": (1080, 1080), "led": (1280, 720)})
 TRACKS = ("text2", "text", "over2", "over", "main", "sound", "sound2")  # сверху вниз, как на экране
 LAYERS = ("over", "over2", "text", "text2")                               # что поверх главной дорожки, снизу вверх
 SPEEDS = (.25, .5, .75, 1.0, 1.25, 1.5, 2.0, 4.0)

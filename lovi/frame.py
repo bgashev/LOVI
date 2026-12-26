@@ -325,13 +325,25 @@ class Grip(QWidget):
     def mousePressEvent(self, event):
         handle = self.window().windowHandle()
         if event.button() == Qt.LeftButton and handle:
-            if sys.platform == "win32" and getattr(self.window(), "corner_way", "smooth") == "smooth":     # мелькают только прозрачные окна
-                window = self.window()
+            window = self.window()
+            # Прозрачное окно на Windows тянем сами: система меняет рамку раньше, чем программа успевает
+            # нарисовать кадр, и край с кнопками окна обрезается.
+            ours = sys.platform == "win32" and getattr(window, "corner_way", "smooth") == "smooth"
+            if ours and not is_full(window):
                 if getattr(window, "steady", None) is None:
                     window.steady = Steady(window)
                 window.steady.begin()
-            if not handle.startSystemResize(self.edges):  # macOS так не умеет: тянем сами
-                self.held = (event.globalPosition().toPoint(), self.window().geometry())
+            if ours and not is_full(window) or not handle.startSystemResize(self.edges):  # macOS так не умеет
+                self.held = (event.globalPosition().toPoint(), window.geometry())
+                self.sizing(True)
+
+    def sizing(self, on):
+        """Пока тянут, тень убрана: это отдельное окно, и она отставала бы на кадр."""
+        window = self.window()
+        window.sizing = on
+        halo = getattr(window, "halo", None)
+        if halo is not None:
+            halo.follow()
 
     def mouseMoveEvent(self, event):
         if not self.held:
@@ -346,11 +358,14 @@ class Grip(QWidget):
         goal, self.goal = self.goal, None
         if goal is not None and goal != self.window().geometry():
             self.window().setGeometry(goal)
+            self.window().repaint()     # кадр сразу, а не когда-нибудь: следующий шаг только после него
 
     def mouseReleaseEvent(self, _):
         self.beat.stop()
         self.follow()
-        self.held = None
+        if self.held:
+            self.held = None
+            self.sizing(False)
 
 
 def resized(box, dx, dy, edges, smallest):

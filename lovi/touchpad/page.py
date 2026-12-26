@@ -33,22 +33,9 @@ def own_addresses():
     return bridge.addresses()
 
 
-class Code(QWidget):
+class Code(softcode.CodeBox):
     def __init__(self):
-        super().__init__()
-        self.matrix = None
-        self.setFixedSize(180, 180)
-
-    def paintEvent(self, _):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        p.setPen(Qt.NoPen)
-        if self.matrix:
-            softcode.plate(p, QRectF(self.rect()), self.matrix, 16)
-        else:
-            p.setBrush(QColor(T["soft"]))
-            p.drawRoundedRect(QRectF(self.rect()), 16, 16)
-        p.end()
+        super().__init__(180)
 
 
 class Phone(QWidget):
