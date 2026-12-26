@@ -1,78 +1,110 @@
-"""Ползунок на своей плашке. Отдельным файлом: его берут экраны, которые грузятся раньше toolbox."""
-from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QPainter
+"""Плавная смена раздела: прежний уезжает и тает, карточки нового въезжают одна за другой.
 
-from .editor.controls import Ticks
-from .parts import font
-from .showcase import glass_lens
-from .toolparts import heading, painter
-from .voiceparts import badge, fill, flat
-from .widgets import T
+Оба вида сняты заранее, поэтому в самом движении экран ничего не считает и кадры не теряются.
+Порядок: move = Glide.catch(page, area, way) → перестроить страницу → move.go(cards)."""
+from PySide6.QtCore import QEasingCurve, QPointF, QRect, QRectF, Qt
+from PySide6.QtGui import QColor, QPainter, QRegion
+from PySide6.QtWidgets import QWidget
+
+from .smart import halt
+from .widgets import T, animate, reduced_motion
+
+LONG, FAR, WAIT = 340, 38, .07           # мс; на сколько точек едет; насколько каждая карточка позже прошлой
 
 
-class Glide(Ticks):
-    """Настройка на своей плашке: стеклянный значок, число и ползунок «Стекло»."""
+def ease(t):
+    t = max(0.0, min(1.0, t))
+    return 1 - (1 - t) ** 3
 
-    def __init__(self, glyph, *args):
-        super().__init__(*args)
-        self.glyph = glyph
-        self.setFixedHeight(62)
-        self.setCursor(Qt.PointingHandCursor)
 
-    def track(self):
-        return QRectF(166, 14, max(self.width() - 182, 60), 34)
+class Glide(QWidget):
+    @classmethod
+    def catch(cls, page, area, way=1, above=()):
+        """Снять прежний вид. None, если двигать незачем. above — что остаётся поверх, например сами вкладки."""
+        if not page.isVisible() or reduced_motion() or page.window().isMinimized():
+            return None
+        return cls(page, QRect(area), way, above)
 
-    def at(self, x):
-        area = self.track()
-        share = (x - area.x() - 23) / (area.width() - 46)
-        return self.low + min(max(share, 0.0), 1.0) * (self.high - self.low)
+    def __init__(self, page, area, way, above):
+        super().__init__(page)
+        self.page, self.way, self.above, self.t, self.anim, self.now, self.parts = page, way, above, 0.0, None, None, []
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WA_OpaquePaintEvent)               # под нами ничего не перерисовывается
+        self.setGeometry(area)
+        self.was = self.shot()                                  # нажали посреди движения: продолжаем с того, что видно
+        old, page.gliding = getattr(page, "gliding", None), self
+        if old is not None:
+            old.leave()
+        self.show()
+        self.lift()
 
-    def mousePressEvent(self, event):
-        x = event.position().x()
-        if event.button() != Qt.LeftButton or x < self.track().x() - 6:
-            return
-        if not event.modifiers() & Qt.ShiftModifier:
-            self.set(self.at(x))
-        self.grab = (x, self.value)
+    def shot(self):
+        window = self.page.window()
+        spot = QRect(self.page.mapTo(window, self.geometry().topLeft()), self.size())
+        return window.grab(spot)
 
-    def mouseMoveEvent(self, event):
-        if self.grab is None:
-            return
-        x = event.position().x()
-        fine = .1 if event.modifiers() & Qt.ShiftModifier else 1.0
-        last, value = self.grab
-        value += (x - last) / (self.track().width() - 46) * (self.high - self.low) * fine
-        value = min(max(value, self.low), self.high)
-        self.grab = (x, value)
-        self.set(value)
+    def lift(self):
+        self.raise_()
+        for item in self.above:
+            item.raise_()
+
+    def go(self, cards=()):
+        """Страница уже новая. cards — прямоугольники карточек в координатах страницы, сверху вниз."""
+        self.hide()
+        self.now = self.shot()
+        here = self.rect()
+        self.parts = [q for one in cards if not (q := QRect(one).translated(-self.pos()).intersected(here)).isEmpty()][:12]
+        self.show()
+        self.lift()
+        self.anim = animate(self, 0.0, 1.0, LONG, self.turn, QEasingCurve.Linear, self.over)
+
+    def turn(self, value):
+        self.t = value
+        self.update()
+
+    def over(self):
+        if getattr(self.page, "gliding", None) is self:
+            self.page.gliding = None
+        self.leave()
+
+    def leave(self):
+        halt(self.anim)
+        self.hide()
+        self.deleteLater()
+
+    def piece(self, p, box, x):
+        k = self.now.devicePixelRatio()
+        p.drawPixmap(QRectF(box).translated(x, 0), self.now, QRectF(box.x() * k, box.y() * k, box.width() * k, box.height() * k))
 
     def paintEvent(self, _):
-        p = painter(self)
+        p = QPainter(self)
+        if self.now is None:
+            return p.drawPixmap(0, 0, self.was)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
-        flat(p, QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 22)
-        p.drawImage(QRectF(10, 9, 43, 43), badge(self.glyph))
-        p.setFont(heading(14))
-        p.setPen(QColor(T["ac" if self.hasFocus() else "fg"]))
-        p.drawText(QRectF(64, 12, 100, 20), Qt.AlignLeft | Qt.AlignVCenter,
-                   self.show_value(self.value))
-        p.setFont(plain(11))
-        p.setPen(QColor(T["mu"]))
-        name, _, limit = self.name.partition(" · ")
-        p.drawText(QRectF(64, 33, 100, 18), Qt.AlignLeft | Qt.AlignVCenter, name)
-        area = self.track()
-        p.setPen(Qt.NoPen)
-        p.setBrush(fill())
-        p.drawRoundedRect(area, 17, 17)
-        share = (self.value - self.low) / max(self.high - self.low, 1e-6)
-        x = area.x() + 23 + share * (area.width() - 46)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["ac"]))
-        p.drawRoundedRect(QRectF(area.x() + 17, area.center().y() - 2,
-                                 max(x - area.x() - 17, 4), 4), 2, 2)
-        glass_lens(p, QRectF(x - 23, area.y() + 3, 46, area.height() - 6), 14)
+        p.fillRect(self.rect(), QColor(T["bg"]))
+        gone = ease(self.t / .5)
+        if gone < 1:
+            p.setOpacity((1 - gone) ** 1.5)
+            p.drawPixmap(QPointF(-self.way * FAR * .7 * gone, 0), self.was)
+        last = max(0, len(self.parts) - 1)
+        step = min(WAIT, .35 / last) if last else 0
+        rest = QRegion(self.rect())
+        for part in self.parts:
+            rest -= QRegion(part)
+        p.save()
+        p.setClipRegion(rest)
+        come = ease((self.t - .12) / .7)
+        p.setOpacity(come)
+        self.piece(p, self.rect(), 0 if self.parts else self.way * FAR * (1 - come))
+        p.restore()
+        for n, part in enumerate(self.parts):
+            come = ease((self.t - .1 - n * step) / (.9 - last * step))
+            p.setOpacity(come)
+            self.piece(p, part, self.way * FAR * (1 - come))
 
 
-def plain(size):
-    face = font(size, False)
-    face.setWeight(QFont.Medium)
-    return face
+def stay(page):
+    """Окно тянут или меняют тему посреди движения: сразу показать готовое."""
+    old = getattr(page, "gliding", None)
+    if old is not None:
+        old.over()
