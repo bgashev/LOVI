@@ -1,0 +1,507 @@
+"""Widget: галерея готовых виджетов и мастерская своих."""
+import base64
+import time
+import uuid
+
+from PySide6.QtCore import QBuffer, QByteArray, QEasingCurve, QIODevice, QPoint, QPointF, QRect, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QGuiApplication, QImage, QPixmap, QPainter, QLinearGradient, QPainterPath, QPen
+from PySide6.QtWidgets import QLineEdit, QPlainTextEdit, QWidget
+
+from .. import pageturn, voiceparts
+from ..hotkey import art
+from ..hotkey.board import blend
+from ..hotkey.panel import LEFT, Flat, Flip, scroller
+from ..pace import tune
+from ..studio import TOP, FullPage, menu, text
+from ..toolparts import painter
+from ..voiceparts import cool, header, place_header
+from ..widgets import T, animate, reduced_motion
+from . import ask, shelf
+from ..pet import signs  # noqa: F401  значки вкладок и стилей
+from .desk import plate, shared
+from .kinds import KINDS, Look
+from .shop import Shop, scene
+from .styles import inks
+
+SIDE, GAP = 22, 14
+
+
+class Gallery(QWidget):
+    """Карточки: живой пример в выбранном виде, название, размеры и «поставить»."""
+    put = Signal(str, str)
+    put_mine = Signal(str)
+    forget = Signal(str)
+    HIGH, STAGE = 262, 196
+
+    def __init__(self, page):
+        super().__init__(page)
+        self.page, self.hot, self.pick, self.demos = page, None, {}, {k: kind(page.box.host, {}, True) for k, kind in KINDS.items()}
+        self.shots, self.flash, self.phase = {}, {}, 0.0
+        self.frozen, self.until, self.beat = None, 0.0, 0.0
+        self.alive = QTimer(self)            # карточка под мышью живёт, остальные стоят
+        tune(self.alive)
+        self.alive.timeout.connect(self.live)
+        self.setMouseTracking(True)
+        self.setAccessibleName("Галерея виджетов")
+
+    def items(self):
+        return [("mine", m) for m in self.page.desk.state["mine"]] + [("kind", KINDS[k]) for k in KINDS]
+
+    def columns(self):
+        return max(2, min(4, self.width() // 300))
+
+    def fit(self):
+        n, c = len(self.items()), self.columns()
+        self.setFixedHeight(-(-n // c) * (self.HIGH + GAP) + 6)
+        self.update()
+
+    def resizeEvent(self, _):
+        self.fit()
+
+    def cell(self, n):
+        c = self.columns()
+        w = (self.width() - (c - 1) * GAP) / c
+        return QRectF(n % c * (w + GAP), n // c * (self.HIGH + GAP), w, self.HIGH)
+
+    def size_of(self, item):
+        sort, one = item
+        return one["s"] if sort == "mine" else self.pick.get(one.key, one.sizes[0] if one.key in ("clock", "mic") else one.sizes[-1] if one.key == "pcs" else one.sizes[0])
+
+    def zones(self, n, item):
+        """Размеры и кнопка «поставить» внутри карточки."""
+        box, (sort, one) = self.cell(n), item
+        out, x = {"add": QRectF(box.right() - 52, box.bottom() - 52, 38, 38)}, box.right() - 60
+        if sort == "mine":
+            out["gone"] = QRectF(box.right() - 40, box.top() + 14, 26, 26)
+            return out
+        for size in reversed(one.sizes) if len(one.sizes) > 1 else ():
+            w = 62 if size == "T" else 34
+            x -= w
+            out["s:" + size] = QRectF(x, box.bottom() - 48, w, 30)
+            x -= 4
+        return out
+
+    def hit(self, at):
+        for n, item in enumerate(self.items()):
+            if self.cell(n).contains(at):
+                return n, next((k for k, b in self.zones(n, item).items() if b.contains(at)), "")
+        return None
+
+    def mouseMoveEvent(self, event):
+        hot = self.hit(event.position())
+        if hot != self.hot:
+            if not hot or not self.hot or hot[0] != self.hot[0]:
+                self.phase = 0.0
+            self.hot = hot
+            if hot and not reduced_motion():
+                self.alive.start()
+            self.setCursor(Qt.PointingHandCursor if hot else Qt.ArrowCursor)
+            self.setToolTip({"add": "Поставить на стол", "gone": "Удалить из своих"}.get(hot[1], "") if hot else "")
+            self.update()
+
+    def leaveEvent(self, _):
+        self.hot = None
+        self.alive.stop()
+        self.update()
+
+    def live(self):
+        if not self.hot or not self.isVisible():
+            return self.alive.stop()
+        now = time.monotonic()
+        self.phase, self.beat = self.phase + min(.05, now - self.beat), now
+        self.update(self.cell(self.hot[0]).toAlignedRect())
+
+    def mouseReleaseEvent(self, event):
+        found = self.hit(event.position())
+        if not found or event.button() != Qt.LeftButton:
+            return
+        n, key = found
+        sort, one = self.items()[n]
+        if key.startswith("s:"):
+            self.pick[one.key] = key[2:]
+            return self.update()
+        if key == "gone":
+            return self.forget.emit(one["id"])
+        self.put_mine.emit(one["id"]) if sort == "mine" else self.put.emit(one.key, self.size_of((sort, one)))
+
+    def lit(self, name):
+        """Поставили: кнопка на миг становится галочкой."""
+        self.flash[name] = time.monotonic() + 1.4
+        self.update()
+        QTimer.singleShot(1450, self, self.update)
+
+    def freeze(self):
+        """Страница въезжает: карточки рисуем один раз и двигаем готовую картинку, иначе въезд дёргается."""
+        self.frozen, self.until = None, time.monotonic() + .5
+
+    def paintEvent(self, event):
+        if time.monotonic() < self.until:
+            if self.frozen is None or self.frozen[0] != self.size():
+                ratio = self.devicePixelRatioF()
+                seen = self.visibleRegion().boundingRect().united(event.rect())
+                shot = QPixmap(round(seen.width() * ratio), round(seen.height() * ratio))
+                shot.setDevicePixelRatio(ratio)
+                shot.fill(Qt.transparent)
+                p = painter(shot)
+                p.translate(-seen.topLeft())
+                self.draw(p, seen)
+                p.end()
+                self.frozen = self.size(), seen, shot
+                QTimer.singleShot(520, self, self.thaw)
+            if self.frozen[1].contains(event.rect()):
+                p = QPainter(self)
+                p.drawPixmap(self.frozen[1].topLeft(), self.frozen[2])
+                return p.end()
+        p = painter(self)
+        self.draw(p, event.rect())
+
+    def thaw(self):
+        if self.frozen is not None and time.monotonic() >= self.until:
+            self.frozen = None
+            self.update()
+
+    def draw(self, p, area):
+        look_name, paper, clear, tones = self.page.desk.state["look"], self.page.paper(), self.page.clear_paper(), self.page.desk.tones()
+        for n, item in enumerate(self.items()):
+            box = self.cell(n)
+            if not box.intersects(QRectF(area)):
+                continue
+            (sort, one), size = item, self.size_of(item)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(T["card"]))
+            p.drawRoundedRect(box, 26, 26)
+            stage = QRectF(box.left() + 8, box.top() + 8, box.width() - 16, self.STAGE)
+            scene(p, stage, clear)
+            w, h = shelf.SIZES[size]
+            k = min(1.0, (stage.width() - 28) / w, (stage.height() - 24) / h)
+            on = self.hot and self.hot[0] == n
+            look = Look(look_name, sort == "kind" and one.hero, self.page.desk.state["style"], tones)
+            p.save()
+            p.translate(stage.center().x() - w * k / 2, stage.center().y() - h * k / 2 - (2 if on else 0))
+            p.scale(k, k)
+            inner = QRectF(0, 0, w, h)
+            if paper is not None:
+                s = max(stage.width() / paper.width(), stage.height() / paper.height())
+                spot = QRectF(paper.width() / 2 - w * k / s / 2, paper.height() / 2 - h * k / s / 2, w * k / s, h * k / s)
+            plate(p, inner, look, paper, spot if paper is not None else None)
+            if sort == "mine":
+                shot = self.shot(one)
+                if shot is not None:
+                    path = QPainterPath()
+                    path.addRoundedRect(inner, 28, 28)
+                    p.setClipPath(path, Qt.IntersectClip)
+                    p.drawImage(inner, shot)
+            else:
+                demo = self.demos[one.key]
+                demo.spots, demo.hot, demo.phase = {}, "", self.phase if on else 0.0
+                demo.paint(p, inner, size, look)
+                for name, place, hint, many in demo.fields(inner, size, look.style):
+                    if not many:
+                        text(p, place.adjusted(12, 0, -8, 0), hint, 14, (inks(look.style, one.key) or ("", look.mu))[1], 600, align=LEFT, elide=True)
+            p.restore()
+            zones = self.zones(n, item)
+            room = min(b.left() for key, b in zones.items() if key != "gone") - box.left() - 28
+            name, note = (one["name"] or "Свой виджет", f"твой, {shelf.NAMES[size]}") if sort == "mine" else (one.name, one.note)
+            text(p, QRectF(box.left() + 20, box.bottom() - 51, room, 20), name, 14, T["fg"], 700, align=LEFT, elide=True)
+            text(p, QRectF(box.left() + 20, box.bottom() - 32, room, 18), note, 12, T["mu"], 500, align=LEFT, elide=True)
+            key_id = one["id"] if sort == "mine" else one.key
+            for key, zone in zones.items():
+                hot = self.hot == (n, key)
+                p.setPen(Qt.NoPen)
+                if key == "add":
+                    done = self.flash.get(key_id, 0) > time.monotonic()
+                    p.setBrush(blend(T["ac"], T["fg"], .12 if hot else 0) if on or done else cool())
+                    p.drawEllipse(zone)
+                    art.sign(p, "ok" if done else "plus", zone.adjusted(10, 10, -10, -10), "#FFFFFF" if on or done else T["fg"])
+                elif key == "gone":
+                    if on:
+                        p.setBrush(QColor(20, 18, 17, 230 if hot else 170))
+                        p.drawEllipse(zone)
+                        art.sign(p, "x", zone.adjusted(7, 7, -7, -7), "#FFFFFF")
+                else:
+                    chosen = key[2:] == size
+                    p.setBrush(blend(cool(), T["fg"], .1) if chosen else blend(T["card"], T["fg"], .05 if hot else 0))
+                    p.drawRoundedRect(zone, 15, 15)
+                    text(p, zone, shelf.NAMES[key[2:]], 11.5, T["fg"] if chosen else T["mu"], 700)
+
+    def shot(self, one):
+        if one["id"] not in self.shots:
+            image = QImage.fromData(base64.b64decode(one["shot"])) if one["shot"] else QImage()
+            self.shots[one["id"]] = None if image.isNull() else image
+        return self.shots[one["id"]]
+
+
+class WidgetPage(FullPage):
+    key, title, empty = "widget", "Widget", ""
+    want, least = (1180, 780), (960, 660)
+
+    def __init__(self, box):
+        super().__init__(box)
+        self.consent.hide()
+        self.desk = shared(box.host)
+        self.note, self.where = "", "ready"
+        self.tabs = voiceparts.Marked((("ready", "Готовые", "grid"), ("pet", "Персонаж", "tab:pet"), ("own", "Свой", "code")), "ready", 106)
+        self.tabs.setParent(self)
+        self.tabs.changed.connect(self.turn)
+        # подложка — значками: так вся строка управления помещается на одном уровне даже в узком окне
+        self.looks = voiceparts.Marked([(k, "", "shelf:" + k) for k, _ in shelf.LOOKS], self.desk.state["look"], 42)
+        for item, (_, name) in zip(self.looks.buttons, shelf.LOOKS):
+            item.setToolTip(name)
+            item.setAccessibleName(name)
+        self.looks.setParent(self)
+        self.looks.changed.connect(self.dress)
+        self.styles = voiceparts.Marked([(k, n, "shelf:" + k) for k, n in shelf.STYLES], self.desk.state["style"], 110)
+        self.styles.setParent(self)
+        self.styles.changed.connect(lambda style: self.dress(None, style))
+        self.name_tone()
+        self.shown = Flip("На столе", self.desk.state["on"], self.flip_all)
+        self.shown.setParent(self)
+        self.shown.setToolTip("Спрятать все виджеты разом и вернуть как стояли")
+        self.back_one = Flat("Вернуть", "undo", slot=self.restore, high=38)
+        self.back_one.setParent(self)
+        self.back_one.hide()
+        self.gallery = Gallery(self)
+        self.area = scroller(self.gallery, self)
+        self.shop = self.room = None
+        self.gallery.put.connect(self.put)
+        self.gallery.put_mine.connect(self.put_mine)
+        self.gallery.forget.connect(self.forget)
+        self.desk.changed.connect(self.sync)
+        self.desk.changed.connect(self.summoned)
+        self.sync()
+        QTimer.singleShot(0, self, self.summoned)
+
+    def paper(self):
+        screen = self.screen() or QGuiApplication.primaryScreen()
+        return self.desk.paper.under(screen)
+
+    def clear_paper(self):
+        return self.desk.paper.clear(self.screen() or QGuiApplication.primaryScreen())
+
+    # --- разметка ---
+    def arrange(self):
+        if not hasattr(self, "shop"):
+            return
+        place_header(self, TOP, SIDE)
+        w, h = self.width(), self.height()
+        # одна строка: слева стиль, посередине вкладки, справа подложка и тема
+        ready, line = self.where == "ready", TOP + 56
+        self.styles.setVisible(ready)
+        self.styles.move(SIDE, line)      # вкладки стоят на одном месте во всех разделах, даже если соседей сейчас нет
+        self.looks.setVisible(self.where != "pet")
+        self.tone.setVisible(self.where != "pet")
+        self.tone.move(w - SIDE - self.tone.width(), line)
+        self.looks.move(self.tone.x() - 8 - self.looks.width(), line)
+        wide = self.tabs.width()                    # узко: вкладки сдвигаются, чтобы соседи не задели
+        middle = max(SIDE + self.styles.width() + 10, min((w - wide) // 2, self.looks.x() - 10 - wide))
+        self.tabs.move(middle, line)
+        top = TOP + 108
+        self.area.setGeometry(SIDE, top, w - 2 * SIDE + 8, h - top - 62)
+        self.gallery.setFixedWidth(w - 2 * SIDE - 6)
+        self.shown.setGeometry(SIDE + 6, h - 50, 150, 34)
+        self.back_one.move(w - SIDE - self.back_one.width(), h - 52)
+        if self.room:
+            self.room.setGeometry(SIDE, line, w - 2 * SIDE, h - line - 62)
+            self.tabs.raise_()              # вкладки стоят в одной строке со стилем и характером
+        if self.shop:
+            self.shop.setGeometry(SIDE, top, w - 2 * SIDE, h - top - 62)
+
+    def paintEvent(self, _):
+        p = painter(self)
+        if self.where != "pet" and self.looks.x() - self.tabs.geometry().right() > 98:      # слово, если перед значками есть место
+            text(p, QRectF(self.looks.x() - 98, self.looks.y(), 86, self.looks.height()), "Подложка", 13, T["mu"], 600, align=Qt.AlignRight | Qt.AlignVCenter)
+        header(p, self.title, self.status(), TOP, SIDE, self.width() - 2 * SIDE - 70)
+        text(p, QRectF(SIDE + 180, self.height() - 50, self.width() - 2 * SIDE - 330, 34), self.note or ("На столе его можно взять мышью и кинуть. Правый клик откроет меню" if self.where == "pet" else "На столе виджет можно таскать. Наведи мышь, чтобы поменять размер или убрать"), 12, T["ac"] if self.note else T["mu"], 500,
+             align=LEFT, elide=True)
+
+    def status(self):
+        if self.where == "pet":
+            from ..pet import body, roam
+            kept = self.desk.state["pet"]
+            return f"По столу гуляет {body.HEROES[roam.index(kept['who'])].name}" if kept["on"] else "Персонаж спрятан"
+        n = len(self.desk.state["all"])
+        return "Поставь первый виджет" if not n else f"На столе: {n}" if self.desk.state["on"] else f"Спрятано: {n}"
+
+    def retheme(self):
+        pageturn.stay(self)
+        super().retheme()
+        if self.shop:
+            self.shop.dress()
+            self.shop.sync()
+        if self.room and self.room.forge:
+            self.room.forge.dress()
+        self.gallery.update()
+
+    def sync(self):
+        self.shown.blockSignals(True)
+        pet = self.where == "pet"
+        on = self.desk.state["pet"]["on"] if pet else self.desk.state["on"]
+        self.shown.setText("Гуляет" if pet else "На столе")
+        self.shown.setToolTip("Выпустить персонажа на стол или спрятать" if pet else "Спрятать все виджеты разом и вернуть как стояли")
+        self.shown.setChecked(on)
+        self.shown.t = float(on)
+        if self.room:
+            self.room.sync()
+        self.shown.blockSignals(False)
+        self.back_one.setVisible(self.where == "ready" and bool(getattr(self.desk, "gone", None)))
+        self.gallery.fit()
+        self.update()
+
+    def flip_all(self, on):
+        """Тумблер внизу: на вкладке персонажа прячет его, на остальных виджеты."""
+        self.desk.pet_set(on=on) if self.where == "pet" else self.desk.turn(on)
+
+    def turn(self, where):
+        order, move = ("ready", "pet", "own"), None
+        if where != self.where:
+            # вкладки остаются поверх, под ними едет всё остальное вместе со строкой настроек
+            move = pageturn.Glide.catch(self, QRect(0, TOP + 50, self.width(), self.height() - TOP - 50 - 4), 1 if order.index(where) > order.index(self.where) else -1, (self.tabs,))
+        self.where, self.note = where, ""
+        self.make(where)
+        self.area.setVisible(where == "ready")
+        if self.room:
+            self.room.setVisible(where == "pet")
+        self.sync()
+        if self.shop:
+            self.shop.setVisible(where == "own")
+        self.arrange()
+        self.update()
+        if move is not None:
+            at = self.gallery.mapTo(self, QPoint(0, 0))
+            cards = [self.gallery.cell(n).toAlignedRect().translated(at) for n in range(len(self.gallery.items()))] if where == "ready" else []
+            seen = self.area.geometry()
+            move.go([c.intersected(seen) for c in cards if c.intersects(seen)])
+
+    def make(self, where):
+        """Собрать раздел, если его ещё нет."""
+        if where == "own" and self.shop is None:
+            self.shop = Shop(self)
+            self.shop.hide()
+            self.shop.done.connect(self.keep)
+        if where == "pet" and self.room is None:
+            from ..pet.room import Room
+            self.room = Room(self)
+            self.room.hide()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        QTimer.singleShot(900, self, lambda: self.ahead("pet"))
+
+    def ahead(self, where):
+        """Пока человек смотрит галерею, соседние разделы собираются заранее: первое нажатие не ждёт."""
+        if not self.isVisible() or getattr(self, "gliding", None) is not None:
+            return
+        if self.where != where and (self.room if where == "pet" else self.shop) is None:
+            self.make(where)
+            self.arrange()
+        if where == "pet":
+            QTimer.singleShot(500, self, lambda: self.ahead("own"))
+
+    def resizeEvent(self, event):
+        pageturn.stay(self)
+        super().resizeEvent(event)
+
+    def name_tone(self):
+        """Кнопка темы показывает, что выбрано сейчас."""
+        _, words, icon = next(t for t in shelf.TONES if t[0] == self.desk.state["tone"])
+        fresh = Flat(words, icon, slot=self.pick_tone, high=38)
+        if hasattr(self, "tone"):
+            self.tone.deleteLater()
+        self.tone = fresh
+        fresh.setParent(self)
+        fresh.setToolTip("Светлые или тёмные виджеты, отдельно от темы программы")
+        fresh.show()
+
+    def pick_tone(self):
+        now = self.desk.state["tone"]
+        rows = [(words, lambda key=key: self.dress(tone=key), "ok" if key == now else icon) for key, words, icon in shelf.TONES]
+        box = menu(self, [(words, slot, lambda p, place, ink, icon=icon: art.sign(p, icon, place, ink)) for words, slot, icon in rows])
+        box.exec(self.tone.mapToGlobal(self.tone.rect().bottomLeft()) + QPoint(self.tone.width() - box.sizeHint().width(), 6))
+
+    def dress(self, look=None, style=None, tone=None):
+        self.desk.restyle(look, style, tone)
+        if tone:
+            self.name_tone()
+            self.arrange()
+        self.gallery.update()
+        if self.shop:
+            self.shop.stage.update()
+
+    # --- поставить ---
+    def put(self, kind, size):
+        self.note = self.desk.add(kind, size)
+        if not self.note:
+            self.gallery.lit(kind)
+        self.sync()
+
+    def mine(self, name):
+        return next((m for m in self.desk.state["mine"] if m["id"] == name), None)
+
+    def put_mine(self, name):
+        one = self.mine(name)
+        if one is None:
+            return
+        self.note = self.desk.add("html", one["s"], {"name": one["name"], "code": one["code"], "fit": one["fit"], "part": one["part"]})
+        if not self.note:
+            self.gallery.lit(name)
+        self.sync()
+
+    def keep(self, one):
+        """Свой готов: ложится в «Готовые» и сразу на стол."""
+        old, self.shop.edits = self.shop.edits, None
+        if old is not None and old in self.desk.state["all"]:
+            was = old["data"]["code"]
+            self.desk.state["mine"] = [m for m in self.desk.state["mine"] if m["code"] != was]
+            self.desk.state["mine"].insert(0, one)
+            self.desk.rewrite(old, one)
+            self.tabs.select("ready")
+            self.turn("ready")
+            return
+        self.desk.state["mine"].insert(0, one)
+        del self.desk.state["mine"][40:]
+        shelf.save(self.desk.state)
+        self.tabs.select("ready")
+        self.turn("ready")
+        self.put_mine(one["id"])
+        self.area.verticalScrollBar().setValue(0)
+
+    def summoned(self):
+        """На столе нажали «Изменить» у своего виджета."""
+        one, self.desk.wanted = self.desk.wanted, None
+        if one is not None:
+            self.tabs.select("own")
+            self.turn("own")
+            self.shop.take(one)
+
+    def forget(self, name):
+        self.desk.state["mine"] = [m for m in self.desk.state["mine"] if m["id"] != name]
+        shelf.save(self.desk.state)
+        self.note = "Удалил из своих. На столе он останется, пока не уберёшь"
+        self.sync()
+
+    def restore(self):
+        self.desk.back()
+        self.sync()
+
+    # --- общее ---
+    def refresh(self):
+        self.gallery.freeze()
+        super().refresh()
+        self.sync()
+
+    def add(self, paths):
+        pass
+
+    def clear(self):
+        pass
+
+    def browse(self):
+        pass
+
+    def loaded(self):
+        return False
+
+    def shutdown(self):
+        if self.shop and self.shop.ruler:
+            self.shop.ruler.deleteLater()
+            self.shop.ruler = None

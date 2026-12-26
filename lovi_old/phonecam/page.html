@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#161514" media="(prefers-color-scheme: dark)"><meta name="theme-color" content="#f3efe8" media="(prefers-color-scheme: light)"><title>Камера</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+:root{--ac:__AC__;--bg:#161514;--card:#232120;--soft:#2e2b29;--fg:#f4f0ea;--mu:#9d968d;--line:rgba(255,255,255,.08);--glass:rgba(58,54,50,.55);--edge:rgba(255,255,255,.2)}
+@media (prefers-color-scheme:light){:root{--bg:#f3efe8;--card:#fbf8f3;--soft:#ece7de;--fg:#1d1a17;--mu:#857d73;--line:rgba(29,20,10,.08);--glass:rgba(255,255,255,.55);--edge:rgba(255,255,255,.9)}}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:15px/1.4 -apple-system,system-ui,sans-serif}
+body{display:flex;flex-direction:column;gap:12px;padding:env(safe-area-inset-top) 14px calc(env(safe-area-inset-bottom) + 14px);background:radial-gradient(120% 55% at 50% 108%,color-mix(in srgb,var(--ac) 24%,transparent),transparent 70%),var(--bg)}
+header{display:flex;align-items:center;gap:10px;padding:12px 0 0}
+.art{position:relative;flex:none;width:44px;height:44px}
+.art b{position:absolute;right:0;top:0;width:60%;height:60%;border-radius:50%;background:var(--ac)}
+.art i{position:absolute;left:5%;bottom:7%;width:80%;height:72%;border-radius:30%;background:var(--glass);border:1px solid var(--edge);-webkit-backdrop-filter:blur(7px);backdrop-filter:blur(7px);box-shadow:0 5px 12px rgba(0,0,0,.18);display:grid;place-items:center}
+.art svg{width:52%;height:52%}
+h1{margin:0;font-size:18px;font-weight:800;flex:1;white-space:nowrap}
+#pill{display:flex;align-items:center;gap:7px;min-width:0;padding:7px 12px;border-radius:99px;background:var(--card);border:1px solid var(--line);font-size:12px;font-weight:600;color:var(--mu)}
+#pill::before{content:"";flex:none;width:7px;height:7px;border-radius:50%;background:var(--mu);transition:background .3s}
+#pill.live{color:var(--fg)}
+#pill.live::before{background:var(--ac);animation:beat 1.6s ease-out infinite}
+@keyframes beat{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--ac) 70%,transparent)}100%{box-shadow:0 0 0 8px transparent}}
+main{flex:1;position:relative;border-radius:30px;overflow:hidden;background:var(--card);border:1px solid var(--line);min-height:0;box-shadow:0 14px 34px rgba(0,0,0,.16)}
+video{width:100%;height:100%;object-fit:contain}
+video.me{transform:scaleX(-1)}
+#cover{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:24px;text-align:center;background:var(--card)}
+#cover .art{width:132px;height:132px;animation:float 4s ease-in-out infinite}
+@keyframes float{50%{transform:translateY(-7px)}}
+#why{color:var(--mu);font-size:13px;max-width:270px}
+#start{border:0;border-radius:99px;background:var(--ac);color:#fff;padding:17px 46px;font:800 17px system-ui,sans-serif;box-shadow:0 10px 24px color-mix(in srgb,var(--ac) 40%,transparent)}
+#level{display:flex;align-items:center;gap:12px;padding:12px 16px;border-radius:99px;background:var(--card);border:1px solid var(--line)}
+#level svg{flex:none;width:18px;height:18px}
+#meter{flex:1;height:8px;border-radius:4px;background:var(--soft);overflow:hidden}
+#meter i{display:block;height:100%;width:0;border-radius:4px;background:linear-gradient(90deg,color-mix(in srgb,var(--ac) 45%,transparent),var(--ac));transition:width .09s linear}
+nav{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+nav button{display:flex;flex-direction:column;align-items:center;gap:8px;border:1px solid var(--line);border-radius:24px;padding:14px 6px 12px;background:var(--card);color:inherit;font:600 12px system-ui,sans-serif;transition:transform .15s,background .25s,color .25s}
+nav button em{display:grid;place-items:center;width:44px;height:44px;border-radius:50%;background:var(--soft);transition:background .25s,color .25s}
+nav button svg{width:22px;height:22px}
+nav button.on em{background:var(--ac);color:#fff}
+button:active{transform:scale(.95)}
+svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+header,main,#level,nav{transition:opacity .4s}
+</style></head><body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<symbol id="cam" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="3.5"/><path d="M8 7l1.5-3h5L16 7"/><circle cx="12" cy="13.5" r="3.2"/></symbol>
+<symbol id="turn" viewBox="0 0 24 24"><path d="M4.5 11a7.5 7.5 0 0 1 13-4.2L19.5 9M19.5 4v5h-5M19.5 13a7.5 7.5 0 0 1-13 4.2L4.5 15M4.5 20v-5h5"/></symbol>
+<symbol id="micro" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></symbol>
+<symbol id="moon" viewBox="0 0 24 24"><path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z"/></symbol>
+</svg>
+<header><span class="art"><b></b><i><svg><use href="#cam"/></svg></i></span><h1>Камера</h1><span id="pill"><span id="state">Нажми «Начать»</span></span></header>
+<main><video id="view" playsinline muted autoplay></video>
+<div id="cover"><span class="art"><b></b><i><svg><use href="#cam"/></svg></i></span><button id="start">Начать</button><div id="why">Браузер спросит доступ к камере и микрофону.<br>Всё идёт только по твоей сети.</div></div></main>
+<div id="level"><svg><use href="#micro"/></svg><div id="meter"><i></i></div></div>
+<nav><button id="flip"><em><svg><use href="#turn"/></svg></em><span>Сменить камеру</span></button><button id="mute"><em><svg><use href="#micro"/></svg></em><span>Микрофон вкл</span></button><button id="dim"><em><svg><use href="#moon"/></svg></em><span>Погасить</span></button></nav>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const view = $("view"), canvas = document.createElement("canvas"), ctx = canvas.getContext("2d", {alpha:false});
+let id; try { id = localStorage.getItem("lovicam"); } catch (e) {}
+if (!id) { id = Math.random().toString(36).slice(2) + Date.now().toString(36); try { localStorage.setItem("lovicam", id); } catch (e) {} }
+const base = location.pathname.replace(/\/$/, "");
+let S = {mode:"both", facing:"environment", res:"720", fps:"30", quality:6, noise:true, echo:false, auto:true, zoom:1, torch:false};
+let stream = null, audioCtx = null, node = null, source = null, ws = null, audioWs = null;
+let posting = false, allowed = false, dead = false, muted = false, inflight = 0, encoding = false;
+let lastFrame = 0, pingAt = 0, rtt = 0, soundQueue = [], soundBusy = false, capturing = 0, lock = null;
+const say = t => { $("state").textContent = t; $("pill").classList.toggle("live", t.startsWith("Идёт передача")); };
+
+async function camera() {
+  const mine = ++capturing;
+  const wantVideo = S.mode !== "audio", wantAudio = S.mode !== "video";
+  const high = +S.res, size = {480:[854,480], 720:[1280,720], 1080:[1920,1080]}[high];
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  const got = await navigator.mediaDevices.getUserMedia({
+    video: wantVideo && {facingMode:S.facing, width:{ideal:size[0]}, height:{ideal:size[1]}, frameRate:{ideal:+S.fps, max:+S.fps}},
+    audio: wantAudio && {echoCancellation:S.echo, noiseSuppression:S.noise, autoGainControl:S.auto, channelCount:1}});
+  if (mine !== capturing) { got.getTracks().forEach(t => t.stop()); return; }
+  stream = got;
+  view.srcObject = stream;
+  view.className = S.facing === "user" ? "me" : "";
+  view.play().catch(() => {});
+  await microphone();
+  lens();
+  setTimeout(lens, 800);  // фонарик у некоторых телефонов виден не сразу
+}
+
+// зум и фонарик: говорим компьютеру, что умеет камера, и выставляем без перезапуска
+function lens() {
+  const track = stream && stream.getVideoTracks()[0];
+  const caps = track && track.getCapabilities ? track.getCapabilities() : {};
+  if (allowed) tell({t:"caps", zoom: caps.zoom ? [caps.zoom.min, caps.zoom.max] : null, torch: !!caps.torch});
+  const want = {};
+  if (caps.zoom) want.zoom = Math.max(caps.zoom.min, Math.min(caps.zoom.max, S.zoom));
+  if (caps.torch) want.torch = S.torch;
+  if (Object.keys(want).length) track.applyConstraints({advanced:[want]}).catch(() => {});
+}
+
+async function microphone() {
+  if (source) { source.disconnect(); source = null; }
+  if (!stream.getAudioTracks().length) return;
+  if (!node) {
+    // кусок 512 отсчётов ≈ 11 мс
+    const code = "class P extends AudioWorkletProcessor{constructor(){super();this.b=new Int16Array(512);this.n=0}" +
+      "process(i){const c=i[0][0];if(c)for(let k=0;k<c.length;k++){const v=Math.max(-1,Math.min(1,c[k]));this.b[this.n++]=v*32767;" +
+      "if(this.n===512){this.port.postMessage(this.b.slice().buffer);this.n=0}}return true}}registerProcessor('p',P)";
+    await audioCtx.audioWorklet.addModule(URL.createObjectURL(new Blob([code], {type:"application/javascript"})));
+    node = new AudioWorkletNode(audioCtx, "p", {numberOfOutputs:1});
+    const quiet = audioCtx.createGain(); quiet.gain.value = 0;
+    node.connect(quiet).connect(audioCtx.destination);
+    node.port.onmessage = e => sound(e.data);
+  }
+  source = audioCtx.createMediaStreamSource(stream);
+  source.connect(node);
+}
+
+function packet(kind, buffer) {
+  const out = new Uint8Array(buffer.byteLength + 1);
+  out[0] = kind; out.set(new Uint8Array(buffer), 1);
+  return out;
+}
+
+function sound(buffer) {
+  const v = new Int16Array(buffer);
+  let top = 0; for (let k = 0; k < v.length; k += 8) top = Math.max(top, Math.abs(v[k]));
+  $("meter").firstChild.style.width = muted ? "0" : Math.min(100, top / 200) + "%";
+  if (!allowed || muted) return;
+  if (!posting) {
+    if (audioWs && audioWs.readyState === 1 && audioWs.bufferedAmount < 16000) audioWs.send(packet(2, buffer));
+    return;
+  }
+  soundQueue.push(new Uint8Array(buffer));
+  while (soundQueue.length > 8) soundQueue.shift();
+  postSound();
+}
+
+async function postSound() {
+  if (soundBusy || !soundQueue.length) return;
+  soundBusy = true;
+  const parts = soundQueue.splice(0), size = parts.reduce((a, p) => a + p.length, 0);
+  const all = new Uint8Array(size + 1); all[0] = 2;
+  let at = 1; for (const p of parts) { all.set(p, at); at += p.length; }
+  try { await fetch(base + "/up?id=" + id, {method:"POST", body:all}); } catch (e) {}
+  soundBusy = false;
+  postSound();
+}
+
+function grab(now) {
+  requestAnimationFrame(grab);
+  if (!allowed || encoding || S.mode === "audio" || !view.videoWidth) return;
+  if (now - lastFrame < 1000 / +S.fps - 4) return;
+  if (!posting && (!ws || ws.readyState !== 1 || inflight >= 2 || ws.bufferedAmount > 100000)) return;
+  lastFrame = now; encoding = true;
+  const short = +S.res, scale = Math.min(1, short / Math.min(view.videoWidth, view.videoHeight));
+  const w = Math.round(view.videoWidth * scale), h = Math.round(view.videoHeight * scale);
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  ctx.drawImage(view, 0, 0, w, h);
+  canvas.toBlob(async blob => {
+    try {
+      if (!blob || !allowed) return;
+      const data = packet(1, await blob.arrayBuffer());
+      if (posting) await fetch(base + "/up?id=" + id, {method:"POST", body:data});
+      else if (ws.readyState === 1) { inflight++; ws.send(data); }
+    } catch (e) {} finally { encoding = false; }
+  }, "image/jpeg", S.quality / 10);
+}
+
+function tell(message) {
+  if (posting) {
+    return fetch(base + "/say?id=" + id, {method:"POST", body:JSON.stringify(message)})
+      .then(r => r.json()).then(list => list.forEach(got)).catch(() => say("Нет связи с компьютером"));
+  }
+  if (ws && ws.readyState === 1) ws.send(JSON.stringify(message));
+}
+
+function got(m) {
+  if (m.t === "wait") say("Нажми «Разрешить» на компьютере");
+  else if (m.t === "ok" || m.t === "settings") {
+    const before = [S.mode, S.facing, S.res, S.fps, S.noise, S.echo, S.auto].join();
+    S = m.settings;
+    if (m.t === "ok") { allowed = true; inflight = 0; if (!posting) openSound(); tell({t:"rate", v:audioCtx.sampleRate}); say("Идёт передача"); lens(); }
+    if (before !== [S.mode, S.facing, S.res, S.fps, S.noise, S.echo, S.auto].join()) camera().catch(fail);
+    else lens();
+  }
+  else if (m.t === "a") inflight = Math.max(0, inflight - 1);
+  else if (m.t === "pong") { rtt = Math.round(performance.now() - pingAt); if (allowed) say("Идёт передача · " + rtt + " мс"); }
+  else if (m.t === "no") stop("Компьютер отключил телефон");
+  else if (m.t === "busy") stop("Подключился другой телефон");
+  else if (m.t === "off") stop("На компьютере камера выключена");
+  else if (m.t === "gone") { allowed = false; tell({t:"hello", id, touch:true}); }
+}
+
+function stop(text) {
+  dead = true; allowed = false; say(text);
+  if (ws) ws.close();
+  if (audioWs) audioWs.close();
+}
+
+const socket = kind => new WebSocket("wss://" + location.host + base + "/ws?id=" + id + (kind ? "&kind=" + kind : ""));
+
+function openSound() {
+  if (audioWs) audioWs.close();
+  audioWs = socket("audio");
+}
+
+function connect() {
+  let opened = false;
+  ws = socket("");
+  ws.onopen = () => { opened = true; ws.send(JSON.stringify({t:"hello", id, touch:true})); };
+  ws.onmessage = e => got(JSON.parse(e.data));
+  ws.onclose = () => {
+    allowed = false;
+    if (dead) return;
+    if (!opened) { posting = true; tell({t:"hello", id, touch:true}); return; }  // Safari: идём через POST
+    say("Переподключаюсь…"); setTimeout(connect, 700);
+  };
+}
+
+setInterval(() => {
+  if (dead || !stream) return;
+  pingAt = performance.now();
+  tell({t:"ping", rtt});
+}, 700);
+
+function fail(e) {
+  say("Нет доступа");
+  $("cover").style.display = "flex";
+  $("why").textContent = e && e.name === "NotAllowedError" ? "Разреши камеру и микрофон в настройках браузера и обнови страницу." : "Камера не открылась: " + (e && e.message || e);
+}
+
+const awake = async () => { try { lock = await navigator.wakeLock.request("screen"); } catch (e) {} };
+
+$("start").onclick = async () => {
+  if (!navigator.mediaDevices) return fail({message:"браузер не даёт камеру. Открой адрес, начинающийся с https"});
+  audioCtx = audioCtx || new AudioContext({sampleRate:48000, latencyHint:"interactive"});
+  audioCtx.resume();
+  try { await camera(); } catch (e) { return fail(e); }
+  $("cover").style.display = "none";
+  say("Подключаюсь…"); awake(); connect(); requestAnimationFrame(grab);
+};
+$("flip").onclick = () => {
+  S.facing = S.facing === "user" ? "environment" : "user";
+  S.zoom = 1; S.torch = false;
+  tell({t:"set", settings:S});
+  if (stream) camera().catch(fail);
+};
+$("mute").onclick = () => {
+  muted = !muted;
+  $("mute").classList.toggle("on", muted);
+  $("mute").lastElementChild.textContent = muted ? "Микрофон выкл" : "Микрофон вкл";
+};
+let dimmed = false;
+$("dim").onclick = () => { dimmed = true; document.querySelectorAll("header,main,#level,nav").forEach(e => e.style.opacity = ".04"); };
+document.addEventListener("click", e => {
+  if (dimmed && !e.target.closest("#dim")) { dimmed = false; document.querySelectorAll("header,main,#level,nav").forEach(x => x.style.opacity = ""); }
+});
+document.addEventListener("visibilitychange", () => { if (!document.hidden && stream) { awake(); audioCtx.resume(); } });
+</script></body></html>

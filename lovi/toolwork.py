@@ -410,7 +410,7 @@ def unsupported(system=None, release=None):
 
 
 def model_path():
-    return store.data_dir() / "models" / "isnet-general-use.onnx"
+    return store.models_dir() / "isnet-general-use.onnx"
 
 
 def model_ready():
@@ -419,7 +419,7 @@ def model_ready():
 
 def fetched(name, size):
     try:
-        return (store.data_dir() / "models" / name).stat().st_size == size
+        return (store.models_dir() / name).stat().st_size == size
     except OSError:
         return False
 
@@ -444,7 +444,7 @@ def open_net(name):
             made.log_severity_level = 3
             return made
 
-        return device.Net(store.data_dir() / "models" / name, options)
+        return device.Net(store.models_dir() / name, options)
     except Exception as error:
         raise Failed("нейросеть не запустилась: " + str(error)[:100]) from None
 

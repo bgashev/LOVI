@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>TouchPad</title>
+<style>
+:root{--ac:__AC__;--bg:#161514;--card:#232120;--soft:#2e2b29;--fg:#f4f0ea;--mu:#9d968d;--line:rgba(255,255,255,.08);--glass:rgba(58,54,50,.55);--edge:rgba(255,255,255,.2)}
+@media (prefers-color-scheme:light){:root{--bg:#f3efe8;--card:#fbf8f3;--soft:#ece7de;--fg:#1d1a17;--mu:#857d73;--line:rgba(29,20,10,.08);--glass:rgba(255,255,255,.55);--edge:rgba(255,255,255,.9)}}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--fg);font:15px/1.4 -apple-system,system-ui,sans-serif;overscroll-behavior:none;touch-action:none}
+body{display:flex;flex-direction:column;gap:10px;padding:env(safe-area-inset-top) max(12px,env(safe-area-inset-right)) calc(env(safe-area-inset-bottom) + 12px) max(12px,env(safe-area-inset-left));background:radial-gradient(120% 55% at 50% 108%,color-mix(in srgb,var(--ac) 24%,transparent),transparent 70%),var(--bg)}
+header{display:flex;align-items:center;gap:8px;padding-top:12px}
+.art{position:relative;flex:none;width:42px;height:42px}
+.art b{position:absolute;right:0;top:0;width:60%;height:60%;border-radius:50%;background:var(--ac)}
+.art i{position:absolute;left:5%;bottom:7%;width:80%;height:72%;border-radius:30%;background:var(--glass);border:1px solid var(--edge);-webkit-backdrop-filter:blur(7px);backdrop-filter:blur(7px);box-shadow:0 5px 12px rgba(0,0,0,.18);display:grid;place-items:center}
+.art i svg{width:52%;height:52%}
+.name{flex:1;min-width:0;padding-left:2px}
+.name b{display:block;font-size:17px;font-weight:800;white-space:nowrap}
+.status{display:flex;align-items:center;gap:6px;color:var(--mu);font-size:12px;font-weight:600}
+.status span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#dot{flex:none;width:7px;height:7px;border-radius:4px;background:var(--mu);transition:.3s}
+#dot.on{background:#43bc88;box-shadow:0 0 9px #43bc88}
+svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+button{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:46px;background:var(--soft);color:var(--fg);border:1px solid var(--line);border-radius:18px;padding:10px 12px;font:600 14px system-ui,sans-serif;transition:transform .15s,background .2s,color .2s}
+button:active{transform:scale(.94)}
+button:active,button.on{background:var(--ac);color:#fff}
+button svg{width:21px;height:21px}
+header button{width:44px;min-height:44px;padding:0;border-radius:50%;background:var(--card)}
+#pad{flex:1;position:relative;border-radius:30px;background:var(--card);border:1px solid var(--line);overflow:hidden;touch-action:none;box-shadow:0 14px 34px rgba(0,0,0,.16)}
+#hint{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:22px;pointer-events:none;transition:opacity .4s}
+#hint .art{width:110px;height:110px}
+#hint dl{display:grid;grid-template-columns:auto 1fr;gap:9px 12px;align-items:baseline;font-size:12px;color:var(--mu)}
+#hint dt{justify-self:end;padding:3px 9px;border-radius:99px;background:var(--soft);color:var(--fg);font-weight:700;white-space:nowrap}
+.finger{position:absolute;width:82px;height:82px;margin:-41px;border-radius:50%;background:radial-gradient(circle,color-mix(in srgb,var(--ac) 55%,transparent),transparent 70%);pointer-events:none}
+.sheet{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-radius:30px 30px 0 0;border-top:1px solid var(--edge);box-shadow:0 -18px 50px rgba(0,0,0,.3);padding:14px 16px calc(18px + env(safe-area-inset-bottom));transform:translateY(110%);transition:transform .34s cubic-bezier(.2,.9,.2,1);max-height:82%;overflow:auto;touch-action:pan-y;z-index:3}
+.sheet::before{content:"";display:block;width:38px;height:4px;border-radius:2px;background:var(--soft);margin:0 auto 12px}
+.sheet.open{transform:none}
+.sheet h3{font-size:18px;font-weight:800;margin-bottom:14px}
+.sheet>button{width:100%;margin-top:4px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;margin-bottom:6px;border-radius:18px;background:var(--soft);font-size:14px}
+.row input[type=range]{flex:1;min-width:0;height:26px;-webkit-appearance:none;appearance:none;background:linear-gradient(var(--bg),var(--bg)) center/100% 8px no-repeat;border-radius:4px;touch-action:none}
+.row input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:24px;height:24px;border-radius:50%;background:radial-gradient(circle,var(--ac) 34%,#fff 38%);box-shadow:0 2px 8px rgba(0,0,0,.35)}
+.row input[type=checkbox]{-webkit-appearance:none;appearance:none;flex:none;position:relative;width:46px;height:28px;border-radius:14px;background:var(--bg);transition:background .25s}
+.row input[type=checkbox]::after{content:"";position:absolute;left:3px;top:3px;width:22px;height:22px;border-radius:50%;background:#fff;box-shadow:0 2px 5px rgba(0,0,0,.3);transition:left .25s cubic-bezier(.3,1.4,.5,1)}
+.row input[type=checkbox]:checked{background:var(--ac)}
+.row input[type=checkbox]:checked::after{left:21px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px}
+textarea{width:100%;height:96px;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:18px;padding:12px;font-size:16px;-webkit-user-select:text;user-select:text;touch-action:auto;outline:none;resize:none}
+textarea:focus{border-color:var(--ac)}
+#send{background:var(--ac);color:#fff}
+#cover{position:fixed;inset:0;background:var(--bg);display:flex;flex-direction:column;gap:20px;align-items:center;justify-content:center;text-align:center;padding:30px;z-index:5}
+#cover.off{display:none}
+#cover .art{width:132px;height:132px;animation:float 4s ease-in-out infinite}
+@keyframes float{50%{transform:translateY(-7px)}}
+#cover p{color:var(--mu);line-height:1.6;max-width:280px}
+#again{background:var(--ac);color:#fff;border-radius:99px;padding:14px 30px}
+</style></head><body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<symbol id="pointer" viewBox="0 0 24 24"><path d="M6 4l13 7-5.6 1.6L11 18.5z"/></symbol>
+<symbol id="keys" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="3"/><path d="M7 10h.1M11 10h.1M15 10h.1M17.5 10h.1M8 14h8"/></symbol>
+<symbol id="note" viewBox="0 0 24 24"><path d="M9 17.5V5.5l10-2v12"/><circle cx="6.5" cy="17.5" r="2.5"/><circle cx="16.5" cy="15.5" r="2.5"/></symbol>
+<symbol id="tune" viewBox="0 0 24 24"><path d="M4 8h9M17 8h3M4 16h3M11 16h9"/><circle cx="15" cy="8" r="2"/><circle cx="9" cy="16" r="2"/></symbol>
+<symbol id="prev" viewBox="0 0 24 24"><path d="M18 6l-9 6 9 6zM6 6v12"/></symbol>
+<symbol id="play" viewBox="0 0 24 24"><path d="M5 6l8 6-8 6zM17 7v10M20.5 7v10"/></symbol>
+<symbol id="next" viewBox="0 0 24 24"><path d="M6 6l9 6-9 6zM18 6v12"/></symbol>
+</svg>
+<header><span class="art"><b></b><i><svg><use href="#pointer"/></svg></i></span><div class="name"><b>TouchPad</b><div class="status"><i id="dot"></i><span id="state">TouchPad</span></div></div>
+<button data-open="type" aria-label="Клавиатура"><svg><use href="#keys"/></svg></button><button data-open="media" aria-label="Звук"><svg><use href="#note"/></svg></button><button data-open="setup" aria-label="Настройки"><svg><use href="#tune"/></svg></button></header>
+<div id="pad"><div id="hint"><span class="art"><b></b><i><svg><use href="#pointer"/></svg></i></span><dl><dt>1 палец</dt><dd>курсор, касание — клик, дважды и вести — тащить</dd><dt>2 пальца</dt><dd>прокрутка, правый клик, щипок — масштаб</dd><dt>3 пальца</dt><dd>↑ окна · ↓ рабочий стол · ←→ программы</dd><dt>4 пальца</dt><dd>←→ рабочие столы</dd></dl></div></div>
+<div class="sheet" id="type"><h3>Печатать на компьютере</h3><textarea id="text" placeholder="Напиши или надиктуй и отправь"></textarea>
+<div class="grid" style="margin-top:10px"><button id="send">Отправить</button><button data-k="enter">Enter</button><button data-k="back">⌫</button><button data-k="esc">Esc</button><button data-k="tab">Tab</button><button data-k="space">Пробел</button>
+<button data-k="left">←</button><button data-k="up">↑</button><button data-k="right">→</button><button data-k="pageup">PgUp</button><button data-k="down">↓</button><button data-k="pagedown">PgDn</button></div><button data-close>Закрыть</button></div>
+<div class="sheet" id="media"><h3>Звук и презентация</h3><div class="grid">
+<button data-m="prev" aria-label="Назад"><svg><use href="#prev"/></svg></button><button data-m="play" aria-label="Играть"><svg><use href="#play"/></svg></button><button data-m="next" aria-label="Дальше"><svg><use href="#next"/></svg></button>
+<button data-m="quieter">Тише</button><button data-m="mute">Без звука</button><button data-m="louder">Громче</button>
+<button data-k="left">◀ Слайд</button><button data-k="f11">F11</button><button data-k="right">Слайд ▶</button></div><button data-close>Закрыть</button></div>
+<div class="sheet" id="setup"><h3>Настройки</h3>
+<div class="row"><span>Скорость курсора</span><input type="range" min=".5" max="3.5" step=".1" data-s="speed"></div>
+<div class="row"><span>Скорость прокрутки</span><input type="range" min=".3" max="3" step=".1" data-s="scroll"></div>
+<label class="row">Ускорение при резком движении<input type="checkbox" data-s="accel"></label>
+<label class="row">Естественная прокрутка<input type="checkbox" data-s="natural"></label>
+<label class="row">Масштаб щипком<input type="checkbox" data-s="pinch"></label>
+<label class="row">Жесты тремя и четырьмя пальцами<input type="checkbox" data-s="three"></label>
+<label class="row">Вибрация (Android)<input type="checkbox" data-s="haptic"></label>
+<button data-close>Готово</button></div>
+<div id="cover"><span class="art"><b></b><i><svg><use href="#pointer"/></svg></i></span><p id="why">Подключаюсь…</p><button id="again" style="display:none">Подключиться снова</button></div>
+<script>
+"use strict";
+const $=s=>document.querySelector(s), all=s=>document.querySelectorAll(s);
+let S={speed:1.4,accel:true,scroll:1,natural:true,haptic:true,three:true,pinch:true};
+let ws=null, ready=false, stopped=false, retry=0;
+let id="";
+try{id=localStorage.getItem("lovi-pad")||""}catch(e){}
+if(!id){id=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,"0")).join("");try{localStorage.setItem("lovi-pad",id)}catch(e){}}
+const send=m=>{if(ready&&ws.readyState===1)ws.send(JSON.stringify(m))};
+const buzz=n=>{if(S.haptic&&navigator.vibrate)navigator.vibrate(n||8)};
+function cover(text,again){$("#why").textContent=text;$("#cover").classList.toggle("off",!text);$("#again").style.display=again?"":"none"}
+function link(on,text){ready=on;$("#dot").classList.toggle("on",on);$("#state").textContent=text}
+function show(){all("[data-s]").forEach(el=>{el.type==="checkbox"?el.checked=S[el.dataset.s]:el.value=S[el.dataset.s]})}
+function connect(){
+  stopped=false;clearTimeout(retry);
+  ws=new WebSocket("ws://"+location.host+location.pathname+"ws");
+  ws.onopen=()=>ws.send(JSON.stringify({t:"hello",id:id,touch:navigator.maxTouchPoints>1}));
+  ws.onmessage=e=>{const m=JSON.parse(e.data);
+    if(m.t==="wait")cover("Нажми «Разрешить» на компьютере");
+    else if(m.t==="ok"){Object.assign(S,m.settings);show();cover("");link(true,"Подключено")}
+    else if(m.t==="settings"){Object.assign(S,m.settings);show()}
+    else if(m.t==="no"){stopped=true;cover("Компьютер отклонил подключение",true)}
+    else if(m.t==="busy"){stopped=true;cover("Управление перехватило другое устройство",true)}
+    else if(m.t==="off"){stopped=true;cover("TouchPad выключен на компьютере. Открой новый QR-код")}};
+  ws.onclose=()=>{link(false,"Нет связи");if(!stopped){cover("Связь прервалась, подключаюсь…",true);retry=setTimeout(connect,1500)}};
+}
+setInterval(()=>{if(ws&&ws.readyState===1)ws.send('{"t":"ping"}')},5000);
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&!stopped&&ws.readyState>1)connect()});
+$("#again").onclick=connect;
+
+// --- жесты ---
+const pad=$("#pad"), fingers=new Map();
+let g=null, lastTap=0, dragging=false, queue={m:[0,0],s:[0,0]}, momentum=null;
+// Движение уходит сразу, не дожидаясь кадра экрана. Если сеть не успевает, копим и шлём одним куском.
+function flush(){if(ws&&ws.bufferedAmount>0)return;for(const k of ["m","s"]){const q=queue[k];if(q[0]||q[1]){send({t:k,x:+q[0].toFixed(2),y:+q[1].toFixed(2)});queue[k]=[0,0]}}}
+function pump(){flush();requestAnimationFrame(pump)}
+requestAnimationFrame(pump);
+function centre(){let x=0,y=0;fingers.forEach(f=>{x+=f.x;y+=f.y});return [x/fingers.size,y/fingers.size]}
+function spread(){const [a,b]=[...fingers.values()];return Math.hypot(a.x-b.x,a.y-b.y)}
+function stopMomentum(){if(momentum){cancelAnimationFrame(momentum);momentum=null}}
+pad.addEventListener("pointerdown",e=>{
+  e.preventDefault();stopMomentum();
+  try{pad.setPointerCapture(e.pointerId)}catch(_){}
+  const dot=document.createElement("i");dot.className="finger";pad.appendChild(dot);
+  fingers.set(e.pointerId,{x:e.clientX,y:e.clientY,sx:e.clientX,sy:e.clientY,t:e.timeStamp,dot});
+  place(e);$("#hint").style.opacity=0;
+  if(!g){g={start:e.timeStamp,max:1,moved:0,done:false,mode:null,zoom:0,vx:0,vy:0,swipe:[0,0]};
+    if(e.timeStamp-lastTap<260){dragging="armed"}}
+  g.max=Math.max(g.max,fingers.size);
+  if(fingers.size>1){dragging=dragging===true?true:false;g.mode=null}
+  if(fingers.size===2){g.gap=spread();g.c=centre()}
+});
+function place(e){const f=fingers.get(e.pointerId),r=pad.getBoundingClientRect();f.dot.style.left=(e.clientX-r.left)+"px";f.dot.style.top=(e.clientY-r.top)+"px"}
+pad.addEventListener("pointermove",e=>{
+  const f=fingers.get(e.pointerId);if(!f||!g)return;
+  e.preventDefault();
+  const dx=e.clientX-f.x, dy=e.clientY-f.y, dt=Math.max(4,e.timeStamp-f.t);
+  f.x=e.clientX;f.y=e.clientY;f.t=e.timeStamp;place(e);
+  g.moved=Math.max(g.moved,Math.hypot(f.x-f.sx,f.y-f.sy));
+  const n=fingers.size;
+  if(n===1&&g.max===1){
+    if(dragging==="armed"&&g.moved>6){dragging=true;send({t:"b",b:"left",d:true});buzz(12)}
+    if(g.moved<2)return;
+    let k=S.speed;
+    if(S.accel){const v=Math.hypot(dx,dy)/dt;k*=Math.min(2.8,.65+v*.9)}
+    queue.m[0]+=dx*k;queue.m[1]+=dy*k;
+  }else if(n===2&&g.max===2){
+    if(!g.mode){const c=centre(),dc=Math.hypot(c[0]-g.c[0],c[1]-g.c[1]),ds=Math.abs(spread()-g.gap);
+      if(dc>10||ds>22)g.mode=S.pinch&&ds>dc*1.4?"zoom":"scroll"}
+    if(g.mode==="scroll"){
+      const k=S.scroll*2.2/2*(S.natural?1:-1);
+      queue.s[0]-=dx*k;queue.s[1]+=dy*k;g.vx=-dx*k/dt*16;g.vy=dy*k/dt*16;g.last=e.timeStamp;
+    }else if(g.mode==="zoom"){
+      const now=spread();
+      if(Math.abs(now-g.gap)>42){send({t:"a",a:now>g.gap?"zoom_in":"zoom_out"});g.gap=now;buzz()}
+    }
+  }else if(n>=3&&S.three&&!g.done){
+    g.swipe[0]+=dx/n;g.swipe[1]+=dy/n;
+    const [x,y]=g.swipe;
+    if(Math.max(Math.abs(x),Math.abs(y))>55){
+      let a=null;
+      if(Math.abs(x)>Math.abs(y))a=g.max>=4?(x<0?"space_next":"space_prev"):(x<0?"app_prev":"app_next");
+      else a=y<0?"overview":"desktop";
+      send({t:"a",a:a});g.done=true;buzz(18);
+    }
+  }
+  flush();
+},{passive:false});
+function lift(e){
+  const f=fingers.get(e.pointerId);if(!f)return;
+  f.dot.remove();fingers.delete(e.pointerId);
+  if(fingers.size||!g)return;
+  const quick=e.timeStamp-g.start<280&&g.moved<12&&e.type==="pointerup";
+  if(dragging===true){send({t:"b",b:"left",d:false});dragging=false;lastTap=0}
+  else if(quick){
+    if(g.max===1){send({t:"c",b:"left",n:1});lastTap=dragging==="armed"?0:e.timeStamp;buzz()}
+    else if(g.max===2){send({t:"c",b:"right",n:1});buzz();lastTap=0}
+    else if(g.max===3&&S.three){send({t:"c",b:"middle",n:1});buzz();lastTap=0}
+    dragging=false;
+  }else{dragging=false;
+    if(g.mode==="scroll"&&e.timeStamp-g.last<60&&Math.hypot(g.vx,g.vy)>6){
+      let vx=g.vx,vy=g.vy;
+      const glide=()=>{vx*=.93;vy*=.93;queue.s[0]+=vx;queue.s[1]+=vy;momentum=Math.hypot(vx,vy)>.6?requestAnimationFrame(glide):null};
+      momentum=requestAnimationFrame(glide);
+    }}
+  g=null;
+}
+pad.addEventListener("pointerup",lift);pad.addEventListener("pointercancel",lift);
+document.addEventListener("touchmove",e=>{if(!e.target.closest(".sheet"))e.preventDefault()},{passive:false});
+document.addEventListener("gesturestart",e=>e.preventDefault());
+// --- шторки ---
+const shut=()=>{all(".sheet").forEach(s=>s.classList.remove("open"));document.activeElement.blur()};
+all("[data-open]").forEach(b=>b.onclick=()=>{const s=$("#"+b.dataset.open),was=s.classList.contains("open");shut();if(!was)s.classList.add("open")});
+all("[data-close]").forEach(b=>b.onclick=shut);
+all("[data-k]").forEach(b=>b.onclick=()=>{send({t:"k",k:b.dataset.k});buzz()});
+all("[data-m]").forEach(b=>b.onclick=()=>{send({t:"media",a:b.dataset.m});buzz()});
+$("#send").onclick=()=>{const v=$("#text").value;if(v){send({t:"text",v:v});$("#text").value="";buzz()}};
+all("[data-s]").forEach(el=>el.onchange=()=>{S[el.dataset.s]=el.type==="checkbox"?el.checked:+el.value;show();send({t:"set",settings:S})});
+show();connect();
+</script></body></html>

@@ -114,7 +114,7 @@ def session(name):
         made.log_severity_level = 3
         return made
 
-    return device.Net(store.data_dir() / "models" / name, options)
+    return device.Net(store.models_dir() / name, options)
 
 
 def grid(low, net=None, cancelled=lambda: False):

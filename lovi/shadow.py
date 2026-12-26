@@ -5,7 +5,7 @@
 самим окном ничего не рисует, так что ничего не перекрывает и не обрезает."""
 import sys
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QRectF, Qt, QTimer
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
@@ -60,9 +60,23 @@ class Halo(QWidget):
         self.cache, self.cache_key = image, key
         return image
 
+    def nine(self, p):
+        """Кольцо рисуем один раз маленьким и растягиваем: углы как есть, стороны тянутся. Пока окно тянут за край,
+        заново его не считаем."""
+        w, h = self.width(), self.height()
+        c = REACH * 2 + DEPTH + max(self.owner.corner_radius if self.rim() else 0, WINDOW["radius"]) + 4
+        side = 2 * c + 8
+        if w < side or h < side:
+            return p.drawImage(0, 0, self.plate(w, h))
+        art = self.plate(side, side)
+        for x, wide, sx, sw in ((0, c, 0, c), (c, w - 2 * c, c, 8), (w - c, c, c + 8, c)):
+            for y, high, sy, sh in ((0, c, 0, c), (c, h - 2 * c, c, 8), (h - c, c, c + 8, c)):
+                if (sw, sh) != (8, 8):          # середина пустая
+                    p.drawImage(QRect(x, y, wide, high), art, QRect(sx, sy, sw, sh))
+
     def paintEvent(self, _):
         p = QPainter(self)
-        p.drawImage(0, 0, self.plate(self.width(), self.height()))
+        self.nine(p)
         rim = self.rim()
         if rim and not is_full(self.owner):     # гладкий край поверх зубцов маски
             from .frame import rim_shape

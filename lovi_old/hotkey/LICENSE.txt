@@ -1,0 +1,15 @@
+spell.bin, словари для починки раскладки и опечаток. Собирается скриптом tools/layout/build.py.
+
+Частоты русских, английских и казахских слов: wordfreq (Robyn Speer, github.com/rspeer/wordfreq) и FrequencyWords (Hermit Dave, github.com/hermitdave/FrequencyWords),
+лицензия данных обоих наборов CC BY-SA 4.0. Отобраны самые частые слова, частоты округлены.
+
+Русские формы слов: словарь OpenCorpora (opencorpora.org) в сборке pymorphy3-dicts-ru, лицензия CC BY-SA 3.0. Взят только список форм.
+
+Английские слова: словари SCOWL (Kevin Atkinson, wordlist.aspell.net) в сборках dictionary-en и dictionary-en-gb (Titus Wormer, github.com/wooorm/dictionaries),
+лицензии MIT и BSD. Copyright 2000-2020 by Kevin Atkinson. Permission to use, copy, modify, distribute and sell these word lists for any purpose is hereby granted
+without fee, provided that the above copyright notice appears in all copies.
+
+Казахский: hunspell-kk (Alexey Lipchansky, Akmaral Mussayeva, László Németh, Rail Aliev, github.com/taem/hunspell-kk),
+лицензия на выбор GPL 2.0+, LGPL 2.1+ или MPL 1.1+; здесь использован по MPL 1.1 (https://www.mozilla.org/MPL/1.1/). Взяты слова и их формы, построенные по правилам словаря.
+
+Данные spell.bin, производные от наборов CC BY-SA, распространяются на тех же условиях CC BY-SA 4.0.

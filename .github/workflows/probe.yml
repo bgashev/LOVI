@@ -15,4 +15,4 @@ jobs:
         env: {PYTHONIOENCODING: utf-8, PYTHONUTF8: '1'}
         run: |
           Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction SilentlyContinue
-          python -W ignore open_bench.py; exit 0
+          python -W ignore rs_bench.py old; python -W ignore rs_bench.py new; python -W ignore open_bench.py; exit 0

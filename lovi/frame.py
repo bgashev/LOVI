@@ -325,7 +325,7 @@ class Grip(QWidget):
     def mousePressEvent(self, event):
         handle = self.window().windowHandle()
         if event.button() == Qt.LeftButton and handle:
-            if sys.platform == "win32":
+            if sys.platform == "win32" and getattr(self.window(), "corner_way", "smooth") == "smooth":     # мелькают только прозрачные окна
                 window = self.window()
                 if getattr(window, "steady", None) is None:
                     window.steady = Steady(window)

@@ -43,16 +43,28 @@ MOTION
 
 SIZE
 The window is exactly {w}×{h} px. It is a small tile, not a web page. Everything fits without scrolling and without clipped letters.
-Plan the layout for {w}×{h} first: 18 px padding, so {w - 36}×{h - 36} px inside. {"The height holds a caption, one large line and one small line, no more. Let the metaphor use the whole tile instead of adding rows." if small else "The height holds a caption and 4 to 5 lines, or one large figure with a caption."}
+Plan the layout for {w}×{h} first: 16 px padding, so {w - 32}×{h - 32} px inside. {"The height holds a caption, one large line and one small line, no more. Let the metaphor use the whole tile instead of adding rows." if small else "The height holds a caption and 4 to 5 lines, or one large figure with a caption."}
 
-OTHER SIZES (important: the user can resize the tile)
-The same file must look designed at 160×160, 330×160, 330×330, 670×160 and 670×330 px. Do not stretch empty space, change the composition:
-- 160×160: only the main figure or word and one action, hide the rest.
-- 330×160: main figure on the left, actions on the right, one caption line.
-- 330×330: main figure twice as large and centred, actions under it, details below.
-- 670×160: one row, main figure, details in the middle, actions on the right.
-- 670×330: two columns, a very large main figure on the left, details and actions on the right.
-Use @media by width and height (breakpoints at 240 and 500 px width, 240 px height) and clamp() with vw and vh for the large figure. The metaphor scales with the tile. Gaps between neighbours never exceed a quarter of the window.
+FIVE COMPOSITIONS IN ONE FILE (this is what separates a good widget from a bad one)
+The user resizes the tile and the wallpaper stays the same. Do not scale one layout: design five. The app sets <html data-size="S|M|L|T|X"> before the first paint and on every resize, so write the layouts as html[data-size="M"] .stage {{ grid-template: … }}:
+- S 160×160: the metaphor fills the tile, the main figure sits on it, one caption. The action is a press on the whole tile.
+- M 330×160: two zones. The figure with its caption takes 60% on the left, the metaphor bleeds to the right edge. At most one supporting line.
+- L 330×330: the metaphor is the upper half or the background, the figure is twice as large as in M, below it 2–4 supporting facts or a small chart.
+- T 670×160: three zones in one row: figure, timeline or chart in the middle, facts or actions on the right.
+- X 670×330: a hero on the left (45%), a richer second layer on the right: forecast, history, a list. New information, not the same three words with more air.
+Every larger size shows MORE USEFUL CONTENT, and no size has an empty quarter. The larger sizes need data that the small ones hide: fetch it all once, show what fits.
+- Build with CSS grid and named areas. Children that hold text get min-width: 0. Sizes come from clamp(), vw, vh and vmin.
+- Names, cities and statuses are shown in full: place them on their own line with the full width available. Two texts never compete for one line unless both fit with the longest realistic value. Test with «Петропавловск-Камчатский», «переменная облачность», «−38°», «1 250 000 ₸».
+- Prefer a short natural wording to a cut one: «облачно» instead of «переменная обла…».
+- Mark everything that can disappear with data-drop="1", "2" or "3" (3 goes first). When a text does not fit, the app shrinks it slightly and then hides these elements. The main figure never has data-drop.
+- Controls are quieter than content. A refresh or settings control is a 28–32 px icon without a frame in a corner, visible on hover or focus. It must never be the largest or brightest shape in the tile.
+- Align to one optical grid: the same left edge for the caption, the figure and the supporting line, and equal margins on all sides.
+
+FLEXIBILITY
+- Everything the user may want to change is changed inside the widget by pressing it: city, currency, goal, date, units, title. The value turns into an input in place, Enter confirms, Esc cancels, the choice is kept with lovi.save.
+- Accept what people really type: any letter case, a comma or a dot, spaces inside numbers. A wrong city gives a short answer in place and keeps the old one.
+- Pressing the main figure switches to the next useful view of the same data where that makes sense (today → week, sum → rate).
+- Colours come from CSS variables on :root: --ink, --soft, --accent, --ground. No other place holds a raw colour of the text or the background.
 
 TECHNICAL RULES (all mandatory)
 1. One HTML file. CSS in <style>, JavaScript in <script>.
@@ -71,6 +83,10 @@ const data = await lovi.get("https://…")   // a parsed object for JSON, otherw
 - Write full https addresses in the code: the app only allows hosts that are visible in the file. Use only services without keys or sign-up.
 - City: https://geocoding-api.open-meteo.com/v1/search?name=Астана&count=1&language=ru → results[0].latitude, longitude, name
 - Weather: https://api.open-meteo.com/v1/forecast?latitude=51.17&longitude=71.43&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,is_day&daily=temperature_2m_max,temperature_2m_min&wind_speed_unit=ms&timezone=auto → current.temperature_2m, current.weather_code (WMO codes)
+- Hours and days ahead for the large sizes: add &hourly=temperature_2m,weather_code,precipitation_probability&forecast_days=7 and read hourly.time, daily.time
+- Air: https://air-quality-api.open-meteo.com/v1/air-quality?latitude=51.17&longitude=71.43&current=european_aqi,pm2_5
+- Sunrise and sunset: daily=sunrise,sunset in the weather request. Public holidays: https://date.nager.at/api/v3/PublicHolidays/2026/KZ
+- Time in another city needs no network: new Intl.DateTimeFormat("ru", {{timeZone: "Asia/Almaty", timeStyle: "short"}})
 - Currency: https://open.er-api.com/v6/latest/USD → rates.KZT, rates.RUB, rates.EUR
 - Crypto: https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd&include_24hr_change=true → bitcoin.usd
 - While loading, show a calm placeholder. On failure keep the last real data (store it with lovi.save) and show the time it is valid for. With no data at all, say there is no connection and offer a retry button.
@@ -81,17 +97,18 @@ STYLE
 - Accent colour {accent}: for the one most important element and for the signature moment. Tints of it are allowed inside the metaphor. A lively request may add one or two supporting colours that fit it.
 - Font: Inter, "SF Pro Text", "Segoe UI", system-ui, sans-serif. Weights 600 and 700, 800 for the large figure.
 - Smallest text 12 px. The main figure or word is {"36–44" if small else "44–72"} px with font-variant-numeric: tabular-nums.
-- Buttons are at least 36×36 px, radius is half the height. Inputs have no border, only a soft fill.
+- Buttons that carry words are at least 36 px high, radius is half the height. Inputs have no border, only a soft fill.
 - Minimal means one idea, few words and precise spacing. It does not mean flat, static or boring.
 - No emoji, no stock gradients, no glow for its own sake, no words like "widget" or "demo" inside.
-- All visible text is in the language of the user's request, short and informal (in Russian use «ты»). Cut long lines with an ellipsis instead of wrapping.
+- All visible text is in the language of the user's request, short and informal (in Russian use «ты»). Write captions in sentence case: capitals with letter spacing take a third more room.
 
 BEFORE YOU ANSWER
 Write a first version, then review it as a strict art director and fix what you find. Do this twice.
 - Does it do what the request says, including the mood and the amount of motion?
 - Would a person show it to a friend? If not, strengthen the metaphor, not the decoration.
 - Are there invented or random numbers where real ones belong?
-- Does the longest text and number fit in {w}×{h}? Are all five sizes well filled?
+- Walk through S, M, L, T and X one by one: is every tile filled, is any text cut, does anything touch the edge, is the figure the first thing seen?
+- Compare L with M and X with T: what new content did the user get for the extra space?
 - Is it readable from arm's length? Does every control work, also when pressed quickly many times?
 - What happens with empty data, with no connection, on the first launch?
 - Are there external addresses other than those passed to lovi.get?
@@ -117,6 +134,13 @@ def real(code, idea, size, look="glass", dark=True, accent="#8A5CF6", card="#242
     """Виджет показывает выдуманные числа: просим взять настоящие."""
     return (f"{REAL}: it invents its numbers now{' (request: ' + idea.strip() + ')' if idea.strip() else ''}. Take real ones through lovi.get as described below. Keep the appearance and the motion.\n\n"
             + words("The same as in the code below, but with real data.", size, look, dark, accent, card) + CODE + code)
+
+
+def troubles(cut):
+    """Что линейка нашла обрезанным: готовое пожелание для правки. cut: {размер: [тексты]}."""
+    rows = [f"- {size} ({SIZES[size][0]}×{SIZES[size][1]} px): " + ", ".join(f"«{t}»" for t in found) for size, found in cut.items()]
+    return ("I measured the widget in every size, and these texts are cut off:\n" + "\n".join(rows)
+            + "\nRecompose these sizes so that every text is shown in full: give it its own line, shorten the wording or hide something secondary. Do not simply reduce the font. Keep the other sizes as they are.")
 
 
 def ours(text):

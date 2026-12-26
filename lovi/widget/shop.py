@@ -6,8 +6,8 @@ import time
 import uuid
 from collections import OrderedDict
 
-from PySide6.QtCore import QBuffer, QByteArray, QEasingCurve, QIODevice, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFontMetricsF, QGuiApplication, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtCore import QBuffer, QByteArray, QEasingCurve, QIODevice, QPointF, QRectF, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QFontMetricsF, QGuiApplication, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QPlainTextEdit, QWidget
 
 from ..hotkey import art
@@ -20,16 +20,28 @@ from ..studio import face, text
 from ..toolparts import painter
 from ..voiceparts import cool
 from ..widgets import T, animate, reduced_motion
-from . import ask, net, shelf
+from . import ask, lesson, net, shelf
 from .desk import plate
 from .kinds import Look
 
 GAP = 14
-IDEAS = (("Помодоро", "Таймер помодоро: 25 минут работы и 5 отдыха, старт, пауза и сброс"),
-         ("До события", "Сколько дней осталось до 1 января, крупно, с названием события"),
-         ("Вода за день", "Сколько стаканов воды выпито сегодня из восьми, плюс и минус"),
-         ("Секундомер", "Секундомер с кругами: старт, круг, сброс"),
-         ("Цитата", "Короткая мысль дня, новая каждый день из встроенного списка"))
+IDEAS = (("Помодоро", "Таймер помодоро: 25 минут работы и 5 отдыха, старт, пауза и сброс", "clock"),
+         ("До события", "Сколько дней осталось до 1 января, крупно, с названием события", "day"),
+         ("Вода за день", "Сколько стаканов воды выпито сегодня из восьми, плюс и минус, вода плещется", "shop:drop"),
+         ("Погода", "Погода в моём городе: живое небо, температура и ветер", "sun"),
+         ("Курс", "Курс доллара и евро к тенге, стрелка вверх или вниз за день", "shop:coin"),
+         ("Секундомер", "Секундомер с кругами: старт, круг, сброс", "again"),
+         ("Мысль дня", "Короткая мысль дня, новая каждый день из встроенного списка", "quote"),
+         ("Решить за меня", "Монетка, которая решает за меня: да или нет, красиво крутится", "shop:coin"))
+# куда отнести задание: имя, адрес, знак из библиотеки
+CHATS = (("ChatGPT", "https://chatgpt.com/", "t:brand-openai"), ("Claude", "https://claude.ai/new", "s:claude"),
+         ("Gemini", "https://gemini.google.com/app", "s:googlegemini"), ("DeepSeek", "https://chat.deepseek.com/", "s:deepseek"))
+art.PATHS.update({"shop:drop": "M12 3s6.500 7 6.500 11.500a6.500 6.500 0 0 1-13 0C5.500 10 12 3 12 3M9 15a3 3 0 0 0 3 3", "shop:go": "M9 6l6 6l-6 6", "shop:coin": "M12 4a8 8 0 1 0 0 16a8 8 0 0 0 0-16M9.500 9h5M9.500 12h5M12 9v7"})
+STEPS = (("text", "Опиши виджет", "Своими словами, как другу"), ("ask", "Отнеси задание ИИ", "Оно уже скопировано. Выбери, где открыть"), ("ok", "Поправь и поставь на стол", "Здесь появится готовый виджет"))
+# частые правки: нажал, и пожелание уже написано
+WISHES = (("Крупнее", "Главное сделай заметно крупнее", "text"), ("Живее", "Больше движения и жизни, но без суеты", "bolt"), ("Спокойнее", "Спокойнее: меньше движения и деталей", "moon"),
+          ("Богаче", "В больших размерах покажи больше полезного", "grid"), ("Проще", "Проще: одна мысль и меньше слов", "broom"), ("Другая идея", "Придумай другую метафору, необычнее", "wand"))
+SHUT = 62                                        # высота свёрнутого шага
 
 
 _views = OrderedDict()
@@ -77,6 +89,20 @@ def backdrop(p, box, paper, radius):
             fill.setColorAt(at, QColor(colour))
         p.fillRect(box, fill)
     p.restore()
+
+
+class Wish(SmoothLine):
+    """Описание целиком на виду: длинная мысль переносится по строкам, а Enter по-прежнему нажимает кнопку."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setLineWrapMode(QPlainTextEdit.WidgetWidth)
+        self.document().setDocumentMargin(13)
+
+    def resizeEvent(self, event):
+        SmoothInput.resizeEvent(self, event)
+        if self.viewportMargins().left():
+            self.setViewportMargins(0, 0, 0, 0)
 
 
 class Wide(Flat):
@@ -194,6 +220,11 @@ class Stage(QWidget):
         self.alive = QTimer(self)
         tune(self.alive)
         self.alive.timeout.connect(self.breathe)
+
+    @property
+    def teaches(self):
+        """Виджета ещё нет, и ничего не сломалось: показываем, как это делается."""
+        return self.view is None and not self.shop.waits and not self.shop.bad
 
     # --- плитка ---
     def zoom(self, size=None):
@@ -341,7 +372,11 @@ class Stage(QWidget):
         self.alive.stop()
 
     def breathe(self):
+        if getattr(self.shop.page, "gliding", None) is not None:       # раздел ещё въезжает: под ним не рисуем
+            return
         self.update()
+        if self.teaches:
+            self.shop.follow()
 
     def ghost(self):
         names = ["M", "L", "S", "T", "X"]
@@ -377,6 +412,12 @@ class Stage(QWidget):
         box, page = QRectF(self.rect()), self.shop.page
         paper = page.paper()
         scene(p, box, page.clear_paper(), 22)
+        if self.teaches:
+            which, t = self.shop.scene_now()
+            veil = QPainterPath()
+            veil.addRoundedRect(box, 22, 22)
+            p.fillPath(veil, QColor(14, 12, 18, 120))
+            return lesson.draw(p, box, which, t)
         place = QRectF(self.view.geometry()) if self.view is not None else self.ghost()
         spot = None
         if paper is not None:
@@ -437,7 +478,8 @@ class Stage(QWidget):
 
 
 class Shop(QWidget):
-    """Три шага: описать, вставить ответ, посмотреть во всех размерах и поставить на стол."""
+    """Три шага, раскрыт всегда один: описать, отнести задание ИИ, поправить и поставить на стол. Справа живая подсказка,
+    что делать сейчас, а потом сам виджет."""
     done = Signal(dict)
 
     def __init__(self, page):
@@ -445,10 +487,11 @@ class Shop(QWidget):
         self.page, self.found, self.part, self.waits, self.bad, self.ready_code = page, None, None, False, False, ""
         self.edits = None                              # виджет со стола, который сейчас меняют
         self.hot, self.raw, self.fresh, self.sent, self.glow, self.glow_anim = "", False, False, "", 0.0, None
-        self.wish_row, self.size_row = Row(self, "M"), Row(self, "M")
+        self.size_row = Row(self, "M")
+        self.step, self.flow, self.flow_anim, self.asked, self.shown, self.born = 0, None, None, "", None, time.monotonic()      # открытый шаг; где сейчас плашки; какой чат открыли
         self.setMouseTracking(True)
-        self.idea = SmoothLine(self)
-        self.idea.setPlaceholderText("Например: сколько дней до отпуска")
+        self.idea = Wish(self)
+        self.idea.setPlaceholderText("Например: сколько дней до отпуска, крупно, с морем и волной")
         self.idea.returnPressed.connect(self.copy_task)
         self.make = Wide("Создать через ИИ", "ai", True, self.copy_task)
         self.make.setParent(self)
@@ -458,6 +501,8 @@ class Shop(QWidget):
         self.code.setPlaceholderText("Вставь сюда код, который прислал ИИ")
         self.code.setLineWrapMode(QPlainTextEdit.WidgetWidth)
         self.paste = Wide("Вставить ответ", "paste", False, self.paste_code)
+        self.again = Flat("Задание ещё раз", "copy", slot=self.copy_again, high=34)
+        self.hand = Flat("Вставить вручную", "code", slot=self.flip_raw, high=34)
         self.wish = SmoothLine(self)
         self.wish.setPlaceholderText("Что поправить? Например: цифры крупнее")
         self.wish.returnPressed.connect(self.copy_wish)
@@ -469,7 +514,7 @@ class Shop(QWidget):
         self.go = Flat("На рабочий стол", "ok", True, self.finish, 44)
         self.piece = Flat("Показать часть", "crop", slot=self.turn_part, high=44)
         self.fix = Flat("Переделать через ИИ", "copy", slot=self.copy_fix, high=44)
-        for item in (self.paste, self.mend, self.look, self.anew, self.go, self.piece, self.fix):
+        for item in (self.paste, self.again, self.hand, self.mend, self.look, self.anew, self.go, self.piece, self.fix):
             item.setParent(self)
         self.clock = QTimer(self)
         self.clock.setSingleShot(True)
@@ -487,9 +532,54 @@ class Shop(QWidget):
     def size(self):
         return self.size_row.size
 
-    @property
-    def want(self):
-        return self.wish_row.size
+    want = "M"                                       # с чего ИИ начинает раскладку; остальные размеры виджет обязан уметь сам
+
+    # --- шаги ---
+    def plan(self, step=None):
+        """Плашки шагов сверху вниз: открытая занимает всё свободное место."""
+        step, h, y, out = self.step if step is None else step, self.height(), 0.0, []
+        for n in range(3):
+            high = h - 2 * (SHUT + GAP) if n == step else SHUT
+            out.append((y, high))
+            y += high + GAP
+        return out
+
+    def open_step(self, step):
+        if step == self.step:
+            return
+        start, self.step, self.shown = self.flow or self.plan(), step, None
+        self.born = time.monotonic()
+        halt(self.flow_anim)
+        if reduced_motion() or not self.isVisible():
+            self.flow = None
+            return self.sync()
+        goal = self.plan()
+        self.flow_anim = animate(self, 0.0, 1.0, 420, lambda v: self.slide(start, goal, v), QEasingCurve.OutQuint, self.arrived)
+        self.sync()
+
+    def slide(self, start, goal, v):
+        self.flow = [(a + (c - a) * v, b + (d - b) * v) for (a, b), (c, d) in zip(start, goal)]
+        self.sync()
+
+    def arrived(self):
+        self.flow = None
+        self.sync()
+
+    def scene_now(self):
+        """(сценка, её доля): на первом шаге показываем весь путь, на втором только то, что делать в чате."""
+        row = (0, 1, 2, 3) if self.step == 0 else (1, 2)
+        if reduced_motion():
+            return row[0], .66
+        n, t = divmod((time.monotonic() - self.born) / lesson.LONG, 1)
+        return row[int(n) % len(row)], t
+
+    def follow(self):
+        now = self.scene_now()[0]
+        if now != self.shown:
+            self.shown = now
+        self.update(QRectF(self.right.left(), self.height() - 200, self.right.width(), 200).toAlignedRect())
+        if self.step == 1:                          # точка «жду ответ» дышит
+            self.update(self.pulse_box().toAlignedRect())
 
     # --- разметка ---
     def dress(self):
@@ -501,39 +591,56 @@ class Shop(QWidget):
 
     def resizeEvent(self, _):
         w, h = self.width(), self.height()
-        self.left = l = min(430, round(w * .38))
-        self.roomy = h >= 540                          # в низком окне без строки идей
-        y = 68
-        self.idea.setGeometry(18, y, l - 36, 46)
-        y += 56
-        self.idea_y = y
-        y += 40 if self.roomy else 0
-        self.want_y = y
-        y += 62
-        self.make.setGeometry(18, y, l - 36, 46)
-        self.ask_box = QRectF(0, 0, l, y + 62)
-        self.code_box = QRectF(0, self.ask_box.bottom() + GAP, l, h - self.ask_box.bottom() - GAP)
-        self.right = QRectF(l + GAP, 0, w - l - GAP, h)
+        self.left = min(430, round(w * .38))
+        halt(self.flow_anim)
+        self.flow = None
+        self.right = QRectF(self.left + GAP, 0, w - self.left - GAP, h)
         self.stage.setGeometry(round(self.right.left()) + 10, 10, round(self.right.width()) - 20, h - 212)
         self.sync()
 
+    def cards(self):
+        return [QRectF(0, y, self.left, high) for y, high in self.flow or self.plan()]
+
     def idea_chips(self):
-        """Готовые идеи: сколько поместилось в строку."""
-        out, x, metrics = {}, 18.0, QFontMetricsF(face(12, 600))
-        for name, _ in IDEAS if self.roomy else ():
-            wide = metrics.horizontalAdvance(name) + 24
-            if x + wide > self.left - 18:
-                break
-            out[name] = QRectF(x, self.idea_y, wide, 30)
-            x += wide + 6
+        """Готовые идеи в два столбца: сколько поместилось."""
+        if self.step != 0:
+            return {}
+        out, top = {}, self.cards()[0].top() + 68 + self.idea_high() + 40
+        low, w = self.make.y() - 14, (self.left - 36 - 8) / 2
+        for n, (name, *_) in enumerate(IDEAS):
+            box = QRectF(18 + n % 2 * (w + 8), top + n // 2 * 48, w, 40)
+            if box.bottom() <= low:
+                out[name] = box
         return out
+
+    def idea_high(self):
+        return 104 if self.height() >= 540 else 74
+
+    def wish_chips(self):
+        """Готовые пожелания между карточкой и полем: сколько поместилось."""
+        if self.step != 2 or not self.found or self.raw:
+            return {}
+        out, top, low = {}, self.cards()[2].top() + 110 + 76 + 44, self.wish.y() - 12
+        w = (self.left - 36 - 8) / 2
+        for n, (name, *_) in enumerate(WISHES):
+            box = QRectF(18 + n % 2 * (w + 8), top + n // 2 * 44, w, 36)
+            if box.bottom() <= low:
+                out[name] = box
+        return out
+
+    def chat_chips(self):
+        """Чаты, где можно открыть задание."""
+        if self.step != 1 or self.raw:
+            return {}
+        top, w = self.cards()[1].top() + 70, (self.left - 36 - 8) / 2
+        return {name: QRectF(18 + n % 2 * (w + 8), top + n // 2 * 54, w, 46) for n, (name, *_) in enumerate(CHATS)}
+
+    def pulse_box(self):
+        return QRectF(18, self.cards()[1].bottom() - 18 - 46 - 12 - 40, self.left - 36, 40)
 
     def chips(self, box, y, high):
         w = (box.width() - 4 * 6) / 5
         return {size: QRectF(box.left() + n * (w + 6), y, w, high) for n, size in enumerate(shelf.SIZES)}
-
-    def want_chips(self):
-        return self.chips(QRectF(18, 0, self.left - 36, 10), self.want_y, 50)
 
     def size_chips(self):
         return self.chips(self.right.adjusted(18, 0, -18, 0), self.height() - 190, 66)
@@ -542,9 +649,15 @@ class Shop(QWidget):
         for name, box in self.idea_chips().items():
             if box.contains(at):
                 return "i" + name
-        for size, box in self.want_chips().items():
+        for name, box in self.wish_chips().items():
             if box.contains(at):
-                return "w" + size
+                return "e" + name
+        for name, box in self.chat_chips().items():
+            if box.contains(at):
+                return "c" + name
+        for n, box in enumerate(self.cards()):
+            if n != self.step and box.contains(at) and self.can_open(n):
+                return f"g{n}"
         if self.found:
             for size, box in self.size_chips().items():
                 if box.contains(at):
@@ -565,14 +678,36 @@ class Shop(QWidget):
     def mousePressEvent(self, event):
         key = self.where(event.position())
         if key[:1] == "i":
-            self.idea.setText(dict(IDEAS)[key[1:]])
+            self.idea.setText(next(words for name, words, _ in IDEAS if name == key[1:]))
             self.idea.setFocus()
-        elif key[:1] == "w":
-            self.wish_row.pick(key[1:])
+        elif key[:1] == "c":
+            self.open_chat(key[1:])
+        elif key[:1] == "e":
+            self.wish.setText(next(words for name, words, _ in WISHES if name == key[1:]))
+            self.wish.setFocus()
+        elif key[:1] == "g":
+            self.raw = False
+            self.open_step(int(key[1:]))
         elif key[:1] == "s":
             self.part = None
             self.size_row.pick(key[1:])
             self.show_it()
+        self.sync()
+
+    def can_open(self, n):
+        return n == 0 or n == 1 and self.make.isEnabled() or n == 2 and bool(self.ready_code)
+
+    def open_chat(self, name):
+        """Открыть чат в браузере: задание к этому мигу снова в буфере."""
+        self.copy_again()
+        self.asked, self.born = name, time.monotonic()
+        QDesktopServices.openUrl(QUrl(next(url for title, url, _ in CHATS if title == name)))
+        self.sync()
+
+    def copy_again(self):
+        self.send(ask.words(self.idea.text(), self.want, *self.colours()))
+        self.again.setText("Скопировано")
+        QTimer.singleShot(1800, self.again, lambda: (self.again.setText("Задание ещё раз"), self.sync()))
         self.sync()
 
     # --- задание ---
@@ -595,7 +730,8 @@ class Shop(QWidget):
             return self.idea.setFocus()
         self.edits = None
         self.send(ask.words(self.idea.text(), self.want, *self.colours()))
-        self.make.tell("Скопировано, вставь в любой ИИ")
+        self.raw, self.asked = False, ""
+        self.open_step(1)
 
     def copy_wish(self):
         if not self.wish.text().strip():
@@ -608,6 +744,8 @@ class Shop(QWidget):
         now = self.found["w"], self.found["h"]
         if self.fake:
             self.send(ask.real(self.ready_code, self.idea.text(), self.size, *self.colours()))
+        elif self.found.get("cut"):
+            self.send(ask.tweak(self.ready_code, ask.troubles(self.found["cut"]), self.size, *self.colours()))
         else:
             self.send(ask.remake(self.ready_code, self.size, now, *self.colours()))
         self.fix.setText("Скопировано")
@@ -632,11 +770,18 @@ class Shop(QWidget):
             self.paste.say(*self.paste.usual)
             halt(self.glow_anim)
             self.glow_anim = animate(self, self.glow, float(good), 420, self.shine, QEasingCurve.OutCubic)
+            if good and self.step == 1 and self.isVisible() and not self.ready_code:      # ждали именно его: подхватываем сами
+                self.paste.say("Поймал ответ", "ok")
+                QTimer.singleShot(650, self, self.catch)
         self.sync()
 
     def shine(self, value):
         self.glow = value
         self.update()
+
+    def catch(self):
+        if self.fresh and self.step == 1 and not self.ready_code:
+            self.paste_code()
 
     def paste_code(self):
         words = QGuiApplication.clipboard().text()
@@ -649,12 +794,16 @@ class Shop(QWidget):
         """Заменить: если новый ответ уже в буфере, берём его, иначе открываем пустое поле."""
         if self.fresh:
             return self.paste_code()
-        self.raw = False
+        self.raw = True
         self.code.clear()
+        self.measure()
+        self.open_step(1)
         self.code.setFocus()
 
     def flip_raw(self):
         self.raw = not self.raw
+        self.hand.setText("Как было" if self.raw else "Вставить вручную")
+        self.hand.icon_name = "undo" if self.raw else "code"
         self.sync()
 
     # --- код ---
@@ -697,6 +846,9 @@ class Shop(QWidget):
             self.ruler.done.connect(self.measured)
         self.ready_code = code
         self.ruler.take(code)
+        if self.step != 2:
+            self.raw = False
+            self.open_step(2)
         self.sniff()
 
     def measured(self, found):
@@ -760,6 +912,9 @@ class Shop(QWidget):
             return "Данные выдуманы", "Виджет никуда за ними не ходит. Попроси ИИ взять настоящие", True
         if self.part is not None:
             return "Показана часть", "Потяни картинку, чтобы выбрать, какой кусок будет на столе", False
+        cut = f.get("cut", {}).get(self.size)
+        if cut and self.part is None:
+            return f"Обрезано: «{cut[0]}»", "Задание для ИИ уже знает, где и что не поместилось", True
         if self.size in f["ad"]:
             if k > 1.01:
                 return "Подогнал под размер", f"Увеличил всё содержимое в {k:.2g} раза, чтобы не было пустоты".replace(".", ","), px < 9
@@ -785,19 +940,32 @@ class Shop(QWidget):
     def sync(self):
         if not hasattr(self, "right"):
             return
-        good, l, top = self.found is not None, self.left, round(self.code_box.top())
-        bottom = self.height() - 18
+        good, l, boxes = self.found is not None, self.left, self.cards()
         card = bool(self.ready_code) and not self.raw          # код принят: вместо простыни текста — карточка
-        for item in (self.wish, self.mend, self.look, self.anew):
-            item.setVisible(bool(self.ready_code) and (card or item in (self.look, self.anew)))
-        self.look.move(l - 18 - self.look.width(), top + 14)
-        self.anew.move(self.look.x() - 6 - self.anew.width(), top + 14)
-        self.code.setVisible(not card)
-        self.paste.setVisible(not self.ready_code)
-        self.code.setGeometry(18, top + 58, l - 36, max(40, bottom - top - 58 - (0 if self.ready_code else 56)))
+        first, chat, last = boxes
+        self.idea.setGeometry(18, round(first.top()) + 68, l - 36, self.idea_high())
+        self.make.setGeometry(18, round(first.bottom()) - 64, l - 36, 46)
+        fits = lambda item, box: item.geometry().top() >= box.top() + 50 and item.geometry().bottom() <= box.bottom() - 6
+        for item in (self.idea, self.make):
+            item.setVisible(self.step == 0 and fits(item, first))
+        bottom = round(chat.bottom()) - 18
         self.paste.setGeometry(18, bottom - 46, l - 36, 46)
+        self.code.setGeometry(18, round(chat.top()) + 68, l - 36, max(40, bottom - round(chat.top()) - 68 - 100))
+        self.hand.move(l - 18 - self.hand.width(), bottom - 90)
+        self.again.move(18, bottom - 90)
+        for item, on in ((self.paste, True), (self.hand, True), (self.again, True), (self.code, self.raw)):
+            item.setVisible(self.step == 1 and on and fits(item, chat))
+        top, bottom = round(last.top()), round(last.bottom()) - 18
+        if self.step == 2 and self.raw:
+            self.code.setGeometry(18, top + 108, l - 36, max(40, bottom - top - 108))
+            self.code.setVisible(fits(self.code, last))
+        self.look.setText("Скрыть код" if self.raw else "Код")
+        self.look.move(18, top + 64)
+        self.anew.move(self.look.x() + self.look.width() + 6, top + 64)
         self.mend.setGeometry(18, bottom - 46, l - 36, 46)
         self.wish.setGeometry(18, bottom - 102, l - 36, 46)
+        for item, on in ((self.wish, card), (self.mend, card), (self.look, True), (self.anew, True)):
+            item.setVisible(self.step == 2 and on and bool(self.ready_code) and fits(item, last))
         self.go.setVisible(good)
         squeezed = good and not self.found["ad"] and (self.fit_now()[4] < .995 or self.part is not None)
         self.piece.setVisible(bool(squeezed))
@@ -836,32 +1004,11 @@ class Shop(QWidget):
         p = painter(self)
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["card"]))
-        for box in (self.ask_box, self.code_box, self.right):
-            p.drawRoundedRect(box, 26, 26)
-        if self.glow > .01 and not self.ready_code:            # ответ в буфере: второй шаг мягко подсвечен
-            tone = QColor(T["ac"])
-            tone.setAlphaF(.09 * self.glow)
-            p.setBrush(tone)
-            p.drawRoundedRect(self.code_box, 26, 26)
-        text(p, QRectF(20, 16, self.left - 40, 22), "1. Опиши виджет", 15, T["fg"], 700, align=LEFT)
-        text(p, QRectF(20, 39, self.left - 40, 18), "Соберу задание для ChatGPT, Claude или другого ИИ", 12, T["mu"], 500, align=LEFT, elide=True)
-        for name, box in self.idea_chips().items():
-            p.setPen(Qt.NoPen)
-            p.setBrush(blend(cool(), T["fg"], .08 if self.hot == "i" + name else 0))
-            p.drawRoundedRect(box, 15, 15)
-            text(p, box, name, 12, T["fg" if self.hot == "i" + name else "mu"], 600)
-        self.sizes(p, self.want_chips(), self.wish_row, "w")
-        top = self.code_box.top()
-        text(p, QRectF(20, top + 19, self.left - 240 if self.ready_code else self.left - 40, 24), "2. Ответ" if self.ready_code else "2. Вставь ответ", 15, T["fg"], 700, align=LEFT)
-        if self.ready_code and not self.raw:
-            self.receipt(p, top)
+        p.drawRoundedRect(self.right, 26, 26)
+        for n, box in enumerate(self.cards()):
+            self.step_card(p, n, box)
         if not self.found:
-            text(p, QRectF(self.right.left() + 24, self.height() - 184, self.right.width() - 48, 22), "3. Посмотри и поставь на стол", 15, T["fg"], 700, align=LEFT)
-            for n, words in enumerate(("Примерю ко всем пяти размерам и сам подгоню содержимое", "Без доступа к файлам, погоду и курсы берёт настоящие")):
-                y = self.height() - 150 + n * 30
-                art.sign(p, ("grid", "lock")[n], QRectF(self.right.left() + 25, y + 1, 17, 17), T["mu"])
-                text(p, QRectF(self.right.left() + 52, y, self.right.width() - 76, 20), words, 12.5, T["mu"], 500, align=LEFT, elide=True)
-            return
+            return self.guide(p)
         from .web import best
         self.sizes(p, self.size_chips(), self.size_row, "s", best(self.found))
         title, note, bad = self.verdict()
@@ -875,8 +1022,141 @@ class Shop(QWidget):
         text(p, QRectF(spot.right() + 12, spot.top() - 3, self.right.right() - spot.right() - 36, 21), title, 15, T["ac"] if bad else T["fg"], 700, align=LEFT, elide=True)
         text(p, QRectF(spot.right() + 12, spot.top() + 18, self.right.right() - spot.right() - 36, 18), note, 12.5, T["mu"], 500, align=LEFT, elide=True)
 
+    def step_card(self, p, n, box):
+        """Плашка шага: номер, значок и слова; пройденный отмечен галочкой, открытый показывает своё содержимое."""
+        on, passed = n == self.step, n < self.step
+        icon, title, note = STEPS[n]
+        p.setPen(Qt.NoPen)
+        p.setBrush(blend(T["card"], T["fg"], .05 if self.hot == f"g{n}" else 0))
+        p.drawRoundedRect(box, 22, 22)
+        if n == 1 and self.glow > .01 and on:                  # ответ в буфере: шаг мягко подсвечен
+            tone = QColor(T["ac"])
+            tone.setAlphaF(.09 * self.glow)
+            p.setBrush(tone)
+            p.drawRoundedRect(box, 22, 22)
+        disc = QRectF(16, box.top() + 13, 36, 36)
+        tone = QColor(T["ac"])
+        tone.setAlphaF(1 if on else .18 if passed else 0)
+        p.setBrush(tone if on or passed else cool())
+        p.drawRoundedRect(disc, 12, 12)
+        art.sign(p, "ok" if passed else icon, disc.adjusted(9, 9, -9, -9), T["on"] if on else T["ac"] if passed else T["mu"], 2.1)
+        if on and n == 2 and self.found:
+            note = "Скажи, что не так, или сразу ставь"
+        if passed and n == 0:
+            note = self.idea.text() or ("Меняем виджет со стола" if self.edits else note)
+        elif passed:
+            note = f"Ответ пришёл из {self.asked}" if self.asked else "Ответ получен"
+        text(p, QRectF(64, box.top() + 11, box.width() - 116, 22), title, 14.5, T["fg" if on or passed else "mu"], 700, align=LEFT, elide=True)
+        text(p, QRectF(64, box.top() + 32, box.width() - 116, 18), note, 12, T["mu"], 500, align=LEFT, elide=True)
+        text(p, QRectF(box.right() - 52, box.top() + 13, 36, 36), f"{n + 1}/3", 12, T["ac" if on else "mu"], 700)
+        if not on or box.height() < SHUT + 60:
+            return
+        p.save()
+        p.setClipRect(box.adjusted(0, 56, 0, -8), Qt.IntersectClip)
+        if n == 0:
+            chips = self.idea_chips()
+            if chips:
+                y = min(b.top() for b in chips.values()) - 30
+                text(p, QRectF(20, y, 200, 24), "Или начни с готовой мысли", 12, T["mu"], 600, align=LEFT)
+            for name, spot in chips.items():
+                sign, hot = next(i for t, _, i in IDEAS if t == name), self.hot == "i" + name
+                p.setPen(Qt.NoPen)
+                p.setBrush(blend(cool(), T["fg"], .08 if hot else 0))
+                p.drawRoundedRect(spot, 13, 13)
+                art.sign(p, sign, QRectF(spot.left() + 12, spot.center().y() - 8.5, 17, 17), T["ac"], 2)
+                text(p, spot.adjusted(38, 0, -8, 0), name, 12.5, T["fg"], 600, align=LEFT, elide=True)
+        elif n == 1 and not self.raw:
+            self.chat_card(p)
+        elif n == 2 and self.ready_code and not self.raw:
+            self.receipt(p, box.top() + 50)
+            chips = self.wish_chips()
+            if chips:
+                text(p, QRectF(20, min(b.top() for b in chips.values()) - 29, 240, 22), "Что поправить", 12, T["mu"], 600, align=LEFT)
+            for name, spot in chips.items():
+                sign = next(i for t, _, i in WISHES if t == name)
+                p.setPen(Qt.NoPen)
+                p.setBrush(blend(cool(), T["fg"], .08 if self.hot == "e" + name else 0))
+                p.drawRoundedRect(spot, 12, 12)
+                art.sign(p, sign, QRectF(spot.left() + 11, spot.center().y() - 8, 16, 16), T["ac"], 2)
+                text(p, spot.adjusted(36, 0, -8, 0), name, 12.5, T["fg"], 600, align=LEFT, elide=True)
+        p.restore()
+
+    def chat_card(self, p):
+        from ..dock import signs
+        chips = self.chat_chips()
+        for name, spot in chips.items():
+            key, hot, on = next(k for t, _, k in CHATS if t == name), self.hot == "c" + name, name == self.asked
+            p.setPen(QPen(QColor(T["ac"]), 1.6) if on else Qt.NoPen)
+            p.setBrush(blend(cool(), T["fg"], .08 if hot else 0))
+            p.drawRoundedRect(spot.adjusted(.8, .8, -.8, -.8), 14, 14)
+            if key in signs.library()["signs"]:
+                signs.paint(p, QRectF(spot.left() + 11, spot.center().y() - 13, 26, 26), key, "line", None, T["fg"])
+            text(p, spot.adjusted(46, 0, -30, 0), name, 13.5, T["fg"], 700, align=LEFT, elide=True)
+            art.sign(p, "ok" if on else "shop:go", QRectF(spot.right() - 28, spot.center().y() - 7, 14, 14), T["ac" if on else "mu"], 2)
+        top, low = max(b.bottom() for b in chips.values()) + 16, self.again.y() - 8
+        now = self.scene_now()[0] if self.stage.teaches else -1
+        rows = (("paste", "Щёлкни в поле чата и нажми Ctrl+V", 1), ("up", "Отправь и дождись кода", 1), ("copy", "Нажми «Копировать» у ответа", 2))
+        for k, (sign, words, scene_) in enumerate(rows):
+            y = top + k * 36
+            if y + 30 > low:
+                break
+            lit = scene_ == now
+            p.setPen(Qt.NoPen)
+            p.setBrush(cool())
+            p.drawRoundedRect(QRectF(18, y, 30, 30), 10, 10)
+            art.sign(p, sign, QRectF(25.5, y + 7.5, 15, 15), T["ac" if lit else "mu"], 2.1)
+            text(p, QRectF(60, y, self.left - 80, 30), words, 13, T["fg" if lit else "mu"], 600, align=LEFT, elide=True)
+        y = top + len(rows) * 36 + 8
+        if y + 30 < low:                                      # живая точка: программа ждёт ответ сама
+            beat = 0 if reduced_motion() else (time.monotonic() - self.born) * 1.1 % 1
+            c, ring = QPointF(33, y + 15), QColor(T["ac"])
+            ring.setAlphaF(.5 * (1 - beat))
+            p.setPen(Qt.NoPen)
+            p.setBrush(ring)
+            p.drawEllipse(c, 4 + 9 * beat, 4 + 9 * beat)
+            p.setBrush(QColor(T["ac"]))
+            p.drawEllipse(c, 4, 4)
+            text(p, QRectF(60, y, self.left - 80, 30), "Жду ответ. Скопируешь, и я подхвачу сам", 13, T["ac"], 600, align=LEFT, elide=True)
+
+    def guide(self, p):
+        """Справа внизу словами то, что сейчас показывает сценка."""
+        left, y, room = self.right.left() + 24, self.height() - 176, self.right.width() - 48
+        if self.waits or self.bad:
+            rows = ("eye" if self.bad else "grid", "Не получилось" if self.bad else "Примеряю", self.bad or "Смотрю, как виджет ложится в каждый размер", ())
+        else:
+            which, t = self.scene_now()
+            rows = (*lesson.SCENES[which], ((0, 1, 2, 3) if self.step == 0 else (1, 2), which, t))
+        icon, title, note, way = rows
+        p.setPen(Qt.NoPen)
+        soft = QColor(T["ac"])
+        soft.setAlphaF(.16)
+        p.setBrush(soft)
+        p.drawRoundedRect(QRectF(left, y, 46, 46), 15, 15)
+        art.sign(p, icon, QRectF(left + 12, y + 12, 22, 22), T["ac"], 2)
+        text(p, QRectF(left + 60, y - 1, room - 60, 25), title, 17, T["fg"], 800, True, LEFT, elide=True)
+        text(p, QRectF(left + 60, y + 25, room - 60, 20), note, 13, T["mu"], 500, align=LEFT, elide=True)
+        if way:                                                # полоски, как у историй: сколько сценок и где мы
+            names, which, t = way
+            wide = (min(room, 520) - 8 * (len(names) - 1)) / len(names)
+            for n, name in enumerate(names):
+                bar = QRectF(left + n * (wide + 8), y + 66, wide, 4)
+                p.setPen(Qt.NoPen)
+                p.setBrush(cool())
+                p.drawRoundedRect(bar, 2, 2)
+                full = 1.0 if names.index(which) > n else t if name == which else 0.0
+                p.setBrush(QColor(T["ac"]))
+                p.drawRoundedRect(QRectF(bar.left(), bar.top(), bar.width() * full, 4), 2, 2)
+        for n, (sign, words) in enumerate((("grid", "Сам подстроится под любой размер"), ("lock", "Без доступа к файлам"), ("globe", "Погоду и курсы берёт настоящие"))):
+            wide = room / 3
+            if wide < 190 and n:
+                break
+            x = left + n * wide
+            art.sign(p, sign, QRectF(x + 1, y + 102, 16, 16), T["mu"])
+            text(p, QRectF(x + 26, y + 100, wide - 30, 20), words, 12.5, T["mu"], 500, align=LEFT, elide=True)
+
     def receipt(self, p, top):
         """Карточка принятого кода: имя, вес и что с ним сейчас."""
+        top += 2                                            # под кнопками «Код» и «Заменить»
         room = self.wish.y() - 14 - (top + 58)
         if room < 44:
             return
@@ -909,10 +1189,6 @@ class Shop(QWidget):
         for size, box in boxes.items():
             on = size == row.size
             ink = QColor(T["fg"] if on else T["mu"])
-            if tag == "w":
-                shape(p, QRectF(box.left(), box.top() + 8, box.width(), 17), size, ink)
-                text(p, QRectF(box.left(), box.top() + 28, box.width(), 16), shelf.NAMES[size], 11.5, ink, 700)
-                continue
             name = QFontMetricsF(face(13, 700)).horizontalAdvance(shelf.NAMES[size])
             x = box.center().x() - (name + 40) / 2
             shape(p, QRectF(x, box.top() + 12, 32, 18), size, ink)

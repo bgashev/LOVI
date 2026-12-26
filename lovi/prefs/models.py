@@ -18,7 +18,7 @@ BASIC = ("natural", "web", "art")
 
 
 def tool_folder():
-    return appstore.data_dir() / "models"
+    return appstore.models_dir()
 
 
 def tools():

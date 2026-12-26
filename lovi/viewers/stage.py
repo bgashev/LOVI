@@ -8,6 +8,7 @@ from PySide6.QtGui import QColor, QFont, QImage, QLinearGradient, QPainterPath, 
 from PySide6.QtWidgets import (QAbstractButton, QAbstractScrollArea, QHBoxLayout, QLabel, QStackedWidget, QVBoxLayout,
                                QWidget)
 
+from ..editor.controls import IconButton
 from ..loader import card
 from ..parts import font
 from ..toolparts import paint_field, painter
@@ -208,6 +209,7 @@ class Pill(QWidget):
 
 class Panel(QWidget):
     """Карточка справа: «Далее», эквалайзер, тон, картинка, субтитры."""
+    closed = Signal()
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -227,6 +229,9 @@ class Panel(QWidget):
         for item in (self.tools, self.pages):
             item.setStyleSheet("QStackedWidget { background: transparent; }")
         head.addWidget(self.tools)
+        self.shut = IconButton("close", "Скрыть", "Esc", self.closed.emit, still=True)
+        head.addSpacing(4)
+        head.addWidget(self.shut)
         box.addLayout(head)
         box.addWidget(self.pages, 1)
         self.known = {}
@@ -315,6 +320,11 @@ class Stage(QWidget):
         self.timer.setTimerType(Qt.PreciseTimer)
         self.timer.timeout.connect(self.tick)
         self.setAccessibleName("Обложка")
+        self.sized, self.shade = 0.0, None
+        self.settle = QTimer(self)              # окно перестали тянуть: обложка снова точно по пикселям
+        self.settle.setSingleShot(True)
+        self.settle.setInterval(170)
+        self.settle.timeout.connect(self.update)
 
     # --- что показываем ------------------------------------------------------
     def set_track(self, title, line, cover):
@@ -352,7 +362,7 @@ class Stage(QWidget):
                 self.land()
             elif self.goal is None and abs(self.slide) < .001 and abs(self.pace) < .02:
                 self.slide = self.pace = 0.0
-        if self.mode == "music" and self.isVisible():
+        if self.mode == "music" and self.isVisible() and now - self.sized > .05:      # пока окно тянут, рисует само окно
             self.update()
         if not self.playing and not self.grab and self.goal is None and not self.slide \
                 and abs(self.press - .965) < .001 and self.beat < .002:
@@ -399,8 +409,8 @@ class Stage(QWidget):
         g, self.grab = self.grab, None
         if not g:
             return event.ignore()
-        if g["far"] <= 4:
-            return self.clicked.emit()
+        if g["far"] <= 4:       # музыку мимо кнопки случайно не остановить; видео ставят на паузу нажатием на кадр
+            return self.clicked.emit() if self.mode != "music" else None
         self.pace = g["v"] / self.step_wide() if time.monotonic() - g["t"] < .09 else 0.0
         far = self.slide + self.pace * .18
         if self.near and abs(far) > .28:
@@ -418,7 +428,8 @@ class Stage(QWidget):
 
     # --- расстановка ---------------------------------------------------------
     def resizeEvent(self, _):
-        self.ready = {}
+        self.sized = time.monotonic()
+        self.settle.start()
         self.arrange()
 
     def panel_wide(self):
@@ -483,6 +494,10 @@ class Stage(QWidget):
         ratio = self.devicePixelRatioF()
         full = max(1, round(side * ratio))
         name = (key, cover.cacheKey(), full, soft)
+        if name not in self.ready and time.monotonic() - self.sized < .16:       # окно тянут: берём готовую и растягиваем
+            near = [n for n in self.ready if n[:2] == name[:2] and n[3] == soft]
+            if near:
+                return self.ready[min(near, key=lambda n: abs(n[2] - full))]
         if name not in self.ready:
             if len(self.ready) > 12:
                 self.ready.clear()
@@ -504,6 +519,18 @@ class Stage(QWidget):
             self.ready[name] = made
         return self.ready[name]
 
+    def shadow(self):
+        if self.shade is None:
+            self.shade = QPixmap(488, 488)
+            self.shade.fill(Qt.transparent)
+            p = painter(self.shade)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(0, 0, 0, 5))
+            for i in range(16):
+                p.drawRoundedRect(QRectF(44, 44, 400, 400).adjusted(14 - i * 2, 26 - i, i * 2 - 14, 4 + i * 2), 24 + i, 24 + i)
+            p.end()
+        return self.shade
+
     def sleeve(self, p, key, far, cover, middle, side):
         """Конверт: в середине дышит с музыкой, сбоку меньше, прозрачнее и размыт."""
         away = min(1.0, abs(far))
@@ -515,15 +542,17 @@ class Stage(QWidget):
         p.rotate(far * 5)
         p.scale(scale, scale)
         box = QRectF(-side / 2, -side / 2, side, side)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(0, 0, 0, round(5 * (1 - away))))
-        for i in range(16):  # мягкая тень
-            p.drawRoundedRect(box.adjusted(14 - i * 2, 26 - i, i * 2 - 14, 4 + i * 2), 24 + i, 24 + i)
+        if away < 1:            # мягкая тень: готовая картинка
+            p.setOpacity(1 - away)
+            grow = side / 400 * 44
+            p.drawPixmap(box.adjusted(-grow, -grow, grow, grow), self.shadow(), QRectF(0, 0, 488, 488))
         shown = 1 - .72 * away
         sharp = max(0.0, 1 - away * 2.2)
         p.setOpacity(shown)
-        p.drawPixmap(box, self.picture(key, cover, side, True), QRectF(0, 0, round(side * self.devicePixelRatioF()), round(side * self.devicePixelRatioF())))
+        art = self.picture(key, cover, side, True)
+        p.drawPixmap(box, art, QRectF(art.rect()))
         if sharp > .01:
             p.setOpacity(shown * sharp)
-            p.drawPixmap(box, self.picture(key, cover, side, False), QRectF(0, 0, round(side * self.devicePixelRatioF()), round(side * self.devicePixelRatioF())))
+            art = self.picture(key, cover, side, False)
+            p.drawPixmap(box, art, QRectF(art.rect()))
         p.restore()

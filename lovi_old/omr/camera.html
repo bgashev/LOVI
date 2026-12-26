@@ -1,0 +1,563 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#0d0c0b"><title>Сканер нот</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none}
+:root{--ac:__AC__;--ink:#0d0c0b;--fg:#f6f2ec;--mu:rgba(246,242,236,.62);--glass:rgba(16,14,13,.62);--edge:rgba(255,255,255,.12);--spring:cubic-bezier(.2,1.25,.35,1);--soft:cubic-bezier(.22,.8,.24,1)}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--ink);color:var(--fg);font:600 15px/1.35 -apple-system,system-ui,sans-serif;overscroll-behavior:none}
+#draw{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
+video{position:fixed;border-radius:26px;object-fit:cover}
+video{opacity:0;transition:opacity .6s}
+.live video{opacity:1}
+#fade{position:fixed;inset:0;pointer-events:none;background:radial-gradient(120% 40% at 50% 108%,color-mix(in srgb,var(--ac) 20%,transparent),transparent 70%)}
+svg{fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;display:block}
+button{border:0;font:inherit;color:inherit;background:none;padding:0;cursor:pointer}
+.glass{background:var(--glass);border:1px solid var(--edge);-webkit-backdrop-filter:blur(18px) saturate(1.3);backdrop-filter:blur(18px) saturate(1.3)}
+/* подсказка: капсула сама меняет ширину, строки сменяют друг друга */
+#hint{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 16px);transform:translateX(-50%);height:46px;border-radius:23px;overflow:hidden;transition:width .42s var(--spring),opacity .3s;opacity:0}
+.live #hint{opacity:1}
+#hint div{position:absolute;left:0;top:0;height:46px;display:flex;align-items:center;gap:10px;padding:0 18px 0 14px;white-space:nowrap;transition:transform .42s var(--soft),opacity .26s,filter .26s}
+#hint div.in{transform:translateY(26px);opacity:0;filter:blur(6px)}
+#hint div.out{transform:translateY(-26px);opacity:0;filter:blur(6px)}
+#hint svg{width:22px;height:22px;color:var(--ac)}
+/* низ */
+#dock{position:fixed;left:0;right:0;bottom:calc(env(safe-area-inset-bottom) + 20px);display:grid;grid-template-columns:1fr auto 1fr;align-items:center;padding:0 22px;opacity:0;transform:translateY(30px);transition:opacity .5s .1s,transform .6s .1s var(--soft)}
+.live #dock{opacity:1;transform:none}
+#stack{position:relative;width:58px;height:78px;justify-self:start}
+#stack i{position:absolute;inset:0;border-radius:9px;background:#fff center/cover;box-shadow:0 6px 16px rgba(0,0,0,.4);transition:transform .5s var(--spring),opacity .3s}
+#stack b{position:absolute;right:-9px;top:-9px;min-width:24px;height:24px;padding:0 6px;border-radius:12px;background:var(--ac);color:#fff;font-size:13px;display:grid;place-items:center;transform:scale(0);transition:transform .4s var(--spring);z-index:3}
+#stack.some b{transform:scale(1)}
+#shot{position:relative;width:84px;height:84px;transition:transform .16s}
+#shot:active{transform:scale(.92)}
+#shot svg{position:absolute;inset:0;width:84px;height:84px;transform:rotate(-90deg)}
+#shot circle{stroke-width:4}
+#shot .way{stroke:rgba(255,255,255,.28)}
+#shot .go{stroke:var(--ac);stroke-dasharray:245;stroke-dashoffset:245;transition:stroke-dashoffset .12s linear}
+#shot em{position:absolute;inset:11px;border-radius:50%;background:#fff;transition:inset .3s var(--spring),background .3s}
+.busy #shot em{inset:24px;background:var(--ac)}
+#side{justify-self:end;display:flex;gap:10px}
+.key{width:52px;height:52px;border-radius:26px;display:grid;place-items:center;transition:transform .16s,background .25s,color .25s}
+.key:active{transform:scale(.9)}
+.key svg{width:24px;height:24px}
+.key.on{background:#ffd266;color:#1d1a17;border-color:transparent}
+#auto.on{background:var(--ac);color:#fff}
+#torch{display:none}
+#done{position:fixed;right:18px;top:calc(env(safe-area-inset-top) + 88px);height:44px;border-radius:22px;padding:0 18px;display:flex;align-items:center;gap:8px;opacity:0;transform:translateX(40px);pointer-events:none;transition:opacity .3s,transform .5s var(--spring)}
+#done.on{opacity:1;transform:none;pointer-events:auto}
+#done svg{width:20px;height:20px;color:var(--ac)}
+#flash{position:fixed;inset:0;background:#fff;opacity:0;pointer-events:none}
+/* улетающая страница */
+.fly{position:fixed;border-radius:8px;background:#fff center/100% 100%;box-shadow:0 18px 50px rgba(0,0,0,.5);z-index:4;transform-origin:0 0}
+/* переснять кусок */
+#fix{position:fixed;left:14px;right:14px;bottom:calc(env(safe-area-inset-bottom) + 122px);border-radius:26px;padding:12px;display:flex;gap:14px;align-items:center;opacity:0;transform:translateY(40px) scale(.96);pointer-events:none;transition:opacity .3s,transform .55s var(--spring)}
+#fix.on{opacity:1;transform:none;pointer-events:auto}
+#fix .leaf{position:relative;flex:none;width:92px;height:126px;border-radius:10px;background:#fff center/100% 100%;overflow:hidden}
+#fix .leaf u{position:absolute;border-radius:6px;background:color-mix(in srgb,var(--ac) 34%,transparent);box-shadow:0 0 0 2px var(--ac);animation:beat 1.3s ease-in-out infinite}
+@keyframes beat{50%{opacity:.45}}
+#fix p{margin:0 0 4px;font-size:16px;font-weight:800}
+#fix span{display:block;color:var(--mu);font-size:13px;font-weight:500}
+#skip{margin-top:10px;height:36px;padding:0 16px;border-radius:18px;background:rgba(255,255,255,.12);font-size:13px}
+/* начало */
+#hello{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;padding:28px;text-align:center;background:radial-gradient(110% 60% at 50% 105%,color-mix(in srgb,var(--ac) 26%,transparent),transparent 70%),var(--ink);transition:opacity .5s,transform .7s var(--soft);z-index:6}
+.live #hello{opacity:0;transform:scale(1.08);pointer-events:none}
+#hello h1{margin:0;font-size:26px;font-weight:850;letter-spacing:-.02em}
+#hello p{margin:0;color:var(--mu);font-weight:500;max-width:290px}
+#start{height:58px;padding:0 44px;border-radius:29px;background:var(--ac);color:#fff;font-size:17px;font-weight:800;box-shadow:0 12px 34px color-mix(in srgb,var(--ac) 45%,transparent);transition:transform .16s}
+#start:active{transform:scale(.95)}
+#art{width:190px;height:220px;color:var(--fg);animation:float 5s ease-in-out infinite}
+@keyframes float{50%{transform:translateY(-8px)}}
+#beam{animation:scan 2.6s cubic-bezier(.5,0,.5,1) infinite alternate}
+@keyframes scan{from{transform:translateY(0)}to{transform:translateY(136px)}}
+#art .n{opacity:.25;animation:note 5.2s infinite}
+@keyframes note{0%,100%{opacity:.25}30%,62%{opacity:1}}
+#over{position:fixed;inset:0;display:none;place-content:center;justify-items:center;gap:12px;text-align:center;padding:30px;background:var(--ink);z-index:7}
+#over svg{width:64px;height:64px;color:var(--ac)}
+#over h1{margin:0;font-size:23px}#over p{margin:0;color:var(--mu);font-weight:500}
+#more{justify-self:center;margin-top:12px;height:48px;padding:0 26px;border-radius:24px;transition:transform .16s}
+#more:active{transform:scale(.95)}
+.gone #more{display:none}
+.dead #over{display:grid;animation:come .5s}
+@keyframes come{from{opacity:0}}
+@media (prefers-reduced-motion:reduce){#art,#beam,#art .n{animation:none}}
+</style></head><body>
+<video id="view" playsinline muted autoplay></video><div id="fade"></div><canvas id="draw"></canvas>
+<div id="hint" class="glass"></div>
+<button id="done" class="glass"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Готово</button>
+<div id="fix" class="glass"><div class="leaf"></div><div><p id="fixt"></p><span>Наведи телефон ближе, чтобы этот кусок занял весь экран. Он сам встанет на своё место.</span><button id="skip">Оставить как есть</button></div></div>
+<div id="dock"><div id="stack"><b>0</b></div>
+<button id="shot" aria-label="Снять"><svg viewBox="0 0 84 84"><circle class="way" cx="42" cy="42" r="39"/><circle class="go" cx="42" cy="42" r="39"/></svg><em></em></button>
+<div id="side"><button id="torch" class="key glass" aria-label="Фонарик"><svg viewBox="0 0 24 24"><path d="M8 3h8l-1.6 5.2V20a1 1 0 0 1-1 1h-2.8a1 1 0 0 1-1-1V8.2zM8.6 6.5h6.8M12 12v2.4"/></svg></button>
+<button id="auto" class="key glass on" aria-label="Снимать самому"><svg viewBox="0 0 24 24"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M9 15.5l3-7 3 7M10 13.4h4"/></svg></button></div></div>
+<div id="flash"></div>
+<div id="hello"><svg id="art" viewBox="0 0 190 220"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="__AC__" stop-opacity="0"/><stop offset="1" stop-color="__AC__" stop-opacity=".55"/></linearGradient><clipPath id="c"><rect x="24" y="16" width="142" height="188" rx="18"/></clipPath></defs>
+<rect x="24" y="16" width="142" height="188" rx="18" fill="rgba(255,255,255,.06)" stroke="rgba(255,255,255,.22)" stroke-width="1.5"/>
+<!--art--><g stroke="rgba(255,255,255,.3)" stroke-width="1.1"><path d="M42 52h106M42 58h106M42 64h106M42 70h106M42 76h106M42 104h106M42 110h106M42 116h106M42 122h106M42 128h106M42 156h106M42 162h106M42 168h106M42 174h106M42 180h106"/></g>
+<g fill="currentColor" stroke-width="1.6"><g class="n"><ellipse cx="64" cy="73" rx="4.6" ry="3.5" transform="rotate(-20 64 73)"/><path d="M68 72V52"/></g><g class="n" style="animation-delay:.2s"><ellipse cx="92" cy="67" rx="4.6" ry="3.5" transform="rotate(-20 92 67)"/><path d="M96 66V46"/></g><g class="n" style="animation-delay:.3s"><ellipse cx="124" cy="61" rx="4.6" ry="3.5" transform="rotate(-20 124 61)"/><path d="M128 60V42"/></g><g class="n" style="animation-delay:.9s"><ellipse cx="74" cy="119" rx="4.6" ry="3.5" transform="rotate(-20 74 119)"/><path d="M78 118V98"/></g><g class="n" style="animation-delay:1s"><ellipse cx="112" cy="125" rx="4.6" ry="3.5" transform="rotate(-20 112 125)"/><path d="M116 124V104"/></g><g class="n" style="animation-delay:1.7s"><ellipse cx="62" cy="171" rx="4.6" ry="3.5" transform="rotate(-20 62 171)"/><path d="M66 170V150"/></g><g class="n" style="animation-delay:1.8s"><ellipse cx="98" cy="177" rx="4.6" ry="3.5" transform="rotate(-20 98 177)"/><path d="M102 176V156"/></g><g class="n" style="animation-delay:1.9s"><ellipse cx="134" cy="165" rx="4.6" ry="3.5" transform="rotate(-20 134 165)"/><path d="M138 164V144"/></g></g>
+<!--/art--><g clip-path="url(#c)"><g id="beam"><rect x="24" y="4" width="142" height="40" fill="url(#g)" stroke="none"/><path d="M24 44h142" stroke="__AC__" stroke-width="2.5"/></g></g>
+<g stroke="__AC__" stroke-width="4"><path d="M10 34V20A16 16 0 0 1 26 4h14M150 4h14a16 16 0 0 1 16 16v14M180 186v14a16 16 0 0 1-16 16h-14M40 216H26a16 16 0 0 1-16-16v-14"/></g></svg>
+<h1>Сканер нот</h1><p id="why">Положи ноты на стол и наведи телефон. Снимать буду сам, как только лист станет чётким.</p><button id="start">Начать</button></div>
+<div id="over"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><h1 id="overt"></h1><p id="overn"></p><button id="more" class="glass">Снять ещё</button></div>
+<script type="text/plain" id="eye">
+"use strict";
+/* Глаз телефона: где в кадре лист. Та же сеть, что lovi/omr/leaf.py на компьютере, и те же проверки ответа:
+   меняешь здесь — меняй и там. LEAF — leaf.bin: программа wasm и веса (tools/leaf). */
+const LEAF = "__LEAF__", WIDE = 192, HIGH = 256, IN_W = 168, IN_H = 224, SURE = .45, MATCH = .84;
+let mind = null;
+function wakeMind(raw) {
+  const size = new DataView(raw.buffer, raw.byteOffset).getUint32(0, true), code = raw.slice(4, 4 + size), rest = raw.slice(4 + size), h = new Uint16Array(rest.buffer);
+  const it = new WebAssembly.Instance(new WebAssembly.Module(code)).exports, w = new Float32Array(it.memory.buffer, it.weights(), h.length);
+  for (let i = 0; i < h.length; i++) { const v = h[i], e = v >> 10 & 31, f = v & 1023; w[i] = (v >> 15 ? -1 : 1) * (e ? 2 ** (e - 15) * (1 + f / 1024) : 2 ** -24 * f); }
+  return {run:it.run, memory:it.memory, input:new Float32Array(it.memory.buffer, it.input(), WIDE * HIGH * 3)};
+}
+function place(w, h) { const k = Math.min(IN_W / w, IN_H / h), a = Math.max(1, Math.round(w * k)), b = Math.max(1, Math.round(h * k)); return [a, b, (WIDE - a) >> 1, (HIGH - b) >> 1]; }
+function order(q) {
+  const x = (q[0][0]+q[1][0]+q[2][0]+q[3][0]) / 4, y = (q[0][1]+q[1][1]+q[2][1]+q[3][1]) / 4, r = q.slice().sort((a, b) => Math.atan2(a[1]-y, a[0]-x) - Math.atan2(b[1]-y, b[0]-x));
+  let k = 0; r.forEach((p, i) => { if (p[0] + p[1] < r[k][0] + r[k][1]) k = i; }); return r.slice(k).concat(r.slice(0, k));
+}
+function proper(q) {  // выпуклый, не щепка
+  const s = q.map((p, i) => [q[(i + 1) % 4][0] - p[0], q[(i + 1) % 4][1] - p[1]]), l = s.map(v => Math.hypot(...v));
+  if (Math.min(...l) < 14 || Math.max(l[0], l[2]) > 2.2 * Math.min(l[0], l[2]) || Math.max(l[1], l[3]) > 2.2 * Math.min(l[1], l[3])) return false;
+  return s.every((a, i) => { const b = s[(i + 1) % 4]; return (a[0] * b[1] - a[1] * b[0]) / (l[i] * l[(i + 1) % 4]) >= .6; });
+}
+function decode(o) {  // карты лежат восьмёрками: четыре угла, пятно листа, край
+  const W = WIDE / 4, H = HIGH / 4, q = []; let sure = 1;
+  for (let c = 0; c < 4; c++) {
+    let top = -1e9, at = 0; for (let i = 0; i < W * H; i++) if (o[i * 8 + c] > top) { top = o[i * 8 + c]; at = i; }
+    let total = 0; for (let i = 0; i < W * H; i++) total += Math.exp(o[i * 8 + c] - top);
+    const tx = at % W, ty = (at - tx) / W; let m = 0, x = 0, y = 0;
+    for (let j = Math.max(0, ty - 2); j <= Math.min(H - 1, ty + 2); j++) for (let i = Math.max(0, tx - 2); i <= Math.min(W - 1, tx + 2); i++) { const v = Math.exp(o[(j * W + i) * 8 + c] - top); m += v; x += v * i; y += v * j; }
+    q.push([x / m * 4 + 1.5, y / m * 4 + 1.5]); sure = Math.min(sure, m / total);
+  }
+  if (o[W * H * 8] <= 0 || sure < SURE || !proper(q)) return null;
+  let both = 0, any = 0;      // рамка и пятно — два ответа, они проверяют друг друга
+  for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
+    const x = i * 4 + 1.5, y = j * 4 + 1.5; if (x < (WIDE - IN_W) / 2 || x >= (WIDE + IN_W) / 2 || y < (HIGH - IN_H) / 2 || y >= (HIGH + IN_H) / 2) continue;
+    const inn = q.every((a, n) => { const b = q[(n + 1) % 4]; return (b[0]-a[0]) * (y - a[1]) - (b[1]-a[1]) * (x - a[0]) >= 0; }), seen = o[(j * W + i) * 8 + 4] > 0;
+    if (inn && seen) both++; if (inn || seen) any++;
+  }
+  return both / Math.max(1, any) < MATCH ? null : q;
+}
+function look(pixels) {  // кадр уже разложен в 192×256; углы — в точках этого поля
+  const x = mind.input; for (let i = 0, j = 0; i < pixels.length; i += 4) { x[j++] = pixels[i] / 255; x[j++] = pixels[i + 1] / 255; x[j++] = pixels[i + 2] / 255; }
+  return decode(new Float32Array(mind.memory.buffer, mind.run(), WIDE * HIGH / 2 + 2));
+}
+let sheet = null;
+if (typeof importScripts === "function") {
+  mind = wakeMind(Uint8Array.from(atob(LEAF), c => c.charCodeAt(0)));
+  onmessage = async e => {
+    const {bmp, send} = e.data, side = bmp.width > bmp.height, [w, h, l, t] = side ? place(bmp.height, bmp.width) : place(bmp.width, bmp.height);
+    if (!sheet) { sheet = new OffscreenCanvas(WIDE, HIGH).getContext("2d", {willReadFrequently:true, alpha:false}); sheet.imageSmoothingQuality = "high"; }
+    sheet.setTransform(1, 0, 0, 1, 0, 0); sheet.fillStyle = "rgb(114,114,114)"; sheet.fillRect(0, 0, WIDE, HIGH);
+    if (side) { sheet.translate(l, t + h); sheet.rotate(-Math.PI / 2); sheet.drawImage(bmp, 0, 0, h, w); } else sheet.drawImage(bmp, l, t, w, h);
+    let q = look(sheet.getImageData(0, 0, WIDE, HIGH).data);
+    if (q) { q = q.map(p => [(p[0] + .5 - l) / w, (p[1] + .5 - t) / h]); if (side) q = order(q.map(p => [1 - p[1], p[0]])); }
+    postMessage({q});
+    if (send) { const big = new OffscreenCanvas(bmp.width, bmp.height); big.getContext("2d", {alpha:false}).drawImage(bmp, 0, 0); const jpg = await (await big.convertToBlob({type:"image/jpeg", quality:.62})).arrayBuffer(); postMessage({jpg}, [jpg]); }
+    bmp.close();
+  };
+}
+</script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id), body = document.body, view = $("view");
+const small = document.createElement("canvas"), sx = small.getContext("2d", {alpha:false});
+const draw = $("draw"), dx = draw.getContext("2d");
+let id; try { id = localStorage.getItem("lovicam"); } catch (e) {}
+if (!id) { id = Math.random().toString(36).slice(2) + Date.now().toString(36); try { localStorage.setItem("lovicam", id); } catch (e) {} }
+const base = location.pathname.replace(/\/$/, "");
+let ws = null, posting = false, allowed = false, dead = false, inflight = 0, encoding = false, last = 0, auto = true, torch = false, shooting = false, track = null, lock = null, pages = 0;
+let goal = null, speed = null, quad = null, pace = null, caught = 0, grip = 0, share = 0, shownShare = 0, fixing = false, sweep = -1;
+
+/* ---------- подсказки ---------- */
+const I = {
+  page:'<path d="M7 3h7l4 4v14H7zM14 3v4h4"/>', closer:'<path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5M4 4l5 5M20 4l-5 5M4 20l5-5M20 20l-5-5"/>',
+  back:'<path d="M4 9h5V4M20 9h-5V4M4 15h5v5M20 15h-5v5"/>', dark:'<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"/>',
+  blur:'<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3"/>', hold:'<path d="M8 12V6.5a1.5 1.5 0 0 1 3 0V11M11 10V5a1.5 1.5 0 0 1 3 0v6M14 10.5V7a1.5 1.5 0 0 1 3 0v7a6 6 0 0 1-6 6c-3 0-4.200-1.500-6-5l-1-2a1.500 1.500 0 0 1 2.600-1.400L8 13.500"/>',
+  ok:'<path d="M5 12.5l4.500 4.500L19 7.500"/>', next:'<path d="M5 12h13M13 6.500l5.500 5.500-5.500 5.500"/>', music:'<path d="M9 18V6l10-2v12"/><circle cx="6.500" cy="18" r="2.500"/><circle cx="16.500" cy="16" r="2.500"/>', wait:'<circle cx="12" cy="12" r="8.500"/><path d="M12 7.500V12l3 2"/>'};
+const W = {page:["page","Наведи на ноты"], edges:["page","Нужен весь лист в кадре"], closer:["closer","Чуть ближе"], back:["back","Отодвинься: край обрезан"], dark:["dark","Темно, включи свет"], blur:["blur","Ловлю резкость"], hold:["hold","Держи ровно"], ok:["ok","Отлично, замри"], next:["next","Снято. Следующая страница"], music:["music","Не вижу нотных линеек"], close:["closer","Ближе к выделенному куску"], shake:["hold","Смазалось. Замри на секунду"], wait:["wait","Разреши телефон на компьютере"], lost:["wait","Ищу компьютер"], send:["ok","Отправляю"]};
+let said = "", saidAt = 0, pending = null;
+function hint(key) {
+  if (key === said) { pending = null; return; }
+  const now = performance.now();
+  // подсказка не мельтешит: новая ждёт, пока прошлую успеют прочесть
+  if (now - saidAt < 650) { pending = key; return; }
+  said = key; saidAt = now; pending = null;
+  const box = $("hint"), [icon, text] = W[key], line = document.createElement("div");
+  line.className = "in"; line.innerHTML = '<svg viewBox="0 0 24 24">' + I[icon] + "</svg>" + text;
+  box.querySelectorAll("div").forEach(old => { old.className = "out"; setTimeout(() => old.remove(), 420); });
+  box.append(line); box.style.width = line.offsetWidth + "px"; line.offsetWidth; line.className = "";
+}
+setInterval(() => pending && hint(pending), 120);
+
+/* ---------- контур листа ---------- */
+let F = [0, 0, 1, 1];
+function fit() {  // кадр виден целиком: человеку важно, влез ли лист
+  const vw = view.videoWidth, vh = view.videoHeight; if (!vw) return;
+  const up = 76, low = 128, room = innerHeight - up - low, k = Math.min((innerWidth - 12) / vw, room / vh), w = vw * k, h = vh * k;
+  F = [(innerWidth - w) / 2, up + (room - h) / 2, w, h];
+  Object.assign(view.style, {left:F[0] + "px", top:F[1] + "px", width:w + "px", height:h + "px"});
+}
+addEventListener("resize", fit); view.addEventListener("resize", fit); view.addEventListener("loadedmetadata", fit);
+const place = p => [F[0] + p[0] * F[2], F[1] + p[1] * F[3]];
+const mix = (a, b, k) => a + (b - a) * k;
+const accent = getComputedStyle(document.documentElement).getPropertyValue("--ac").trim();
+function rounded(q, r) {
+  dx.beginPath();
+  for (let i = 0; i < 4; i++) {
+    const a = q[(i + 3) % 4], b = q[i], c = q[(i + 1) % 4], la = Math.hypot(a[0]-b[0], a[1]-b[1]) || 1, lc = Math.hypot(c[0]-b[0], c[1]-b[1]) || 1, ra = Math.min(r, la / 3), rc = Math.min(r, lc / 3);
+    const s = [b[0] + (a[0]-b[0]) / la * ra, b[1] + (a[1]-b[1]) / la * ra], e = [b[0] + (c[0]-b[0]) / lc * rc, b[1] + (c[1]-b[1]) / lc * rc];
+    i ? dx.lineTo(...s) : dx.moveTo(...s); dx.quadraticCurveTo(...b, ...e);
+  }
+  dx.closePath();
+}
+// свечение слоями: размытая тень на весь экран роняла телефону кадры
+function glow(width) { const was = dx.globalAlpha; for (const [wide, light] of [[26, .07], [16, .12], [9, .22]]) { dx.globalAlpha = was * light; dx.lineWidth = width + wide; dx.stroke(); } dx.globalAlpha = was; dx.lineWidth = width; dx.stroke(); }
+let before = 0, gone = -9999;
+/* «Магнит»: без листа уголки дышат посередине, нашёлся — с пружиной садятся на него и дальше едут следом. */
+function idle(now) { const b = Math.sin(now / 420) * .012, x = .23 - b, y = .23 - b; return [[x, y], [1 - x, y], [1 - x, 1 - y], [x, 1 - y]]; }
+function ahead(now) {  // кадр разбирают после того, как его показали: догоняем лист по его скорости, всеми углами разом
+  const late = Math.min(110, now - seenAt + 45) / 1000; return speed ? goal.map(p => p.map((v, j) => v + speed[j] * late)) : goal;
+}
+function pull(aim, dt, k, d) {
+  if (!quad) { quad = aim.map(p => p.slice()); pace = aim.map(() => [0, 0]); }
+  for (let left = dt; left > 0; left -= .006) { const t = Math.min(.006, left);
+    quad.forEach((p, i) => p.forEach((v, j) => { pace[i][j] += ((aim[i][j] - v) * k - pace[i][j] * d) * t; p[j] = v + pace[i][j] * t; })); }
+}
+function paint(now) {
+  requestAnimationFrame(paint);
+  const ms = Math.min(50, now - before), dt = ms / 16.7; before = now;
+  const k = Math.min(2, devicePixelRatio || 1), w = innerWidth, h = innerHeight;
+  if (draw.width !== Math.round(w * k)) { draw.width = Math.round(w * k); draw.height = Math.round(h * k); }
+  dx.setTransform(k, 0, 0, k, 0, 0); dx.clearRect(0, 0, w, h);
+  shownShare = mix(shownShare, share, 1 - Math.pow(.8, dt));
+  document.querySelector("#shot .go").style.strokeDashoffset = 245 * (1 - shownShare);
+  if (!allowed || fixing || resting) { quad = null; caught = grip = 0; return; }
+  if (goal && !caught) caught = now; else if (!goal) { if (caught) gone = now; caught = 0; }
+  const fresh = caught && now - caught < 480 && caught - gone > 1200;           // «магнит» — только когда листа давно не было
+  if (goal) pull(ahead(now), ms / 1000, fresh ? 300 : 420, fresh ? 24 : 41); else pull(idle(now), ms / 1000, 26, 10.2);
+  grip = mix(grip, goal ? 1 : 0, 1 - Math.pow(goal ? .86 : .92, dt));
+  const q = quad.map(place), round = 16, pop = fresh ? 1 + .5 * Math.sin(Math.PI * Math.min(1, (now - caught) / 330)) : 1;
+  dx.save(); dx.beginPath(); dx.roundRect ? dx.roundRect(F[0], F[1], F[2], F[3], 26) : dx.rect(...F); dx.clip();
+  if (grip > .02) { dx.fillStyle = `rgba(8,7,6,${.42 * grip})`; dx.beginPath(); dx.rect(...F); q.slice().reverse().forEach((p, i) => i ? dx.lineTo(...p) : dx.moveTo(...p)); dx.closePath(); dx.fill("evenodd"); }
+  dx.lineJoin = dx.lineCap = "round"; dx.globalAlpha = grip;
+  // по мере готовности линия цвета программы обегает лист
+  if (shownShare > .01) {
+    let len = 0; for (let i = 0; i < 4; i++) len += Math.hypot(q[i][0]-q[(i+1)%4][0], q[i][1]-q[(i+1)%4][1]);
+    rounded(q, round); dx.setLineDash([len * shownShare, len]); dx.strokeStyle = accent;
+    glow(5); dx.setLineDash([]);
+  }
+  // уголки
+  dx.globalAlpha = .75 + .25 * grip; dx.lineWidth = 5 * pop; dx.strokeStyle = "#fff";
+  for (let i = 0; i < 4; i++) {
+    const b = q[i], a = q[(i+3)%4], c = q[(i+1)%4], f = (t, l) => { const d = Math.hypot(t[0]-b[0], t[1]-b[1]) || 1; return [b[0] + (t[0]-b[0]) / d * l, b[1] + (t[1]-b[1]) / d * l]; };
+    dx.beginPath(); dx.moveTo(...f(a, 30)); dx.lineTo(...f(a, round)); dx.quadraticCurveTo(...b, ...f(c, round)); dx.lineTo(...f(c, 30)); dx.stroke();
+  }
+  dx.globalAlpha = grip;
+  // пока снимок летит на компьютер, по листу идёт луч
+  if (sweep >= 0) {
+    sweep = Math.min(1, sweep + .028 * dt);
+    const y = sweep, l = [mix(q[0][0], q[3][0], y), mix(q[0][1], q[3][1], y)], r = [mix(q[1][0], q[2][0], y), mix(q[1][1], q[2][1], y)];
+    dx.strokeStyle = accent; dx.beginPath(); dx.moveTo(...l); dx.lineTo(...r); glow(4);
+    if (sweep >= 1) sweep = -1;
+  }
+  dx.globalAlpha = 1; dx.restore();
+}
+requestAnimationFrame(paint);
+
+/* ---------- камера ---------- */
+async function camera() {
+  const want = side => ({audio:false, video:{facingMode:{ideal:"environment"}, width:{ideal:side}, height:{ideal:Math.round(side * 3 / 4)}, frameRate:{ideal:30}}});
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia(want(3840)); }
+  catch (e) { if (e.name === "NotAllowedError") throw e; stream = await navigator.mediaDevices.getUserMedia(want(1920)); }
+  view.srcObject = stream; track = stream.getVideoTracks()[0];
+  track.onended = () => !dead && !resting && camera().catch(() => {});
+  await view.play().catch(() => {});
+  setTimeout(() => {
+    const caps = track.getCapabilities ? track.getCapabilities() : {};
+    if (caps.torch) $("torch").style.display = "grid";
+    if (caps.focusMode && caps.focusMode.includes("continuous")) track.applyConstraints({advanced:[{focusMode:"continuous"}]}).catch(() => {});
+  }, 700);
+}
+const pack = (kind, buffer) => { const out = new Uint8Array(buffer.byteLength + 1); out[0] = kind; out.set(new Uint8Array(buffer), 1); return out; };
+const jpeg = (canvas, q) => new Promise(done => canvas.toBlob(done, "image/jpeg", q));
+
+/* Лист ищет сам телефон в отдельном потоке: контур идёт за бумагой без задержки, а рисование не ждёт.
+   Компьютеру уходит несколько кадров в секунду: он судит о резкости, свете и о том, новая ли это страница. */
+let eye = null, looking = false, sending = false, sentAt = 0, cost = 0, can = false, canAt = 0, holdOff = 0, seenAt = 0, still = 0, trail = [], doubt = 0, calm = false, calmAt = 0;
+let resting = false, known = false, load = null, snap = null, tries = 0;     // «Готово» нажато; компьютер это услышал; снимок, который ещё не дошёл
+function wake() {
+  if (eye || !window.Worker || !window.OffscreenCanvas || !window.createImageBitmap) return;
+  try {
+    eye = new Worker(URL.createObjectURL(new Blob([$("eye").textContent], {type:"text/javascript"})));
+    eye.onmessage = e => { if (e.data.jpg) ship(e.data.jpg); else { looking = false; follow(e.data.q); } };
+    eye.onerror = blind;
+  } catch (e) { blind(); }
+}
+function blind() { if (eye) eye.terminate(); eye = null; looking = sending = false; window.OffscreenCanvas = undefined; if (allowed) ready(); }
+const ready = () => tell({t:"ready", auto, own:!!eye});
+async function ship(buffer) { try { if (allowed) await push(1, buffer); } catch (e) {} finally { sending = false; } }
+/* Две рамки. mark — где лист на самом деле: по нему решаем, замерла ли рука, и его шлём со снимком.
+   goal — что видит человек. Сдвиг листа целиком берём из среднего по четырём углам (оно почти не шумит) и пускаем
+   быстро, а каждый угол сам по себе правим медленно: мелкая дрожь сети до экрана не доходит. */
+let mark = null, slip = [0, 0], odd = null, oddN = 0;
+const spread = (a, b) => Math.max(...a.map((p, i) => Math.hypot(p[0] - b[i][0], p[1] - b[i][1])));
+const ease = (hz, sec) => 1 - Math.exp(-6.283 * hz * sec);
+function smooth(q, sec) {
+  if (!goal) { goal = q.map(p => p.slice()); slip = [0, 0]; speed = null; return; }
+  const move = [0, 1].map(j => q.reduce((s, p, i) => s + p[j] - goal[i][j], 0) / 4), rate = ease(1.6, sec);
+  slip = slip.map((v, j) => mix(v, move[j] / sec, rate));                          // как быстро едет лист
+  const fast = Math.hypot(...slip), whole = Math.hypot(...move) < .0022 && fast < .03 ? 0 : ease(1.1 + fast * 26, sec);   // стоит — стоит намертво
+  goal = goal.map((p, i) => p.map((v, j) => {
+    const own = q[i][j] - v - move[j], free = Math.abs(own) < .004 ? 0 : ease(.32 + Math.max(0, Math.abs(own) - .008) * 160, sec);
+    return v + move[j] * whole + own * free;
+  }));
+  speed = fast > .09 ? slip : null;
+}
+function follow(q) {
+  const now = performance.now();
+  if (fixing) return;
+  if (!q) {      // сеть моргнула: рамка ждёт на месте, а не улетает к середине
+    if (now - seenAt > 260) { still = 0; calm = false; trail = []; mark = null; if (!shooting) share = 0; } else if (!shooting) still = Math.max(0, still - 40);
+    if (now - seenAt > 750) goal = speed = odd = null; return;
+  }
+  if (goal && spread(q, goal) > .09 && now - seenAt < 750) {      // одинокий прыжок угла — ошибка; повторился там же — лист правда переложили
+    const same = odd && spread(q, odd) < .05; oddN = odd ? oddN + (same ? 2 : 1) : 0; odd = q;
+    if (oddN < 2) return;
+    if (spread(q, goal) > .25) goal = mark = null;
+  } else odd = null;
+  const gap = Math.min(120, now - seenAt); seenAt = now;
+  smooth(q, Math.max(.016, gap / 1000));
+  const far = mark ? spread(q, mark) : 1, near = Math.min(1, .22 + far * 34);
+  mark = mark ? q.map((p, i) => p.map((v, j) => mix(mark[i][j], v, near))) : q;
+  trail.push([now, mark]); while (trail.length > 2 && now - trail[1][0] > 170) trail.shift();
+  const old = trail[0], moved = Math.max(...mark.map((p, i) => Math.hypot(p[0] - old[1][i][0], p[1] - old[1][i][1])));
+  if (shooting) return;
+  // руки живые: замерли — строже, уже считаем — мягче, поэтому кольцо не сбрасывается от вздоха
+  const heard = can && now - canAt < 1200 && now > holdOff, steady = now - old[0] > 90 && moved < (calm ? .024 : .013);
+  if (steady) { if (!calm) calmAt = now; calm = true; } else if (moved > .045 || now - calmAt > 260) calm = false;
+  if (steady) calmAt = now;
+  if (heard && steady) { if (!doubt) still += gap; } else still = Math.max(0, still - gap * (moved > .045 ? 5 : 1));
+  share = auto ? Math.min(1, still / 480) : 0;
+  if (heard) hint(calm ? "ok" : "hold");
+  if (auto && share >= 1) { still = 0; shoot(); }
+}
+async function frames(now) {
+  requestAnimationFrame(frames);
+  if (!allowed || shooting && !eye || resting || !view.videoWidth) return;
+  const line = posting || ws && ws.readyState === 1 && inflight < 2 && ws.bufferedAmount < 200000;
+  if (eye) {
+    if (looking || now - last < Math.max(50, cost * 5)) return;      // разбору — не больше пятой части времени: экран важнее
+    last = now; looking = true;
+    const send = line && !shooting && !sending && now - sentAt > (fixing ? 150 : 380), k = Math.min(1, (send ? fixing ? 1080 : 720 : 360) / Math.max(view.videoWidth, view.videoHeight));
+    if (send) { sending = true; sentAt = now; }      // крупно и часто — только когда переснимаем кусок, а так компьютеру хватает мелкого кадра узнать новый лист
+    try {
+      const t = performance.now(), wait = createImageBitmap(view, {resizeWidth:Math.round(view.videoWidth * k), resizeHeight:Math.round(view.videoHeight * k), resizeQuality:"medium"});
+      cost = mix(cost, performance.now() - t, .2);          // слабому телефону — реже, зато без рывков
+      const bmp = await wait; if (!eye) return bmp.close(); eye.postMessage({bmp, send}, [bmp]);
+    } catch (e) { blind(); }
+    return;
+  }
+  if (encoding || !line || now - last < 90) return;
+  last = now; encoding = true;
+  const k = Math.min(1, 1080 / Math.max(view.videoWidth, view.videoHeight)), w = Math.round(view.videoWidth * k), h = Math.round(view.videoHeight * k);
+  if (small.width !== w || small.height !== h) { small.width = w; small.height = h; }
+  sx.drawImage(view, 0, 0, w, h);
+  try {
+    const blob = await jpeg(small, .62);
+    if (blob && allowed) await push(1, await blob.arrayBuffer());
+  } catch (e) {} finally { encoding = false; }
+}
+async function push(kind, buffer) {
+  const data = pack(kind, buffer);
+  if (posting) { const list = await (await fetch(base + "/up?talk=1&id=" + id, {method:"POST", body:data})).json(); if (Array.isArray(list)) list.forEach(got); }
+  else if (ws.readyState === 1) { if (kind === 1) inflight++; ws.send(data); }
+}
+
+function shoot() { if (!shooting && allowed && !resting) snap = take(); }
+/* Серия вместо одного кадра: рука дрожит, и один кадр из шести почти всегда чётче остальных. Меряем резкость по
+   двенадцати кусочкам листа; решает самый слабый из них, а не среднее: мутный угол портит всю страницу. */
+const FRAMES = 6;
+function crisp(ctx, w, h) {
+  const q = goal && !fixing ? goal : [[.1, .08], [.9, .08], [.9, .92], [.1, .92]], side = Math.min(128, w >> 3), got = [];
+  for (let r = 0; r < 4; r++) for (let c = 0; c < 3; c++) {
+    const u = .2 + .3 * c, v = .14 + .24 * r, at = i => mix(mix(q[0][i], q[1][i], u), mix(q[3][i], q[2][i], u), v);
+    const x = Math.max(0, Math.min(w - side, Math.round(at(0) * w - side / 2))), y = Math.max(0, Math.min(h - side, Math.round(at(1) * h - side / 2)));
+    const d = ctx.getImageData(x, y, side, side).data; let a = 0, b = 0;
+    for (let j = 1; j < side; j += 2) for (let i = 1; i < side; i++) { const k = (j * side + i) * 4 + 1, gx = d[k] - d[k - 4], gy = d[k] - d[k - side * 4]; a += gx * gx; b += gy * gy; }
+    got.push(Math.min(a, b * .8));      // смаз гасит края только в одну сторону: считаем худшую
+  }
+  got.sort((a, b) => a - b); return got[2] + got[3] + got[4] + got[5];
+}
+async function burst() {
+  const w = view.videoWidth, h = view.videoHeight, make = () => { const c = document.createElement("canvas"); c.width = w; c.height = h; return c; };
+  let best = make(), spare = make(), top = -1, seen = -1;
+  let n = 0; const till = performance.now() + 700;
+  do {
+    if (view.currentTime !== seen) {
+      seen = view.currentTime; n++;
+      const ctx = spare.getContext("2d", {alpha:false}); ctx.drawImage(view, 0, 0);
+      let mark = 0; try { mark = crisp(ctx, w, h); } catch (e) {}
+      if (mark > top) { top = mark; [best, spare] = [spare, best]; }
+    }
+    await new Promise(r => setTimeout(r, 22));
+  } while (n < FRAMES && performance.now() < till && !resting);     // «Готово» нажали посреди серии: берём, что есть
+  spare.width = spare.height = 0;       // iPhone держит память холстов до последнего
+  return best;
+}
+async function take() {
+  shooting = true; body.classList.add("busy"); share = 1;
+  $("flash").animate([{opacity:.0}, {opacity:.75, offset:.25}, {opacity:0}], {duration:320, easing:"ease-out"});
+  if (navigator.vibrate) navigator.vibrate(18);
+  sweep = 0; const mine = eye && !fixing ? mark || goal : null;      // контур того мига, когда снимали
+  try {
+    let blob = null;
+    const long = Math.max(view.videoWidth, view.videoHeight);
+    if (long < 3000 && window.ImageCapture) {      // у Android снимок матрицы крупнее кадра видео
+      try { blob = await Promise.race([new ImageCapture(track).takePhoto(), new Promise(r => setTimeout(r, 2500))]); } catch (e) {}
+      if (blob && blob.type !== "image/jpeg") blob = null;
+      if (blob && blob.size > 14e6) blob = null;
+    }
+    if (!blob) {
+      blob = await jpeg(await burst(), .92);
+    }
+    hint("send");
+    load = {quad:mine, data:await blob.arrayBuffer(), at:0};
+    if (resting) dark();
+    await deliver();
+  } catch (e) { shooting = false; body.classList.remove("busy"); }
+  setTimeout(rest, 6000);
+}
+/* Снимок держим, пока компьютер не скажет «дошёл»: связь могла оборваться на полпути. */
+async function deliver() {
+  if (!load || !allowed || load.at && performance.now() - load.at < 15000) return;
+  const mine = load; mine.at = performance.now();
+  try { if (mine.quad) await tell({t:"quad", q:mine.quad}); await push(3, mine.data); } catch (e) { mine.at = 0; }
+}
+function rest() { shooting = false; share = still = doubt = 0; can = calm = false; holdOff = performance.now() + 450; body.classList.remove("busy"); }
+
+/* ---------- страница снята: летит в стопку ---------- */
+function landed(m) {
+  rest(); pages = m.n; if (resting) return;
+  const stack = $("stack"), to = stack.getBoundingClientRect(), fly = document.createElement("div"), pic = new Image();
+  fly.className = "fly"; fly.style.backgroundImage = `url(${m.img})`; body.append(fly);
+  pic.onload = () => {      // лист отрывается от стола, выпрямляется и летит в стопку
+    const k = Math.min(F[2] * .8 / pic.width, F[3] * .8 / pic.height), w = pic.width * k, h = pic.height * k, x = F[0] + (F[2] - w) / 2, y = F[1] + (F[3] - h) / 2;
+    Object.assign(fly.style, {left:x + "px", top:y + "px", width:w + "px", height:h + "px"});
+    const from = quad && goal ? skew(w, h, quad.map(place).map(p => [p[0] - x, p[1] - y])) : "scale(.92)", z = to.width / w;
+    fly.animate([{transform:from, opacity:quad && goal ? 1 : 0, easing:"cubic-bezier(.3,.9,.3,1)"}, {transform:"none", opacity:1, offset:.5}, {transform:"none", offset:.6, easing:"cubic-bezier(.55,0,.2,1)"},
+      {transform:`translate(${to.left - x}px,${to.top - y}px) scale(${z},${to.height / h}) rotate(-4deg)`}], {duration:860, fill:"forwards"});
+  };
+  pic.src = m.img;
+  setTimeout(() => {
+    fly.remove();
+    const leaf = document.createElement("i"); leaf.style.backgroundImage = `url(${m.img})`; stack.append(leaf);
+    const all = [...stack.querySelectorAll("i")]; while (all.length > 3) all.shift().remove();
+    all.forEach((e, i) => { const deep = all.length - 1 - i; e.style.transform = `translate(${deep * 4}px,${-deep * 4}px) rotate(${deep * 4 - 3}deg)`; });
+    stack.className = "some"; stack.querySelector("b").textContent = pages; $("done").classList.add("on");
+    if (navigator.vibrate) navigator.vibrate(8);
+  }, 850);
+}
+function skew(w, h, q) {  // прямоугольник w×h → четыре угла: matrix3d
+  const [a, b, c, d] = q, sx = a[0]-b[0]+c[0]-d[0], sy = a[1]-b[1]+c[1]-d[1], x1 = b[0]-c[0], x2 = d[0]-c[0], y1 = b[1]-c[1], y2 = d[1]-c[1], z = x1*y2-x2*y1 || 1, g = (sx*y2-x2*sy) / z, i = (x1*sy-sx*y1) / z;
+  return `matrix3d(${[(b[0]-a[0]+g*b[0])/w, (b[1]-a[1]+g*b[1])/w, 0, g/w, (d[0]-a[0]+i*d[0])/h, (d[1]-a[1]+i*d[1])/h, 0, i/h, 0, 0, 1, 0, a[0], a[1], 0, 1].join()})`;
+}
+function ask(m) {  // какой кусок переснять
+  if (resting) return;
+  fixing = !!m.spots.length;
+  $("fix").classList.toggle("on", fixing);
+  if (!fixing) return;
+  const leaf = document.querySelector("#fix .leaf"); leaf.style.backgroundImage = `url(${m.img})`; leaf.innerHTML = "";
+  m.spots.forEach(s => { const u = document.createElement("u"); Object.assign(u.style, {left:s[0]*100+"%", top:s[1]*100+"%", width:(s[2]-s[0])*100+"%", height:(s[3]-s[1])*100+"%"}); leaf.append(u); });
+  $("fixt").textContent = {"размыто":"Тут размыто", "темно":"Тут темно", "блик":"Тут блик"}[m.spots[0][4]] || "Тут неразборчиво";
+  rest(); hint("close");
+}
+
+/* ---------- связь ---------- */
+function tell(message) {
+  if (posting) return fetch(base + "/say?id=" + id, {method:"POST", body:JSON.stringify(message)}).then(r => r.json()).then(list => list.forEach(got)).catch(() => hint("lost"));
+  if (ws && ws.readyState === 1) ws.send(JSON.stringify(message));
+}
+function got(m) {
+  if (m.t === "wait") hint("wait");
+  else if (m.t === "ok") { allowed = true; inflight = 0; sending = false; if (load) load.at = 0; deliver(); if (resting) { known = false; leave(); } else { wake(); ready(); hint("page"); } }
+  else if (m.t === "got") { load = null; if (resting) { rest(); leave(); } }
+  else if (m.t === "rest") { known = true; if (resting && !tries) cover(...END); }
+  else if (m.t === "sorry") { if (resting) { tries = 1; cover("Нужно доснять", m.note, "page"); } }
+  else if (m.t === "a") inflight = Math.max(0, inflight - 1);
+  else if (m.t === "see") {
+    if (eye && !fixing) { doubt = m.can ? 0 : doubt + 1; if (m.can || doubt > 1) can = !!m.can; canAt = performance.now(); if (!shooting && !can) hint(goal && m.hint === "page" ? "hold" : m.hint); }
+    else { goal = m.q; if (!shooting) { share = m.share; hint(m.hint); } }
+  }
+  else if (m.t === "shoot") { if (auto) shoot(); }
+  else if (m.t === "page") landed(m);
+  else if (m.t === "fix") ask(m);
+  else if (m.t === "again") { rest(); if (!resting) hint(m.hint || "blur"); else if (m.hint !== "next") { tries = 1; cover("Последний лист не вышел", "Вернись и сними его ещё раз.", "page"); } }
+  else if (m.t === "end") finish(...END);
+  else if (m.t === "no") finish("Компьютер отключил телефон", "Открой код ещё раз, чтобы вернуться.");
+  else if (m.t === "busy") finish("Подключился другой телефон", "");
+  else if (m.t === "off" && resting && known) finish(...END);
+  else if (m.t === "off") finish("Сканер закрыт", "Открой его на компьютере и наведи камеру на код.");
+  else if (m.t === "gone") { allowed = false; tell({t:"hello", id, touch:true}); }
+}
+const END = ["Ноты на компьютере", "Собираю партитуру. Телефон можно убрать."];
+function cover(title, note, icon = "ok") { $("overt").textContent = title; $("overn").textContent = note; document.querySelector("#over svg").innerHTML = I[icon]; body.classList.add("dead"); }
+function dark() {  // камера и фонарик гаснут, телефону можно спать
+  if (view.srcObject) view.srcObject.getTracks().forEach(t => t.stop());
+  view.srcObject = null; torch = false; $("torch").classList.remove("on"); goal = mark = speed = odd = null; trail = [];
+  if (lock) { lock.release().catch(() => {}); lock = null; }
+}
+function finish(title, note) {
+  dead = true; allowed = false; cover(title, note); body.classList.add("gone"); dark();
+  if (ws) ws.close();
+}
+/* «Готово»: телефон свободен сразу, а не когда компьютер всё прочтёт. Снимок в дороге доезжает, и только
+   потом говорим «всё»; не услышали — повторяем. Связь остаётся: можно вернуться и доснять. */
+function leave() { if (resting && !known && !load && !shooting && allowed) tell({t:"done"}); }
+async function done() {
+  if (resting || dead) return;
+  resting = true; known = false; tries = 0; fixing = false; $("fix").classList.remove("on");
+  cover("Готово", "Передаю последние страницы.");
+  if (!shooting) dark();
+  else { await snap; dark(); if (!load) rest(); }
+  leave();
+}
+async function more() {
+  if (!resting || dead) return;
+  try { await camera(); } catch (e) { return cover("Камера не открылась", "Закрой другие программы с камерой и попробуй снова.", "page"); }
+  resting = false; rest(); body.classList.remove("dead"); awake();
+  if (allowed) { wake(); ready(); } hint(allowed ? "page" : "lost");
+}
+setInterval(() => { if (dead) return; if (load) deliver(); else leave(); }, 1000);
+function connect() {
+  let opened = false;
+  ws = new WebSocket("wss://" + location.host + base + "/ws?id=" + id);
+  ws.onopen = () => { opened = true; tell({t:"hello", id, touch:true}); };
+  ws.onmessage = e => got(JSON.parse(e.data));
+  ws.onclose = () => {
+    allowed = false; if (dead) return;
+    if (opened) { hint("lost"); return setTimeout(connect, 900); }
+    posting = true; tell({t:"hello", id, touch:true});      // Safari порой не даёт WebSocket со своим сертификатом
+  };
+}
+setInterval(() => !dead && (posting || ws && ws.readyState === 1) && tell({t:"ping"}), 300);   // ответы сервера едут с нашими словами
+async function awake() { try { lock = await navigator.wakeLock.request("screen"); } catch (e) {} }
+document.addEventListener("visibilitychange", () => { if (!document.hidden && !dead && !resting && body.classList.contains("live")) { awake(); if (track && track.readyState === "ended") camera().catch(() => {}); } });
+
+$("start").onclick = async () => {
+  $("start").disabled = true;
+  try { await camera(); } catch (e) {
+    $("start").disabled = false;
+    $("why").textContent = e.name === "NotAllowedError" ? "Без камеры не получится. Разреши доступ в настройках браузера и нажми ещё раз." : "Камера не открылась: закрой другие программы с камерой и попробуй снова.";
+    return;
+  }
+  body.classList.add("live"); awake(); connect(); requestAnimationFrame(frames);
+};
+$("shot").onclick = () => { if (!shooting) { tell({t:"hand"}); shoot(); } };
+$("done").onclick = done;
+$("more").onclick = more;
+$("skip").onclick = () => { ask({spots:[]}); tell({t:"skip"}); hint("next"); };
+$("auto").onclick = () => { auto = !auto; $("auto").classList.toggle("on", auto); ready(); };
+$("torch").onclick = () => { torch = !torch; $("torch").classList.toggle("on", torch); track.applyConstraints({advanced:[{torch}]}).catch(() => {}); };
+</script></body></html>

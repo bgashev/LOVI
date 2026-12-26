@@ -45,7 +45,7 @@ _open = {}  # одна открытая сеть: переключение мо�
 
 
 def folder():
-    return store.data_dir() / "models"
+    return store.models_dir()
 
 
 def ready(key):

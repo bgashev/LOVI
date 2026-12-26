@@ -1,0 +1,3 @@
+Звуки струнных: VSCO 2 Community Edition (Versilian Studios, Sam Gossner, Simon Dalzell), CC0 1.0.
+https://github.com/sgossner/VSCO-2-CE
+Записи обрезаны, выровнены по громкости и сжаты в Ogg Vorbis.
