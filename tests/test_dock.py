@@ -628,7 +628,7 @@ class Page(unittest.TestCase):
             open(os.path.join(folder, name), "wb").write(b"1")
             page.add([os.path.join(folder, name)])
         for where in ("look", "wild", "move", "act", "mix"):
-            page.tabs.select(where)
+            (page.looks if where == "wild" else page.tabs).select(where)
             page.turn(where)
             spin(.6)
             if os.environ.get("SHOT"):
@@ -643,6 +643,12 @@ class Page(unittest.TestCase):
         QTest.mouseClick(grid, Qt.LeftButton, Qt.NoModifier, grid.cell(2).center().toPoint())
         self.assertEqual(page.dock.state["wild"], "lens")
         spin(.3)
+        page.turn("move")
+        self.assertFalse(page.looks.isVisible())
+        page.turn("look")                                        # вернулись в «Вид»: снова «Темы», где и были
+        self.assertEqual(page.where, "wild")
+        page.turn("look")
+        self.assertEqual(page.where, "look")
         page.turn("mix")
         item = next(i for i in page.library.rows if i["path"] == "timer")
         page.toggle(item)

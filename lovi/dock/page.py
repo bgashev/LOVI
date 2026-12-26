@@ -28,7 +28,9 @@ from .row import Row, drop, hop
 
 SIDE, GAP = 22, 14
 TILES = ("#5A7BFF", "#3FB37F", "#E0628F", "#E9A23B", "#7B6CF0", "#E5604D", "#2FA8B8")
-TABS = (("look", "Вид", "image"), ("wild", "Необычные", "star"), ("move", "Движение", "wavy"), ("act", "Поведение", "gear"), ("mix", "Состав", "grid"))
+TABS = (("look", "Вид", "image"), ("move", "Движение", "wavy"), ("act", "Поведение", "gear"), ("mix", "Состав", "grid"))
+LOOKS = (("look", "Настройки", "d:style"), ("wild", "Темы", "bolt"))        # два подраздела внутри «Вида»
+ORDER = ("look", "wild", "move", "act", "mix")
 art.PATHS.update({"d:l": "M3 4h18v16H3zM6 7v10", "d:b": "M3 4h18v16H3zM8 17h8", "d:r": "M3 4h18v16H3zM18 7v10", "d:hide": "M4 5h16M12 9v9M8 14l4 4l4-4", "d:room": "M3 4h18v16H3zM3 16h18M8 7h8v6H8z",
                   "d:win": "M3 5h18v14H3zM3 9h18", "d:text": "M5 6h14M12 6v13", "d:style": "M12 3a9 9 0 1 0 0 18c1.500 0 2-1 1.500-2c-.8-1.800 .3-3 2-3h2.500a3 3 0 0 0 3-3c0-5.500-4-10-9-10M7.500 12h.1M9.500 7.500h.1M14.500 7.500h.1",
                   "d:size": "M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7", "d:icon": "M5 5h14v14H5z", "d:gap": "M4 5v14M20 5v14M8 12h8M10 9.500L7.500 12l2.500 2.500M14 9.500l2.500 2.500L14 14.500",
@@ -593,10 +595,13 @@ class DockPage(FullPage):
         self.consent.hide()
         self.dock = service.shared(box.host)
         self.album = self.dock.bar.album if self.dock.bar else faces.Album()
-        self.note, self.where, self.wall = "", "look", None
+        self.note, self.where, self.wall, self.looks_last = "", "look", None, "look"
         self.tabs = voiceparts.Marked(TABS, "look", 116)
         self.tabs.setParent(self)
         self.tabs.changed.connect(self.turn)
+        self.looks = voiceparts.Marked(LOOKS, "look", 122, 34)
+        self.looks.setParent(self)
+        self.looks.changed.connect(self.turn)
         self.show_ = Show(self)
         self.show_.setParent(self)
         self.power = Line(("eye", "d:eye"), "Показывать Dock", "Встанет у края экрана", self.dock.state["on"], self.flip)
@@ -703,7 +708,7 @@ class DockPage(FullPage):
     def pages(self):
         s = self.switch
         if self.where == "look":
-            return [Card("Стиль", "d:style", self.choice("style")), Card("Тема", "d:theme", self.choice("theme"), self.tones("tint", looks.TINTS)),
+            return [Card("Стиль", "d:style", self.choice("style")), Card("Светлый или тёмный", "d:theme", self.choice("theme"), self.tones("tint", looks.TINTS)),
                     Card("Подложка", "d:edge", self.slider("round", "Скругление углов", "%"), self.slider("clear", "Прозрачность", "%"), self.slider("edge", "Кромка", "%"), self.slider("shade", "Тень", "%"), self.slider("pad", "Воздух внутри")),
                     Card("Размер", "d:size", self.slider("size", "Значки"), self.slider("gap", "Расстояние")),
                     Card("Положение", "d:place", self.slider("rise", *self.along_words()[:1]), self.where_along()),
@@ -715,6 +720,10 @@ class DockPage(FullPage):
                 item = looks.Wilds(self, names)
                 item.picked.connect(lambda name: self.dock.set(wild=name))
                 cards.append(Card(title, icon, item))
+            back = Flat("Вернуть обычный док", "undo", slot=lambda: self.dock.set(wild=""), high=40)
+            back.kind = "plain"
+            back.setVisible(bool(self.dock.state["wild"]))
+            cards[0].rows.insertWidget(0, back)
             return [cards[0], Card("Цвет лавы", "d:style", self.tones("lava", looks.LAVAS, True)), cards[1]]
         if self.where == "move":
             return [Card("Под мышью", "d:mouse", self.choice("hover"), self.slider("power", "Сила", "%")), Card("Запуск программы", "d:go", self.choice("launch")), Card("Что открыто", "d:open", self.choice("mark"))]
@@ -755,6 +764,7 @@ class DockPage(FullPage):
         self.arrange()
         self.fresh()
         self.area.show()
+        self.looks.raise_()
 
     def make(self, where):
         if where in self.kept:
@@ -783,9 +793,19 @@ class DockPage(FullPage):
         self.build()
 
     def turn(self, where):
-        order, move = [k for k, _, _ in TABS], None
+        order, move = ORDER, None
+        if where == "look" and self.where != "wild" and self.looks_last == "wild":      # вернулись в «Вид»: тот же подраздел, где были
+            where = "wild"
+        if where in ("look", "wild"):
+            self.looks_last = where
+            self.looks.blockSignals(True)
+            self.looks.select(where)
+            self.looks.blockSignals(False)
         if where != self.where:
-            move = pageturn.Glide.catch(self, self.area.geometry(), 1 if order.index(where) > order.index(self.where) else -1)
+            inner = where in ("look", "wild") and self.where in ("look", "wild")
+            area = self.area.geometry()
+            area.setTop(TOP + 56 + 46)                          # вместе с переключателем подразделов: он тоже приезжает и уезжает
+            move = pageturn.Glide.catch(self, area, 1 if order.index(where) > order.index(self.where) else -1, (self.looks,) if inner else ())
         self.where = where
         self.build()
         if move is not None:
@@ -812,7 +832,7 @@ class DockPage(FullPage):
 
     def ahead(self):
         """Остальные разделы собираются по одному, пока человек смотрит на первый."""
-        left = [k for k, _, _ in TABS if k not in self.kept]
+        left = [k for k in ORDER if k not in self.kept]
         if left and self.isVisible():
             if getattr(self, "gliding", None) is None:
                 self.make(left[0])
@@ -833,6 +853,9 @@ class DockPage(FullPage):
         """Настройку поменяли в другом месте: ползунки, тумблеры и карточки показывают то, что есть."""
         for area, body in self.kept.values():
             for item in body.findChildren(QWidget):
+                if getattr(item, "kind", None) == "plain":
+                    item.setVisible(bool(self.dock.state["wild"]))
+                    continue
                 key = getattr(item, "key", None) or getattr(item, "kind", None)
                 value = self.dock.state.get(key) if isinstance(key, str) else None
                 if value is None:
@@ -869,7 +892,10 @@ class DockPage(FullPage):
         self.show_.setGeometry(SIDE + 14, top + 82, left - 28, max(80, low - 40 - top - 82))
         x = SIDE + left + GAP
         self.tabs.move(x + (w - SIDE - x - self.tabs.width()) // 2, line)
-        self.area.setGeometry(x, line + 52, w - SIDE - x + 8, h - line - 52 - 14)
+        deep = 46 if self.where in ("look", "wild") else 0          # у «Вида» под вкладками ещё переключатель подразделов
+        self.looks.setVisible(bool(deep))
+        self.looks.move(x + (w - SIDE - x - self.looks.width()) // 2, line + 48)
+        self.area.setGeometry(x, line + 52 + deep, w - SIDE - x + 8, h - line - 52 - deep - 14)
 
     def paintEvent(self, _):
         p = painter(self)
