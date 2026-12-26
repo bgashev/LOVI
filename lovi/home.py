@@ -4,7 +4,7 @@ import re
 import time
 
 from PySide6.QtCore import QByteArray, QEasingCurve, QEvent, QPointF, QRectF, Qt, QTimer, QVariantAnimation, Signal
-from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPalette, QPen, QRadialGradient
+from PySide6.QtGui import QColor, QFontMetricsF, QImage, QLinearGradient, QPainter, QPainterPath, QPalette, QPen, QRadialGradient
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QLineEdit, QWidget
 
@@ -338,6 +338,7 @@ class Row(Lively):
         self.note = note
         self.soon = soon   # инструмент в разработке: карточка неактивна, вместо пояснения капсула
         self.setToolTip(f"{name}: {self.SOON.lower()}" if soon else note)
+        self.fresh = False   # новый инструмент, который ещё не открывали: в углу «NEW»
         self.pinned = self.pin_hot = False
         self.pressed_at, self.pulling = None, False
         self.setMouseTracking(True)
@@ -361,7 +362,14 @@ class Row(Lively):
         super().mousePressEvent(event)
 
     def pin_rect(self):
-        return QRectF(self.width() - 42, self.height() / 2 - 17, 34, 34)
+        low = 7 if self.fresh else 0   # под «NEW» булавка чуть ниже: кружок не наезжает
+        return QRectF(self.width() - 42, self.height() / 2 - 17 + low, 34, 34)
+
+    def set_fresh(self, on):
+        if on != self.fresh:
+            self.fresh = on
+            self.setAccessibleDescription("Новый инструмент" if on else "")
+            self.update()
 
     def set_pinned(self, on):
         if on != self.pinned:
@@ -445,12 +453,31 @@ class Row(Lively):
             art.sign(p, "pin", art.around(QRectF(box.center().x(), box.center().y(), 0, 0), 9), T["ac" if self.pinned else "fg" if self.pin_hot else "mu"], 2.1)
             p.setOpacity(1.0)
             room -= 34
+        if self.fresh:
+            room = min(room, self.fresh_rect().left() - 58 - 6)
+            self.paint_fresh(p)
         for text, size, colour, top, bold in ((self.name, 13, "fg", -19, True),
                                               (self.note, 11, "mu", 1, False)):
             p.setFont(font(size, bold))
             p.setPen(QColor(T[colour]))
             short = p.fontMetrics().elidedText(text, Qt.ElideRight, room)
             p.drawText(QRectF(58, self.height() / 2 + top, room, 18), Qt.AlignLeft | Qt.AlignVCenter, short)
+
+    def fresh_rect(self):
+        wide = QFontMetricsF(font(8, True)).horizontalAdvance("NEW") + 11
+        return QRectF(self.width() - wide - 11, 8, wide, 15)
+
+    def paint_fresh(self, p):
+        """«NEW» полупрозрачной капсулой в правом верхнем углу."""
+        box = self.fresh_rect()
+        haze = QColor(T["ac"])
+        haze.setAlphaF(.17)
+        p.setPen(Qt.NoPen)
+        p.setBrush(haze)
+        p.drawRoundedRect(box, box.height() / 2, box.height() / 2)
+        p.setPen(QColor(T["ac"]))
+        p.setFont(font(8, True))
+        p.drawText(box, Qt.AlignCenter, "NEW")
 
     def paint_soon(self, p, room):
         """Название приглушённым цветом и под ним капсула «В разработке» в акцентном цвете."""
