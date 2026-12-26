@@ -55,6 +55,21 @@ def spin(seconds):
 
 
 class Motion(unittest.TestCase):
+    def test_no_jerk_between_icons(self):
+        """Мышь едет по доку ровно: ни один значок и край подложки не скачет, даже на границе двух значков и когда мышь ушла."""
+        for size, gap in ((27, 9), (52, 9), (52, 20)):
+            line = row.Row()
+            line.put([f"d{n}" for n in range(6)])
+            state = {"hover": "zoom", "size": size, "gap": gap, "power": 100}
+            line.settle(state, 900)
+            track = []
+            for n in range(420):
+                line.step(1 / 60, state, 900, 450 - line.whole * .45 + line.whole * .9 * n / 300 if n < 300 else None, True)
+                track.append([line.cells[k].at for k in line.keys] + [line.end])
+            late = track[30:]
+            jerk = max(abs(a - 2 * b + c) for x, y, z in zip(late, late[1:], late[2:]) for a, b, c in zip(x, y, z))
+            self.assertLess(jerk, size * .14, (size, gap))
+
     def state(self, **more):
         return {**shelf.usual(), **more}
 

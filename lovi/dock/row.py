@@ -25,7 +25,8 @@ class Row:
         self.cells, self.keys = {}, []
         self.size, self.gap, self.shown, self.hot = 52.0, 9.0, 1.0, 0.0
         self.hole, self.hole_size = None, 0.0        # щель под то, что несут
-        self.start = self.end = 0.0
+        self.start = self.end = self.whole = 0.0
+        self.last = None                             # где мышь была только что: уходя, ряд не прыгает к середине
 
     def put(self, keys):
         self.keys = list(keys)
@@ -52,7 +53,7 @@ class Row:
         self.size += (state["size"] * fit - self.size) * ease(dt, 14)
         self.gap += (state["gap"] * fit - self.gap) * ease(dt, 14)
         self.shown += ((1.0 if shown else 0.0) - self.shown) * ease(dt, 13 if shown else 9)
-        self.hot += ((1.0 if mouse is not None else 0.0) - self.hot) * ease(dt, 16)
+        self.hot += ((1.0 if mouse is not None else 0.0) - self.hot) * ease(dt, 16 if mouse is not None else 9)
         self.hole_size += ((self.size + self.gap if self.hole is not None else 0.0) - self.hole_size) * ease(dt, 18)
         power = state["power"] / 100
         most, reach = 1 + power * 1.15, self.size * 2.9
@@ -66,27 +67,30 @@ class Row:
             x += wide + self.gap
         whole = x - (self.gap if keys else 0) + (self.hole_size if self.hole is not None and self.hole >= len(keys) else 0)
         first = (length - whole) / 2
-        at = None if mouse is None else mouse - first
+        self.whole = whole
+        self.last = mouse if mouse is not None else self.last if self.hot > .01 else None
+        hold = None if self.last is None else self.last - first
         spots, x, fixed, moving = [], 0.0, None, 0.0
         for n, (key, (middle, wide)) in enumerate(zip(keys, rest)):
             cell = self.cells[key]
             if n == self.hole:
                 x += self.hole_size
-            far = abs(at - middle) if at is not None else 1e9
+            far = abs(hold - middle) if hold is not None else 1e9          # мышь ушла: лупа гаснет на том же месте, а не пропадает
             near = (math.cos(far / reach * math.pi) + 1) / 2 if far < reach else 0.0
             goal = 1 + (most - 1) * near * self.hot if zoom and not cell.gap else 1.0
             moving = max(moving, abs(goal - cell.scale), abs(near * self.hot - cell.near))
             cell.scale += (goal - cell.scale) * ease(dt, 26)
             cell.near = near * self.hot
             size = wide * cell.scale
-            if at is not None and fixed is None and middle - wide / 2 - self.gap / 2 <= at <= middle + wide / 2 + self.gap / 2:
-                fixed = x + (at - middle + wide / 2) / wide * size
+            if hold is not None and fixed is None and middle - wide / 2 - self.gap / 2 <= hold <= middle + wide / 2 + self.gap / 2:
+                left = hold - middle + wide / 2                 # внутри значка точка едет вместе с ним, а промежуток не растёт: иначе скачок на каждой границе
+                fixed = x + (left if left < 0 else size + left - wide if left > wide else left / wide * size)
             spots.append((x, size))
             x += size + self.gap
         total = x - (self.gap if keys else 0) + (self.hole_size if self.hole is not None and self.hole >= len(keys) else 0)
         shift = (length - total) / 2
         if fixed is not None:                               # точка под мышью стоит на месте, растут соседи
-            shift = shift * (1 - self.hot) + (mouse - fixed) * self.hot
+            shift = shift * (1 - self.hot) + (self.last - fixed) * self.hot
         for key, (x, size) in zip(keys, spots):
             cell, goal = self.cells[key], x + shift
             if cell.at is None:

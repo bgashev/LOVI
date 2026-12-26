@@ -250,7 +250,13 @@ class Screen(unittest.TestCase):
         page = self.page
         self.spin(.8)
         self.shot("start")
-        self.assertTrue(page.starting)
+        self.assertTrue(page.starting and page.modes.isHidden())
+        with unittest.mock.patch.object(page, "choose_files") as asked:
+            page.start.asked.disconnect()
+            page.start.asked.connect(asked)
+            from PySide6.QtTest import QTest
+            QTest.mouseClick(page.start, Qt.LeftButton, pos=page.start.frames()["o:"].center().toPoint())
+            asked.assert_called_once()
         page.take([self.file("Рассвет.mp4")], ("main", 0.0))           # бросили на стартовый экран: проект родился сам
         self.spin(10, lambda: page.project.clips)
         self.assertEqual((page.starting, page.project.fmt), (False, "16:9"))

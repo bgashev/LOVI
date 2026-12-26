@@ -10,6 +10,9 @@ from .voiceparts import badge, fill, flat
 from .widgets import T
 
 
+LONG = 240
+
+
 class Glide(Ticks):
     """Настройка на своей плашке: стеклянный значок, число и ползунок «Стекло»."""
 
@@ -20,7 +23,8 @@ class Glide(Ticks):
         self.setCursor(Qt.PointingHandCursor)
 
     def track(self):
-        return QRectF(166, 14, max(self.width() - 182, 60), 34)
+        long = min(LONG, max(self.width() - 182, 60))          # на широкой плашке ползунок короткий и стоит справа
+        return QRectF(self.width() - 16 - long, 14, long, 34)
 
     def at(self, x):
         area = self.track()

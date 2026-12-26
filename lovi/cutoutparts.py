@@ -12,7 +12,7 @@ from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QAbstractButton, QWidget
 
 from . import voiceparts
-from .glide import Glide
+from .glide import LONG, Glide
 from .parts import ActButton, font
 from .showcase import glass_lens
 from .toolparts import Compare, Swatches, blend, painter
@@ -969,7 +969,8 @@ class Slide(Glide):
         super().set(round(value))
 
     def track(self):
-        return QRectF(146, 11, max(self.width() - 158, 60), 34)
+        long = min(LONG, max(self.width() - 158, 60))
+        return QRectF(self.width() - 12 - long, 11, long, 34)
 
     def paintEvent(self, _):
         p = painter(self)
@@ -1143,7 +1144,7 @@ class Backs(Swatches):
         super().choose(index)
 
     def _move(self, v):
-        self.spot = v
+        self.spot = max(0.0, min(len(self.KEYS) - 1.0, v))
         self.update()
 
     def mousePressEvent(self, event):

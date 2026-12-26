@@ -176,6 +176,7 @@ class Slide(QWidget):
         super().__init__()
         self.low, self.high, self.value = low, high, value
         self.setFixedHeight(24)
+        self.setMaximumWidth(240)
         if wide:
             self.setFixedWidth(wide)
         self.setCursor(Qt.PointingHandCursor)

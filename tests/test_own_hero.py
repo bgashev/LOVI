@@ -23,7 +23,7 @@ from lovi.pet import dream, figure, body, five, kin, looks, own, roam, tell
 
 def sample():
     one = copy.deepcopy(tell.SAMPLE)
-    acts = [copy.deepcopy(a) for _, d in five.ALL for a in d["acts"][:1]]
+    acts = [copy.deepcopy(a) for _, d in five.ALL for a in d["acts"][:2]]
     for act in acts:                                    # чужие занятия двигают чужие детали: оставим только предметы и самого героя
         act["parts"] = {"hero": {"y": [[0, 0], [.5, -6], [1, 0]]}}
         act["props"] = []

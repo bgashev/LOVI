@@ -117,7 +117,7 @@ class ModeSwitch(QWidget):
         return self
 
     def step(self, value):
-        self.place = value
+        self.place = max(0.0, min(len(self.keys) - 1.0, value))      # перелёт на крайних словах выносил линзу за край, и её срезало
         self.update()
 
     def select(self, key):

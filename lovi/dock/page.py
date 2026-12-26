@@ -24,6 +24,7 @@ from ..voiceparts import cool, header, place_header
 from ..widget.shop import scene
 from ..widgets import T, animate, reduced_motion
 from . import faces, looks, redraw, service, shelf, signs, wild, win
+from .bar import echoes
 from .row import Row, drop, hop
 
 SIDE, GAP = 22, 14
@@ -256,6 +257,8 @@ class Choice(QWidget):
             p.scale(1 + flat, 1 - flat)
             p.drawRoundedRect(QRectF(-size / 2, -size, size, size), 5, 5)
             p.restore()
+            if key == "echo" and v < 1:
+                echoes(p, QRectF(c.x() - size / 2, low + 1 - size, size, size), v, "#FFFFFF")
             if key == "ring":
                 box = QRectF(c.x() - 13, low - size / 2 - 12, 26, 26)
                 p.setBrush(Qt.NoBrush)
@@ -268,6 +271,11 @@ class Choice(QWidget):
                 p.setBrush(QColor(255, 255, 255, 70))
                 p.drawRoundedRect(QRectF(c.x() - 9, y - 2, 18, 6), 3, 3)
             p.setBrush(QColor("#FFFFFF"))
+            if key == "frame":
+                p.setBrush(Qt.NoBrush)
+                p.setPen(QPen(QColor("#FFFFFF"), 1.6))
+                p.drawRoundedRect(QRectF(c.x() - 8.5, low - 18.5, 17, 17), 5, 5)
+                return
             wide = {"dot": 4, "bar": 11, "glow": 13}[key]
             p.drawRoundedRect(QRectF(c.x() - wide / 2, y, wide, 4 if key == "dot" else 2.6), 2, 2)
 
@@ -383,7 +391,7 @@ class Show(QWidget):
         length = self.height() if self.upright() else self.width()
         wave = math.sin(self.clock * .9)
         inside = math.sin(self.clock * .33) > -.35
-        self.row.step(dt, self.state(), length, length / 2 + wave * (self.row.end - self.row.start) * .5 if inside else None, True)
+        self.row.step(dt, self.state(), length, length / 2 + wave * self.row.whole * .5 if inside else None, True)
         wide = self.row.end - self.row.start + 14
         self.aside = (self.page.dock.state["along"] - 50) / 100 * max(0.0, length - wide - 20)
         self.update()
@@ -452,7 +460,7 @@ class Shelf(QWidget):
 
     def __init__(self, page):
         super().__init__()
-        self.page, self.rows, self.hot, self.drawn = page, [], None, {}
+        self.page, self.rows, self.split, self.hot, self.drawn = page, [], 0, None, {}
         self.born, self.wait, self.t0 = {}, [], time.monotonic()   # когда пришёл значок; кто ещё ждёт
         self.later = QTimer(self)                             # пока значки едут из стороннего потока
         tune(self.later)
@@ -465,9 +473,11 @@ class Shelf(QWidget):
         port = QRectF(self.visibleRegion().boundingRect())
         if port.isEmpty() or not self.rows:
             return []
-        c, step = self.columns(), self.HIGH + 6
-        first = max(0, int(port.top() // step)) * c
-        return range(first, min(len(self.rows), (int(port.bottom() // step) + 1) * c))
+        return self.within(port)
+
+    def within(self, port):
+        """Плашки, которые задевает эта полоса."""
+        return [n for n in range(len(self.rows)) if self.cell(n).top() < port.bottom() and self.cell(n).bottom() > port.top()]
 
     def bring(self):
         """Готовые значки на места: перерисовываем только их плашки."""
@@ -512,14 +522,16 @@ class Shelf(QWidget):
         p.drawRoundedRect(QRectF(icon.center().x() - size / 2, icon.center().y() - size / 2, size, size), 9.5, 9.5)
 
     def fill(self, rows):
-        self.rows = rows
+        """Программы сверху, а всё от LOVI своей частью ниже, под заголовком."""
+        self.rows = [r for r in rows if r["k"] != "tool"] + [r for r in rows if r["k"] == "tool"]
+        self.split = sum(r["k"] != "tool" for r in rows)
         self.fit()
 
     def columns(self):
         return max(2, self.width() // self.MIN)
 
     def fit(self):
-        self.setFixedHeight(max(60, -(-len(self.rows) // self.columns()) * (self.HIGH + 6)))
+        self.setFixedHeight(max(60, round(self.cell(len(self.rows) - 1).bottom()) + 6 if self.rows else 0))
         self.update()
 
     def resizeEvent(self, _):
@@ -527,8 +539,16 @@ class Shelf(QWidget):
 
     def cell(self, n):
         c = self.columns()
-        w = (self.width() - (c - 1) * 6) / c
-        return QRectF(n % c * (w + 6), n // c * (self.HIGH + 6), w, self.HIGH)
+        w, top = (self.width() - (c - 1) * 6) / c, 0
+        if n >= self.split:
+            n, top = n - self.split, self.own_top() + self.HEAD
+        return QRectF(n % c * (w + 6), top + n // c * (self.HIGH + 6), w, self.HIGH)
+
+    AIR, HEAD = 30, 36                                    # воздух перед частью LOVI и её заголовок
+
+    def own_top(self):
+        rows = -(-self.split // self.columns())
+        return rows * (self.HIGH + 6) + self.AIR if rows else 0
 
     def hit(self, at):
         return next((n for n in range(len(self.rows)) if self.cell(n).contains(at)), None)
@@ -567,8 +587,15 @@ class Shelf(QWidget):
         if not self.rows:
             return text(p, QRectF(self.rect()), "Ничего не нашлось", 13, T["mu"], 500)
         drew = False
-        c, step = self.columns(), self.HIGH + 6
-        for n in range(max(0, int(seen.top() // step)) * c, min(len(self.rows), (int(seen.bottom() // step) + 1) * c)):
+        if self.split < len(self.rows):
+            top = self.own_top()
+            if self.split:
+                p.setPen(Qt.NoPen)
+                p.setBrush(cool())
+                p.drawRoundedRect(QRectF(0, top - self.AIR / 2 - 4, self.width(), 1.5), .75, .75)
+            art.sign(p, "ai", QRectF(1, top + 5, 18, 18), T["ac"], 2)
+            text(p, QRectF(27, top + 1, self.width() - 30, 26), "Инструменты LOVI", 14, T["fg"], 700, align=LEFT)
+        for n in self.within(seen):
             item, spot = self.rows[n], self.cell(n)
             on, box = self.page.has(item), QRectF(0, 0, spot.width(), spot.height())
             pix, k = self.page.album.get(item), self.devicePixelRatioF()

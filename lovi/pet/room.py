@@ -160,7 +160,7 @@ class Room(QWidget):
         super().__init__(page)
         self.page, self.desk = page, page.desk
         self.hot, self.act, self.clock, self.boxes, self.forge = "", -1, 0.0, {}, None
-        # значками, со словом рядом: вкладки, стиль и характер стоят на одной строке
+        # значками, со словом рядом: вкладки, стиль и активность стоят на одной строке
         self.styles = voiceparts.Marked([(k, "", "look:" + k) for k, _ in looks.LOOKS], self.kept["look"], 42)
         self.moods = voiceparts.Marked([(k, "", "mood:" + k) for k, _ in MOODS], self.kept["mood"], 42)
         for item, names in ((self.styles, looks.LOOKS), (self.moods, MOODS)):
@@ -333,7 +333,7 @@ class Room(QWidget):
         p, seen = painter(self), QRectF(event.rect())
         if seen.top() < TOP:
             text(p, QRectF(2, 0, 120, 38), "Отрисовка", 13, T["mu"], 600, align=LEFT)
-            text(p, QRectF(self.moods.x() - 132, 0, 120, 38), "Характер", 13, T["mu"], 600, align=Qt.AlignRight | Qt.AlignVCenter)
+            text(p, QRectF(self.moods.x() - 132, 0, 120, 38), "Активность", 13, T["mu"], 600, align=Qt.AlignRight | Qt.AlignVCenter)
         hero, stage, now = self.boxes["hero"], self.boxes["stage"], body.HEROES[self.who]
         paper = self.page.clear_paper()
         p.setPen(Qt.NoPen)
