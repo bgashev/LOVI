@@ -87,6 +87,9 @@ class Scene:
         return [(self.x, self.y)]
 
 
+TIRED = 5.0          # с: дольше на чужом файле не висит
+
+
 class Hang(Scene):
     """Человек тащит файл, персонаж бежит следом, прыгает и повисает. Настоящий маятник."""
 
@@ -96,6 +99,20 @@ class Hang(Scene):
         self.v = self.push = self.a = self.w = self.q = 0.0
         self.mode, self.start, self.fast = "run", (m.x, m.y), .4
         self.long = m.tall + 8
+        self.swing, self.shakes, self.held = [0, 0], [], 0.0      # куда рука шла по каждой оси; когда дёргали; сколько уже висит
+        self.turn = [self.hx, self.hy]
+
+    def shaken(self):
+        """Рука меняет направление: туда-обратно — это уже «отстань». Рывок считаем от 26 точек, случайная дрожь не в счёт."""
+        for k, at in enumerate((self.hx, self.hy)):
+            way = at - self.turn[k]
+            if self.swing[k] * way > 0 or not self.swing[k] and abs(way) > 26:
+                self.swing[k], self.turn[k] = (1 if way > 0 else -1), at       # идёт в ту же сторону: край отодвигается
+            elif self.swing[k] and abs(way) > 26:
+                self.swing[k], self.turn[k] = -self.swing[k], at
+                self.shakes.append(self.t)
+        self.shakes = [t for t in self.shakes if self.t - t < .8]
+        return len(self.shakes)
 
     def moved(self, find):
         if self.base is not None and self.mode == "run":
@@ -147,11 +164,13 @@ class Hang(Scene):
         self.x, self.y = self.hx + math.sin(self.a) * self.long, low + math.cos(self.a) * self.long
         self.dir, self.gz = -1 if self.a > 0 else 1, (0.0, -2.0)
         self.paws = [(self.hx - 10, low + 2), (self.hx + 10, low + 2)]
-        self.words = "Уиии!" if abs(self.w) > 5 else "Не отдам!"
+        self.held += d
+        shakes = self.shaken()
+        self.words = "Ой-ой!" if shakes else "Уиии!" if abs(self.w) > 5 else "Не отдам!"
         if gone:
             return self.drop(clamp(self.v * .3, -260, 260), 0)
-        if abs(self.a) > 1.45:                          # дёрнули слишком резко
-            m.miss = 2.5
+        if abs(self.a) > 1.15 or shakes >= 2 or self.held > TIRED:       # тряхнули туда-обратно, дёрнули резко или лапы устали
+            m.miss, m.let = 2.5, True                   # за этот файл больше не цепляется
             return self.drop(clamp(math.cos(self.a) * self.w * 30 + self.v * .25, -600, 600), -190)
         return False
 

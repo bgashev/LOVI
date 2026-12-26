@@ -265,6 +265,31 @@ class Scenes(unittest.TestCase):
             self.assertTrue(-60 < one.x < 1150)
         self.assertTrue(flung)
 
+    def test_easy_to_shake_off(self):
+        """Тряхнул файлом туда-обратно, хоть вбок, хоть вверх-вниз: отцепился и за этот файл больше не хватается."""
+        import math
+        for side in (0, 1):
+            one = self.ready()
+            one.x, n = 330, 0
+            one.drag = 300, 400
+            while not (isinstance(one.scene, scenes.Hang) and one.scene.mode == "hang") and n < 400:
+                one.step(1 / 60)
+                n += 1
+            began = 0
+            while isinstance(one.scene, scenes.Hang) and began < 90:
+                sway = math.sin(began / 60 * 2 * math.pi * 2.5) * 45           # неширокий взмах рукой, два с половиной раза в секунду
+                one.drag = (300 + sway, 400) if side == 0 else (300, 400 + sway)
+                one.step(1 / 60)
+                began += 1
+            self.assertLess(began, 60, side)                                   # меньше секунды
+            for n in range(60 * 8):                                            # файл всё ещё в руке
+                one.drag = 300 + n / 10, 400
+                one.step(1 / 60)
+                self.assertNotIsInstance(one.scene, scenes.Hang)
+            one.drag = None
+            one.step(1 / 60)
+            self.assertFalse(one.let)
+
     def test_target_gone_or_grabbed(self):
         one = self.ready()
         one.x = 360
