@@ -74,7 +74,7 @@ def onto(image, room=1.0):
 
 def system_icon(path):
     if win.WINDOWS:
-        image = win.file_icon(path)
+        image = win.file_icon(os.path.normpath(path))
         return None if image is None else onto(trimmed(image))
     icon = QFileIconProvider().icon(QFileInfo(path))
     if icon.isNull():

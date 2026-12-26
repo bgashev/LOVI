@@ -10,6 +10,7 @@ import numpy as np
 from lovi.hotkey import guard,morph,system
 user=system.user; u2=ctypes.WinDLL("user32")
 print("still",widgets.reduced_motion(),"dpr",app.primaryScreen().devicePixelRatio(),flush=True)
+TAG="k_" if os.environ.get("QT_SCALE_FACTOR") else ""
 settings={"layout_show":"wave"}
 veil=morph.Veil(lambda:settings)
 g=guard.Guard(); g.board=guard.Board(); g.veil=veil; g.on=True; g.known=(True,True); g.kazakh=False
@@ -45,7 +46,7 @@ def run(name,title,kinds):
         x,y,ww,hh=system.rect(h); u2.SetCursorPos(x+300,y+290); u2.mouse_event(2,0,0,0,0); u2.mouse_event(4,0,0,0,0); spin(.6); guard.field(); spin(1.5)
     cls=ctypes.create_unicode_buffer(99); u2.GetClassNameW(ctypes.c_void_p(g.board.focus()),cls,99); print("класс",cls.value,"поле",guard.field())
     print(name,w[1],"front",user.GetForegroundWindow()==h,flush=True)
-    full=morph.snap((0,0,1024,768)); print("SHOT"+name+"_full",png(full[::2,::2]),flush=True)
+    full=morph.snap((0,0,1024,768)); print("SHOT"+TAG+name+"_full",png(full[::2,::2]),flush=True)
     for word,made,kind,film in kinds:
         settings["layout_show"]=kind; morph.Veil.FILM=film; veil.told=""
         g.board.put(word); spin(.35)
@@ -64,7 +65,7 @@ def run(name,title,kinds):
         print(f"{name}|{word}>{made}|{kind}|где {box} {dt:.1f} мс|{veil.told}|{veil.finder.one.why}|показал {shown}|капля {len(bare)>n}|текст верный {bool(good)}|кадров {len(frames)} невидим {getattr(veil,'unseen',None)}",flush=True)
         if frames:
             pick=[min(frames,key=lambda f:abs(f[0]-t)) for t in (.03,.12,.22,.32,.42,.55,.7,.85,1.0)]
-            print(f"SHOT{name}_{kind}",png(np.hstack([f[1] for f in pick])),flush=True)
+            print(f"SHOT{TAG}{name}_{kind}",png(np.hstack([f[1] for f in pick])),flush=True)
 L=("ghbdtn","привет"); O=("првиет","привет"); W=("цщкв","word")
 all_=[(*L,k,True) for k in morph.LONG]+[(*O,"swap",True)]
 quick=[(*L,"wave",True),(*O,"swap",True),(*W,"drum",True),(*L,"wave",False),(*O,"dust",False),(*W,"ink",False)]
@@ -92,17 +93,17 @@ try:
         def notice(self,w): print("notice",w)
     host=Host(); d=ds.Dock(host) if hasattr(ds,"Dock") else ds.shared(host)
     d.set(bar=False,room=False)
-    d.pin_paths([r"C:\\Windows\\explorer.exe",r"C:\\Windows\\System32\\notepad.exe",r"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",r"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",r"C:\\Windows\\System32\\mspaint.exe",r"C:\\Windows\\System32\\calc.exe",r"C:\\Program Files\\Git\\git-bash.exe"])
+    d.pin_paths([r"C:\Windows\explorer.exe",r"C:\Windows\System32\notepad.exe",r"C:\Program Files\Google\Chrome\Application\chrome.exe",r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",r"C:\Windows\System32\mspaint.exe",r"C:\Windows\System32\calc.exe",r"C:\Program Files\Git\git-bash.exe"])
     d.set(on=True); subprocess.run(["taskkill","/f","/im","notepad.exe"],capture_output=True); spin(3)
     print("панель",win.panel(app.primaryScreen()),"что на экране",d.bar.sight,"экран",app.primaryScreen().geometry())
     sw=app.primaryScreen().geometry()
-    for k in ["",*wild.SCENES]:
-        d.set(wild=k); u2.SetCursorPos(sw.width()//2+60,sw.height()-win.panel(app.primaryScreen())-60); spin(1.6)
-        a=morph.snap((0,sw.height()-330,sw.width(),330)); print("SHOTdock_"+(k or "plain"),png(a),flush=True)
+    for k in (["","lava"] if TAG else ["","lava","lens","light"]):
+        d.set(wild=k); u2.SetCursorPos(572,660); spin(1.6)
+        a=morph.snap((0,438,1024,330)); print("SHOT"+TAG+"dock_"+(k or "plain"),png(a),flush=True)
         t=time.perf_counter(); n=0
         while time.perf_counter()-t<1: d.bar.repaint(); n+=1
         print("dock",k,"кадр",round(1000/n,2),"мс",flush=True)
-    d.set(wild="",theme="light",tint="",clear=20,round=100); spin(1); print("SHOTdock_light",png(morph.snap((0,sw.height()-330,sw.width(),330))))
+    d.set(wild="",theme="light",tint="",clear=20,round=100); spin(1); print("SHOT"+TAG+"dock_light",png(morph.snap((0,438,1024,330))))
     d.set(on=False)
 except Exception:
     import traceback; traceback.print_exc()

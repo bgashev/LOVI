@@ -13,4 +13,4 @@ jobs:
       - run: pip install -q PySide6==6.* numpy pynput pillow requests
       - shell: pwsh
         env: {PYTHONIOENCODING: utf-8, PYTHONUTF8: '1'}
-        run: python -W ignore probe_morph.py; exit 0
+        run: python -W ignore probe_morph.py; $env:QT_SCALE_FACTOR="1.5"; python -W ignore probe_morph.py; exit 0

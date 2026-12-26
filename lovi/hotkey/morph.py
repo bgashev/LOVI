@@ -506,6 +506,9 @@ class Veil(Over):
         self.settings, self.finder, self.up = settings, threading.local(), threading.Event()
         self.old = self.new = self.show_ = None
         self.origin, self.k, self.began, self.looked, self.told = (0, 0), 1.0, None, 0.0, ""
+        self.ready = False
+        if system.WINDOWS:
+            self.winId()                                # окно заранее: первое слово не должно его ждать
         self.cover_.connect(self.cover)
         self.open_.connect(self.reveal)
         self.drop_.connect(self.away)
@@ -525,6 +528,11 @@ class Veil(Over):
         """Слово только начали: разбудить доступ к тексту. Chrome включает его с первого вопроса, и тот ждёт дольше."""
         if self.kind:
             self.where("?")
+            if not self.ready:                          # первый разбор снимка поднимает шрифты: пусть это будет не посреди печати
+                self.ready = True
+                blank = np.full((20, 40, 3), 255, np.uint8)
+                blank[6:14, 5:33:7] = 0
+                cut(blank, "абвг")
 
     # из потока сторожа
     def before(self, words, now):
