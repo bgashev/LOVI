@@ -84,7 +84,7 @@ class Prime(unittest.TestCase):
         while len(seen) < 2 and time.monotonic() < end:
             time.sleep(.01)
         server.abort()                                                    # пришёл настоящий вопрос
-        work.join(2)
+        work.join(8)                                                      # Windows ждёт, пока ответит сама та сторона
         self.assertEqual(got, [False])
         self.assertIsNone(server.wire)
         server.process, server.slow = mock.Mock(pid=9), True

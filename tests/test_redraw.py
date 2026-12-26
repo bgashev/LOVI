@@ -70,13 +70,19 @@ class Life(unittest.TestCase):
         spin(.6)
         self.assertFalse(b.turner.busy())
         d.set(sign="line", mono=False)
-        spin(.7)
-        self.assertGreater(len(b.turner.turns), 4)
-        starts = [b.turner.turns[k][0] for k in sorted(b.turner.turns, key=lambda k: b.turner.turns[k][0])]
+        met, end = {}, time.time() + 9                                                   # на медленной машине первые успевают закончить до последних
+        while len(met) < 5 and time.time() < end:
+            spin(.02)
+            met.update({k: turn[0] for k, turn in b.turner.turns.items()})
+        self.assertGreater(len(met), 4)
+        starts = sorted(met.values())
         self.assertTrue(all(y - x > .1 for x, y in zip(starts, starts[1:])))            # один за другим
         if os.environ.get("SHOT"):
             b.grab().save(os.environ["SHOT"] + "wave.png")
-        spin(3.2)
+        end = time.time() + 12
+        while b.turner.busy() and time.time() < end:
+            spin(.1)
+        spin(.6)
         self.assertFalse(b.turner.busy())
         self.assertEqual(b.redrawn, 1.0)
         if os.environ.get("SHOT"):

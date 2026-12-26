@@ -148,7 +148,7 @@ class Desktop(unittest.TestCase):
         note.grab_it(QPoint(0, 0))
         note.move(clock.pos() + QPoint(9, 7))                   # бросили прямо на часы
         d.settle(note)
-        spin(.5)
+        spin(6, lambda: note.pos() == d.corner(note.one))       # доехал
         self.assertFalse(clock.geometry().intersects(note.geometry()))
         self.assertTrue(d.resize(note, "L"))
         self.assertEqual((note.width(), note.height()), (330, 330))

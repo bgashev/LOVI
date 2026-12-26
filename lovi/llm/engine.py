@@ -384,7 +384,7 @@ class Server:
             wire.request("POST", "/v1/chat/completions", json.dumps(body).encode("utf-8"), {"Content-Type": "application/json", "Authorization": f"Bearer {self.key}"})
             answer = wire.getresponse()
             answer.read()
-            return answer.status == 200
+            return answer.status == 200 and self.wire is wire       # Windows отпускает оборванное чтение не сразу
         except (OSError, ValueError, AttributeError, http.client.HTTPException):
             return False                        # оборвали настоящим вопросом или движок ушёл: не беда
         finally:

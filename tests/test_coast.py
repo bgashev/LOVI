@@ -3,6 +3,7 @@ import os
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("LOVI_DATA", tempfile.mkdtemp())
@@ -29,6 +30,19 @@ def wheel(target, turn, pixels=0):
 
 
 class Weight(unittest.TestCase):
+    def setUp(self):                                                 # на серверах сборки анимации Windows и Mac выключены
+        patch = mock.patch.object(coast, "reduced_motion", lambda: False)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_calm_moves_at_once(self):
+        box, inside = self.area()
+        coast.under(inside)
+        with mock.patch.object(coast, "reduced_motion", lambda: True):
+            wheel(box.viewport(), -120)
+        self.assertEqual(box.verticalScrollBar().value(), 84)
+        self.assertFalse(box.coast_.down.clock.isActive())
+
     def area(self):
         box, inside = QScrollArea(), QWidget()
         inside.setFixedSize(200, 6000)
