@@ -634,19 +634,26 @@ def run_selftest(report_path) -> int:
             dummy = subprocess.Popen(["ping", "-n", "60", "127.0.0.1"], stdout=subprocess.DEVNULL, creationflags=0x08000000)
             own = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "main.py"]
             dog = subprocess.Popen([*own, "--dock-keeper", str(dummy.pid), str(was)], creationflags=0x08000000)
-            keeper.show(False)
-            spin(2)
-            hidden = not keeper.seen()
+            quiet = 0
+            for _ in range(24):                                     # как в программе: Проводник показал снова — прячем снова
+                if keeper.seen():
+                    keeper.show(False)
+                    quiet = 0
+                spin(.25)
+                quiet = 0 if keeper.seen() else quiet + 1
+                if quiet > 5:
+                    break
+            hidden = quiet > 5
             dummy.kill()
             end = time.monotonic() + 25
-            while not keeper.seen() and time.monotonic() < end:
+            while (not keeper.seen() or keeper.state() != was) and time.monotonic() < end:
                 spin(.2)
-            back = keeper.seen()
+            back = keeper.seen() and keeper.state() == was
             if not back:
                 keeper.show(True, was)
             dog.kill()
             if not hidden or not back:
-                raise RuntimeError(f"панель задач: спряталась {hidden}, вернулась {back}")
+                raise RuntimeError(f"панель задач: спряталась {hidden}, вернулась {back}, состояние {was} → {keeper.state()}")
             said.append("панель задач прячется и возвращается")
         else:
             said.append("панели задач на этой машине нет")

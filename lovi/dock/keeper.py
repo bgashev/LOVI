@@ -48,7 +48,8 @@ def show(on, was=0):
     from ctypes import wintypes
     user = ctypes.WinDLL("user32")
     user.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
-    state(was if on else 1)
+    if on or state() != 1:                      # лишний раз не трогаем: на каждую смену Проводник показывает панель заново
+        state(was if on else 1)
     for window in bars():
         user.ShowWindow(window, 8 if on else 0)
 
@@ -78,6 +79,6 @@ def watch(pid, was):
     handle = kernel.OpenProcess(0x00100000, False, pid)
     if handle:
         kernel.WaitForSingleObject(handle, 0xFFFFFFFF)
-    if not seen():
+    if not seen() or state() != was:            # Проводник мог показать её сам, но «прятать автоматически» осталось бы
         show(True, was)
     return 0
