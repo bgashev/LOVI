@@ -246,6 +246,53 @@ class Screen(unittest.TestCase):
     def file(self, name):
         return os.path.join(self.home, name)
 
+    def test_materials_are_chosen_not_thrown(self):
+        """Щелчок по материалу только выбирает; рамка, Ctrl и Shift берут несколько; на ленту они встают по порядку одной правкой."""
+        from PySide6.QtCore import QEvent, QPointF
+        from PySide6.QtGui import QMouseEvent
+        from PySide6.QtTest import QTest
+        from lovi.editor.bin import Bar, Bin
+        from lovi.editor.ribbon import MIME, Ribbon
+        page = self.page
+        page.new("16:9")
+        page.take([self.file(n) for n in ("Улица.mp4", "Кофе.mp4", "Рассвет.mp4")])
+        self.spin(15, lambda: len(page.library) == 3)
+        self.spin(.4)
+        [grid], [bar] = page.shelf.findChildren(Bin)[-1:], page.shelf.findChildren(Bar)[-1:]
+        names = [row["key"] for row in grid.rows]
+        at = lambda n: grid.cell(n).center().toPoint()
+        QTest.mouseClick(grid, Qt.LeftButton, pos=at(0))
+        self.assertEqual((page.project.clips, grid.picked()), ([], names[:1]))
+        QTest.mouseClick(grid, Qt.LeftButton, Qt.ControlModifier, at(2))
+        self.assertEqual(grid.picked(), [names[0], names[2]])
+        QTest.mouseClick(grid, Qt.LeftButton, pos=at(1))
+        QTest.mouseClick(grid, Qt.LeftButton, Qt.ShiftModifier, at(2))
+        self.assertEqual(grid.picked(), names[1:])
+        self.assertGreater(grid.height(), grid.cell(2).bottom() + 30)                         # пустое место под плитками тоже ловит рамку
+        low = QPointF(grid.width() - 2, grid.height() - 4)
+        QTest.mousePress(grid, Qt.LeftButton, pos=low.toPoint())
+        self.assertEqual(grid.picked(), [])
+        far = QPointF(2, 2)
+        grid.mouseMoveEvent(QMouseEvent(QEvent.MouseMove, far, far, Qt.NoButton, Qt.LeftButton, Qt.NoModifier))
+        self.assertEqual(grid.picked(), names)
+        self.spin(.3)
+        self.shot("materials")
+        QTest.mouseRelease(grid, Qt.LeftButton, pos=far.toPoint())
+        self.assertIsNone(grid.frame)
+        self.assertEqual(bytes(Ribbon.parcel(*names).data(MIME)).decode().split("\n"), names)
+        QTest.mouseClick(bar, Qt.LeftButton, pos=bar.cells()["put"].center().toPoint())
+        self.assertEqual([c.path for c in page.project.on("main")], names)
+        page.do_undo()
+        self.assertEqual(page.project.clips, [])                       # всё ушло одной отменой
+        page.drop_on(tuple(names[:2]), "main", 0.0)
+        self.assertEqual([c.path for c in page.project.on("main")], names[:2])
+        page.throw(names)
+        self.assertEqual(list(page.library), names[:2][::-1])
+        page.new("16:9")
+        page.take([self.file("Кофе.mp4"), self.file("Рассвет.mp4")], ("main", 0.0))
+        self.spin(15, lambda: len(page.project.clips) == 2)
+        self.assertEqual([os.path.basename(c.path) for c in page.project.on("main")], ["Кофе.mp4", "Рассвет.mp4"])      # из Проводника тоже по порядку
+
     def test_whole_way(self):
         page = self.page
         self.spin(.8)

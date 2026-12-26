@@ -615,6 +615,7 @@ class CutPage(FullPage):
             except (OSError, ValueError):
                 return self.say("Этот проект не открывается")
         self.say("Читаю файлы")
+        where = list(where) if where else where
 
         def run():
             for path in paths:
@@ -636,7 +637,9 @@ class CutPage(FullPage):
         if new:
             self.draw_art(info)
         if where:
-            self.put(info["path"], *where)
+            clip = self.put(info["path"], *where)
+            if clip is not None and isinstance(where, list) and clip.track == where[0]:
+                where[1] = clip.end                             # следующий из этой же пачки встанет за ним, а не перед ним
         if self.shelf.key == "film":
             self.shelf.build()
         self.saver.start()
@@ -694,33 +697,62 @@ class CutPage(FullPage):
     def home(self):
         return str(self.box.host.settings.get("folder") or os.path.expanduser("~"))
 
-    def material_menu(self, row, at):
-        path = row["key"]
+    @property
+    def held(self):
+        """Выбранные материалы: пути. Живут, пока открыт проект."""
+        if getattr(self, "held_in", None) is not self.library:
+            self.held_in, self.held_ = self.library, set()
+        return self.held_
+
+    @held.setter
+    def held(self, paths):
+        self.held_in, self.held_ = self.library, set(paths)
+
+    def material_menu(self, paths, at):
+        path, many = paths[0], len(paths) > 1
         sign = lambda name: lambda p, box, ink: art.sign(p, name, box, ink)
-        rows = [("Вставить у головки", lambda: self.insert(path), sign("plus"))]
-        if self.library[path]["kind"] != "audio":
+        rows = [("Вставить у головки", lambda: self.insert_many(paths), sign("plus"))]
+        if not many and self.library[path]["kind"] != "audio":
             rows.append(("Положить поверх", lambda: self.put(path, "over", self.engine.t), sign("image")))
-        rows.append(("Убрать из материалов", lambda: self.throw(path), sign("bin")))
+        rows.append(("Убрать из материалов", lambda: self.throw(paths), sign("bin")))
         self.menu = menu(self, rows)
         self.menu.popup(at)
 
-    def throw(self, path):
-        if any(c.path == path for c in self.project.clips):
-            return self.say("Этот файл стоит на ленте: сначала убери клип")
-        self.library.pop(path, None)
+    def throw(self, paths):
+        busy = {c.path for c in self.project.clips} & set(paths)
+        for path in paths:
+            if path not in busy:
+                self.library.pop(path, None)
+                self.held.discard(path)
+        if busy:
+            self.say("Этот файл стоит на ленте: сначала убери клип" if len(paths) == 1 else f"Стоят на ленте, оставил: {len(busy)}")
         self.shelf.build()
         self.saver.start()
 
-    def insert(self, path):
-        """Умная вставка: видео и фото в ближайший стык, звук под головку."""
-        info = self.library.get(path)
-        if info:
-            self.put(path, "sound" if info["kind"] == "audio" else "main", 0.0 if info["kind"] == "audio" and not self.project.on("sound") else self.engine.t)
+    def insert_many(self, paths):
+        """Умная вставка: видео и фото в ближайший стык друг за другом, звук под головку."""
+        self.lay_out(paths, "main", self.engine.t, 0.0 if not self.project.on("sound") else self.engine.t)
+
+    def lay_out(self, paths, track, t, sound=None):
+        """Несколько файлов подряд одной правкой: Ctrl+Z убирает их разом."""
+        paths = [p for p in paths if p in self.library]
+        gone = [p for p in paths if not os.path.isfile(p)]
+        paths, sound = [p for p in paths if p not in gone], t if sound is None else sound
+        if gone:
+            self.say("Файл пропал с диска" if len(gone) == 1 else f"Пропали с диска: {len(gone)}")
+        for n, path in enumerate(paths):
+            loud = self.library[path]["kind"] == "audio"
+            clip = self.put(path, "sound" if loud and sort(track) != "sound" else track, sound if loud else t, n == len(paths) - 1)
+            if loud:
+                sound = clip.end
+            else:
+                t = clip.end
 
     def drop_on(self, what, track, t):
-        self.take(what, (track, t)) if isinstance(what, list) else self.put(what, track, t)
+        self.take(what, (track, t)) if isinstance(what, list) else self.lay_out(what, track, t)
 
-    def put(self, path, track, t):
+    def put(self, path, track, t, last=True):
+        """Поставить клип. last=False — за ним сразу встанут ещё, правку заканчивает последний."""
         info = self.library.get(path)
         if not info or not os.path.isfile(path):
             return self.say("Файл пропал с диска")
@@ -738,12 +770,15 @@ class CutPage(FullPage):
             clip = self.project.add(info, free, t, dur=min(5.0, info["length"] or 4.0))
         else:
             clip = self.project.insert(info, t)
+        if not last:
+            return clip
         self.ribbon.selected = clip.id
         self.commit()
         self.selected(clip.id)
         if first:
             self.ribbon.fit()
         self.scrub(clip.start + .02)
+        return clip
 
     # --- правки ---------------------------------------------------------------------
     def commit(self, rebuild=True, panels=True):

@@ -243,9 +243,10 @@ class Ribbon(QWidget):
     def dragEnterEvent(self, event):
         data = event.mimeData()
         if data.hasFormat(MIME):
-            path = bytes(data.data(MIME)).decode("utf-8")
-            kind = self.page.library.get(path, {}).get("kind", "video")
-            self.coming = {"what": path, "kind": {"audio": "sound", "text": "text"}.get(kind, "main"), "free": kind in ("video", "image")}
+            paths = bytes(data.data(MIME)).decode("utf-8").split("\n")
+            kinds = {self.page.library.get(path, {}).get("kind", "video") for path in paths}
+            kind = kinds.pop() if len(kinds) == 1 else "video"       # вперемешку: ведут видео, звук ляжет на свою дорожку
+            self.coming = {"what": tuple(paths), "kind": {"audio": "sound", "text": "text"}.get(kind, "main"), "free": kind in ("video", "image")}
         elif any(u.isLocalFile() for u in data.urls()):
             self.coming = {"what": [u.toLocalFile() for u in data.urls() if u.isLocalFile()], "kind": "main", "free": True}
         else:
@@ -473,9 +474,9 @@ class Ribbon(QWidget):
 
     # --- картинка для перетаскивания ---
     @staticmethod
-    def parcel(path):
+    def parcel(*paths):
         data = QMimeData()
-        data.setData(MIME, path.encode("utf-8"))
+        data.setData(MIME, "\n".join(paths).encode("utf-8"))
         return data
 
 
