@@ -147,6 +147,10 @@ def check(raw):
     out = {"name": words(raw.get("name"), 18, "Имя"), "note": words(raw.get("note"), 34, "Характер"), "gait": raw.get("gait") if raw.get("gait") in GAITS else "step"}
     if raw.get("figure"):
         out["figure"] = raw["figure"]
+    if raw.get("story"):                                # занятия — маленькие истории: с начала и до конца
+        out["story"] = True
+    if raw.get("sway"):
+        out["sway"] = number(raw["sway"], 0, .4, "Походка")
     colours = {}
     for key, value in list(table(raw.get("colors"), "Палитра").items())[:24]:
         colours[str(key)[:20]] = paint(value, {}, f"Цвет {str(key)[:20]}")
@@ -167,6 +171,8 @@ def check(raw):
                 "at": point(one.get("at", [0, -20]), f"Деталь «{key}»"), "in": within, "back": bool(one.get("back")), "clean": bool(one.get("clean")),
                 "draw": figures(one.get("draw"), colours, f"Деталь «{key}»")}
         always = motion(table(one.get("always"), f"Деталь «{key}»"), f"Деталь «{key}»")
+        if one.get("near"):
+            made["near"] = number(one["near"], 0, 1.5, f"Деталь «{key}»")
         if always:
             always["loop"] = always["loop"] or 3.0
             made["always"] = always
@@ -177,7 +183,8 @@ def check(raw):
     if legs:
         legs = table(legs, "Ноги")
         out["legs"] = {"x": number(legs.get("x", 7), 2, 20, "Ноги"), "h": number(legs.get("h", 7), 3, 24, "Ноги"), "wide": number(legs.get("wide", 4.6), 1, 12, "Ноги"),
-                       "ink": paint(legs.get("ink"), colours, "Ноги"), "foot": paint(legs["foot"], colours, "Ноги") if legs.get("foot") else "", "size": number(legs.get("size", 2.6), 1, 8, "Ноги")}
+                       "ink": paint(legs.get("ink"), colours, "Ноги"), "foot": paint(legs["foot"], colours, "Ноги") if legs.get("foot") else "", "size": number(legs.get("size", 2.6), 1, 8, "Ноги"),
+                       "toe": paint(legs["toe"], colours, "Ноги") if legs.get("toe") else ""}
     eyes = raw.get("eyes")
     if eyes:
         eyes = table(eyes, "Глаза")
@@ -185,11 +192,13 @@ def check(raw):
                        "r": [number(a, .8, 14, "Глаза") for a in (eyes.get("r") if isinstance(eyes.get("r"), list) and len(eyes["r"]) == 2 else [3.1, 4.4])],
                        "ink": paint(eyes.get("ink", "#221815"), colours, "Глаза"), "white": paint(eyes["white"], colours, "Глаза") if eyes.get("white") else "",
                        "shine": eyes.get("shine", True) is not False, "box": bool(eyes.get("box")), "sweet": bool(eyes.get("sweet")), "glow": paint(eyes["glow"], colours, "Глаза") if eyes.get("glow") else "", "in": eyes.get("in") if eyes.get("in") in known else None}
+        if eyes.get("lid"):                             # полуприкрытые веки: доля глаза и цвет
+            out["eyes"].update(lid=number(eyes["lid"], 0, .8, "Глаза"), shade=paint(eyes.get("shade"), colours, "Глаза"))
     mouth = raw.get("mouth")
     if mouth:
         mouth = table(mouth, "Рот")
         out["mouth"] = {"x": number(mouth.get("x", 0), -30, 30, "Рот"), "y": number(mouth.get("y", -12), -80, 0, "Рот"), "w": number(mouth.get("w", 5.6), 1, 24, "Рот"),
-                        "ink": paint(mouth.get("ink", "#221815"), colours, "Рот"), "flat": bool(mouth.get("flat"))}
+                        "ink": paint(mouth.get("ink", "#221815"), colours, "Рот"), "flat": bool(mouth.get("flat")), "line": number(mouth.get("line", 1.9), .8, 4, "Рот")}
     cheeks = raw.get("cheeks")
     if cheeks:
         cheeks = table(cheeks, "Щёки")
@@ -200,10 +209,9 @@ def check(raw):
     acts = many(raw.get("acts"), 5, "Занятия")
     if len(acts) != 5:
         raise Bad(f"Нужно ровно пять занятий, а пришло {len(acts)}")
-    out["acts"] = []
-    for n, one in enumerate(acts, 1):
-        one = table(one, f"Занятие {n}")
-        name = f"Занятие {n}"
+
+    def play(one, name):
+        one = table(one, name)
         act = {"name": words(one.get("name"), 26, name), "icon": road(one.get("icon"), f"{name}, значок"), "loop": number(one.get("loop", 2), .3, 20, name),
                "mood": one.get("mood") if one.get("mood") in MOODS else "calm", "look": point(one["look"], name, 3) if one.get("look") else None, "parts": {}, "props": []}
         for key, moves in list(table(one.get("parts"), name).items()):
@@ -219,8 +227,11 @@ def check(raw):
                                  "draw": figures(prop.get("draw"), colours, what), "move": motion({**prop, **table(prop.get("move"), what)}, what)})
         if not act["parts"] and not any(p["move"] for p in act["props"]):
             raise Bad(f"{name} «{act['name']}» стоит на месте: нет ни одного движения")
-        out["acts"].append(act)
-    drawn = [f for part in (*out["parts"], *(p for a in out["acts"] for p in a["props"]), out["parachute"]) for f in part["draw"]]
+        return act
+    out["acts"] = [play(one, f"Занятие {n}") for n, one in enumerate(acts, 1)]
+    if raw.get("slide"):                                # едет на пузе вместо долгой ходьбы
+        out["slide"] = play(raw["slide"], "Скольжение")
+    drawn = [f for part in (*out["parts"], *(p for a in (*out["acts"], *filter(None, [out.get("slide")])) for p in a["props"]), out["parachute"]) for f in part["draw"]]
     if len(drawn) > 420 or sum(len(f.get("path", "")) for f in drawn) > 90_000:
         raise Bad("Рисунок слишком сложный: сделай проще, хватит 10-20 деталей")
     return out
@@ -356,13 +367,15 @@ def state(moves, t, loop):
     return {k: value(rows, v, moves["even"]) for k, rows in moves.items() if k in CHANNELS}
 
 
-def common(one, o, t, act):
+def common(one, o, t, act, sway=0.0):
     """Что деталь делает сама в общих состояниях: руки машут, хвост виляет."""
     role, side = one["role"], -1 if one["side"] == "l" else 1
     if act or role not in ("arm", "tail"):
         return 0.0
     if role == "tail":
         return sin(t * (9 if o.st in ("dance", "ball") else 3.2)) * (16 if o.st != "sleep" else 4)
+    if o.st == "walk" and sway:                                         # переваливается: лапы врозь, для равновесия
+        return -side * (34 + sin(o.ph * 2) * 7) + sin(o.ph) * 8
     if o.st in ("walk", "push"):
         return sin(o.ph) * 24 if o.st == "walk" else -72 + sin(o.ph) * 6
     if o.st == "dance":
@@ -404,8 +417,10 @@ def step(x, at, s, more=0.0):
 def pet(x, h, o, t, shade):
     from .body import after, clamp
     d = h.data
-    act = d["acts"][int(o.st[3])] if o.st.startswith("own") else None
+    slip = getattr(o, "slip", 0.0)                       # 0 — стоит, 1 — лежит на пузе, между ними плюхается
+    act = d["acts"][int(o.st[3])] if o.st.startswith("own") else d["slide"] if slip >= .5 and "slide" in d else None
     loop = act["loop"] if act else 1.0
+    clock = t if act is None or act is d.get("slide") or not d.get("story") else getattr(o, "age", t)
     sleep, air, dance, glide = o.st == "sleep", o.st == "air", o.st == "dance", d["gait"] == "glide"
     moving = o.st in ("walk", "push")
     S, X, alpha, rot, up = o.sq, 1.0, 1.0, 0.0, 0.0
@@ -423,9 +438,11 @@ def pet(x, h, o, t, shade):
         if d["gait"] == "hop":
             up = abs(sin(p * .7)) * 7
         elif d["gait"] == "waddle":
-            rot = sin(p) * .12
+            rot = sin(p) * d.get("sway", .12)
         elif d["gait"] == "step":
             up = abs(sin(p)) * 2.5
+    if 0 < slip < .5:
+        rot, up = rot + slip * 2.2, up + sin(slip * 6.283) * 9
     if glide and not sleep:
         up = 5 + sin(t * 3) * 2.5
     if dance:
@@ -442,10 +459,15 @@ def pet(x, h, o, t, shade):
     if o.st == "held":
         rot = sin(t * 7) * .16
     breath = sin(t * 2) * .03 if sleep else sin(t * 3) * .012
-    whole = state(act["parts"].get("hero"), t, loop) if act else {}
+    whole = state(act["parts"].get("hero"), clock, loop) if act else {}
     born = getattr(o, "born", 1.0)
-    poses = {q["id"]: ({**state(q.get("always"), t, 3.0), **(state(act["parts"].get(q["id"]), t, loop) if act else {})}, common(q, o, t, bool(act and q["id"] in act["parts"]))) for q in d["parts"]}
+    poses = {q["id"]: ({**state(q.get("always"), t, 3.0), **(state(act["parts"].get(q["id"]), clock, loop) if act else {})}, common(q, o, t, bool(act and q["id"] in act["parts"]), d.get("sway", 0))) for q in d["parts"]}
     by = {q["id"]: q for q in d["parts"]}
+    dx, dy = glance(o, act) if getattr(o, "born", 1.0) >= 1 else (0, 0)
+    for one in d["parts"]:                      # клюв и маска поворачиваются за взглядом
+        if one.get("near"):
+            s = poses[one["id"]][0]
+            s.update(x=s.get("x", 0.0) + dx * one["near"], y=s.get("y", 0.0) + dy * .6 * one["near"])
     for one in d["parts"]:                      # в сценке лапы держат верёвку или файл: их рисует props.py
         if one["role"] == "arm" and one["side"] in getattr(o, "bare", ()):
             poses[one["id"]][0]["show"] = 0.0
@@ -473,7 +495,7 @@ def pet(x, h, o, t, shade):
 
     def props(back, held):
         for one in act["props"] if act else ():
-            s = state(one["move"], t, loop)
+            s = state(one["move"], clock, loop)
             behind = s["front"] < .5 if "front" in s else one["back"]
             if behind != back or bool(one["in"]) != held or s.get("show", 1) <= .01:
                 continue
@@ -528,6 +550,10 @@ def pet(x, h, o, t, shade):
                     x.path.addEllipse(QPointF(foot[0] + .8, foot[1] + .3), legs["size"] * 1.25, legs["size"] * .85)
                     x.paint = legs["foot"]
                     x.fill()
+                if legs.get("toe"):                     # кеды: светлая подошва и носок
+                    a, b, w = foot[0] + .8, foot[1] + .3, legs["size"]
+                    x.lines(((a - w * .8, b + w * .62), (a + w * .8, b + w * .62)), 1.5, legs["toe"])
+                    x.lines(((a - w * .3, b - w * .35), (a + w * .35, b - w * .3)), 1, legs["toe"])
     x.shift(0, low - up)
     x.turn(rot)
     base = -(legs["h"] if legs else 0)
@@ -554,21 +580,25 @@ def pet(x, h, o, t, shade):
     after(x, o, t, top(d))
 
 
+def glance(o, act):
+    look = act["look"] if act and act["look"] else o.gz if o.look else (0, 0)
+    return max(-2.4, min(2.4, look[0])), max(-2.0, min(2.0, look[1]))
+
+
 def face(x, d, o, t, act, into, alpha):
     """Глаза, рот и щёки: моргают, смотрят по сторонам и показывают настроение."""
     eyes = d.get("eyes")
     born = getattr(o, "born", 1.0)
     if not eyes or born < .72:
         return
-    mood = act["mood"] if act else "shut" if o.st == "sleep" else "happy" if o.st == "dance" else "wow" if o.st in ("air", "held") else "pain" if o.st == "squish" else "calm"
-    look = act["look"] if act and act["look"] else o.gz if o.look else (0, 0)
+    mood = act["mood"] if act else "shut" if o.st == "sleep" else ("calm" if eyes.get("lid") else "happy") if o.st == "dance" else "wow" if o.st in ("air", "held") else "pain" if o.st == "squish" else "calm"
+    dx, dy = glance(o, act)
     if born < 1:                                          # только что собрался: открывает глаза и осматривается
         mood = "shut" if born < .8 else "calm"
-        look = (sin((born - .8) / .2 * 6.283) * 2.4, -.3) if born > .8 else (0, 0)
-    dx, dy = max(-2.4, min(2.4, look[0])), max(-2.0, min(2.0, look[1]))
+        dx, dy = (sin((born - .8) / .2 * 6.283) * 2.4, -.3) if born > .8 else (0, 0)
     x.save()
     if eyes["in"]:
-        into(eyes["in"])
+        alpha *= into(eyes["in"])                       # голову спрятали — лица тоже нет
     x.alpha = alpha
     a, b = eyes["r"]
     blink = (o.blink or 1) < 0 and mood in ("calm", "wow", "angry")
@@ -601,6 +631,15 @@ def face(x, d, o, t, act, into, alpha):
                 x.dot(cx - a * .34, cy + b * .42, a * .2, "#ffffffb0")
             elif eyes["shine"]:
                 x.dot(cx + a * .32, cy - b * .42, a * .36, "#ffffff")
+            if eyes.get("lid") and mood == "calm":          # веко сверху: край ровный, взгляд невозмутимый
+                x.save()
+                x.begin()
+                x.oval(cx, cy, a + .7, b + .7, 0, 0, 7)
+                x.clip()
+                x.paint, edge = eyes["shade"], cy - b + eyes["lid"] * 2 * b
+                x.block(cx - a - 2, cy - b - 2, a * 2 + 4, edge - cy + b + 2)
+                x.lines(((cx - a - 1, edge), (cx + a + 1, edge)), 1.1, eyes["ink"])
+                x.restore()
             if mood == "angry":
                 s = 1 if at < 0 else -1
                 x.lines(((cx - s * (a + 1.6), cy - b - 2.6), (cx + s * (a + .8), cy - b + .6)), 2.0, eyes["ink"])
@@ -629,7 +668,7 @@ def face(x, d, o, t, act, into, alpha):
         else:
             x.begin()
             x.arc(cx, cy - w * .55, w, .35, 2.8)
-            x.wide, x.cap, x.ink = 1.9, "round", m["ink"]
+            x.wide, x.cap, x.ink = m.get("line", 1.9), "round", m["ink"]
             x.stroke()
     x.restore()
 
