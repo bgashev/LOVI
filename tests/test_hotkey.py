@@ -254,7 +254,7 @@ class Chain(unittest.TestCase):
         self.assertIn(one["name"], board.talk()[1])
         move(boxes["J"].center())
         self.assertIn("свободно", board.talk()[1])
-        self.assertEqual(board.talk()[0], "Ctrl+Alt+J")
+        self.assertEqual(board.talk()[0], "Control+Option+J" if sys.platform == "darwin" else "Ctrl+Alt+J")
         name = next(n for n, _ in view.keyboard.boxes() if n == "J")
         at = dict(view.keyboard.boxes())[name].center()
         QTest.mouseClick(view.keyboard, Qt.LeftButton, Qt.NoModifier, at.toPoint())
