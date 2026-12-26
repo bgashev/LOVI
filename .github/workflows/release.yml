@@ -172,6 +172,12 @@ jobs:
           $setup = Start-Process release/LOVI-Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/NORUN=1' -Wait -PassThru
           if ($setup.ExitCode) { throw "setup: $($setup.ExitCode)" }
           $app = "$env:LOCALAPPDATA\Programs\LOVI\LOVI.exe"
+          # обновление из программы: то же своё окно, само от начала до конца
+          $again = Start-Process release/LOVI-Setup.exe -ArgumentList '/SILENT','/SUPPRESSMSGBOXES','/NORESTART','/CLOSEAPPLICATIONS','/FORCECLOSEAPPLICATIONS','/HALFTEST=-2' -PassThru
+          if (-not $again.WaitForExit(300000)) { $again.Kill(); throw 'update window timeout' }
+          foreach ($n in 'update', 'updated') { if (-not (Test-Path "$shots\half-$n.png")) { throw "update window: no $n" }; "SHOT$n " + [Convert]::ToBase64String([IO.File]::ReadAllBytes("$shots\half-$n.png")) }
+          Remove-Item "$shots\half-*.png"
+          if (-not (Test-Path $app)) { throw 'update left no program' }
           $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
           $report = "$env:RUNNER_TEMP\selftest.json"
           $test = Start-Process $app -ArgumentList '--selftest', "`"$report`"" -PassThru
