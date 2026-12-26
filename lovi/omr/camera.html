@@ -135,11 +135,22 @@ function look(pixels) {  // кадр уже разложен в 192×256; угл
   const x = mind.input; for (let i = 0, j = 0; i < pixels.length; i += 4) { x[j++] = pixels[i] / 255; x[j++] = pixels[i + 1] / 255; x[j++] = pixels[i + 2] / 255; }
   return decode(new Float32Array(mind.memory.buffer, mind.run(), WIDE * HIGH / 2 + 2));
 }
+function alike(a, b) {  // одна ли это картинка: у части телефонов целый кадр приходит боком или пустым. null — кадр ровный, не поймёшь
+  const c = new OffscreenCanvas(24, 48).getContext("2d", {willReadFrequently:true, alpha:false}); c.drawImage(a, 0, 0, 24, 24); c.drawImage(b, 0, 24, 24, 24);
+  const d = c.getImageData(0, 0, 24, 48).data, n = 576; let ma = 0, mb = 0; for (let i = 0; i < n; i++) { ma += d[i * 4 + 1]; mb += d[(i + n) * 4 + 1]; } ma /= n; mb /= n;
+  let ab = 0, aa = 0, bb = 0; for (let i = 0; i < n; i++) { const x = d[i * 4 + 1] - ma, y = d[(i + n) * 4 + 1] - mb; ab += x * y; aa += x * x; bb += y * y; }
+  return aa < n * 40 ? null : bb > 0 && ab / Math.sqrt(aa * bb) > .9;
+}
 let sheet = null;
 if (typeof importScripts === "function") {
   mind = wakeMind(Uint8Array.from(atob(LEAF), c => c.charCodeAt(0)));
   onmessage = async e => {
-    const {bmp, send} = e.data, side = bmp.width > bmp.height, [w, h, l, t] = side ? place(bmp.height, bmp.width) : place(bmp.width, bmp.height);
+    let {bmp, send, raw, w:wide, h:high} = e.data;
+    if (raw) {      // кадр пришёл целиком: уменьшаем здесь, экран в это время свободен
+      let mine = null; try { mine = await createImageBitmap(raw, {resizeWidth:wide, resizeHeight:high, resizeQuality:"medium"}); } catch (x) {} raw.close();
+      if (bmp) { postMessage({same:!!mine && alike(bmp, mine)}); if (mine) mine.close(); } else if (mine) bmp = mine; else return postMessage({same:false, lost:true});
+    }
+    const side = bmp.width > bmp.height, [w, h, l, t] = side ? place(bmp.height, bmp.width) : place(bmp.width, bmp.height);
     if (!sheet) { sheet = new OffscreenCanvas(WIDE, HIGH).getContext("2d", {willReadFrequently:true, alpha:false}); sheet.imageSmoothingQuality = "high"; }
     sheet.setTransform(1, 0, 0, 1, 0, 0); sheet.fillStyle = "rgb(114,114,114)"; sheet.fillRect(0, 0, WIDE, HIGH);
     if (side) { sheet.translate(l, t + h); sheet.rotate(-Math.PI / 2); sheet.drawImage(bmp, 0, 0, h, w); } else sheet.drawImage(bmp, l, t, w, h);
@@ -203,7 +214,7 @@ function thread(q, share) {  // первая доля обхода листа
   for (let i = 0; i < 4 && left > 0; i++) { const k = Math.min(1, left / (L[i] || 1)), b = q[(i + 1) % 4]; dx.lineTo(mix(q[i][0], b[0], k), mix(q[i][1], b[1], k)); left -= L[i]; }
   dx.stroke();
 }
-let before = 0, gone = -9999;
+let before = 0, gone = -9999, bare = false;
 /* «Магнит»: без листа уголки дышат посередине, нашёлся — с пружиной садятся на него и дальше едут следом. */
 function idle(now) { const b = Math.sin(now / 420) * .012, x = .23 - b, y = .23 - b; return [[x, y], [1 - x, y], [1 - x, 1 - y], [x, 1 - y]]; }
 function ahead(now) {  // кадр разбирают после того, как его показали: догоняем лист по его скорости, всеми углами разом
@@ -217,7 +228,8 @@ function pull(aim, dt, k, d) {
 function paint(now) {
   requestAnimationFrame(paint);
   const ms = Math.min(50, now - before), dt = ms / 16.7; before = now;
-  const k = Math.min(2, devicePixelRatio || 1), w = innerWidth, h = innerHeight;
+  const idleNow = !goal && grip < .004 && sweep < 0; if (idleNow && bare) { quad = idle(now); pace = quad.map(() => [0, 0]); caught = grip = 0; return; }      // рисовать нечего: холст чистый
+  bare = idleNow; const k = Math.min(2, devicePixelRatio || 1), w = innerWidth, h = innerHeight;
   if (draw.width !== Math.round(w * k)) { draw.width = Math.round(w * k); draw.height = Math.round(h * k); }
   dx.setTransform(k, 0, 0, k, 0, 0); dx.clearRect(0, 0, w, h);
   shownShare = mix(shownShare, share, 1 - Math.pow(.8, dt));
@@ -268,12 +280,13 @@ const jpeg = (canvas, q) => new Promise(done => canvas.toBlob(done, "image/jpeg"
 /* Лист ищет сам телефон в отдельном потоке: контур идёт за бумагой без задержки, а рисование не ждёт.
    Компьютеру уходит несколько кадров в секунду: он судит о резкости, свете и о том, новая ли это страница. */
 let eye = null, looking = false, sending = false, sentAt = 0, cost = 0, can = false, canAt = 0, holdOff = 0, seenAt = 0, still = 0, trail = [], doubt = 0, calm = false, calmAt = 0;
+let whole = window.VideoFrame ? 0 : -1, asked = 0;      // отдавать глазу кадр целиком: -1 нельзя, 0–2 сверяем с обычным путём, 3 можно
 let resting = false, known = false, load = null, snap = null, tries = 0;     // «Готово» нажато; компьютер это услышал; снимок, который ещё не дошёл
 function wake() {
   if (eye || !window.Worker || !window.OffscreenCanvas || !window.createImageBitmap) return;
   try {
     eye = new Worker(URL.createObjectURL(new Blob([$("eye").textContent], {type:"text/javascript"})));
-    eye.onmessage = e => { if (e.data.jpg) ship(e.data.jpg); else { looking = false; follow(e.data.q); } };
+    eye.onmessage = e => { const m = e.data; if ("same" in m) { if (m.same) whole = Math.min(3, whole + 1); else if (m.same === false) whole = -1; if (m.lost) looking = sending = false; } else if (m.jpg) ship(e.data.jpg); else { looking = false; if (whole === 3) cost = mix(cost, performance.now() - asked, .2); follow(m.q); } };
     eye.onerror = blind;
   } catch (e) { blind(); }
 }
@@ -330,14 +343,17 @@ async function frames(now) {
   if (!allowed || shooting && !eye || resting || !view.videoWidth) return;
   const line = posting || ws && ws.readyState === 1 && inflight < 2 && ws.bufferedAmount < 200000;
   if (eye) {
-    if (looking || now - last < Math.max(50, cost * 5)) return;      // разбору — не больше пятой части времени: экран важнее
+    if (looking || now - last < Math.max(50, whole === 3 ? cost * 1.25 : cost * 5)) return;      // уменьшаем сами — не больше пятой части времени: экран важнее
     last = now; looking = true;
     const send = line && !shooting && !sending && now - sentAt > (fixing ? 150 : 380), k = Math.min(1, (send ? fixing ? 1080 : 720 : 360) / Math.max(view.videoWidth, view.videoHeight));
     if (send) { sending = true; sentAt = now; }      // крупно и часто — только когда переснимаем кусок, а так компьютеру хватает мелкого кадра узнать новый лист
     try {
-      const t = performance.now(), wait = createImageBitmap(view, {resizeWidth:Math.round(view.videoWidth * k), resizeHeight:Math.round(view.videoHeight * k), resizeQuality:"medium"});
-      cost = mix(cost, performance.now() - t, .2);          // слабому телефону — реже, зато без рывков
-      const bmp = await wait; if (!eye) return bmp.close(); eye.postMessage({bmp, send}, [bmp]);
+      const t = asked = performance.now(), w = Math.round(view.videoWidth * k), h = Math.round(view.videoHeight * k); let raw = null;
+      if (whole >= 0) try { raw = new VideoFrame(view); } catch (e) { whole = -1; }
+      if (raw && whole === 3) return eye.postMessage({raw, w, h, send}, [raw]);
+      const wait = createImageBitmap(view, {resizeWidth:w, resizeHeight:h, resizeQuality:"medium"});
+      if (whole < 0) cost = mix(cost, performance.now() - t, .2);          // слабому телефону — реже, зато без рывков
+      const bmp = await wait; if (!eye) { if (raw) raw.close(); return bmp.close(); } eye.postMessage(raw ? {bmp, raw, w, h, send} : {bmp, send}, raw ? [bmp, raw] : [bmp]);
     } catch (e) { blind(); }
     return;
   }
