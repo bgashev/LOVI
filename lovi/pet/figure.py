@@ -5,6 +5,9 @@
 узор и предметы."""
 import re
 
+from PySide6.QtCore import QPointF, QRectF
+from PySide6.QtGui import QPainterPath, QTransform
+
 EARS = ("fox", "cat", "bear", "bunny", "dog", "mouse", "horns", "none")
 TAILS = ("fluffy", "long", "puff", "short", "dragon", "none")
 FACES = ("mask", "muzzle", "patches", "beak", "plain")
@@ -15,7 +18,7 @@ ROUND = "M0-46C10-46 18.5-40.5 18.5-31C18.5-21.5 10.5-16 0-16C-10.5-16-18.5-21.5
 TUFTS = "M0-46C9-46 16.5-41 17.7-33C18.3-29 19.6-26.300 22-24C16.500-20.500 9.500-16 0-16C-9.500-16-16.500-20.500-22-24C-19.600-26.300-18.300-29-17.700-33C-16.500-41-9-46 0-46Z"
 EAR = {"fox": ("M4.500-43C7-50 12-56.500 15.500-57.500C19-53 20.500-44 18-35C14-41 10-43 4.500-43Z", "M10-45C11.500-49.500 13.800-52.500 15.300-53C17-49.500 17.600-44.500 16.800-39.500C14.800-42.500 12.800-44.300 10-45Z"),
        "cat": ("M4-44C7-49.500 12-54 15-54.500C18-50 19-42.500 17.800-35Z", "M9.500-45.300C11.500-48.600 13.500-50.500 14.800-51C16.300-48 16.800-43.800 16.400-39.500Z"),
-       "bunny": ("M3.500-42C1.500-52 4-61.500 8.500-61.500C13.500-61.500 14.500-51 12.500-40Z", "M6.200-44C5-51.500 6.500-58 8.600-58C11-58 11.700-51 10.500-43Z"),
+       "bunny": ("M6-41C3.500-54 7-75 14-76C21.500-76.500 21.500-56 16.800-37Z", "M9.300-44C7.800-55 10.200-70 14-70.800C18-71 18-56 14.800-41.500Z"),
        "dog": ("M12.500-43C19-45 25-37 24.500-28C24-22 18.500-20.500 17-25.500C15.500-31 13.500-36 12.500-43Z", ""),
        "horns": ("M6.500-43C7-49 10-53 14.500-54C14.500-49 14.500-44.500 12.500-40Z", "")}
 OVAL = {"bear": ((12.5, -43.5, 6.6, 6.6), (12.8, -43.2, 3.7, 3.7)), "mouse": ((15.5, -44, 9.4, 9.4), (15.8, -43.6, 6, 6))}
@@ -44,6 +47,53 @@ def mirror(road):
 
 def pair(kind, right, left, **more):
     return [{"id": kind + "R", **right, **more}, {"id": kind + "L", **left, **more}]
+
+
+ROOM = {"bunny": 21, "cat": 16.5, "fox": 16.5, "horns": 16, "bear": 15.5, "mouse": 15.5, "dog": 31}      # сколько места для шляпы между ушами
+
+
+def written(path):
+    """Путь Qt → буквы SVG."""
+    out, n = [], 0
+    while n < path.elementCount():
+        e = path.elementAt(n)
+        many = 3 if e.type == QPainterPath.ElementType.CurveToElement else 1
+        dots = " ".join(f"{path.elementAt(n + k).x:.2f} {path.elementAt(n + k).y:.2f}" for k in range(many))
+        out.append(("C" if many == 3 else "M" if e.type == QPainterPath.ElementType.MoveToElement else "L") + dots)
+        n += many
+    return "".join(out)
+
+
+def crowned(parts, ears):
+    """Шляпа садится между ушами, а не на них: по ушам зверя и узнают. Не разобрали рисунок — вернём как было, скажет check()."""
+    if ears not in ROOM:
+        return parts
+    from . import kin
+    hats, whole = [], QRectF()
+    try:
+        for one in parts:
+            if not isinstance(one, dict) or one.get("in") not in (None, "head"):
+                continue
+            box = QRectF()
+            for f in one["draw"]:
+                box = box.united(kin.outline(f).boundingRect())
+            if box.bottom() < -32 and box.center().y() < -41 and abs(box.center().x()) < 8:
+                hats.append(one)
+                whole = whole.united(box)
+        if not hats or whole.width() <= ROOM[ears] + .2:
+            return parts
+        k = ROOM[ears] / whole.width()
+        move = QTransform().translate(0, -42.5).scale(k, k).translate(-whole.center().x(), -whole.bottom())
+        made = []
+        for one in parts:
+            if any(one is hat for hat in hats):
+                spot = move.map(QPointF(*map(float, one.get("at", [0, -44]))))
+                one = {**one, "at": [round(spot.x(), 2), round(spot.y(), 2)], "in": "head", "back": False,
+                       "draw": [{**{q: v for q, v in f.items() if q not in ("oval", "box")}, "path": written(move.map(kin.outline(f))), **({"wide": max(.8, f.get("wide", 2) * k)} if f.get("line") else {})} for f in one["draw"]]}
+            made.append(one)
+        return made
+    except (KeyError, TypeError, ValueError, IndexError, ZeroDivisionError, OverflowError, UnboundLocalError, AttributeError):
+        return parts
 
 
 def build(raw):
@@ -103,7 +153,9 @@ def build(raw):
         spots.append({"path": FACE, "fill": "light"})
     if kind == "patches":
         spots += [{"path": r, "fill": "dark"} for r in (mirror("M3.500-28C3.500-33 7-36 10.500-34.500C14-33 14.500-28 12-24.800C9.500-22 3.500-23 3.500-28Z"), "M3.500-28C3.500-33 7-36 10.500-34.500C14-33 14.500-28 12-24.800C9.500-22 3.500-23 3.500-28Z")]
-    if kind in ("muzzle", "patches"):
+    if kind == "muzzle" and ears in ("bunny", "cat", "mouse"):           # две пухлые щёчки вместо медвежьей морды
+        spots += [{"oval": [s * 3.3, -21.2, 4.5, 3.9], "fill": "light"} for s in (-1, 1)]
+    elif kind in ("muzzle", "patches"):
         spots.append({"oval": [0, -21.8, 6.8, 4.7], "fill": "light"})
     if kind == "beak":
         spots.append({"path": "M0-32C3-39.500 14.500-39 14.500-29C14.500-21.500 7.500-17.500 0-17.500C-7.500-17.500-14.500-21.500-14.500-29C-14.500-39-3-39.500 0-32Z", "fill": "light"})
@@ -113,10 +165,16 @@ def build(raw):
         parts.append({"id": "face", "role": "head", "in": "head", "at": [0, -19], "draw": spots})
     nose = {"beak": [{"path": "M-4.200-25.500C-2-27.300 2-27.300 4.200-25.500C3.200-22.800 1.200-21.300 0-21.300C-1.200-21.300-3.200-22.800-4.200-25.500Z", "fill": "accent"}], "plain": []}.get(
         kind, [{"path": "M-2.300-25.300C-1.500-26.300 1.500-26.300 2.300-25.300C2.300-23.900 .800-22.900 0-22.900C-.800-22.900-2.300-23.900-2.300-25.300Z", "fill": "ink"}, {"oval": [-.7, -25.1, .6, .4], "fill": "#FFFFFFAA"}])
+    if nose and kind == "muzzle" and ears in ("bunny", "cat", "mouse"):
+        nose[0]["fill"] = "blush"
+        if ears == "bunny":
+            nose = [{"box": [-2, -19.6, 4, 2.9, 1], "fill": "#FFFFFF"}, {"path": "M0-19.200V-17.300", "line": "petal", "wide": .7}, *nose]
+        else:
+            nose += [{"path": road, "line": "ink", "wide": .7} for road in ("M9.500-22.300L15.500-23.500", "M9.500-20.300L15.300-19.800", "M-9.500-22.300L-15.500-23.500", "M-9.500-20.300L-15.300-19.800")]
     if nose:
         parts.append({"id": "nose", "role": "head", "in": "head", "at": [0, -24], "clean": True, "draw": nose})
     own = raw.get("parts") if isinstance(raw.get("parts"), list) else []
-    out["parts"] = parts + [p for p in own if not (isinstance(p, dict) and p.get("id") in IDS)]
+    out["parts"] = parts + crowned([p for p in own if not (isinstance(p, dict) and p.get("id") in IDS)], ears)
     out["figure"] = {"ears": ears, "tail": tail, "face": kind, "marks": marks}
     out["legs"] = {"x": 5.6, "h": 5, "wide": 6.6, "ink": paw, "foot": "accent" if kind == "beak" else paw, "size": 3.3}
     light = kind == "patches"

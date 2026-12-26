@@ -39,16 +39,37 @@ def frame_for(image, x, y):
     return part, corner
 
 
+def whole_words(part):
+    """Кусок без обрезанных краем слов: недочитанное слово даёт в названии абракадабру. None — целых слов нет."""
+    import numpy as np
+    a = eye.grey(part)
+    ink = np.abs(a - np.median(a)) > 34
+    rows = np.flatnonzero(ink[:, 2:-2].any(axis=1))
+    if not len(rows):
+        return None
+    room, columns = max(5, round((rows[-1] - rows[0]) * .3)), ink.any(axis=0)
+    left, right = 0, len(columns)
+    if columns[:3].any():                              # слово касается левого края: отступаем до первого широкого просвета
+        left = next((n for n in range(len(columns) - room) if not columns[n:n + room].any()), None)
+    if columns[-3:].any():
+        right = next((n for n in range(len(columns), room, -1) if not columns[n - room:n].any()), None)
+    if left is None or right is None or right - left < 14 or not columns[left:right].any():
+        return None
+    return part.crop((left, 0, right, part.height))
+
+
 def words_on(part):
     """Что написано на кнопке: для названия шага. Не прочиталось — пустая строка."""
     try:
         from ..screentext import engine
-        import re
         langs = ["rus", "eng"]
         if engine.missing(langs):
             return ""
-        line = " ".join(engine.read(part, langs).split())
-        return line if 2 <= len(line) <= 26 and re.search(r"\w\w", line) else ""
+        part = whole_words(part)
+        if part is None:
+            return ""
+        line = " ".join(engine.read(part, langs).split()).strip(" -–—_|.,:;")
+        return line if 2 <= len(line) <= 26 and made.sound(line) else ""
     except Exception:
         return ""
 
@@ -89,13 +110,13 @@ class Builder:
         part, at = frame_for(image, px, py)
         self.steps.append(made.new(kind, pic=made.pack(part), spot=[round(px - at[0]), round(py - at[1])], at=[round(x), round(y)], name=self.name(part), **more))
 
-    def wheel(self, lines, now):
+    def wheel(self, lines, now, at=None):
         self.lull(now)
         last = self.steps[-1] if self.steps else None
         if last and last["kind"] == "wheel" and (last["lines"] > 0) == (lines > 0):
             last["lines"] += lines
         else:
-            self.steps.append(made.new("wheel", lines=lines))
+            self.steps.append(made.new("wheel", lines=lines, at=at and [round(v) for v in at]))
 
     def char(self, letter, now):
         """Набранная буква: подряд идущие складываются в одно «Ввести текст»."""
@@ -272,7 +293,7 @@ class Watcher(QObject):
                         self.pressed(*buttons[w], info.pt.x, info.pt.y)
                     elif w == 0x20A:
                         turned = ctypes.c_short(info.data >> 16).value
-                        self.put("wheel", max(1, abs(turned) // 120) * (1 if turned > 0 else -1), time.monotonic())
+                        self.put("wheel", max(1, abs(turned) // 120) * (1 if turned > 0 else -1), time.monotonic(), (info.pt.x, info.pt.y))
             return user.CallNextHookEx(None, code, w, l)
 
         def letter(vk, scan):
@@ -346,7 +367,7 @@ class Watcher(QObject):
             if button in (mouse.Button.left, mouse.Button.right):
                 self.pressed(button.name, pressed, x, y)
         self.listeners = [keyboard.Listener(on_press=press, on_release=lambda key: down.discard(mods.get(key))),
-                          mouse.Listener(on_click=click, on_scroll=lambda x, y, dx, dy: dy and self.put("wheel", 1 if dy > 0 else -1, time.monotonic()))]
+                          mouse.Listener(on_click=click, on_scroll=lambda x, y, dx, dy: dy and self.put("wheel", 1 if dy > 0 else -1, time.monotonic(), (x, y)))]
         for one in self.listeners:
             one.daemon = True
             one.start()

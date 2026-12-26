@@ -14,7 +14,7 @@ from ..studio import FullPage, drop_menu
 from ..viewers.pdfview import Cap
 from ..viewers.stage import Pill
 from ..widgets import T
-from . import audio, cert, guide, record, server
+from . import audio, cert, guide, record, pipe, server
 from .drawer import WIDE, Drawer
 from .parts import EDGE, RecordButton, View, clock, fit
 
@@ -83,7 +83,7 @@ class PhoneCamPage(FullPage):
         # зум и фонарик каждый раз с чистого листа: свет сам загораться не должен
         self.settings = {**server.clean_settings(stored), "zoom": 1.0, "torch": False}
         self.local = local_settings(stored)
-        self.hub = None
+        self.hub = self.road = None
         self.problem, self.ips, self.ip, self.asked = "", [], "", None
         self.find = own_addresses
         self.latest, self.shown_frame = None, None  # кадр из потока сети
@@ -214,9 +214,9 @@ class PhoneCamPage(FullPage):
             self.hub = server.Hub(self.ip, self.settings, self.got_video, self.got_audio,
                                   certificate)
             self.hub.accent = QColor(T["ac"]).name()
-            import segno
-            code = segno.make(self.hub.url, error="m", micro=False)
-            self.code.matrix = [[bool(v) for v in row] for row in code.matrix]
+            self.road = pipe.Pipe(self.hub, self.ips, "cam", self)
+            self.road.changed.connect(self.recode)
+            self.recode()
         except (OSError, ImportError, ValueError) as error:
             self.stop()
             self.problem = f"Не получилось включить: {error}"
@@ -232,6 +232,9 @@ class PhoneCamPage(FullPage):
         self.end_record()
         self.slow.stop()
         self.fast.stop()
+        if self.road:
+            self.road.stop()
+            self.road = None
         if self.hub:
             self.hub.stop()
             self.hub = None
@@ -241,6 +244,20 @@ class PhoneCamPage(FullPage):
         self.speaker.restart.emit()
         self.code.matrix = None
         self.code.update()
+
+    def recode(self):
+        """Код: страница на сайте, а без интернета адрес этого компьютера. Пока решается, место кода пустует."""
+        if not self.hub:
+            return
+        state = self.road.state if self.road else "off"
+        self.code.matrix = None
+        if state != "wait":
+            import segno
+            made = segno.make(self.hub.url if state == "off" else self.road.url, error="m", micro=False)
+            self.code.matrix = [[bool(v) for v in row] for row in made.matrix]
+        self.help_key.setVisible(state == "off")
+        self.view.waiting.plain = state == "off"
+        self.sync()
 
     def toggle(self):
         if self.hub:

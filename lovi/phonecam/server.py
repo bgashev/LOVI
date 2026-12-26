@@ -14,6 +14,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import unquote
 
 import numpy as np
 
@@ -152,7 +153,16 @@ class Hub:
             scheme = "https"
         self.port = self.server.server_address[1]
         self.url = f"{scheme}://{host}:{self.port}/{self.token}/"
+        self.near, self.pipe = None, b""
         threading.Thread(target=self.server.serve_forever, args=(.2,), daemon=True).start()
+
+    def home(self):
+        """Вход для своей же спрятанной страницы (pipe.py): без шифрования, зато виден только этому компьютеру."""
+        if self.near is None:
+            self.near = _Server(("127.0.0.1", 0), _Handler)
+            self.near.hub = self
+            threading.Thread(target=self.near.serve_forever, args=(.2,), daemon=True).start()
+        return f"http://127.0.0.1:{self.near.server_address[1]}/{self.token}/"
 
     def tell(self, message):
         """Сказать подключённому телефону. Уйдёт со следующим его кадром."""
@@ -200,8 +210,9 @@ class Hub:
                     client.send({"t": "off"})
                     client.drop()
             self.active = self.asking = None
-        self.server.shutdown()
-        self.server.server_close()
+        for server in filter(None, (self.near, self.server)):
+            server.shutdown()
+            server.server_close()
 
     def _take(self, client):
         if self.active and self.active is not client:
@@ -297,6 +308,7 @@ class _Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     timeout = 20
     disable_nagle_algorithm = True
+    agent = ""
 
     def log_message(self, *_):
         pass
@@ -333,6 +345,8 @@ class _Handler(BaseHTTPRequestHandler):
         if rest == "" and self.path.split("?")[0].endswith("/"):
             page = self.server.hub.words(self.server.hub.page.read_bytes()).replace(b"__AC__", self.server.hub.accent.encode())
             return self.reply(200, page, "text/html")
+        if rest == "pipe" and self.server is self.server.hub.near:
+            return self.reply(200, self.server.hub.pipe, "text/html")
         if rest != "ws" or self.headers.get("Upgrade", "").lower() != "websocket":
             return self.reply(404)
         if not self.own_page():
@@ -345,10 +359,11 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Sec-WebSocket-Accept", accept)
         self.end_headers()
         self.close_connection = True
+        self.agent = unquote(args.get("ua", "")) if self.server is self.server.hub.near else ""       # телефон пришёл прямой дорогой: кто он, сказано в адресе
         self.talk(self.server.hub, args.get("kind") == "audio", args.get("id", "")[:64])
 
     def new_client(self, key, touch):
-        title, _ = device_of(self.headers.get("User-Agent", ""), touch)
+        title, _ = device_of(self.agent or self.headers.get("User-Agent", ""), touch)
         return Client(title, key)
 
     def talk(self, hub, sound, key):

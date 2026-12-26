@@ -3,6 +3,7 @@
 Шаг хранится словарём {"do": ключ, …настройки}. run(ctx, args) работает в потоке сценария; всё, что трогает окна
 Qt и буфер обмена, идёт через ctx.gui. Текст и файлы текут по цепочке: ctx.text и ctx.files."""
 import fnmatch
+import json
 import os
 import re
 import shutil
@@ -10,6 +11,7 @@ import time
 from datetime import datetime
 from urllib.parse import quote_plus
 
+from .. import store
 from . import formats, system, textwork, undo
 from .system import Trouble
 
@@ -34,6 +36,8 @@ class Step:
             value = args.get(name, usual)
             if kind == "choice":
                 return dict(rest[0]).get(value, self.about)
+            if kind == "apps":
+                return ", ".join(str(v)[:1].upper() + str(v)[1:] for v in value) if value else "программы не выбраны"
             if kind == "layout":
                 return f"{len(value)} окон на местах" if value else "окна не запомнены"
             if value not in ("", None, False, []):
@@ -271,6 +275,84 @@ def close_apps(ctx, args):
             system.close(window)
 
 
+def shut_apps(ctx, args):
+    """Несколько программ сразу и до конца. Ту, что запустила сценарий, не трогаем."""
+    names = [n for n in args.get("apps") or [] if n]
+    if not names:
+        raise Trouble("не выбрано, какие программы закрыть")
+    own, roads = starter(ctx), system.roads()
+    made = system.shut([n for n in names if system.program(n) != own], bool(args.get("hard")), ctx.sleep)
+    stay = [name[:1].upper() + name[1:] for name, gone in made if not gone]
+    gone = {name: roads[name] for name, shut in made if shut and roads.get(name)}
+    ctx.asleep.update(gone)
+    if gone:
+        ctx.undo("closed", roads=list(gone.values()))
+        if any(s["do"] == "reopen" for s in ctx.plan["steps"]):
+            sleeping({**sleeping(), ctx.plan["id"]: {"app": own, "roads": list(ctx.asleep.values())}})
+    if stay:
+        ctx.say("Осталось открытым: " + ", ".join(stay[:3]) + ("" if args.get("hard") else ". Спрашивает о сохранении"))
+
+
+def starter(ctx):
+    """Программа, с которой всё началось: «Если открылась …»."""
+    return system.program((ctx.plan.get("when") or {}).get("app") or "")
+
+
+def sleeping(fresh=None):
+    """Кого разбудить: лежит на диске, чтобы перезапуск LOVI посреди игры ничего не потерял."""
+    path = store.data_dir() / "hotkey_asleep.json"
+    if fresh is None:
+        try:
+            kept = json.loads(path.read_text("utf-8"))
+            return kept if isinstance(kept, dict) else {}
+        except (OSError, ValueError):
+            return {}
+    path.write_text(json.dumps(fresh, ensure_ascii=False), "utf-8")
+
+
+def forget(name):
+    kept = sleeping()
+    if kept.pop(name, None) is not None:
+        sleeping(kept)
+
+
+def until_closed(app, sleep):
+    """Ждать, сколько бы ни шла игра. Запускалки любят закрыться и открыться другой программой: верим, когда тихо несколько секунд."""
+    calm = 0
+    while calm < 3:
+        calm = 0 if app in system.processes() else calm + 1
+        sleep(2.0)
+
+
+def reopen(ctx, args):
+    """Разбудить тех, кого закрыл этот же сценарий."""
+    if not ctx.asleep:
+        return
+    woken = []
+    for name, road in ctx.asleep.items():
+        if name not in system.processes() and system.wake(road):
+            woken.append(name[:1].upper() + name[1:])
+        ctx.sleep(.6)                               # по одной: иначе все разом тормозят компьютер
+    ctx.asleep = {}
+    ctx.acts = [a for a in ctx.acts if a["op"] != "closed"]
+    forget(ctx.plan["id"])
+    if woken:
+        ctx.say("Снова открыл: " + ", ".join(woken[:4]))
+
+
+def resume(sleep):
+    """LOVI перезапустили, пока шла игра: дождаться и всё-таки разбудить."""
+    for name, one in sleeping().items():
+        if one.get("app"):
+            until_closed(one["app"], sleep)
+        now = system.processes()
+        for road in one.get("roads") or []:
+            if system.program(road) not in now and os.path.exists(road):
+                system.wake(road)
+                sleep(.6)
+        forget(name)
+
+
 def pin(ctx, args):
     window = app_windows(ctx, args)[0][0]
     on = system.pin(window)
@@ -453,6 +535,12 @@ def is_open(app):
 
 
 def wait_app(ctx, args):
+    if args.get("what") == "close":                 # пустая программа — та, что запустила сценарий; ждём без срока
+        app = system.program(args.get("app") or "") or starter(ctx)
+        if not app:
+            raise Trouble("не выбрано, закрытия какой программы ждать")
+        ctx.rest("Жду, когда закроется " + app[:1].upper() + app[1:])
+        return until_closed(app, ctx.sleep)
     end = time.monotonic() + float(args.get("limit", 30))
     while time.monotonic() < end:
         if is_open(args.get("app", "")) == (args.get("what", "open") == "open"):
@@ -576,6 +664,8 @@ STEPS = {s.key: s for s in (
     Step("plan", "power", "bolt", "Режим питания", "тише или мощнее", turn("plan", lambda: system.power_now(), lambda c, a: system.power(a.get("plan", "max"))),
          (("plan", "Режим", "choice", "max", (("save", "Экономия"), ("normal", "Обычный"), ("max", "Мощность"))),), True),
     Step("kill", "power", "x", "Снять зависшее", "без вопросов", lambda c, a: system.kill(a.get("app") or (app_windows(c, a) or [("", "", "")])[0][2]), (APP,)),
+    Step("shut", "power", "x", "Закрыть программы", "и фоновые тоже, до конца", shut_apps, (("apps", "Какие закрыть", "apps", []), ("hard", "Не ждать сохранения", "toggle", False))),
+    Step("reopen", "power", "again", "Вернуть закрытые", "те, что закрыл сценарий", reopen),
     Step("sweep", "power", "broom", "Убрать мусор", "временные файлы", sweep,
          (("bin", "И очистить корзину", "toggle", False),)),
     Step("explorer", "power", "again", "Оживить панель задач", "перезапуск Проводника", lambda c, a: system.restart_explorer(), windows=True),
@@ -616,6 +706,16 @@ STEPS = {s.key: s for s in (
     Step("pack", "lovi", "dir", "Упаковать в архив", "ZIP", lovi("pack")),
     Step("transcribe", "lovi", "text", "Расшифровать речь", "в документ", lovi("transcribe")),
     Step("phone", "lovi", "phone", "На телефон", "Drop", lovi("to_phone")))}
+
+
+LINKS = {"if": "Если", "waitapp": "Когда", "second": "Когда"}
+
+
+def link(steps, n):
+    """Связка перед плашкой: 0 — «Если» случилось, 1 — «То» сделать, дальше «Потом». Условия и ожидания начинают новую пару."""
+    if n == 0:
+        return "Если"
+    return LINKS.get(steps[n - 1]["do"]) or ("То" if n == 1 or steps[n - 2]["do"] in LINKS else "Потом")
 
 
 def check(steps):

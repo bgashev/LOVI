@@ -5,6 +5,7 @@ from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPainterPath
 from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
 from ...widgets import T
+from ... import softcode
 from .. import lens
 from . import kit
 
@@ -23,18 +24,11 @@ class Code(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor("white") if self.matrix else kit.inner())     # белым только сам код
+        if self.matrix:
+            return softcode.plate(p, QRectF(self.rect()), self.matrix, 16)
+        p.setBrush(kit.inner())
         p.drawRoundedRect(QRectF(self.rect()), 16, 16)
-        if not self.matrix:
-            lens.draw(p, "phone", QRectF(self.rect()).center(), 40, "#9a948c", 1.4)
-            return
-        cell = 108 / len(self.matrix)
-        p.setRenderHint(QPainter.Antialiasing, False)
-        p.setBrush(QColor("#111111"))
-        for y, row in enumerate(self.matrix):
-            for x, dark in enumerate(row):
-                if dark:
-                    p.drawRect(QRectF(10 + x * cell, 10 + y * cell, cell + .4, cell + .4))
+        lens.draw(p, "phone", QRectF(self.rect()).center(), 40, "#9a948c", 1.4)
 
 
 class View(QWidget):

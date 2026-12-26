@@ -49,7 +49,8 @@ button{background:var(--fill)}button:hover{background:var(--c2)}
 .seg{background:var(--fill);border-radius:99px;display:inline-grid;grid-auto-columns:auto;justify-self:start;align-self:flex-start;max-width:100%}
 .seg button,#modes button{min-height:32px;border-radius:99px;padding:0 14px;display:flex;align-items:center;justify-content:center;gap:7px;font-weight:500}
 #modes button{min-height:36px}#modes svg{width:17px;height:17px}
-.seg button.on{background:var(--glass);color:var(--tx);font-weight:500;box-shadow:0 3px 8px #1d140a1a,inset 0 0 0 1px var(--rim)}
+.seg button.on{background:none;color:var(--tx);font-weight:500}
+.seg{position:relative}.seg button{position:relative;z-index:1;transition:color .22s}.seg .lens{position:absolute;left:0;top:0;border-radius:99px;pointer-events:none;background:var(--glass);box-shadow:0 3px 8px #1d140a1a,inset 0 0 0 1px var(--rim);transition:transform .36s cubic-bezier(.22,.9,.25,1),width .36s cubic-bezier(.22,.9,.25,1)}.seg .lens.set{transition:none}@media(prefers-reduced-motion:reduce){.seg .lens{transition:none}}
 .box{border:1px solid var(--line);border-radius:24px;padding:14px 16px;gap:10px}
 h4{text-transform:none;letter-spacing:0;font:700 12px Geologica;color:var(--tx);margin-top:4px}
 input[type=text],textarea{background:var(--fill);border-color:transparent;border-radius:14px}
@@ -203,7 +204,11 @@ let memo;const remember=()=>{clearTimeout(memo);memo=setTimeout(()=>{if(app){con
 const recall=t=>{try{const o=JSON.parse(t||'{}');for(const k in o)if(k in S&&(S[k]===null||o[k]===null||typeof o[k]==typeof S[k]))S[k]=o[k];if(!T[S.type])S.type=0}catch(e){}};
 function setTheme(css){$('#theme').textContent=css;meter()}
 const h=(p,t)=>p.append(E('h4','',t));
-function seg(p,list,get,set){const d=E('div','seg');list.forEach(([v,l])=>{const b=E('button',get()===v?'on':'',l);b.onclick=()=>{set(v);[...d.children].forEach(c=>c.className='');b.className='on';update()};d.append(b)});p.append(d);return d}
+/* плашка выбора одна и ездит между словами; если ряд нарисовали заново, едет с прежнего места */
+const WAS={};function ride(d,key){const on=d.querySelector('button.on');if(!on)return;let l=d.querySelector('.lens');const put=r=>{l.style.width=r[1]+'px';l.style.height=r[2]+'px';l.style.top=r[3]+'px';l.style.transform='translateX('+r[0]+'px)'},go=()=>{const r=[on.offsetLeft,on.offsetWidth,on.offsetHeight,on.offsetTop];if(!r[1])return;
+if(!l||!l.isConnected){l=E('i','lens set');d.prepend(l);put(key&&WAS[key]||r);l.offsetWidth;l.classList.remove('set')}put(r);if(key)WAS[key]=r};d.isConnected&&on.offsetWidth?go():requestAnimationFrame(go)}
+addEventListener('resize',()=>document.querySelectorAll('.seg').forEach(d=>{const l=d.querySelector('.lens');if(l){l.classList.add('set');ride(d,d.dataset.k);l.offsetWidth;l.classList.remove('set')}}));
+function seg(p,list,get,set){const d=E('div','seg');list.forEach(([v,l])=>{const b=E('button',get()===v?'on':'',l);b.onclick=()=>{set(v);d.querySelectorAll('button').forEach(c=>c.className='');b.className='on';ride(d,d.dataset.k);update()};d.append(b)});d.dataset.k=list.map(o=>o[0]).join();p.append(d);ride(d,d.dataset.k);return d}
 function tiles(p,key,list,icon,cols){const d=E('div','g g'+cols);list.forEach(([v,l])=>{const b=E('button','tile'+(S[key]===v?' on':''),icon(v)+`<span>${l}</span>`);b.onclick=()=>{S[key]=v;[...d.children].forEach(c=>c.classList.remove('on'));b.classList.add('on');update()};d.append(b)});p.append(d)}
 const ico=(d,solid)=>`<svg viewBox="0 0 24 24"><path d="${d}" fill="currentColor" fill-rule="${solid?'nonzero':'evenodd'}"/></svg>`;
 const dotIcon=k=>{const g=[[1,1,0],[1,0,0],[1,1,1]],on=(r,c)=>!!(g[r]&&g[r][c]);let d='';g.forEach((row,r)=>row.forEach((v,c)=>{if(v)d+=module_(k,c*8,r*8,8,(a,b)=>on(r+a,c+b))}));return ico(d)};
@@ -226,7 +231,7 @@ stack:ic('<path d="M12 3l9 5-9 5-9-5zM3 13l9 5 9-5"/>'),down:ic('<path d="M12 4v
 scan:ic('<path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M4 12h16"/>')};
 const head=(g,t,s)=>E('div','hd',`<div class="bd"><i>${g}</i></div><div><b>${t}</b><span>${s}</span></div>`);
 const RISK={dot:['star','spark','xcross','tri','quad'],pupil:['spark','plus','xcross','pinch','spin','dots9','vbars','hbars','shards']};
-function right(box){box.innerHTML='';const G=[I.shape,I.color,I.logo,I.frame],N=['Форма','Цвет','Логотип','Рамка'],top=E('div','seg tabs');box.append(head(G[S.tab],N[S.tab],['точки и глаза','заливка и фон','картинка в центре','подпись и поля'][S.tab]));top.style.alignSelf='center';N.forEach((t,i)=>{const b=E('button',S.tab==i?'on':'',G[i]);b.title=t;b.onclick=()=>{S.tab=i;right(box)};top.append(b)});box.append(top);
+function right(box){box.innerHTML='';const G=[I.shape,I.color,I.logo,I.frame],N=['Форма','Цвет','Логотип','Рамка'],top=E('div','seg tabs');box.append(head(G[S.tab],N[S.tab],['точки и глаза','заливка и фон','картинка в центре','подпись и поля'][S.tab]));top.style.alignSelf='center';N.forEach((t,i)=>{const b=E('button',S.tab==i?'on':'',G[i]);b.title=t;b.onclick=()=>{S.tab=i;right(box)};top.append(b)});box.append(top);top.dataset.k='tabs';ride(top,'tabs');
 h(box,'Готовые стили');const g=E('div','g g6');PR.forEach(([name,v])=>{const mini=PR.mini?.[name]??((PR.mini??={})[name]=build('LOVI',{...S,...v,logo:null,ltext:'',frame:'none',transp:false,ec:'L',m:1,corner:60})),b=E('button','pre',mini.svg.replace(/id="g"/g,`id="g${name}"`).replace(/url\(#g\)/g,`url(#g${name})`));b.title=name;b.onclick=()=>{Object.assign(S,v,{transp:false});right(box);update()};g.append(b)});box.append(g);
 if(S.tab==0){const XS=[['heart','Сердце'],['star','Звезда'],['spark','Искра'],['plus','Плюс'],['clover','Клевер'],['petals','Лепестки'],['xcross','Крест'],['pinch','Подушка'],['hex','Шестигранник'],['oct','Восьмигранник'],['gear','Солнце'],['drops','Капелька'],['cut','Срез'],['spin','Вихрь']];
 const ic=(p,key,list,fn)=>{tiles(p,key,list,fn,6);const g=p.lastChild;g.classList.add('mini');[...g.children].forEach((b,i)=>{b.title=list[i][1];b.querySelector('span').remove();if(RISK[key]?.includes(list[i][0])){b.classList.add('risk');b.title+=' · капризная, проверяй'}})};h(box,'Точки');ic(box,'dot',[['square','Квадрат'],['soft','Мягкие'],['circle','Круги'],['liquid','Капли'],['vert','Столбики'],['horz','Строки'],['diamond','Ромбы'],['mosaic','Мозаика'],...XS,['tri','Треугольник'],['quad','Четвёрки']],k=>FX[k]?ico(fx(k,3,3,18),1):dotIcon(k));
@@ -240,7 +245,7 @@ input(box,'Или короткий текст / эмодзи',S.ltext,v=>{S.ltex
 if(S.tab==3){h(box,'Вид рамки');const fi={none:'M5 5h14v14H5Z',bottom:'M5 2h14v14H5ZM6 19h12v3H6Z',top:'M6 2h12v3H6ZM5 8h14v14H5Z',plate:'M3 1h18v22H3ZM6 4v12h12V4ZM7 19v2h10v-2Z',bubble:'M5 1h14v14H5ZM12 16l3 3h4v4H5v-4h4Z',corners:'M2 2h7v2H4v5H2ZM15 2h7v7h-2V4h-5ZM2 15h2v5h5v2H2ZM20 15h2v7h-7v-2h5ZM7 7h10v10H7Z'};
 tiles(box,'frame',[['none','Без'],['bottom','Снизу'],['top','Сверху'],['plate','Плашка'],['bubble','Облачко'],['corners','Уголки']],k=>ico(fi[k]),'3');input(box,'Подпись',S.cap,v=>{S.cap=v;update()});const a=E('div','g');swatch(a,'fc','Цвет рамки и подписи');box.append(a);range(box,'corner',0,160,'Скругление углов');range(box,'m',1,5,'Поля вокруг кода')}}
 const saveSvg=(n,s)=>app&&app.save('svg',n,s,0,0);
-function render(){if(app)remember();const body=$('#body');body.innerHTML='';pop=null;[...$('#modes').children].forEach((b,i)=>b.className=i==S.mode?'on':'');
+function render(){if(app)remember();const body=$('#body');body.innerHTML='';pop=null;$('#modes').querySelectorAll('button').forEach((b,i)=>b.className=i==S.mode?'on':'');ride($('#modes'),'modes');
 if(S.mode==0){seen='';const L=E('div','box'),M=E('div'),R=E('div','box');M.id='mid';
 const name=E('span','mu'),g=E('div','types'),form=E('div','g');name.style.textAlign='center';
 const fields=()=>{form.innerHTML='';name.textContent=T[S.type][1];vals().forEach((v,i)=>input(form,T[S.type][2][i],v,n=>{vals()[i]=n;update()},S.type==1?4:0))};

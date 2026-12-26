@@ -72,8 +72,13 @@ def spoiled(seen, one):
 
 def look(image, want):
     """Лучшее место картинки want на image: (x, y, сходство 0…1). Сходство учитывает и рисунок, и цвет."""
+    return max(spots(image, want), key=lambda one: one[2], default=(0, 0, 0.0))
+
+
+def spots(image, want):
+    """До пяти самых похожих мест: [(x, y, сходство)]."""
     if want.width > image.width or want.height > image.height or min(want.size) < 4:
-        return 0, 0, 0.0
+        return []
     page, one = grey(image), grey(want)
     colour_page, colour = np.asarray(image, np.float32), np.asarray(want, np.float32)
     plain = float(one.std()) < 3                 # ровный цвет: рисунка нет, сравниваем только цвет
@@ -86,9 +91,9 @@ def look(image, want):
         way = 1 - uniform_filter(far, one.shape)[one.shape[0] // 2:page.shape[0] - (one.shape[0] - 1) // 2,
                                                  one.shape[1] // 2:page.shape[1] - (one.shape[1] - 1) // 2] / 64
         y, x = np.unravel_index(int(way.argmax()), way.shape)
-        return int(x), int(y), max(0.0, float(way[y, x]))
+        return [(int(x), int(y), max(0.0, float(way[y, x])))]
     field = agree(small_page, small)
-    best = 0, 0, 0.0
+    out = []
     for _ in range(5):                           # пять лучших кандидатов проверяем в полном размере
         y, x = np.unravel_index(int(field.argmax()), field.shape)
         if field[y, x] < .35:
@@ -102,18 +107,30 @@ def look(image, want):
             seen = colour_page[py:py + one.shape[0], px:px + one.shape[1]]
             tone = float(np.abs(seen - colour).mean())       # тот же рисунок другого цвета — другая кнопка
             score = max(0.0, float(near[dy, dx])) * (1 - min(1.0, tone / 90)) * (1 - min(1.0, spoiled(page[py:py + one.shape[0], px:px + one.shape[1]], one) / 200))
-            if score > best[2]:
-                best = px, py, score
+            out.append((px, py, score))
         a, b = max(1, small.shape[0] // 2), max(1, small.shape[1] // 2)
         field[max(0, y - a):y + a + 1, max(0, x - b):x + b + 1] = -1
-    return best
+    return out
 
 
-def find(want, like=.9, box=None):
-    """Место картинки на экране: (x, y, сходство) левого верхнего угла в координатах мыши, или None."""
+def find(want, like=.9, box=None, near=None):
+    """Место картинки на экране: (x, y, сходство) левого верхнего угла в координатах мыши, или None.
+
+    near — где место было при записи (угол картинки): из одинаковых кнопок берём ту, что ближе к нему."""
     image, corner = screen(box)
-    x, y, score = look(image, want)
-    if score < like:
+    k, fit = density(), [one for one in spots(image, want) if one[2] >= like]
+    if not fit:
         return None
-    k = density()
+    most = max(one[2] for one in fit)
+    if near is not None:
+        fit = [one for one in fit if one[2] > most - .03]
+        x, y, score = min(fit, key=lambda one: abs(corner[0] + one[0] / k - near[0]) + abs(corner[1] + one[1] / k - near[1]))
+    else:
+        x, y, score = max(fit, key=lambda one: one[2])
     return corner[0] + x / k, corner[1] + y / k, score
+
+
+def still(before=None):
+    """(мелкий снимок экрана, замерло ли всё с прошлого снимка before)"""
+    now = grey(screen()[0].resize((240, 135)))
+    return now, before is not None and float((np.abs(now - before) > 10).mean()) < .004

@@ -6,7 +6,7 @@ from PySide6.QtCore import QEasingCurve, QPointF, QRect, QRectF, Qt, QTimer, Sig
 from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QPlainTextEdit, QWidget
 
-from .. import pace
+from .. import haze, pace
 from ..hotkey import art
 from ..hotkey.board import blend
 from ..hotkey.panel import LEFT, Flat, Keys, Panel, scroller
@@ -22,7 +22,8 @@ from .overlay import Found, Picker, RecordPill, RunPill, holder
 from .run import Runner
 from .watch import Watcher
 
-SIDE, INFO, HIGH, GAP = 22, 356, 62, 4
+SIDE, INFO, HIGH, GAP = 22, 356, 66, 6
+TILE = 84, 46                # картинка места в строке
 PLACE = ("pic", "По картинке"), ("xy", "По точке")
 MISS = ("wait", "Ждать"), ("skip", "Пропустить"), ("stop", "Стоп")
 MARKS = {"pic": "image", "xy": "aim", "wait": "clock", "skip": "next", "stop": "stop", "down": "down", "up": "up"}
@@ -42,16 +43,29 @@ def shot(step):
     return _shots[line]
 
 
-def put_shot(p, image, box, radius, grow=1.0, cover=False):
+_grounds = {}
+
+
+def ground_of(image):
+    """Цвет, который чаще всего встречается по краю картинки: им продолжается рамка вокруг."""
+    key = image.cacheKey()
+    if key not in _grounds:
+        if len(_grounds) > 300:
+            _grounds.clear()
+        w, h = image.width(), image.height()
+        edge = [image.pixel(x, y) for x in range(0, w, 3) for y in (0, h - 1)] + [image.pixel(x, y) for y in range(0, h, 3) for x in (0, w - 1)]
+        _grounds[key] = QColor.fromRgb(max(set(edge), key=edge.count))
+    return _grounds[key]
+
+
+def put_shot(p, image, box, radius, grow=1.0):
     """Картинка целиком внутри рамки, края рамки подкрашены её же фоном."""
     path = QPainterPath()
     path.addRoundedRect(box, radius, radius)
     p.save()
     p.setClipPath(path, Qt.IntersectClip)
-    p.fillRect(box, image.pixelColor(0, 0))
+    p.fillRect(box, ground_of(image))
     k = min(box.width() / image.width(), box.height() / image.height(), grow)
-    if cover:                        # в маленькой плитке важнее разглядеть середину, чем показать всё
-        k = min(.8, box.height() / image.height() * 1.05)
     w, h = image.width() * k, image.height() * k
     p.setRenderHint(QPainter.SmoothPixmapTransform)
     p.drawImage(QRectF(box.center().x() - w / 2, box.center().y() - h / 2, w, h), image)
@@ -72,11 +86,13 @@ class Steps(QWidget):
     removed = Signal(int, object)
     moved = Signal(int, int)
     folded = Signal(int)
+    pulled = Signal(float)           # тащат строку: где её середина, чтобы список подъехал
 
     def __init__(self, parent):
         super().__init__(parent)
         self.rows, self.now, self.hot, self.cross, self.at = [], (None, None), None, False, {}
         self.running, self.drag, self.press, self.waits = None, None, None, False
+        self.glow, self.passed = {}, set()   # {(строка, что): 0…1} — отклик на мышь и выбор; уже сделанные шаги
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setAccessibleName("Шаги")
@@ -112,6 +128,20 @@ class Steps(QWidget):
                 still = False
             else:
                 self.at[key] = goal
+        want = {}
+        for row in self.rows:
+            want[row.key, "hot"] = float(self.hot == row.key and not self.drag)
+            want[row.key, "x"] = float(self.hot == row.key and self.cross)
+            want[row.key, "on"] = float(self.now == (row.n, row.inside))
+            want[row.key, "up"] = float(bool(self.drag) and self.drag[0] == row.key)
+        self.glow = {k: v for k, v in self.glow.items() if k in want}
+        for key, goal in want.items():
+            value = self.glow.get(key, 0.0)
+            if abs(goal - value) > .01:
+                self.glow[key] = value + (goal - value) * .22
+                still = False
+            else:
+                self.glow[key] = goal
         if still and self.running is None and not self.drag:
             self.clock.stop()
         self.update()
@@ -129,11 +159,14 @@ class Steps(QWidget):
 
     def mouseMoveEvent(self, event):
         at = event.position()
+        if not event.buttons() & Qt.LeftButton and (self.press or self.drag):
+            self.let_go()                    # кнопку отпустили мимо окна: строка не должна остаться висеть
         if self.press and event.buttons() & Qt.LeftButton and self.press[0].inside is None:
             row, y = self.press
             if self.drag or abs(at.y() - y) > 7:
                 self.drag = (row.key, self.at[row.key]) if not self.drag else self.drag
-                self.at[row.key] = self.drag[1] + at.y() - y
+                self.at[row.key] = max(-4.0, min(max(self.goal.values()) + 4.0, self.drag[1] + at.y() - y))
+                self.pulled.emit(self.box(row).center().y())
                 order = [r for r in self.rows if r.inside is None]
                 k = min(range(len(order)), key=lambda n: abs(self.goal[order[n].key] - self.at[row.key]))
                 if order[k].key != row.key:
@@ -146,11 +179,20 @@ class Steps(QWidget):
         if (hot, cross) != (self.hot, self.cross):
             self.hot, self.cross = hot, cross
             self.setCursor(Qt.PointingHandCursor if row else Qt.ArrowCursor)
-            self.update()
+            self.clock.start()
 
     def leaveEvent(self, _):
         self.hot, self.cross = None, False
-        self.update()
+        self.clock.start()
+
+    def let_go(self):
+        self.press = self.drag = None
+        self.setCursor(Qt.ArrowCursor)
+        self.clock.start()
+
+    def hideEvent(self, event):
+        self.let_go()
+        super().hideEvent(event)
 
     def mousePressEvent(self, event):
         row = self.hit(event.position())
@@ -159,9 +201,7 @@ class Steps(QWidget):
     def mouseReleaseEvent(self, event):
         press, self.press = self.press, None
         if self.drag:
-            self.drag = None
-            self.clock.start()
-            return
+            return self.let_go()
         row = self.hit(event.position())
         if not press or row is None or row.key != press[0].key:
             return
@@ -188,39 +228,63 @@ class Steps(QWidget):
             self.line(p, row, self.box(row))
 
     def line(self, p, row, box):
-        step, lifted = row.step, bool(self.drag and self.drag[0] == row.key)
-        on, live = self.now == (row.n, row.inside), self.running == (row.n, row.inside)
+        step, live = row.step, self.running == (row.n, row.inside)
+        glow = lambda what: self.glow.get((row.key, what), 0.0)
+        hot, on, up = glow("hot"), max(glow("on"), float(live)), glow("up")
         p.setPen(Qt.NoPen)
-        if lifted:
-            p.setBrush(QColor(0, 0, 0, 26))
-            p.drawRoundedRect(box.adjusted(-2, 2, 2, 7), 20, 20)
-        ground = blend(T["card"], T["ac"], .16) if live else blend(T["card"], T["fg"], .045 if self.hot == row.key or lifted else 0)
-        p.setBrush(ground)
-        p.setPen(QPen(blend(T["card"], T["ac"], .62), 1.5) if on or live else Qt.NoPen)
+        if up > .01:                         # поднятая строка отбрасывает мягкую тень и закрывает то, что под ней
+            for grow in range(10, 0, -2):
+                p.setBrush(QColor(0, 0, 0, int(13 * up)))
+                p.drawRoundedRect(box.adjusted(-grow, 4 - grow, grow, 8 + grow), 18 + grow, 18 + grow)
+        p.setBrush(blend(blend(T["card"], T["fg"], .045 * max(hot, on, up * 1.4)), T["ac"], .14 if live else 0))
+        ring = QColor(T["ac"])
+        ring.setAlphaF(.62 * on)
+        p.setPen(QPen(ring, 1.5) if on > .01 else Qt.NoPen)
         p.drawRoundedRect(box, 18, 18)
+        lead = QRectF(box.left() + 6, box.top(), 30, box.height())
         number = str(row.n + 1) if row.inside is None else str(row.inside + 1)
-        text(p, QRectF(box.left() + 6, box.top(), 28, box.height()), number, 12, T["mu"], 700)
-        tile = QRectF(box.left() + 38, box.center().y() - 20, 52, 40)
+        if (row.n, row.inside) in self.passed:
+            art.sign(p, "ok", QRectF(lead.center().x() - 8, lead.center().y() - 8, 16, 16), T["ac"], 2.2)
+        else:
+            grip = max(hot, up) if row.inside is None and self.running is None else 0.0
+            p.setOpacity(1 - grip)
+            text(p, lead, number, 12, T["mu"], 700)
+            p.setOpacity(grip)               # под мышью вместо номера точки: строку можно тащить
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(T["mu"]))
+            for k in range(6):
+                p.drawEllipse(QPointF(lead.center().x() - 3 + k % 2 * 6, lead.center().y() - 6 + k // 2 * 6), 1.5, 1.5)
+            p.setOpacity(1)
+        tile = QRectF(box.left() + 42, box.center().y() - TILE[1] / 2, *TILE)
         image = shot(step)
         if image is not None and step["how"] == "pic":
-            put_shot(p, image, tile, 11, cover=True)
+            place, k = put_shot(p, image, tile, 12)
+            if step["kind"] != "see":
+                at = QPointF(place.left() + step["spot"][0] * k, place.top() + step["spot"][1] * k)
+                p.setPen(QPen(QColor("#FFFFFF"), 1.6))
+                p.setBrush(QColor(T["ac"]))
+                p.drawEllipse(at, 3.6, 3.6)
+            p.setPen(QPen(blend(T["card"], T["fg"], .1), 1))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(tile.adjusted(.5, .5, -.5, -.5), 12, 12)
         else:
             p.setPen(Qt.NoPen)
             p.setBrush(cool())
-            p.drawRoundedRect(tile, 11, 11)
+            p.drawRoundedRect(tile, 12, 12)
             art.sign(p, made.KINDS[step["kind"]][0], QRectF(tile.center().x() - 10, tile.center().y() - 10, 20, 20), "#FF4B3A" if step["kind"] == "rec" else T["fg"])
         lacks = made.ready(step)
-        room = box.right() - tile.right() - 14 - 44
-        text(p, QRectF(tile.right() + 14, box.top() + 11, room, 20), made.title(step), 14, T["fg"], 700, align=LEFT, elide=True)
+        room = box.right() - tile.right() - 16 - 44
+        text(p, QRectF(tile.right() + 16, box.center().y() - 21, room, 20), made.title(step), 14, T["fg"], 700, align=LEFT, elide=True)
         under = "жду, пока появится" if live and self.waits else lacks or made.under(step)
-        text(p, QRectF(tile.right() + 14, box.top() + 32, room, 18), under, 12, T["ac"] if lacks or live else T["mu"], 500, align=LEFT, elide=True)
-        if self.hot == row.key and self.running is None:
-            spot = self.x_box(box)
-            if self.cross:
-                p.setPen(Qt.NoPen)
-                p.setBrush(blend(T["card"], T["fg"], .1))
-                p.drawEllipse(spot)
-            art.sign(p, "x", spot.adjusted(7, 7, -7, -7), T["fg"] if self.cross else T["mu"])
+        text(p, QRectF(tile.right() + 16, box.center().y() + 1, room, 18), under, 12, T["ac"] if lacks or live else T["mu"], 500, align=LEFT, elide=True)
+        if hot > .01 and self.running is None:
+            spot, near = self.x_box(box), glow("x")
+            p.setOpacity(hot)
+            p.setPen(Qt.NoPen)
+            p.setBrush(blend(T["card"], T["fg"], .045 + .08 * near))
+            p.drawEllipse(spot)
+            art.sign(p, "x", spot.adjusted(7, 7, -7, -7), blend(T["mu"], T["fg"], near))
+            p.setOpacity(1)
 
 
 class Look(QWidget):
@@ -610,6 +674,7 @@ class ClickerPage(FullPage):
         self.list.removed.connect(self.remove)
         self.list.moved.connect(self.shift)
         self.list.folded.connect(self.fold)
+        self.list.pulled.connect(lambda y: self.area.ensureVisible(10, int(y), 0, HIGH))
         self.side.edited.connect(self.keep)
         self.side.pick.connect(self.place)
         self.side.again.connect(self.record_again)
@@ -713,6 +778,9 @@ class ClickerPage(FullPage):
             self.area.ensureVisible(10, int(y + HIGH / 2), 0, HIGH)
 
     def remove(self, n, inside=None):
+        row = next((r for r in self.list.rows if (r.n, r.inside) == (n, inside)), None)
+        if row is not None:                          # строки смыкаются сами, поэтому только дымок
+            haze.puff(self.list, self.list.box(row), quick=True)
         held = self.one["steps"] if inside is None else self.one["steps"][n]["steps"]
         k = n if inside is None else inside
         self.gone.append((self.one["id"], n, inside, held.pop(k)))
@@ -792,6 +860,7 @@ class ClickerPage(FullPage):
             self.all.insert(0, twin)
             return self.open_one(twin)
         elif what == "drop":
+            haze.puff(self.area, quick=True)
             self.all.remove(self.one)
             self.all = self.all or [self.blank()]
             self.gone = [g for g in self.gone if g[0] != self.one["id"]]
@@ -946,7 +1015,11 @@ class ClickerPage(FullPage):
         self.aside(begin)
 
     def stepped(self, n, inside, round_):
-        step = self.step((n, inside))
+        step, was = self.step((n, inside)), self.list.running
+        if was is None or was[0] > n or was == (n, inside):       # новый круг: отметки сначала
+            self.list.passed = set()
+        elif was is not None:
+            self.list.passed.add(was)
         self.list.running, self.list.waits = (n, inside), False
         self.list.clock.start()
         if self.pill and step:
@@ -967,7 +1040,9 @@ class ClickerPage(FullPage):
             self.pill.covers(place)
 
     def ended(self, line, good):
-        self.list.running = None
+        stuck, self.list.running, self.list.passed = self.list.running, None, set()
+        if not good and stuck and not line.startswith("Остановлено"):
+            self.now = stuck                 # споткнулся: сразу показываем, на каком шаге
         if self.pill:
             self.pill.close()
             self.pill.deleteLater()

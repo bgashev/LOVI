@@ -128,19 +128,26 @@ def zoom(measure, size):
 
 
 def place(measure, size, part=None):
-    """Как вписать: (ширина рамки, высота, x, y, масштаб). measure: {w, h, m, ad, zoom}; part — (x, y) показанного куска."""
-    w, h = SIZES[size]
+    """Как вписать: (ширина рамки, высота, x, y, масштаб). measure: {w, h, m, ad, zoom}; size — имя или точки (ширина, высота);
+    part — (x, y) показанного куска."""
+    w, h = SIZES[size] if isinstance(size, str) else size
     if part is not None:
         k = min(1.0, 11 / max(1, measure["m"]))
         return measure["w"], measure["h"], part[0], part[1], k
-    if size in measure["ad"]:
-        k = zoom(measure, size)          # рамка меньше плитки, а картинка увеличена: всё вырастает вместе, пустоты не остаётся
+    name = size if isinstance(size, str) else klass(w, h)
+    if name in measure["ad"]:
+        k = zoom(measure, name) * min(w / SIZES[name][0], h / SIZES[name][1])          # рамка меньше плитки, а картинка увеличена: всё вырастает вместе, пустоты не остаётся
         return w / k, h / k, 0, 0, k
     a, b = measure["w"], measure["h"]
     if measure["ad"]:                # подстраивается, но в эту плитку сам не влез: берём ближайшую, где влез, и уменьшаем
         a, b = max((SIZES[s] for s in measure["ad"]), key=lambda c: min(1.0, w / c[0], h / c[1]) * c[0] * c[1] / 1e6 + min(1.0, w / c[0], h / c[1]))
-    k = min(1.0, w / a, h / b)
+    k = min(1.0 if isinstance(size, str) else 1.8, w / a, h / b)
     return a, b, (w - a * k) / 2, (h - b * k) / 2, k
+
+
+def klass(w, h):
+    """Какой из пяти раскладок виджет ответит на такое окно (то же самое решает помощник внутри страницы)."""
+    return "S" if w < 240 else (("M" if w < 500 else "T") if h < 240 else ("L" if w < 500 else "X"))
 
 
 def best(measure):

@@ -353,7 +353,7 @@ class OrbitView(Orbital, MetroView):
         line = y + 192
         icon(p, lines(((4, 9), (8, 9), (13, 5), (13, 19), (8, 15), (4, 15), (4, 9)),
                       ((17, 9), (19, 12), (17, 15))), QRectF(CARD_X + 16, line - 9, 18, 18), T["mu"])
-        left, span = CARD_X + 46, CARD_W - 46 - 66
+        left, span = CARD_X + 46, 240
         self.hit(QRectF(left - 10, line - 14, span + 20, 28),
                  lambda point: self.volume_at(point, left, span), "dragxy")
         p.setPen(Qt.NoPen)
@@ -362,7 +362,7 @@ class OrbitView(Orbital, MetroView):
         p.setBrush(QColor(T["ac"]))
         p.drawRoundedRect(QRectF(left, line - 4, max(8, span * e.volume), 8), 4, 4)
         glass_lens(p, QRectF(left + span * e.volume - 17, line - 12, 34, 24), 12)
-        text(p, QRectF(CARD_X + CARD_W - 60, line - 10, 44, 20), f"{e.volume * 100:.0f}%",
+        text(p, QRectF(left + span + 14, line - 10, 44, 20), f"{e.volume * 100:.0f}%",
              plain(12, QFont.DemiBold), T["fg"], Qt.AlignRight | Qt.AlignVCenter)
 
     def trainer(self, p, y):

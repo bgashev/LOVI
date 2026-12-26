@@ -14,7 +14,7 @@ from . import shelf
 REACH = 250.0       # как далеко от виджета видна сетка
 LAND = .55          # секунд догорает волна после посадки
 PUSH = 5.0          # на сколько точек сетка расступается
-FINE = 10           # мелких точек на сторону клетки
+FINE = 5            # мелких точек на сторону клетки
 
 
 def ease(v):
@@ -56,7 +56,7 @@ class Field(QWidget):
         self.ink = QColor(ink)
         self.box = QRectF(box).translated(-shift)
         self.goal = QRectF(goal).translated(-shift) if goal is not None else None
-        if self.slot is None or self.goal is None or self.slot.size() != self.goal.size() or reduced_motion():
+        if self.slot is None or self.goal is None or not self.held or reduced_motion():
             self.slot = QRectF(self.goal) if self.goal is not None else None
         fresh = not self.held
         self.held, self.landed = True, 0.0
@@ -91,8 +91,9 @@ class Field(QWidget):
             return self.leave()
         if self.slot is not None and self.goal is not None and self.slot != self.goal:
             k = 1 - math.exp(-passed * 17)
-            gap = self.goal.topLeft() - self.slot.topLeft()
-            self.slot.translate(gap if gap.manhattanLength() < .6 else gap * k)
+            gaps = [b - a for a, b in zip(self.slot.getCoords(), self.goal.getCoords())]
+            near = max(abs(g) for g in gaps) < .4
+            self.slot = QRectF(self.goal) if near else self.slot.adjusted(*(g * k for g in gaps))
         self.refresh()
 
     def refresh(self):

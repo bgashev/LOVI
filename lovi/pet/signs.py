@@ -1,8 +1,10 @@
 """Значки вкладки «Персонаж»: стили, характер и каждое личное занятие."""
 CIRCLE = "M21 12a9 9 0 1 1-18 0a9 9 0 0 1 18 0z"
 HEART = "M12 20C5 15.5 3 12 3 8.800A4.6 4.6 0 0 1 12 7a4.6 4.6 0 0 1 9 1.800C21 12 19 15.5 12 20z"
-LOOKS = {"flat": CIRCLE, "clay": CIRCLE + "M8 9.500a4.5 4.5 0 0 1 4-2.5", "comic": "M12 2.500l2.6 4.700l5-1.800l-1.4 5.200l4 3.200l-5 1.600l.2 5.300l-4.6-2.700l-3.9 3.500l-1.2-5.200l-5.2-.6l3.3-4.200l-3-4.300l5.3.2z",
-         "pixel": "M8 3h8v3h3v3h2v6h-2v3h-3v3H8v-3H5v-3H3V9h2V6h3z"}
+LOOKS = {"flat": CIRCLE, "comic": "M12 2.500l2.6 4.700l5-1.800l-1.4 5.200l4 3.200l-5 1.600l.2 5.300l-4.6-2.700l-3.9 3.500l-1.2-5.200l-5.2-.6l3.3-4.200l-3-4.300l5.3.2z",
+         "pixel": "M8 3h8v3h3v3h2v6h-2v3h-3v3H8v-3H5v-3H3V9h2V6h3z",
+         "knit": "M4 5l4 4l4-4l4 4l4-4M4 11l4 4l4-4l4 4l4-4M4 17l4 4l4-4l4 4l4-4", "paper": "M5 3h9l5 5v13H5zM14 3v5h5", "pencil": "M4 20l1.2-4.700L16 4.500l3.500 3.500L8.700 18.800zM13.500 7l3.500 3.500"}
+SIZES = {"usual": "M14.500 12a2.500 2.500 0 1 1-5 0a2.500 2.500 0 0 1 5 0z", "big": "M17 12a5 5 0 1 1-10 0a5 5 0 0 1 10 0z", "huge": "M20 12a8 8 0 1 1-16 0a8 8 0 0 1 16 0z"}
 MOODS = {"lazy": "M4 12V8a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v4M3 12h18v5H3zM5 17v2M19 17v2", "usual": "M8 20l2.5-6L8 11.500L9.5 7l4 .5L15 11l3 1M10.5 14l4 1.500L16 20M13 4.200a1.2 1.2 0 1 1-2.4 0a1.2 1.2 0 0 1 2.4 0z", "quick": "M13 3L5 13.500h6L10 21l8-10.500h-6z"}
 TABS = {"pet": CIRCLE + "M9 9.500v1M15 9.500v1M8.5 14.500a4.5 4.5 0 0 0 7 0", "walk": MOODS["usual"]}
 ACTS = {
@@ -34,7 +36,7 @@ SHELF = {"gauge": "M5.600 18.400a9 9 0 1 1 12.800 0M12 14l4-5M12 14v.1", "thing"
 def enroll():
     """Отдать значки общей кисти: дальше их зовут по имени, как все остальные."""
     from ..hotkey import art
-    for kind, table in (("look", LOOKS), ("mood", MOODS), ("tab", TABS), ("shelf", SHELF)):
+    for kind, table in (("look", LOOKS), ("size", SIZES), ("mood", MOODS), ("tab", TABS), ("shelf", SHELF)):
         art.PATHS.update({f"{kind}:{key}": path for key, path in table.items()})
     for key, five in ACTS.items():
         art.PATHS.update({f"act:{key}{n}": path for n, path in enumerate(five)})

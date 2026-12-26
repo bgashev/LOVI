@@ -2,6 +2,11 @@
 import json
 
 START, TWEAK, MEND = "You are a character designer and animator", "Revise this desktop character", "Repair this desktop character"
+LOOK = ("You drew this character without seeing it. This picture is a real screenshot of your JSON. Judge it as a strict art director:",
+        "1) Is it clear at once who this is, on the light and on the dark background? Is the face charming, is nothing covering the eyes or ears?",
+        "2) Is anything floating, crooked, misplaced, cut off or too small? Do hands really hold the things they use?",
+        "3) Does every activity read as its own little story in three frames? Make the unclear ones bolder: bigger props, wider movement.",
+        "Fix the weakest places, keep what is good, and send the WHOLE JSON again in one code block, with no other text.")
 
 SAMPLE = {
     "name": "Гриша", "note": "Копит на отпуск", "gait": "waddle",
@@ -27,7 +32,14 @@ FIGURE = {"name": "Уголёк", "note": "Смелый соня", "gait": "step
           "parts": [{"id": "scarf", "role": "extra", "in": "body", "at": [0, -17], "clean": True, "draw": [{"path": "M-9-18.500C-4-14.500 4-14.500 9-18.500L9.500-15C4-11-4-11-9.500-15Z", "fill": "scarf"}, {"path": "M4-14C6-11 6.500-8 6-5L9.500-5.500C10-9 9-13 7.500-15Z", "fill": "scarf"}]}]}
 
 
+ACT = {"name": "Жарит зефир", "icon": "M4 20L15 9M14 6h5v5h-5z", "loop": 3.2, "mood": "happy", "look": [2, 0],
+       "parts": {"armR": {"turn": [[0, -58], [0.2, -70], [0.45, -64], [0.7, -70], [0.78, -120], [0.9, -120], [1, -58]]}, "head": {"turn": [[0, 0], [0.7, 4], [0.8, -8], [0.9, -6], [1, 0]]}, "hero": {"tall": [[0, 1], [0.74, 0.95], [0.8, 1.05], [0.88, 1], [1, 1]]}},
+       "props": [{"at": [13.5, -9], "in": "armR", "draw": [{"path": "M13.5-9L15 13", "line": "dark", "wide": 1.6}, {"box": [11, 11, 8, 7, 2.5], "fill": "blush"}]},
+                 {"at": [40, 0], "loop": 0.5, "tall": [[0, 1], [0.5, 1.25], [1, 1]], "draw": [{"path": "M33 0C30-8 37-10 38-18C44-13 48-7 45 0Z", "fill": "accent"}]}]}
+
+
 def rules(idea):
+    act = json.dumps(ACT, ensure_ascii=False, separators=(",", ":"))
     figure = json.dumps(FIGURE, ensure_ascii=False, separators=(",", ":"))
     sample = json.dumps(SAMPLE, ensure_ascii=False, separators=(",", ":"))
     return f"""{START}. Invent one small character that lives on the user's desktop: it walks along the taskbar and icons, sits, sleeps, dances, plays with a ball, jumps down with a parachute and has five activities of its own. You answer with data (JSON), not code. The app draws and animates it.
@@ -47,9 +59,11 @@ READY FIGURE (use it for every animal, beast or furry creature: fox, cat, dog, b
 Drawing an animal by numbers without seeing it almost always ends in an ugly one: bulging eyes, a crooked muzzle, stick legs. So the app has a charming hand-drawn figure: a big head, large eyes set low and wide, a tiny nose, short paws, a living face. You choose and colour it, then add what makes this character unique.
 "figure": {{"ears": "fox" | "cat" | "bear" | "bunny" | "dog" (floppy) | "mouse" | "horns" | "none", "tail": "fluffy" (huge, foxlike) | "long" | "puff" | "short" | "dragon" | "none", "face": "mask" (fox, red panda: light cheeks with tufts) | "muzzle" | "patches" (panda, raccoon) | "beak" (penguin, owl, chick) | "plain", "marks": any of "belly", "socks", "stripes", "spots", "brow"}}
 With "figure" set these colours: "main" (fur, saturated and warm, not dirty), "light" (cheeks, belly, tail tip), "dark" (paws, stripes, inner ear), "accent", optional "blush" and "ink". Do NOT send legs, eyes, mouth or cheeks. The figure already has the parts body, head, face, nose, earL, earR, armL, armR, tail: move them in acts, never redraw them.
-Reference points of the figure: top of the head y = -46, ears up to y = -57, eyes at (±7.6, -28.8), nose (0, -24.5), chin y = -16, neck y = -18, hands at (±13.5, -9), belly (0, -10), the big tail reaches x = -34.
-In "parts" add 1 to 4 things of your own that tell who this is: a hat ("in": "head"), glasses, a scarf ("in": "body", y about -17), a backpack ("back": true), a flower behind the ear. They must not cover the eyes.
+Reference points of the figure: top of the head y = -46, ears up to y = -57 (the bunny's up to -76), eyes at (±7.6, -28.8), nose (0, -24.5), chin y = -16, neck y = -18, hands at (±13.5, -9), belly (0, -10), the big tail reaches x = -34.
+THE ANIMAL MUST BE RECOGNISED AT A GLANCE. When the request names one, "ears", "tail" and "face" must be exactly that animal: a rabbit or hare is "bunny" + "puff" + "muzzle", a panda is "bear" + "short" + "patches", a raccoon is "bear" + "fluffy" + "patches". Never swap the species. Its ears are its signature: nothing may cover them. Colour the fur the way that animal is in life (a rabbit: cream, white with a warm shade, soft grey or light brown; a bear: brown), brightened a little; pink, blue or green fur only if the user asks. The bold colour goes to the things it wears.
+In "parts" add 1 to 4 things of your own that tell who this is: a small hat that sits BETWEEN the ears ("in": "head", at most 18 wide, bottom at y = -42; one with "ears": "none" may be up to 34 wide), glasses, a scarf ("in": "body", y about -17), a backpack ("back": true), a flower behind the ear. They must not cover the eyes.
 Example of the beginning of such an answer (acts are still required): {figure}
+Example of an activity for this figure (the hand is at (13.5, -9), so the thing it holds is drawn there and tied with "in"): {act}
 Draw freely, without "figure", only what is not an animal: a teapot, a ghost, a robot, a planet, a person, a blot.
 
 CUTENESS (unless the user asks for scary or grumpy)
@@ -65,7 +79,7 @@ DRAWING
 - Style: flat, rounded, soft vector shapes, 2 to 4 main colours plus one accent, one darker tone of the main colour for depth. No outlines around the whole figure, no gradients, no text.
 - It must read on both a light and a dark wallpaper: no body that is almost white or almost black without a contrasting part.
 - 6 to 16 parts. Build shapes from curves (C, Q, A), not from polygons with sharp accidental corners.
-- The app has four looks (flat, clay, comic, pixel) and shades the parts itself, so do not draw light and shadow.
+- The app has six looks (flat, comic, pixel, knitted, paper, pencil) and shades the parts itself, so do not draw light and shadow.
 
 JSON FORMAT
 {{
@@ -95,9 +109,10 @@ EXAMPLE of the format only (one act instead of five; do not copy the character o
 BEFORE YOU ANSWER
 Draw it in your mind and check as a strict art director, twice:
 - Is the silhouette clear and charming? Would someone show it to a friend?
-- If it is an animal, did you use "figure"? Do your own things sit exactly on its reference points?
+- If it is an animal, did you use "figure" with the ears, tail and face of exactly that animal? Would a child name it correctly in one second? Do your own things sit exactly on its reference points?
 - Do all parts touch each other, is nothing floating, are the eyes inside the face?
 - Does every hand reach the prop it uses? Do props sit on the ground instead of hanging in the air?
+- Go through each act frame by frame at 0, 0.25, 0.5, 0.75 of the loop: where exactly is the hand after its turn, and is the prop there? Movements are large enough to notice at 80 pixels: at least 25 degrees or 5 units.
 - Are there exactly five acts, each moving, each with its own idea and its own icon?
 - Is it valid JSON: double quotes, no comments, no trailing commas, every "in" and every act part refers to an existing id?
 
@@ -106,6 +121,7 @@ Do not draw existing characters from films, games, cartoons or brands: make an o
 
 ANSWER
 Return only the finished JSON in one code block, from {{ to }}, with no text before or after it.
+If I later send a picture titled "HOW IT LOOKS IN THE APP", it is a screenshot of your work: look at it carefully, fix what is weak and send the whole JSON again.
 When I ask for changes later, send the whole JSON again, not a fragment."""
 
 

@@ -1,6 +1,6 @@
 """Боковые панели Cut: слева материалы, титры, переходы, цвет, музыка и слова; справа свойства клипа."""
 from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QDrag, QFontMetricsF, QImage, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import QColor, QFontMetricsF, QImage, QPainterPath, QPen
 from PySide6.QtWidgets import QPlainTextEdit, QVBoxLayout, QWidget
 
 from ..hotkey import art
@@ -13,9 +13,9 @@ from ..toolparts import painter
 from ..viewers.stage import Fader
 from ..voiceparts import cool
 from ..widgets import T, reduced_motion
-from . import anim, captions, colour, titles
+from . import anim, captions, colour, titles, tunes
 from .model import SPEEDS, sort
-from .ribbon import Ribbon, tall_time
+from .ribbon import tall_time
 
 art.PATHS.update({"cut:film": "M4 5h16v14H4zM8 5v14M16 5v14M4 12h16", "cut:trans": "M4 5h9v14H4zM11 9h9v10H11", "cut:fx": "M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2z", "cut:word": "M4 6h16M4 11h10M4 16h13M18 13v7M15.500 16.500h5"})
 TABS = (("film", "Материалы", "cut:film"), ("text", "Титры и субтитры", "text"), ("trans", "Переходы", "cut:trans"), ("fx", "Цвет", "cut:fx"), ("music", "Музыка и ритм", "music"), ("say", "Слова", "cut:word"))
@@ -73,14 +73,36 @@ class Tabs(QWidget):
             art.sign(p, icon, QRectF(c.x() - 8.5, c.y() - 8.5, 17, 17), T["ac"] if on else T["mu"], 2)
 
 
+def tile(p, box, row, hot, on, draw):
+    """Плитка: картинка, длительность и имя. on — выбрана или стоит сейчас."""
+    p.setPen(QPen(QColor(T["ac"]), 1.8) if on else Qt.NoPen)
+    p.setBrush(blend(blend(cool(), T["fg"], .07 if hot else 0), T["ac"], .16 if on else 0))
+    p.drawRoundedRect(box.adjusted(1, 1, -1, -1), 14, 14)
+    pane = QRectF(box.left() + 5, box.top() + 5, box.width() - 10, box.height() - 27)
+    p.save()
+    path = QPainterPath()
+    path.addRoundedRect(pane, 10, 10)
+    p.setClipPath(path)
+    draw(p, pane)
+    p.restore()
+    if row.get("time"):
+        size = QFontMetricsF(face(10, 700)).horizontalAdvance(row["time"]) + 10
+        tag = QRectF(pane.right() - size - 4, pane.bottom() - 19, size, 15)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(0, 0, 0, 150))
+        p.drawRoundedRect(tag, 5, 5)
+        text(p, tag, row["time"], 10, "#FFFFFF", 700)
+    text(p, QRectF(box.left() + 7, box.bottom() - 21, box.width() - 14, 16), row["name"], 11, T["fg"], 600, elide=True)
+
+
 class Grid(QWidget):
-    """Плитки: материал, титр, переход или настроение цвета. Нажал — сработало, потянул — понёс на ленту."""
+    """Плитки: титр, переход или настроение цвета. Нажал — сработало. Материалы живут в bin.py."""
     picked = Signal(object)
     asked = Signal(object, QPoint)
 
-    def __init__(self, panel, rows, high=76, least=92, live=False, carry=False):
+    def __init__(self, panel, rows, high=76, least=92, live=False):
         super().__init__()
-        self.panel, self.rows, self.high, self.least, self.hot, self.pressed, self.carry, self.clock = panel, rows, high, least, None, None, carry, 0.0
+        self.panel, self.rows, self.high, self.least, self.hot, self.pressed, self.clock = panel, rows, high, least, None, None, 0.0
         self.setMouseTracking(True)
         self.timer = QTimer(self)
         tune(self.timer)
@@ -118,15 +140,6 @@ class Grid(QWidget):
         return next((n for n in range(len(self.rows)) if self.cell(n).contains(at)), None)
 
     def mouseMoveEvent(self, event):
-        if self.pressed and self.carry and (event.position() - self.pressed[1]).manhattanLength() > 8:
-            row, self.pressed = self.rows[self.pressed[0]], None
-            drag = QDrag(self)
-            drag.setMimeData(Ribbon.parcel(row["key"]))
-            shot = QPixmap.fromImage(row["shot"]).scaled(96, 54, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation).copy(0, 0, 96, 54)
-            drag.setPixmap(shot)
-            drag.setHotSpot(QPoint(48, 27))
-            drag.exec(Qt.CopyAction)
-            return
         hot = self.hit(event.position())
         if hot != self.hot:
             self.hot, self.clock = hot, 0.0
@@ -161,25 +174,7 @@ class Grid(QWidget):
             box = self.cell(n)
             if not box.intersects(seen):
                 continue
-            hot, on = self.hot == n, row.get("on")
-            p.setPen(QPen(QColor(T["ac"]), 1.8) if on else Qt.NoPen)
-            p.setBrush(blend(cool(), T["fg"], .07 if hot else 0))
-            p.drawRoundedRect(box.adjusted(1, 1, -1, -1), 14, 14)
-            pane = QRectF(box.left() + 5, box.top() + 5, box.width() - 10, box.height() - 27)
-            p.save()
-            path = QPainterPath()
-            path.addRoundedRect(pane, 10, 10)
-            p.setClipPath(path)
-            row["draw"](p, pane, self.clock if hot else None) if "draw" in row else self.cover(p, pane, row["shot"])
-            p.restore()
-            if row.get("time"):
-                size = QFontMetricsF(face(10, 700)).horizontalAdvance(row["time"]) + 10
-                tag = QRectF(pane.right() - size - 4, pane.bottom() - 19, size, 15)
-                p.setPen(Qt.NoPen)
-                p.setBrush(QColor(0, 0, 0, 150))
-                p.drawRoundedRect(tag, 5, 5)
-                text(p, tag, row["time"], 10, "#FFFFFF", 700)
-            text(p, QRectF(box.left() + 7, box.bottom() - 21, box.width() - 14, 16), row["name"], 11, T["fg"], 600, elide=True)
+            tile(p, box, row, self.hot == n, row.get("on"), lambda p, pane: row["draw"](p, pane, self.clock if self.hot == n else None) if "draw" in row else self.cover(p, pane, row["shot"]))
 
     @staticmethod
     def cover(p, pane, shot):
@@ -298,6 +293,18 @@ class Script(QWidget):
             text(p, box, word, 14.5, T["on"] if now and not chosen else T["mu"] if n < 0 else T["fg"], 500)
 
 
+def stay(area, at):
+    """Перерисованная панель остаётся там, где её оставили. Плитки узнают свою высоту не сразу, поэтому досматриваем."""
+    bar, over = area.verticalScrollBar(), []
+
+    def settle(*_):
+        if not over:
+            bar.setValue(at)
+    bar.rangeChanged.connect(settle)
+    QTimer.singleShot(0, area, settle)
+    QTimer.singleShot(250, area, lambda: over.append(1))
+
+
 class Heading(QWidget):
     def __init__(self, words, under=""):
         super().__init__()
@@ -370,6 +377,10 @@ class Shelf(QWidget):
     def build(self):
         at = self.area.verticalScrollBar().value() if self.area else 0
         same = self.area and self.area.property("tab") == self.key
+        finder = getattr(self.page, "finder", None)
+        if finder is not None:                                  # поиск музыки переживает смену разделов: найденное остаётся
+            finder.setParent(self.page)
+            finder.hide()
         if self.area:
             self.area.hide()
             self.area.deleteLater()
@@ -379,7 +390,7 @@ class Shelf(QWidget):
         self.area.viewport().setGraphicsEffect(Edges(self.area, 26))
         self.place()
         if same:
-            QTimer.singleShot(0, self.area, lambda area=self.area: area.verticalScrollBar().setValue(at))
+            stay(self.area, at)
 
     # --- разделы ---
     def tab_film(self):
@@ -390,10 +401,18 @@ class Shelf(QWidget):
         add = wide(Flat("Добавить файлы", "plus", True, page.choose_files, 42))
         if not rows:
             return stack(add, Heading("Здесь появятся материалы", "Или перетащи файлы прямо в окно"))
-        grid = Grid(self, rows, 82, 96, carry=True)
-        grid.picked.connect(lambda row: page.insert(row["key"]))
+        from .bin import Bar, Bin
+        grid, bar = Bin(page, rows), Bar()
+        grid.insert.connect(page.insert_many)
+        grid.throw.connect(page.throw)
         grid.asked.connect(page.material_menu)
-        return stack(add, Heading("Нажми, и клип на ленте", "Или потяни в нужное место"), grid)
+        grid.changed.connect(bar.tell)
+        bar.put.connect(lambda: page.insert_many(grid.picked()))
+        bar.drop.connect(lambda: page.throw(grid.picked()))
+        bar.tell(len(page.held), False)
+        body = stack(add, bar, grid)
+        body.layout().setStretchFactor(grid, 1)
+        return body
 
     def tab_text(self):
         page = self.page
@@ -430,7 +449,8 @@ class Shelf(QWidget):
 
     def tab_music(self):
         page = self.page
-        parts = [wide(Flat("Добавить музыку", "music", True, page.choose_music, 42))]
+        from .tunesview import Finder
+        parts = [wide(Flat("Свой файл", "music", True, page.choose_music, 42))]
         songs = [c for c in page.project.clips if page.project.music(c) and c.kind == "audio"]
         beats = page.project.beat_times()
         if songs:
@@ -439,15 +459,19 @@ class Shelf(QWidget):
             else:
                 parts += [Heading("Ритм", "Найду доли, и клипы встанут под музыку"), wide(Flat("Найти доли", "wavy", False, page.find_beats, 40))]
             parts += [Heading("Тише под голос", "Музыка опустится там, где говорят"), wide(Flat("Приглушить под речью", "vol", False, page.duck, 40))]
-        else:
-            parts.append(Heading("Музыка ляжет под весь ролик", "И не порвётся, когда режешь речь"))
+            if tunes.credits([c.path for c in songs]):
+                parts += [Heading("Подписи авторов", "Вставь их в описание ролика"), wide(Flat("Скопировать подписи", "copy", False, page.copy_credits, 40))]
+        if getattr(page, "finder", None) is None:
+            page.finder = Finder(page)
+        page.finder.show()
+        parts += [Heading("Найти музыку", "Можно в свои ролики и рекламу"), page.finder]
         return stack(*parts)
 
     def tab_say(self):
         page = self.page
         if not page.project.words():
             return stack(Heading("Монтаж текстом", "Программа расслышит речь, стёр слово, и его нет в видео"), wide(Flat("Расслышать речь", "mic", True, page.listen, 42)),
-                         Heading("Всё считается на этом компьютере", "Русский, казахский и английский"))
+                         Heading("Всё считается на этом компьютере", "Интернет не нужен"))
         self.script = Script(page)
         self.script.seeked.connect(page.seek)
         self.script.cut.connect(page.cut_words)
@@ -543,7 +567,8 @@ class Fold(QWidget):
         for item in items if open_ else ():
             rows.addWidget(item)
         self.setCursor(Qt.PointingHandCursor)
-        self.setMinimumHeight(42)
+        if not open_:
+            self.setFixedHeight(42)                # открытому высоту задаёт содержимое: иначе в низком окне ползунки наезжали на кнопки
         self.setAccessibleName(name)
 
     def mousePressEvent(self, event):
@@ -657,7 +682,7 @@ class Props(QWidget):
         self.place()
         self.area.show()
         if same:
-            QTimer.singleShot(0, self.area, lambda area=self.area: area.verticalScrollBar().setValue(at))
+            stay(self.area, at)
 
     def fold(self, key, icon, name, value, *items):
         one = Fold(key, icon, name, value, self.open_ == key, *items)

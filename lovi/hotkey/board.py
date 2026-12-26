@@ -111,6 +111,16 @@ class Board(QWidget):
         left = (self.width() - cols * W - (cols - 1) * GAPX) / 2
         return QPointF(left + col * (W + GAPX), 34 + row * (H + GAPY) - self.scroll)
 
+    def ghost(self):
+        """Место для первого «То»: пока действий нет, пустая плашка сама зовёт выбрать. None — уже есть."""
+        if self.one is None or self.one["steps"] or self.live is not None:
+            return None
+        at = self.slot(1)
+        return QRectF(at.x(), at.y(), W, H)
+
+    def word(self, n):
+        return nodes.link(self.one["steps"], n)
+
     def count(self):
         return 0 if self.one is None else len(self.one["steps"]) + 1
 
@@ -164,7 +174,7 @@ class Board(QWidget):
     # --- плюс: появляется у того края плашки, к которому подвели мышь ---
     def call(self, at):
         """(каким по счёту встанет новый шаг, где показать плюс) или None."""
-        if self.one is None or self.held is not None or self.live is not None:
+        if self.one is None or not self.one["steps"] or self.held is not None or self.live is not None:       # без действий зовёт пустая плашка
             return None
         if self.plus is not None and (at - self.plus[1]).manhattanLength() < BIG + 16:
             return self.plus                                        # рука уже идёт к нему: не убегаем
@@ -240,6 +250,9 @@ class Board(QWidget):
                 return "x", number
             elif box.contains(at):
                 return "node", number
+        ghost = self.ghost()
+        if ghost is not None and ghost.contains(at):
+            return "ghost", 0
         return None, None
 
     def mouseMoveEvent(self, event):
@@ -265,7 +278,7 @@ class Board(QWidget):
             return
         self.lure(at)
         what, number = self.hit(at)
-        over = "plus" if what == "plus" else number
+        over = what if what in ("plus", "ghost") else number
         if over != self.over:
             self.over = over
             self.wake()
@@ -283,7 +296,7 @@ class Board(QWidget):
         what, number = self.hit(event.position())
         if was is None or was != (what, number):
             return
-        if what == "plus":
+        if what in ("plus", "ghost"):
             self.add.emit(number)
         elif what == "x":
             self.remove.emit(number - 1)
@@ -384,10 +397,39 @@ class Board(QWidget):
             self.paint_node(p, n, box, now)
             p.restore()
         self.paint_plus(p)
-        if count < 3 and self.live is None:                         # первые шаги: подсказать, откуда берётся плюс
+        if self.ghost() is not None:
+            self.paint_ghost(p, shown(1))
+        elif count < 3 and self.live is None:                         # первые шаги: подсказать, откуда берётся плюс
             p.setOpacity(shown(count) * (1 - self.state.get("plus", 0.0)))
             text(p, QRectF(0, field.bottom() - 46, field.width(), 24), "Подведи мышь к краю плашки, и там появится плюс", 12.5, T["mu"], 500)
             p.setOpacity(1)
+
+    def paint_ghost(self, p, seen):
+        """«То»: пунктирная плашка, куда встанет первое действие."""
+        box, lit = self.ghost(), self.to(("l", "ghost"), 1.0 if self.over == "ghost" else 0.0)
+        ink = blend(blend(T["card"], T["mu"], .75), T["ac"], .35 + .65 * lit)
+        pen = QPen(ink, 1.8, Qt.SolidLine, Qt.RoundCap)
+        pen.setDashPattern([3.2, 3.6])
+        p.setOpacity(seen)
+        p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
+        p.drawPath(self.wire(self.box(0), box))
+        p.setBrush(tinted(T["ac"], .05 + .08 * lit))
+        p.drawRoundedRect(box, 22, 22)
+        disc = QRectF(box.left() + 12, box.top() + 12, 34, 34)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["ac"]))
+        p.drawRoundedRect(disc, 11, 11)
+        art.sign(p, "plus", art.around(disc, -8), T["on"], 2.4)
+        self.paint_word(p, box, "То", True)
+        text(p, QRectF(box.left() + 14, box.top() + 51, W - 26, 20), "Выбери действие", 13, T["fg"], 700, align=Qt.AlignLeft | Qt.AlignVCenter)
+        text(p, QRectF(box.left() + 14, box.top() + 70, W - 26, 18), "что сделать за тебя", 11, T["mu"], 500, align=Qt.AlignLeft | Qt.AlignVCenter)
+        p.setOpacity(1)
+
+    @staticmethod
+    def paint_word(p, box, words, main):
+        """«Если», «То», «Потом» рядом со значком: цепочка читается вслух как фраза."""
+        text(p, QRectF(box.left() + 56, box.top() + 12, 90, 34), words, 15, T["ac"] if main else T["mu"], 800, True, Qt.AlignLeft | Qt.AlignVCenter)
 
     def paint_plus(self, p):
         seen = self.to("plus", 0.0 if self.plus is None else 1.0)
@@ -442,6 +484,12 @@ class Board(QWidget):
         art.sign(p, icon, art.around(disc, -8), tone if n == 0 or live or done or bad else T["fg"])
         head = ready.when_text(when) if n == 0 else kind.title
         note = {"keys": "нажатие клавиш", "time": "по часам", "file": "новый файл в папке", "app": "программа открылась", "words": "скажи название"}[when["kind"]] if n == 0 else kind.note(step)
+        self.paint_word(p, box, self.word(n), n < 2 or self.word(n) != "Потом")
+        if n == 0 and (when["kind"] == "keys" and not when["combo"] or when["kind"] == "app" and not when["app"]):
+            head, note = ("Выбери, когда", "клавиши, время, программа") if when["kind"] == "keys" else ("Открылась программа", "выбери какая")
+        if n and step["do"] == "waitapp" and step.get("what") == "close":
+            who = step.get("app") or when.get("app") or ""
+            head, note = "Закроется " + (nodes.Step_name(who.replace("\\", "/")) or "программа"), "жду, сколько понадобится"
         if n == 0 and self.one["id"] in self.service.taken:
             note = "клавиши уже заняты"
         if n and kind.windows and not system.WINDOWS:

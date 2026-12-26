@@ -246,11 +246,149 @@ class Screen(unittest.TestCase):
     def file(self, name):
         return os.path.join(self.home, name)
 
+    def test_materials_are_chosen_not_thrown(self):
+        """Щелчок по материалу только выбирает; рамка, Ctrl и Shift берут несколько; на ленту они встают по порядку одной правкой."""
+        from PySide6.QtCore import QEvent, QPointF
+        from PySide6.QtGui import QMouseEvent
+        from PySide6.QtTest import QTest
+        from lovi.editor.bin import Bar, Bin
+        from lovi.editor.ribbon import MIME, Ribbon
+        page = self.page
+        page.new("16:9")
+        page.take([self.file(n) for n in ("Улица.mp4", "Кофе.mp4", "Рассвет.mp4")])
+        self.spin(15, lambda: len(page.library) == 3)
+        self.spin(.4)
+        [grid], [bar] = page.shelf.findChildren(Bin)[-1:], page.shelf.findChildren(Bar)[-1:]
+        names = [row["key"] for row in grid.rows]
+        at = lambda n: grid.cell(n).center().toPoint()
+        QTest.mouseClick(grid, Qt.LeftButton, pos=at(0))
+        self.assertEqual((page.project.clips, grid.picked()), ([], names[:1]))
+        QTest.mouseClick(grid, Qt.LeftButton, Qt.ControlModifier, at(2))
+        self.assertEqual(grid.picked(), [names[0], names[2]])
+        QTest.mouseClick(grid, Qt.LeftButton, pos=at(1))
+        QTest.mouseClick(grid, Qt.LeftButton, Qt.ShiftModifier, at(2))
+        self.assertEqual(grid.picked(), names[1:])
+        self.assertGreater(grid.height(), grid.cell(2).bottom() + 30)                         # пустое место под плитками тоже ловит рамку
+        low = QPointF(grid.width() - 2, grid.height() - 4)
+        QTest.mousePress(grid, Qt.LeftButton, pos=low.toPoint())
+        self.assertEqual(grid.picked(), [])
+        far = QPointF(2, 2)
+        grid.mouseMoveEvent(QMouseEvent(QEvent.MouseMove, far, far, Qt.NoButton, Qt.LeftButton, Qt.NoModifier))
+        self.assertEqual(grid.picked(), names)
+        self.spin(.3)
+        self.shot("materials")
+        QTest.mouseRelease(grid, Qt.LeftButton, pos=far.toPoint())
+        self.assertIsNone(grid.frame)
+        self.assertEqual(bytes(Ribbon.parcel(*names).data(MIME)).decode().split("\n"), names)
+        QTest.mouseClick(bar, Qt.LeftButton, pos=bar.cells()["put"].center().toPoint())
+        self.assertEqual([c.path for c in page.project.on("main")], names)
+        page.do_undo()
+        self.assertEqual(page.project.clips, [])                       # всё ушло одной отменой
+        page.drop_on(tuple(names[:2]), "main", 0.0)
+        self.assertEqual([c.path for c in page.project.on("main")], names[:2])
+        page.throw(names)
+        self.assertEqual(list(page.library), names[:2][::-1])
+        page.new("16:9")
+        page.take([self.file("Кофе.mp4"), self.file("Рассвет.mp4")], ("main", 0.0))
+        self.spin(15, lambda: len(page.project.clips) == 2)
+        self.assertEqual([os.path.basename(c.path) for c in page.project.on("main")], ["Кофе.mp4", "Рассвет.mp4"])      # из Проводника тоже по порядку
+
+    def test_overview_pane_is_dragged_and_stretched(self):
+        """Окошко на полосе обзора тащится, а за края меняет масштаб; противоположный край стоит на месте."""
+        from PySide6.QtCore import QPoint
+        from PySide6.QtTest import QTest
+        page = self.page
+        page.new("16:9")
+        page.take([self.file("Улица.mp4"), self.file("Рассвет.mp4")], ("main", 0.0))
+        self.spin(15, lambda: len(page.project.clips) == 2)
+        ribbon, total = page.ribbon, page.project.duration()
+        ribbon.fit()
+        end = lambda: ribbon.time(ribbon.width() - 10)
+        t = page.engine.t
+
+        def pull(a, b):
+            QTest.mousePress(ribbon, Qt.LeftButton, pos=QPoint(round(a), 13))
+            for k in (.5, 1):
+                QTest.mouseMove(ribbon, QPoint(round(a + (b - a) * k), 13))
+            QTest.mouseRelease(ribbon, Qt.LeftButton, pos=QPoint(round(b), 13))
+        bar = ribbon.bar()
+        pull(ribbon.pane().right(), bar.left() + bar.width() * .4)              # правый край внутрь: крупнее, начало на месте
+        self.assertAlmostEqual(ribbon.offset, 0, delta=.02)
+        self.assertAlmostEqual(end(), total * .4, delta=.15)
+        scale = ribbon.scale
+        pull(ribbon.pane().center().x(), ribbon.pane().center().x() + bar.width() * .3)      # само окошко: едет, масштаб прежний
+        self.assertEqual(ribbon.scale, scale)
+        self.assertAlmostEqual(ribbon.offset, total * .3, delta=.15)
+        was = end()
+        pull(ribbon.pane().left(), bar.left() + bar.width() * .1)               # левый край наружу: мельче, конец на месте
+        self.assertAlmostEqual(end(), was, delta=.05)
+        self.assertAlmostEqual(ribbon.offset, total * .1, delta=.15)
+        self.assertLess(ribbon.scale, scale)
+        pull(ribbon.pane().center().x(), 5000)                                  # за край не уезжает
+        self.assertAlmostEqual(end(), total, delta=.05)
+        self.assertEqual(page.engine.t, t)                                      # головка при этом стоит
+        self.shot("pane")
+        QTest.mouseDClick(ribbon, Qt.LeftButton, pos=QPoint(round(ribbon.pane().center().x()), 13))
+        self.assertTrue(ribbon.fitted)
+
+    def test_props_never_overlap(self):
+        """Правая панель в низком окне прокручивается, а не сплющивает разделы."""
+        from lovi.editor.side import Fold
+        page = self.page
+        page.new("9:16")
+        page.take([self.file("Улица.mp4")], ("main", 0.0))
+        self.spin(15, lambda: page.project.clips)
+        page.pick(page.project.clips[0].id)
+        page.props.resize(page.props.width(), 300)
+        self.spin(.3)
+        for key in ("frame", "tone", "sound"):
+            page.props.open_ = key
+            page.props.build(page.ribbon.selected)
+            self.spin(.2)
+            [fold] = [f for f in page.props.findChildren(Fold) if f.open_ and f.isVisible()]
+            items = [w for w in fold.children() if hasattr(w, "geometry") and hasattr(w, "isVisible") and w.isVisible()]
+            boxes = sorted((w.geometry() for w in items), key=lambda b: b.top())
+            self.assertGreater(len(boxes), 3)
+            for a, b in zip(boxes, boxes[1:]):
+                self.assertGreaterEqual(b.top() - a.bottom(), 7, key)
+        page.set_anim(page.ribbon.selected, "in", anim.KINDS[5][0])
+        page.props.open_ = "anim_in"
+        page.props.build(page.ribbon.selected)
+        self.spin(.2)
+        area = page.props.area
+        bar = area.verticalScrollBar()
+        self.assertGreater(bar.maximum(), 100)                          # список анимаций длиннее панели
+        from PySide6.QtCore import QPoint, QPointF
+        from PySide6.QtGui import QWheelEvent
+        for spot in (QPoint(60, 60), QPoint(60, 200)):
+            was = bar.value()
+            target = area.viewport().childAt(spot) or area.viewport()
+            while target is not area:                                   # как в жизни: кто колесо не взял, отдаёт выше
+                at = QPointF(target.mapFrom(area.viewport(), spot))
+                event = QWheelEvent(at, QPointF(target.mapToGlobal(at.toPoint())), QPoint(), QPoint(0, -120), Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
+                app.sendEvent(target, event)
+                if event.isAccepted():
+                    break
+                target = target.parentWidget()
+            self.spin(.3)
+            self.assertGreater(bar.value(), was, type(target).__name__)
+        self.shot("anims")
+        kept = bar.value()
+        page.set_anim(page.ribbon.selected, "in", anim.KINDS[7][0])               # выбрали анимацию: список не прыгает наверх
+        self.spin(.2)
+        self.assertEqual(page.props.area.verticalScrollBar().value(), kept)
+
     def test_whole_way(self):
         page = self.page
         self.spin(.8)
         self.shot("start")
-        self.assertTrue(page.starting)
+        self.assertTrue(page.starting and page.modes.isHidden())
+        with unittest.mock.patch.object(page, "choose_files") as asked:
+            page.start.asked.disconnect()
+            page.start.asked.connect(asked)
+            from PySide6.QtTest import QTest
+            QTest.mouseClick(page.start, Qt.LeftButton, pos=page.start.frames()["o:"].center().toPoint())
+            asked.assert_called_once()
         page.take([self.file("Рассвет.mp4")], ("main", 0.0))           # бросили на стартовый экран: проект родился сам
         self.spin(10, lambda: page.project.clips)
         self.assertEqual((page.starting, page.project.fmt), (False, "16:9"))

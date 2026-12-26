@@ -15,7 +15,7 @@ from .system import Trouble
 RUNS, DAYS, FRESH = 10, 7, 90           # сколько сценариев помним, сколько дней, сколько секунд верим Ctrl+Z
 SESSION = uuid.uuid4().hex[:8]          # номера окон живут до перезапуска
 NAMES = {"move": "файлы", "made": "новые файлы", "folder": "папки", "windows": "окна", "shown": "окна", "pin": "окно", "volume": "громкость", "mute": "звук", "theme": "тему",
-         "bright": "яркость", "notices": "уведомления", "icons": "значки стола", "wallpaper": "обои", "plan": "режим питания", "text": "текст"}
+         "bright": "яркость", "notices": "уведомления", "icons": "значки стола", "wallpaper": "обои", "plan": "режим питания", "closed": "программы", "text": "текст"}
 
 
 def path():
@@ -92,11 +92,15 @@ def text(one, host):
     return True
 
 
+def closed(one, _):
+    return any([system.wake(road) for road in one["roads"] if os.path.exists(road)])
+
+
 def simple(act):
     return lambda one, _: (act(one), True)[1]
 
 
-BACK = {"move": move, "made": made, "folder": folder, "windows": windows, "shown": shown, "pin": pin, "text": text,
+BACK = {"move": move, "made": made, "folder": folder, "windows": windows, "shown": shown, "pin": pin, "text": text, "closed": closed,
         "volume": simple(lambda o: system.set_volume(o["was"])), "mute": simple(lambda o: system.set_mute(o["was"], o.get("mic", False))),
         "theme": simple(lambda o: system.theme(o["was"])), "bright": simple(lambda o: system.brightness(o["was"])),
         "notices": simple(lambda o: system.notices(o["was"])), "icons": simple(lambda o: system.icons(o["was"])),

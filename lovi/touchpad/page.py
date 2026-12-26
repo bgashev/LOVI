@@ -8,7 +8,7 @@ from PySide6.QtGui import QColor, QCursor, QFontMetricsF, QPainter, QPen
 from PySide6.QtWidgets import (QAbstractButton, QFrame, QHBoxLayout, QLabel,
                                QVBoxLayout, QWidget)
 
-from .. import bridge, stats, store, tips
+from .. import bridge, softcode, stats, store, tips
 from ..cutoutparts import Go
 from ..glide import Glide
 from ..shutterpage import Dock
@@ -43,17 +43,11 @@ class Code(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor("#FFFFFF" if self.matrix else T["soft"]))
-        p.drawRoundedRect(QRectF(self.rect()), 16, 16)
         if self.matrix:
-            p.setRenderHint(QPainter.Antialiasing, False)
-            count = len(self.matrix)
-            cell = (self.width() - 16) // count
-            left = (self.width() - cell * count) // 2
-            for y, row in enumerate(self.matrix):
-                for x, dark in enumerate(row):
-                    if dark:
-                        p.fillRect(left + x * cell, left + y * cell, cell, cell, QColor("#161412"))
+            softcode.plate(p, QRectF(self.rect()), self.matrix, 16)
+        else:
+            p.setBrush(QColor(T["soft"]))
+            p.drawRoundedRect(QRectF(self.rect()), 16, 16)
         p.end()
 
 

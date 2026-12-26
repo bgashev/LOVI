@@ -11,12 +11,12 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageOps
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtGui import QImage
 
 from .. import bridge, store, toolwork
-from ..phonecam import cert, server
-from . import join, leaf, paper, reading
+from ..phonecam import cert, pipe, server
+from . import join, leaf, paper, reading, revive
 from .reader import trace
 
 PAGE = Path(__file__).with_name("camera.html")
@@ -185,12 +185,12 @@ class Session(QObject):
     said = Signal(str)              # короткое сообщение человеку
     finished = Signal()             # на телефоне нажали «Готово»
     resumed = Signal()              # вернулись доснять
-    EYE = paper.Watcher
+    EYE, ROAD = paper.Watcher, "notes"
     words = None                    # надписи страницы телефона, если они не про ноты
 
     def __init__(self):
         super().__init__()
-        self.hub, self.problem, self.ip, self.ips = None, "", "", []
+        self.hub, self.road, self.problem, self.ip, self.ips = None, None, "", "", []
         self.find = bridge.addresses
         self.pages, self.fixing = [], None
         self.watcher = self.EYE()
@@ -225,12 +225,17 @@ class Session(QObject):
             self.hub.accent = accent
             words = self.words
             self.hub.words = lambda page: leaf.embed(words(page) if words else page)
+            self.road = pipe.Pipe(self.hub, self.ips, self.ROAD, self)
+            self.road.changed.connect(self.changed)
         except (OSError, ImportError, ValueError) as error:
             self.problem = f"Не получилось включить камеру: {error}"
         self.changed.emit()
 
     def close_link(self, thanks=False):
         hub, self.hub = self.hub, None
+        road, self.road = self.road, None
+        if road:
+            (QTimer.singleShot(1500, road.stop) if thanks else road.stop())      # прощальные слова уходят той же дорогой
         self.resting = False
         self.latest = self.shown = None
         if hub:
@@ -239,6 +244,18 @@ class Session(QObject):
                 threading.Timer(1.2, hub.stop).start()      # дать прощальным словам дойти
             else:
                 hub.stop()
+
+    @property
+    def link(self):
+        """Адрес для кода: пока прямая дорога поднимается, пусто; не поднялась — адрес этого компьютера."""
+        if not self.hub or self.road and self.road.state == "wait":
+            return ""
+        return self.road.url if self.road and self.road.state != "off" else self.hub.url
+
+    @property
+    def plain(self):
+        """Телефон увидит предупреждение: код ведёт прямо на этот компьютер."""
+        return bool(self.hub and self.road and self.road.state == "off")
 
     @property
     def phone(self):
@@ -485,13 +502,13 @@ class Session(QObject):
                 if not reading.ready():
                     reading.prepare(lambda s, _="": progress(s * .5, f"Качаю нейросеть · {s * 100:.0f}%"), halted)
                 try:
-                    page.result = reading.page(page.clean, progress, halted)
+                    page.result = self.decipher(page, progress, halted)
                 except toolwork.Cancelled:
                     raise
                 except toolwork.Failed:
                     raise                           # на листе правда нет нот: второй раз не поможет
                 except Exception:                   # сбой на ровном месте (память, упал помощник): пробуем ещё раз сами
-                    page.result = reading.page(page.clean, progress, halted)
+                    page.result = self.decipher(page, progress, halted)
                 if page.result.get("turned"):       # лежал вверх ногами: на экране и в сверке он тоже встаёт как надо
                     page.flat = page.flat.transpose(Image.ROTATE_180)
                     page.measure()
@@ -501,6 +518,32 @@ class Session(QObject):
             except Exception as problem:
                 page.state, page.error = "fail", str(problem)[:120] or "не получилось"
             self.changed.emit()
+
+    @staticmethod
+    def decipher(page, progress, halted):
+        """Обычный лист читаем как есть. Если сеть сама не уверена в прочитанном, лист, похоже, испорчен:
+        отделяем печать от пятен и карандаша и читаем ещё раз, а оставляем то, в чём уверенности больше."""
+        first = problem = None
+        try:
+            first = reading.page(page.clean, progress, halted)
+        except toolwork.Cancelled:
+            raise
+        except toolwork.Failed as error:
+            problem = error
+        if first is not None and revive.sure(first) >= revive.FINE:
+            return first
+        try:
+            made = revive.print_of(page.flat.convert("RGB"), halted)
+            if made is None:
+                raise toolwork.Cancelled()
+            second = reading.page(made, lambda share, _="": progress(share, "Лист испорчен, восстанавливаю печать"), halted)
+        except toolwork.Cancelled:
+            raise
+        except Exception:                           # не вышло восстановить: остаётся первое чтение
+            if first is None:
+                raise problem from None
+            return first
+        return second if first is None or revive.sure(second) > revive.sure(first) - revive.LEAN else first
 
     # --- итог ------------------------------------------------------------------------------
     @property

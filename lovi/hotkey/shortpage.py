@@ -8,6 +8,7 @@ from ..llm.edges import Edges
 from ..studio import face, text
 from ..voiceparts import cool
 from ..widgets import T
+from .. import haze
 from . import art, short, steps as nodes, system
 from .board import blend
 from .hud import tinted
@@ -238,8 +239,9 @@ class Shorts(QWidget):
     def remove(self):
         self.later.stop()
         gone, self.one = self.one["id"], None
-        self.service.drop_short(gone)
-        self.open(self.service.short[0]["id"] if self.service.short else None)
+        box = next((self.rows.box(y, high) for kind, key, y, high, _ in self.rows.rows if kind == "mine" and key == gone), None)
+        act = lambda: (self.service.drop_short(gone), self.open(self.service.short[0]["id"] if self.service.short else None))
+        act() if box is None else haze.remove(self.rows, box, act)
 
     def insert(self, part):
         self.body.insertPlainText(part)

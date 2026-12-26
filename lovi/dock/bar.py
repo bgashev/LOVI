@@ -2,6 +2,7 @@
 import os
 import re
 import threading
+import math
 import time
 
 from PySide6.QtCore import QEasingCurve, QPointF, QRect, QRectF, Qt, QTimer, Signal
@@ -17,7 +18,22 @@ from . import faces, redraw, shelf, wild, win
 from .extra import FLAGS, Fan, Ghost, Preview, float_
 from .row import THIN, Row, drop, hop, squish
 
-TAKES = {"hop": .9, "drop": .82, "ring": 1.0}
+TAKES = {"hop": .9, "drop": .82, "ring": 1.0, "echo": 1.15}
+
+
+def echoes(p, box, t, tone):
+    """«Эхо»: от значка расходятся два его контура и тают. t — доля 0…1."""
+    p.setBrush(Qt.NoBrush)
+    for late in (0.0, .26):
+        v = (t - late) / (1 - late)
+        if 0 < v < 1:
+            grow, c = box.width() * .42 * (1 - (1 - v) ** 3), QColor(tone)
+            c.setAlphaF(.9 * (1 - v) ** 1.6)
+            p.setPen(QPen(c, 2.6 - 1.4 * v))
+            r = box.width() * .27 + grow * .8
+            p.drawRoundedRect(box.adjusted(-grow, -grow, grow, grow), r, r)
+    p.setPen(Qt.NoPen)
+
 # что умеет LOVI с файлом: расширения → [(слово, значок, инструмент)]
 DEEDS = (((".jpg", ".jpeg", ".png", ".webp", ".heic", ".bmp"), (("Убрать фон", "wand", "cutout"), ("Увеличить", "up", "upscale"), ("Сжать", "crop", "compress"))),
          ((".pdf",), (("Открыть в PDF", "file", "viewpdf"),)),
@@ -268,7 +284,7 @@ class Bar(QWidget):
             if kind != "ring" or self.clock - since > 9:
                 del self.jumps[key]
             return 0.0, 0.0
-        return {"hop": hop, "drop": drop, "squish": squish}.get(kind, lambda _: (0.0, 0.0))(max(0.0, t))
+        return {"hop": hop, "drop": drop, "squish": squish, "echo": lambda t: (.07 * math.sin(min(1.0, t * 2.4) * math.pi), 0.0)}.get(kind, lambda _: (0.0, 0.0))(max(0.0, t))
 
     def along(self, at):
         return at.y() if self.upright() else at.x()
@@ -523,6 +539,9 @@ class Bar(QWidget):
 
     def remove(self, key):
         """Убрать из дока. Открытую программу убрать нельзя: её просто закрывают."""
+        from ..haze import puff
+        if not key.startswith("x:") and key in self.row.cells:
+            puff(self, self.cell_box(key), quick=True, above=True)
         if key[0] == "@":
             self.dock.set(**{key[1:]: False})
         elif not key.startswith("x:"):
@@ -974,6 +993,8 @@ class Bar(QWidget):
             p.drawEllipse(arc)
             p.setPen(QPen(QColor(T["ac"]), 3, Qt.SolidLine, Qt.RoundCap))
             p.drawArc(arc, 90 * 16, -round((1 - (1 - t) ** 2) * .96 * 360 * 16))
+        if key in self.jumps and self.jumps[key][0] == "echo":
+            echoes(p, box, (self.clock - self.jumps[key][1]) / TAKES["echo"], T["ac"])
         mine = self.run.get(key, [])
         if mine:
             self.mark(p, key, cell, mine)
@@ -993,6 +1014,13 @@ class Bar(QWidget):
                 p.setBrush(c)
                 long = cell.size * wide
                 p.drawRoundedRect(self.spot(middle - long / 2, low + (5 - tall) / 2, long, tall), tall / 2, tall / 2)
+            return
+        if kind == "frame":                                     # тонкий контур вокруг значка, у окна впереди цветной
+            box, c = self.cell_box(key).adjusted(-2.5, -2.5, 2.5, 2.5), QColor(T["ac"]) if on else self.inked(120)
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(c, 2.2 if on else 1.5))
+            p.drawRoundedRect(box, box.width() * .29, box.width() * .29)
+            p.setPen(Qt.NoPen)
             return
         p.setBrush(tone)
         if kind == "bar":

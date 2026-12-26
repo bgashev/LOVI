@@ -6,10 +6,11 @@ import time
 import uuid
 from collections import OrderedDict
 
-from PySide6.QtCore import QBuffer, QByteArray, QEasingCurve, QIODevice, QPointF, QRectF, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QFontMetricsF, QGuiApplication, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtCore import QBuffer, QByteArray, QEasingCurve, QIODevice, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFontMetricsF, QGuiApplication, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QPlainTextEdit, QWidget
 
+from .. import mirror
 from ..hotkey import art
 from ..hotkey.board import blend
 from ..hotkey.panel import LEFT, Flat
@@ -23,25 +24,22 @@ from ..widgets import T, animate, reduced_motion
 from . import ask, lesson, net, shelf
 from .desk import plate
 from .kinds import Look
+from .steps import SHUT, Steps
 
 GAP = 14
 IDEAS = (("Помодоро", "Таймер помодоро: 25 минут работы и 5 отдыха, старт, пауза и сброс", "clock"),
          ("До события", "Сколько дней осталось до 1 января, крупно, с названием события", "day"),
          ("Вода за день", "Сколько стаканов воды выпито сегодня из восьми, плюс и минус, вода плещется", "shop:drop"),
          ("Погода", "Погода в моём городе: живое небо, температура и ветер", "sun"),
-         ("Курс", "Курс доллара и евро к тенге, стрелка вверх или вниз за день", "shop:coin"),
+         ("Курс", "Курс доллара и евро к моей валюте, стрелка вверх или вниз за день", "shop:coin"),
          ("Секундомер", "Секундомер с кругами: старт, круг, сброс", "again"),
          ("Мысль дня", "Короткая мысль дня, новая каждый день из встроенного списка", "quote"),
          ("Решить за меня", "Монетка, которая решает за меня: да или нет, красиво крутится", "shop:coin"))
-# куда отнести задание: имя, адрес, знак из библиотеки
-CHATS = (("ChatGPT", "https://chatgpt.com/", "t:brand-openai"), ("Claude", "https://claude.ai/new", "s:claude"),
-         ("Gemini", "https://gemini.google.com/app", "s:googlegemini"), ("DeepSeek", "https://chat.deepseek.com/", "s:deepseek"))
 art.PATHS.update({"shop:drop": "M12 3s6.500 7 6.500 11.500a6.500 6.500 0 0 1-13 0C5.500 10 12 3 12 3M9 15a3 3 0 0 0 3 3", "shop:go": "M9 6l6 6l-6 6", "shop:coin": "M12 4a8 8 0 1 0 0 16a8 8 0 0 0 0-16M9.500 9h5M9.500 12h5M12 9v7"})
 STEPS = (("text", "Опиши виджет", "Своими словами, как другу"), ("ask", "Отнеси задание ИИ", "Оно уже скопировано. Выбери, где открыть"), ("ok", "Поправь и поставь на стол", "Здесь появится готовый виджет"))
 # частые правки: нажал, и пожелание уже написано
 WISHES = (("Крупнее", "Главное сделай заметно крупнее", "text"), ("Живее", "Больше движения и жизни, но без суеты", "bolt"), ("Спокойнее", "Спокойнее: меньше движения и деталей", "moon"),
           ("Богаче", "В больших размерах покажи больше полезного", "grid"), ("Проще", "Проще: одна мысль и меньше слов", "broom"), ("Другая идея", "Придумай другую метафору, необычнее", "wand"))
-SHUT = 62                                        # высота свёрнутого шага
 
 
 _views = OrderedDict()
@@ -407,10 +405,23 @@ class Stage(QWidget):
         self.setCursor(Qt.OpenHandCursor if self.shop.part is not None else Qt.ArrowCursor)
 
     # --- вид ---
+    def under(self, p, whole=True):
+        """Стол и подложка плитки: на них ляжет сама страница."""
+        box, page = QRectF(self.rect()), self.shop.page
+        paper, spot = page.paper(), None
+        if whole:
+            scene(p, box, page.clear_paper(), 22)
+        place = QRectF(self.view.geometry()) if self.view is not None else self.ghost()
+        if paper is not None:
+            s = max(box.width() / paper.width(), box.height() / paper.height())
+            spot = QRectF(paper.width() / 2 + (place.x() - box.center().x()) / s, paper.height() / 2 + (place.y() - box.center().y()) / s, place.width() / s, place.height() / s)
+        look = Look(page.desk.state["look"], tones=page.desk.tones())
+        plate(p, place, look, paper, spot, 28)
+        return place, look, paper, spot
+
     def paintEvent(self, _):
         p = painter(self)
         box, page = QRectF(self.rect()), self.shop.page
-        paper = page.paper()
         scene(p, box, page.clear_paper(), 22)
         if self.teaches:
             which, t = self.shop.scene_now()
@@ -418,13 +429,7 @@ class Stage(QWidget):
             veil.addRoundedRect(box, 22, 22)
             p.fillPath(veil, QColor(14, 12, 18, 120))
             return lesson.draw(p, box, which, t)
-        place = QRectF(self.view.geometry()) if self.view is not None else self.ghost()
-        spot = None
-        if paper is not None:
-            s = max(box.width() / paper.width(), box.height() / paper.height())
-            spot = QRectF(paper.width() / 2 + (place.x() - box.center().x()) / s, paper.height() / 2 + (place.y() - box.center().y()) / s, place.width() / s, place.height() / s)
-        look = Look(page.desk.state["look"], tones=page.desk.tones())
-        plate(p, place, look, paper, spot, 28)
+        place, look, *_ = self.under(p, False)
         if self.view is not None:
             if self.birth is not None:
                 if self.birth < self.SEED:
@@ -477,7 +482,7 @@ class Stage(QWidget):
             p.restore()
 
 
-class Shop(QWidget):
+class Shop(Steps, QWidget):
     """Три шага, раскрыт всегда один: описать, отнести задание ИИ, поправить и поставить на стол. Справа живая подсказка,
     что делать сейчас, а потом сам виджет."""
     done = Signal(dict)
@@ -488,7 +493,7 @@ class Shop(QWidget):
         self.edits = None                              # виджет со стола, который сейчас меняют
         self.hot, self.raw, self.fresh, self.sent, self.glow, self.glow_anim = "", False, False, "", 0.0, None
         self.size_row = Row(self, "M")
-        self.step, self.flow, self.flow_anim, self.asked, self.shown, self.born = 0, None, None, "", None, time.monotonic()      # открытый шаг; где сейчас плашки; какой чат открыли
+        self.start_steps()
         self.setMouseTracking(True)
         self.idea = Wish(self)
         self.idea.setPlaceholderText("Например: сколько дней до отпуска, крупно, с морем и волной")
@@ -514,7 +519,10 @@ class Shop(QWidget):
         self.go = Flat("На рабочий стол", "ok", True, self.finish, 44)
         self.piece = Flat("Показать часть", "crop", slot=self.turn_part, high=44)
         self.fix = Flat("Переделать через ИИ", "copy", slot=self.copy_fix, high=44)
-        for item in (self.paste, self.again, self.hand, self.mend, self.look, self.anew, self.go, self.piece, self.fix):
+        self.show_ai = Flat("Показать ИИ", "image", slot=self.copy_shot, high=44)
+        self.show_ai.setToolTip("Снимок виджета во всех размерах. Вставь его в тот же чат: ИИ увидит, что вышло, и сам исправит")
+        self.shooting = None
+        for item in (self.paste, self.again, self.hand, self.mend, self.look, self.anew, self.go, self.piece, self.fix, self.show_ai):
             item.setParent(self)
         self.clock = QTimer(self)
         self.clock.setSingleShot(True)
@@ -533,37 +541,6 @@ class Shop(QWidget):
         return self.size_row.size
 
     want = "M"                                       # с чего ИИ начинает раскладку; остальные размеры виджет обязан уметь сам
-
-    # --- шаги ---
-    def plan(self, step=None):
-        """Плашки шагов сверху вниз: открытая занимает всё свободное место."""
-        step, h, y, out = self.step if step is None else step, self.height(), 0.0, []
-        for n in range(3):
-            high = h - 2 * (SHUT + GAP) if n == step else SHUT
-            out.append((y, high))
-            y += high + GAP
-        return out
-
-    def open_step(self, step):
-        if step == self.step:
-            return
-        start, self.step, self.shown = self.flow or self.plan(), step, None
-        self.born = time.monotonic()
-        halt(self.flow_anim)
-        if reduced_motion() or not self.isVisible():
-            self.flow = None
-            return self.sync()
-        goal = self.plan()
-        self.flow_anim = animate(self, 0.0, 1.0, 420, lambda v: self.slide(start, goal, v), QEasingCurve.OutQuint, self.arrived)
-        self.sync()
-
-    def slide(self, start, goal, v):
-        self.flow = [(a + (c - a) * v, b + (d - b) * v) for (a, b), (c, d) in zip(start, goal)]
-        self.sync()
-
-    def arrived(self):
-        self.flow = None
-        self.sync()
 
     def scene_now(self):
         """(сценка, её доля): на первом шаге показываем весь путь, на втором только то, что делать в чате."""
@@ -598,9 +575,6 @@ class Shop(QWidget):
         self.stage.setGeometry(round(self.right.left()) + 10, 10, round(self.right.width()) - 20, h - 212)
         self.sync()
 
-    def cards(self):
-        return [QRectF(0, y, self.left, high) for y, high in self.flow or self.plan()]
-
     def idea_chips(self):
         """Готовые идеи в два столбца: сколько поместилось."""
         if self.step != 0:
@@ -627,16 +601,6 @@ class Shop(QWidget):
             if box.bottom() <= low:
                 out[name] = box
         return out
-
-    def chat_chips(self):
-        """Чаты, где можно открыть задание."""
-        if self.step != 1 or self.raw:
-            return {}
-        top, w = self.cards()[1].top() + 70, (self.left - 36 - 8) / 2
-        return {name: QRectF(18 + n % 2 * (w + 8), top + n // 2 * 54, w, 46) for n, (name, *_) in enumerate(CHATS)}
-
-    def pulse_box(self):
-        return QRectF(18, self.cards()[1].bottom() - 18 - 46 - 12 - 40, self.left - 36, 40)
 
     def chips(self, box, y, high):
         w = (box.width() - 4 * 6) / 5
@@ -697,13 +661,6 @@ class Shop(QWidget):
     def can_open(self, n):
         return n == 0 or n == 1 and self.make.isEnabled() or n == 2 and bool(self.ready_code)
 
-    def open_chat(self, name):
-        """Открыть чат в браузере: задание к этому мигу снова в буфере."""
-        self.copy_again()
-        self.asked, self.born = name, time.monotonic()
-        QDesktopServices.openUrl(QUrl(next(url for title, url, _ in CHATS if title == name)))
-        self.sync()
-
     def copy_again(self):
         self.send(ask.words(self.idea.text(), self.want, *self.colours()))
         self.again.setText("Скопировано")
@@ -737,21 +694,76 @@ class Shop(QWidget):
         if not self.wish.text().strip():
             self.wish.setFocus()
             return self.mend.tell("Сначала напиши, что поправить", "text")
-        self.send(ask.tweak(self.ready_code, self.wish.text(), self.size, *self.colours()))
-        self.mend.tell("Скопировано, вставь в тот же чат")
+        self.carry(ask.tweak(self.ready_code, self.wish.text(), self.size, *self.colours()))
+        self.mend.tell("Скопировано: вставь в чат, ответ подхвачу")
 
     def copy_fix(self):
         now = self.found["w"], self.found["h"]
         if self.fake:
-            self.send(ask.real(self.ready_code, self.idea.text(), self.size, *self.colours()))
+            self.carry(ask.real(self.ready_code, self.idea.text(), self.size, *self.colours()))
         elif self.found.get("cut"):
-            self.send(ask.tweak(self.ready_code, ask.troubles(self.found["cut"]), self.size, *self.colours()))
+            self.carry(ask.tweak(self.ready_code, ask.troubles(self.found["cut"]), self.size, *self.colours()))
         else:
-            self.send(ask.remake(self.ready_code, self.size, now, *self.colours()))
+            self.carry(ask.remake(self.ready_code, self.size, now, *self.colours()))
         self.fix.setText("Скопировано")
         self.fix.icon_name = "ok"
         self.fix.update()
         QTimer.singleShot(2600, self.fix, lambda: (self.fix.setText("Переделать через ИИ"), setattr(self.fix, "icon_name", "copy"), self.fix.update()))
+
+    # --- снимок для ИИ: плитка сама проходит все размеры ---
+    def copy_shot(self):
+        if self.shooting is not None or not self.found:
+            return
+        self.stage.hurry()
+        self.shooting = {"code": self.ready_code, "home": self.size, "left": list(shelf.SIZES), "got": {}}
+        self.show_ai.setText("Снимаю…")
+        self.sync()
+        self.next_shot()
+
+    def next_shot(self):
+        now = self.shooting
+        if now is None:
+            return
+        if not now["left"] or now["code"] != self.ready_code or not self.isVisible():
+            return self.shots_done()
+        size = now["left"].pop(0)
+        self.stage.show_code(self.ready_code, self.fit_now(size), size)
+        QTimer.singleShot(1100, self, lambda: self.take_shot(size))           # превращение, раскладка и спокойный кадр
+
+    def take_shot(self, size):
+        now = self.shooting
+        if now is None or self.stage.view is None or now["code"] != self.ready_code:
+            return self.shots_done()
+        view, d = self.stage.view, self.stage.devicePixelRatioF()
+        place = QRectF(view.geometry())
+        image = QImage((place.size() * d).toSize(), QImage.Format_RGB32)
+        image.setDevicePixelRatio(d)
+        p = painter(image)
+        p.translate(-place.topLeft())
+        self.stage.under(p)
+        seen = view.grab()
+        p.drawPixmap(place, seen, QRectF(seen.rect()))
+        p.end()
+        w, h = shelf.SIZES[size]
+        image.setDevicePixelRatio(1)
+        now["got"][size] = image.scaled(w * 2, h * 2, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+        self.next_shot()
+
+    def shots_done(self):
+        now, self.shooting = self.shooting, None
+        whole = now is not None and len(now["got"]) == len(shelf.SIZES) and now["code"] == self.ready_code
+        if whole:
+            cell = lambda s: (f"{s}  {shelf.SIZES[s][0]}×{shelf.SIZES[s][1]}", now["got"][s])
+            self.sent, self.waiting = "", True
+            QGuiApplication.clipboard().setImage(mirror.sheet(ask.LOOKS, [[cell("S"), cell("M")], [cell("L"), cell("T")], [cell("X")]]))
+            if self.asked:
+                self.browse(self.asked)
+        if self.found:
+            self.show_it()
+        self.show_ai.setText("Снимок скопирован" if whole else "Показать ИИ")
+        self.show_ai.icon_name = "ok" if whole else "image"
+        QTimer.singleShot(2600, self.show_ai, lambda: (self.show_ai.setText("Показать ИИ"), setattr(self.show_ai, "icon_name", "image"), self.sync()))
+        self.sync()
 
     # --- буфер: ответ уже скопирован, осталось нажать ---
     def sniff(self):
@@ -770,7 +782,7 @@ class Shop(QWidget):
             self.paste.say(*self.paste.usual)
             halt(self.glow_anim)
             self.glow_anim = animate(self, self.glow, float(good), 420, self.shine, QEasingCurve.OutCubic)
-            if good and self.step == 1 and self.isVisible() and not self.ready_code:      # ждали именно его: подхватываем сами
+            if good and self.isVisible() and (self.step == 1 and not self.ready_code or self.waiting):      # ждали именно его: подхватываем сами
                 self.paste.say("Поймал ответ", "ok")
                 QTimer.singleShot(650, self, self.catch)
         self.sync()
@@ -780,7 +792,8 @@ class Shop(QWidget):
         self.update()
 
     def catch(self):
-        if self.fresh and self.step == 1 and not self.ready_code:
+        if self.fresh and (self.step == 1 and not self.ready_code or self.waiting):
+            self.waiting = False
             self.paste_code()
 
     def paste_code(self):
@@ -962,6 +975,7 @@ class Shop(QWidget):
         self.look.setText("Скрыть код" if self.raw else "Код")
         self.look.move(18, top + 64)
         self.anew.move(self.look.x() + self.look.width() + 6, top + 64)
+        self.name_mend()
         self.mend.setGeometry(18, bottom - 46, l - 36, 46)
         self.wish.setGeometry(18, bottom - 102, l - 36, 46)
         for item, on in ((self.wish, card), (self.mend, card), (self.look, True), (self.anew, True)):
@@ -972,8 +986,9 @@ class Shop(QWidget):
         self.piece.setText("Уместить" if self.part is not None else "Показать часть")
         self.go.setText("Обновить на столе" if self.edits else "На рабочий стол")
         self.fix.setVisible(bool(good and self.part is None and self.verdict()[2]))
+        self.show_ai.setVisible(good and self.part is None)
         x, y = round(self.right.right()) - 18, self.height() - 60
-        for item in (self.go, self.piece, self.fix):
+        for item in (self.go, self.piece, self.fix, self.show_ai):
             if not item.isHidden():
                 x -= item.width()
                 item.move(x, y)
@@ -1022,34 +1037,20 @@ class Shop(QWidget):
         text(p, QRectF(spot.right() + 12, spot.top() - 3, self.right.right() - spot.right() - 36, 21), title, 15, T["ac"] if bad else T["fg"], 700, align=LEFT, elide=True)
         text(p, QRectF(spot.right() + 12, spot.top() + 18, self.right.right() - spot.right() - 36, 18), note, 12.5, T["mu"], 500, align=LEFT, elide=True)
 
+    STEPS = STEPS
+
+    def note_of(self, n, note):
+        if n == 2 and self.step == 2 and self.found:
+            return "Скажи, что не так, или сразу ставь"
+        return self.idea.text() or ("Меняем виджет со стола" if self.edits else note) if n == 0 and self.step > 0 else note
+
+    def has_answer(self):
+        return bool(self.ready_code)
+
     def step_card(self, p, n, box):
         """Плашка шага: номер, значок и слова; пройденный отмечен галочкой, открытый показывает своё содержимое."""
-        on, passed = n == self.step, n < self.step
-        icon, title, note = STEPS[n]
-        p.setPen(Qt.NoPen)
-        p.setBrush(blend(T["card"], T["fg"], .05 if self.hot == f"g{n}" else 0))
-        p.drawRoundedRect(box, 22, 22)
-        if n == 1 and self.glow > .01 and on:                  # ответ в буфере: шаг мягко подсвечен
-            tone = QColor(T["ac"])
-            tone.setAlphaF(.09 * self.glow)
-            p.setBrush(tone)
-            p.drawRoundedRect(box, 22, 22)
-        disc = QRectF(16, box.top() + 13, 36, 36)
-        tone = QColor(T["ac"])
-        tone.setAlphaF(1 if on else .18 if passed else 0)
-        p.setBrush(tone if on or passed else cool())
-        p.drawRoundedRect(disc, 12, 12)
-        art.sign(p, "ok" if passed else icon, disc.adjusted(9, 9, -9, -9), T["on"] if on else T["ac"] if passed else T["mu"], 2.1)
-        if on and n == 2 and self.found:
-            note = "Скажи, что не так, или сразу ставь"
-        if passed and n == 0:
-            note = self.idea.text() or ("Меняем виджет со стола" if self.edits else note)
-        elif passed:
-            note = f"Ответ пришёл из {self.asked}" if self.asked else "Ответ получен"
-        text(p, QRectF(64, box.top() + 11, box.width() - 116, 22), title, 14.5, T["fg" if on or passed else "mu"], 700, align=LEFT, elide=True)
-        text(p, QRectF(64, box.top() + 32, box.width() - 116, 18), note, 12, T["mu"], 500, align=LEFT, elide=True)
-        text(p, QRectF(box.right() - 52, box.top() + 13, 36, 36), f"{n + 1}/3", 12, T["ac" if on else "mu"], 700)
-        if not on or box.height() < SHUT + 60:
+        self.frame_card(p, n, box)
+        if n != self.step or box.height() < SHUT + 60:
             return
         p.save()
         p.setClipRect(box.adjusted(0, 56, 0, -8), Qt.IntersectClip)
@@ -1080,43 +1081,6 @@ class Shop(QWidget):
                 art.sign(p, sign, QRectF(spot.left() + 11, spot.center().y() - 8, 16, 16), T["ac"], 2)
                 text(p, spot.adjusted(36, 0, -8, 0), name, 12.5, T["fg"], 600, align=LEFT, elide=True)
         p.restore()
-
-    def chat_card(self, p):
-        from ..dock import signs
-        chips = self.chat_chips()
-        for name, spot in chips.items():
-            key, hot, on = next(k for t, _, k in CHATS if t == name), self.hot == "c" + name, name == self.asked
-            p.setPen(QPen(QColor(T["ac"]), 1.6) if on else Qt.NoPen)
-            p.setBrush(blend(cool(), T["fg"], .08 if hot else 0))
-            p.drawRoundedRect(spot.adjusted(.8, .8, -.8, -.8), 14, 14)
-            if key in signs.library()["signs"]:
-                signs.paint(p, QRectF(spot.left() + 11, spot.center().y() - 13, 26, 26), key, "line", None, T["fg"])
-            text(p, spot.adjusted(46, 0, -30, 0), name, 13.5, T["fg"], 700, align=LEFT, elide=True)
-            art.sign(p, "ok" if on else "shop:go", QRectF(spot.right() - 28, spot.center().y() - 7, 14, 14), T["ac" if on else "mu"], 2)
-        top, low = max(b.bottom() for b in chips.values()) + 16, self.again.y() - 8
-        now = self.scene_now()[0] if self.stage.teaches else -1
-        rows = (("paste", "Щёлкни в поле чата и нажми Ctrl+V", 1), ("up", "Отправь и дождись кода", 1), ("copy", "Нажми «Копировать» у ответа", 2))
-        for k, (sign, words, scene_) in enumerate(rows):
-            y = top + k * 36
-            if y + 30 > low:
-                break
-            lit = scene_ == now
-            p.setPen(Qt.NoPen)
-            p.setBrush(cool())
-            p.drawRoundedRect(QRectF(18, y, 30, 30), 10, 10)
-            art.sign(p, sign, QRectF(25.5, y + 7.5, 15, 15), T["ac" if lit else "mu"], 2.1)
-            text(p, QRectF(60, y, self.left - 80, 30), words, 13, T["fg" if lit else "mu"], 600, align=LEFT, elide=True)
-        y = top + len(rows) * 36 + 8
-        if y + 30 < low:                                      # живая точка: программа ждёт ответ сама
-            beat = 0 if reduced_motion() else (time.monotonic() - self.born) * 1.1 % 1
-            c, ring = QPointF(33, y + 15), QColor(T["ac"])
-            ring.setAlphaF(.5 * (1 - beat))
-            p.setPen(Qt.NoPen)
-            p.setBrush(ring)
-            p.drawEllipse(c, 4 + 9 * beat, 4 + 9 * beat)
-            p.setBrush(QColor(T["ac"]))
-            p.drawEllipse(c, 4, 4)
-            text(p, QRectF(60, y, self.left - 80, 30), "Жду ответ. Скопируешь, и я подхвачу сам", 13, T["ac"], 600, align=LEFT, elide=True)
 
     def guide(self, p):
         """Справа внизу словами то, что сейчас показывает сценка."""

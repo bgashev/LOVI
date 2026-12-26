@@ -148,6 +148,38 @@ class Pinned(unittest.TestCase):
         self.pin("qr")
         self.assertEqual(self.pins.names(), ["hotkey"])
 
+    def test_last_one_melts(self):
+        """Открепили: значок, а с последним и вся капсула, уходит «Дымкой», потом следов не остаётся."""
+        from lovi import haze
+        with mock.patch.object(pindock, "reduced_motion", lambda: False), mock.patch.object(haze, "reduced_motion", lambda: False):
+            for key in ("viewpdf", "qr"):
+                self.pins.save([*self.pins.names(), key])
+            self.spin(.4)
+            for left in (1, 0):
+                self.pins.remove(self.pins.names()[-1])
+                [ghost] = self.window.findChildren(haze.Haze)
+                self.assertEqual(self.dock.isVisible(), bool(left))
+                self.spin(.13)
+                self.assertGreater(ghost.at, 0)
+                self.spin(1.8)
+                self.assertFalse(self.window.findChildren(haze.Haze))
+
+    def test_title_moves_with_folders_and_leaves_no_scraps(self):
+        """Полка опустела на главном экране: заголовок, подсказка и папки едут вместе, обрывков старого текста нет."""
+        with mock.patch.object(pindock, "reduced_motion", lambda: False), mock.patch("lovi.toolbox.reduced_motion", lambda: False):
+            for keys in (["qr"], []):
+                self.pins.save(keys)
+                self.spin(1.0)
+                seen = self.box.grab().toImage()
+                self.assertEqual(self.box.shown()[0].y(), self.box.root_top() + 86)
+                self.assertEqual(self.box.shelf, float(bool(keys)))
+                self.assertLess(self.box.root_top() + 6 + 62, self.box.shown()[0].y())
+                self.assertFalse(seen.isNull())
+        painted = []
+        with mock.patch.object(type(self.box), "update", lambda box, *a: painted.append(a)), mock.patch("lovi.toolbox.reduced_motion", lambda: True):
+            self.pins.save(["qr"])
+        self.assertIn((), painted)                                 # перерисована вся витрина, а не только место полки
+
     def test_spot_opens_and_cross_unpins(self):
         self.pins.save(["timer", "audio"])
         self.spin(.4)

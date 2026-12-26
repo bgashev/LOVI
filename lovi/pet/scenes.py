@@ -87,6 +87,9 @@ class Scene:
         return [(self.x, self.y)]
 
 
+TIRED = 5.0          # с: дольше на чужом файле не висит
+
+
 class Hang(Scene):
     """Человек тащит файл, персонаж бежит следом, прыгает и повисает. Настоящий маятник."""
 
@@ -96,6 +99,20 @@ class Hang(Scene):
         self.v = self.push = self.a = self.w = self.q = 0.0
         self.mode, self.start, self.fast = "run", (m.x, m.y), .4
         self.long = m.tall + 8
+        self.swing, self.shakes, self.held = [0, 0], [], 0.0      # куда рука шла по каждой оси; когда дёргали; сколько уже висит
+        self.turn = [self.hx, self.hy]
+
+    def shaken(self):
+        """Рука меняет направление: туда-обратно — это уже «отстань». Рывок считаем от 26 точек, случайная дрожь не в счёт."""
+        for k, at in enumerate((self.hx, self.hy)):
+            way = at - self.turn[k]
+            if self.swing[k] * way > 0 or not self.swing[k] and abs(way) > 26:
+                self.swing[k], self.turn[k] = (1 if way > 0 else -1), at       # идёт в ту же сторону: край отодвигается
+            elif self.swing[k] and abs(way) > 26:
+                self.swing[k], self.turn[k] = -self.swing[k], at
+                self.shakes.append(self.t)
+        self.shakes = [t for t in self.shakes if self.t - t < .8]
+        return len(self.shakes)
 
     def moved(self, find):
         if self.base is not None and self.mode == "run":
@@ -147,11 +164,13 @@ class Hang(Scene):
         self.x, self.y = self.hx + math.sin(self.a) * self.long, low + math.cos(self.a) * self.long
         self.dir, self.gz = -1 if self.a > 0 else 1, (0.0, -2.0)
         self.paws = [(self.hx - 10, low + 2), (self.hx + 10, low + 2)]
-        self.words = "Уиии!" if abs(self.w) > 5 else "Не отдам!"
+        self.held += d
+        shakes = self.shaken()
+        self.words = "Ой-ой!" if shakes else "Уиии!" if abs(self.w) > 5 else "Не отдам!"
         if gone:
             return self.drop(clamp(self.v * .3, -260, 260), 0)
-        if abs(self.a) > 1.45:                          # дёрнули слишком резко
-            m.miss = 2.5
+        if abs(self.a) > 1.15 or shakes >= 2 or self.held > TIRED:       # тряхнули туда-обратно, дёрнули резко или лапы устали
+            m.miss, m.let = 2.5, True                   # за этот файл больше не цепляется
             return self.drop(clamp(math.cos(self.a) * self.w * 30 + self.v * .25, -600, 600), -190)
         return False
 
@@ -339,7 +358,14 @@ class Lasso(Scene):
         self.dir = 1 if target.x + target.w / 2 > m.x else -1
         side = target.x if self.dir > 0 else target.x + target.w
         self.wall = target.kind == "wall"
-        self.tie = side - self.dir * 5, target.y + (12 if self.wall else target.h * .55)
+        self.hoop = None                                # петля вокруг значка: (середина, высота, полуширина, полувысота)
+        if self.wall:
+            self.tie = side - self.dir * 5, target.y + 12
+        else:                                           # петля охватывает весь значок, верёвка тянется от её переднего края
+            wide = target.w / 2 - 1
+            self.hoop = target.x + target.w / 2, target.y + target.h * .66, wide, clamp(wide * .24, 4, 9)
+            away = -self.dir * .42
+            self.tie = self.hoop[0] + away * wide, self.hoop[1] + self.hoop[3] * math.sqrt(1 - away * away)
         self.grip = m.tall + 6
         hand = m.x + self.dir * self.arm, m.y - m.tall * .6
         self.full = clamp(math.hypot(hand[0] - self.tie[0], hand[1] - self.tie[1]), 20, max(24, self.base.y - self.tie[1] - self.grip - 4))
@@ -380,9 +406,10 @@ class Lasso(Scene):
             self.spin(t, 21)
         elif t < 4.6:
             f = seg(t, 4.2, 4.52)
-            lx, ly = mix(px, self.tie[0], ease(f)), mix(up, self.tie[1], f) + arc(f, 26)
-            self.line = [(px, py), ((px + lx) / 2, (py + ly) / 2 + 12 * (1 - f)), (lx, ly)]
-            self.ring = (lx, ly, 19, 6, 0, False) if f < 1 else self.tied()
+            goal = self.hoop or (*self.tie, 19, 6)
+            lx, ly = mix(px, goal[0], ease(f)), mix(up, goal[1], f) + arc(f, 26)
+            self.line = [(px, py), ((px + lx) / 2, (py + ly) / 2 + 12 * (1 - f)), (lx, ly) if f < 1 else self.tie]
+            self.ring = (lx, ly, mix(19, goal[2] + 7, f), mix(6, goal[3] + 2, f), 0, False) if f < 1 else self.tied()
             self.paws, self.gz = [(px, py)], (2, -2)
         elif t < 5.7:                                   # проверяет, держит ли
             tug = max(0.0, math.sin((t - 4.8) * 8)) if 4.8 < t < 5.6 else 0.0
@@ -397,6 +424,9 @@ class Lasso(Scene):
         return False
 
     def tied(self):
+        if self.hoop:                                   # после броска петля затягивается по значку
+            k = 1 - seg(self.t, 4.52, 4.78)
+            return self.hoop[0], self.hoop[1], self.hoop[2] + 7 * k, self.hoop[3] + 2 * k, 0, True
         return self.tie[0] + self.dir * 9, self.tie[1], 15, 5, 0, True
 
     def rise(self, t, d):

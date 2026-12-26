@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (QLabel, QApplication, QFileDialog, QGraphicsOpaci
                                QWidget, QSystemTrayIcon)
 
 from . import fileicons
-from . import (__version__, accent, appupdate, components, cookiejar, engine, prober, store,
+from . import (__version__, accent, appupdate, comeback, components, cookiejar, engine, prober, store,
                trayicon, tips, upkeep, viewers)
 from . import caught, movemodels, pace, warmup
 from . import legal, scale, terms
@@ -457,6 +457,7 @@ class Window(QWidget):
         self.form_anim = None
 
         self.setWindowTitle(NAME)
+        self.comeback = comeback.Comeback(self)      # файл подержали над нашим значком в панели задач
         self.setWindowIcon(make_icon())
         self.setAcceptDrops(True)
         self.resize(936, 640)
@@ -3451,7 +3452,9 @@ class Window(QWidget):
     def cancel_task(self, task):
         task.stop()
 
-    def forget(self, task):
+    def forget(self, task, smoke=True):
+        if smoke:
+            self.drawer.melt([task])
         task.stop()
         if task in self.tasks:
             self.tasks.remove(task)
@@ -3465,8 +3468,10 @@ class Window(QWidget):
         self.fill_drawer()
 
     def clear_history(self):
-        for task in [t for t in self.tasks if t.status != "run"]:
-            self.forget(task)
+        gone = [t for t in self.tasks if t.status != "run"]
+        self.drawer.melt(gone)
+        for task in gone:
+            self.forget(task, False)
 
     def open_caught(self, path):
         if os.path.exists(path):
@@ -3950,6 +3955,8 @@ class Window(QWidget):
             for widget in self.findChildren(QWidget):
                 widget.update()
             self.update()
+        if event.type() in (event.Type.ActivationChange, event.Type.WindowStateChange) and getattr(self, "comeback", None):
+            self.comeback.aside = self.isMinimized() or not self.isActiveWindow()
         if event.type() == event.Type.ActivationChange and self.isActiveWindow() and getattr(self, "devices", None):
             self.devices.focus()
         super().changeEvent(event)
@@ -4158,6 +4165,7 @@ class Window(QWidget):
         self.models_page = prefs.ModelsPage(self.llm_folder, self.confirm_in_settings,
                                             self.forget_llm_model, self.llm_loading)
         self.models_page.changed.connect(sheet.refresh)
+        self.models_page.changed.connect(self.id_page.models_counted)
         page.addWidget(self.models_page)
 
         page = sheet.add_page("Система")

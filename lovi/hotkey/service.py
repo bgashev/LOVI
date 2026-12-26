@@ -42,6 +42,7 @@ class Context:
         self.stop, self.again = threading.Event(), threading.Event()
         self.saved_clip = None
         self.window, self.program, self.title = None, "", ""
+        self.asleep = {}                        # кого закрыл сценарий: {программа: путь}, чтобы разбудить потом
         self.acts, self.lost = [], []           # как всё это вернуть и чего вернуть нельзя
         if system.MAC:
             try:
@@ -62,6 +63,10 @@ class Context:
 
     def finish(self, why=""):
         raise Done(why)
+
+    def rest(self, line):
+        """Ждём долго и молча: плашка скажет чего и уйдёт с экрана."""
+        self.service.rests.emit(self.plan["id"], line)
 
     def second_press(self):
         self.service.waits.emit(self.plan["id"])
@@ -314,6 +319,7 @@ class Service(QObject):
     began = Signal(str)                     # сценарий пошёл
     stepped = Signal(str, int)              # начался шаг
     share = Signal(str, float, str)         # ход шага
+    rests = Signal(str, str)                # ждёт долго: чего
     waits = Signal(str)                     # ждёт второго нажатия
     said = Signal(str, str)
     ended = Signal(str, str, bool)          # сценарий, что сказать, всё ли хорошо
@@ -334,6 +340,8 @@ class Service(QObject):
         self.over = threading.Event()
         self.press.connect(self.pressed)
         self.call.connect(lambda act: act())
+        if nodes.sleeping():
+            threading.Thread(target=self.resume, daemon=True).start()
         self.clock = QTimer(self)
         self.clock.setInterval(10_000)
         self.clock.timeout.connect(self.tick)
@@ -341,6 +349,15 @@ class Service(QObject):
         self.hud = None
         self.together = None                        # общий набор с другими компьютерами
         self.layout, self.drop_ = None, None        # сторож раскладки и его капля
+
+    def resume(self):
+        def sleep(seconds):
+            if self.over.wait(seconds):
+                raise Stopped
+        try:
+            nodes.resume(sleep)
+        except (Stopped, Trouble, OSError):
+            pass
 
     # --- сторож раскладки ---
     @property
@@ -611,7 +628,7 @@ class Service(QObject):
                 except Exception:
                     continue
                 for one in wanted:
-                    name = nodes.Step_name(one["when"]["app"]).lower()
+                    name = system.program(one["when"]["app"])
                     fresh = {p for p in now if name and name in p}
                     if before is not None and fresh and not any(name in p for p in before):
                         self.call.emit(lambda one=one: self.go(one))
@@ -672,6 +689,8 @@ class Service(QObject):
         except Exception:
             pass
         self.journal.add(one["name"], context.acts, context.lost)
+        if not self.over.is_set():              # остановили сами: будить уже некого. Закрыли LOVI — разбудим после запуска
+            nodes.forget(one["id"])
         self.call.emit(lambda: self.close(one["id"], line, good))
 
     def close(self, name, line, good):

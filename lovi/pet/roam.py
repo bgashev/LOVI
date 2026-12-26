@@ -13,7 +13,7 @@ from ..hotkey import art
 from ..studio import menu
 from . import body, looks, mind, own, props, scenes, signs, things  # noqa: F401  own добавляет своих
 
-SIZE = 1.25                     # точек экрана в единице рисунка
+SIZE = 1.25                     # точек экрана в единице рисунка, если размер обычный
 BUSY = ("walk", "air", "push", "crouch", "held", "squish", "poof", "pop", "scene")
 
 
@@ -32,8 +32,9 @@ class Roam(QWidget):
         self.setMouseTracking(True)
         self.setCursor(Qt.OpenHandCursor)
         self.setAccessibleName("Персонаж на рабочем столе")
-        self.setFixedSize(round(looks.WIDE * SIZE), round(looks.HIGH * SIZE))
         self.desk, self.state = desk, desk.state["pet"]
+        self.k = SIZE * looks.SIZES[self.state["size"]]             # точек экрана в единице рисунка
+        self.setFixedSize(round(looks.WIDE * self.k), round(looks.HIGH * self.k))
         self.mind = mind.Mind(index(self.state["who"]), self.state["mood"])
         self.mind.ask, self.box, self.ghostly = self.look_up, QRectF(), False
         self.down, self.grip, self.known = False, None, None
@@ -59,7 +60,7 @@ class Roam(QWidget):
 
     # --- стол ---
     def units(self, x, y):
-        return x / SIZE, y / SIZE
+        return x / self.k, y / self.k
 
     def look_around(self):
         """Собрать мир: пол, виджеты, значки. Дёшево, зовём на каждом шаге."""
@@ -73,8 +74,8 @@ class Roam(QWidget):
             if tile.isVisible() and whole.intersects(box):
                 walls.append(mind.Stand("wall", *self.units(box.x(), box.y()), *self.units(box.width(), box.height()), tile.title(), ident))
         icons = [mind.Stand("icon", *self.units(x, y), *self.units(w, h), "", key) for key, (x, y, w, h) in self.boxes
-                 if whole.contains(QPoint(round(x + w / 2), round(y + h / 2))) and not any(s.x < (x + w / 2) / SIZE < s.x + s.w and s.y < (y + h / 2) / SIZE < s.y + s.h for s in walls)]
-        self.mind.world(room.left() / SIZE, room.top() / SIZE, (room.right() + 1) / SIZE, (room.bottom() + 1) / SIZE, icons, walls)
+                 if whole.contains(QPoint(round(x + w / 2), round(y + h / 2))) and not any(s.x < (x + w / 2) / self.k < s.x + s.w and s.y < (y + h / 2) / self.k < s.y + s.h for s in walls)]
+        self.mind.world(room.left() / self.k, room.top() / self.k, (room.right() + 1) / self.k, (room.bottom() + 1) / self.k, icons, walls)
 
     def ask_icons(self, now):
         """Значки читаем в стороне: Проводник может задуматься."""
@@ -147,7 +148,7 @@ class Roam(QWidget):
         if not things.WINDOWS or abs(m.x - to.x - to.w / 2) < to.w and -30 < m.y - to.y < to.h + 70:
             return None
         try:
-            whole, box = self.area.geometry(), QRectF(to.x * SIZE, to.y * SIZE, to.w * SIZE, to.h * SIZE).toAlignedRect()
+            whole, box = self.area.geometry(), QRectF(to.x * self.k, to.y * self.k, to.w * self.k, to.h * self.k).toAlignedRect()
             k = self.area.devicePixelRatio()
             for at in (box.topLeft(), box.bottomRight(), box.center()):
                 if things.hidden(whole.x() + (at.x() - whole.x()) * k, whole.y() + (at.y() - whole.y()) * k, os.getpid()):
@@ -222,7 +223,7 @@ class Roam(QWidget):
             point = QCursor.pos()
             gone, self.point = point - self.point, point
             m.mouse = self.units(point.x(), point.y())
-            m.rush = max(m.rush, math.hypot(gone.x(), gone.y()) / SIZE)
+            m.rush = max(m.rush, math.hypot(gone.x(), gone.y()) / self.k)
         self.clock += d
         was = m.st
         m.step(d)
@@ -247,14 +248,14 @@ class Roam(QWidget):
             handle = self.windowHandle()
             return bool(handle and self.isVisible() and not handle.isExposed())
         k, box = self.area.devicePixelRatio(), self.area.geometry()
-        x, y = self.mind.x * SIZE, (self.mind.y - 18) * SIZE
+        x, y = self.mind.x * self.k, (self.mind.y - 18) * self.k
         return things.hidden(box.x() + (x - box.x()) * k, box.y() + (y - box.y()) * k, os.getpid())
 
     def follow(self):
         """Окошко едет за персонажем, дробный остаток уходит в рисунок: так ход плавный."""
         self.box = self.frame()
-        x, y = self.box.x() * SIZE, self.box.y() * SIZE
-        to, size = QPoint(math.floor(x), math.floor(y)), QSize(math.ceil(self.box.width() * SIZE), math.ceil(self.box.height() * SIZE))
+        x, y = self.box.x() * self.k, self.box.y() * self.k
+        to, size = QPoint(math.floor(x), math.floor(y)), QSize(math.ceil(self.box.width() * self.k), math.ceil(self.box.height() * self.k))
         self.slack = QPointF(x - to.x(), y - to.y())
         if size != self.size():
             self.setFixedSize(size)
@@ -266,9 +267,9 @@ class Roam(QWidget):
         if event.button() != Qt.LeftButton or self.leaving:
             return
         at = event.globalPosition()
-        if math.hypot(at.x() / SIZE - self.mind.x, at.y() / SIZE - self.mind.y + self.mind.tall / 2) > 60:
+        if math.hypot(at.x() / self.k - self.mind.x, at.y() / self.k - self.mind.y + self.mind.tall / 2) > 60:
             return                                                     # попали по верёвке или флагу, а не по нему
-        self.held, self.trail = QPointF(self.mind.x * SIZE - at.x(), self.mind.y * SIZE - at.y()), [(time.monotonic(), at)]
+        self.held, self.trail = QPointF(self.mind.x * self.k - at.x(), self.mind.y * self.k - at.y()), [(time.monotonic(), at)]
         self.mind.grab()
         self.setCursor(Qt.ClosedHandCursor)
 
@@ -279,8 +280,8 @@ class Roam(QWidget):
         self.area = QGuiApplication.screenAt(at.toPoint()) or self.area
         self.trail = [*self.trail[-6:], (time.monotonic(), at)]
         self.look_around()
-        m.x = body.clamp((at.x() + self.held.x()) / SIZE, m.left + 18, m.right - 18)
-        m.y = body.clamp((at.y() + self.held.y()) / SIZE, m.top + 50, m.floor.y)
+        m.x = body.clamp((at.x() + self.held.x()) / self.k, m.left + 18, m.right - 18)
+        m.y = body.clamp((at.y() + self.held.y()) / self.k, m.top + 50, m.floor.y)
 
     def mouseReleaseEvent(self, event):
         if self.held is None:
@@ -290,7 +291,7 @@ class Roam(QWidget):
         now, at = time.monotonic(), event.globalPosition()
         past = next(((t, p) for t, p in self.trail if now - t < .12), None)
         span = max(.016, now - past[0]) if past else 1
-        speed = (at - past[1]) / span / SIZE if past else QPointF()
+        speed = (at - past[1]) / span / self.k if past else QPointF()
         self.mind.throw(speed.x(), speed.y())
         self.point, self.mind.rush = QCursor.pos(), 0.0
 
@@ -300,6 +301,7 @@ class Roam(QWidget):
         step = lambda table, now: table[(table.index(now) + 1) % len(table)]
         rows = [("Другой персонаж", lambda: self.desk.pet_set(who=step([h.key for h in body.HEROES], self.state["who"])), sign("tab:pet")),
                 ("Другой стиль", lambda: self.desk.pet_set(look=step([k for k, _ in looks.LOOKS], self.state["look"])), sign("look:" + self.state["look"])),
+                ("Другой размер", lambda: self.desk.pet_set(size=step(list(looks.SIZES), self.state["size"])), sign("size:" + self.state["size"])),
                 *([("Показать фокус", m.trick, sign("wand"))] if m.on is not None and (scenes.lasso_for(m) or scenes.strong_for(m)) else []),
                 ("Пусть поспит", self.mind.nap, sign("moon")),
                 ("Настроить", self.desk.pet_open, sign("gear")),
@@ -313,7 +315,19 @@ class Roam(QWidget):
 
     # --- перемены ---
     def refresh(self):
-        """Поменяли героя, стиль или характер."""
+        """Поменяли героя, стиль, характер или размер."""
+        k = SIZE * looks.SIZES[self.state["size"]]
+        if k != self.k and self.held is None:                   # стоит на том же месте экрана, просто подрос
+            m, was, self.k = self.mind, self.k, k
+            if m.on is None or m.on.kind == "floor":            # на значке место посчитает сам мир
+                m.x = m.x * was / k
+            m.y, m.scene, m.errand = m.y * was / k, None, None
+            m.puffs.clear()
+            self.look_around()
+            m.sq, m.sv = .7, 7.0
+            if m.on is not None:
+                m.y = m.on.y
+            self.follow()
         who = index(self.state["who"])
         if who != self.mind.hero:
             self.mind.hero, self.mind.sq, self.mind.sv = who, .6, 8.0
@@ -338,9 +352,9 @@ class Roam(QWidget):
         p.setRenderHints(looks.SMOOTH)
         m = self.mind
         p.translate(self.slack)
-        p.scale(SIZE, SIZE)
+        p.scale(self.k, self.k)
         p.translate(-self.box.topLeft())
-        look, k = self.state["look"], SIZE * self.devicePixelRatioF()
+        look, k = self.state["look"], self.k * self.devicePixelRatioF()
         if m.scene is not None:
             props.act(p, m.scene, m.hero, self.clock, look, k, self.box)
         else:

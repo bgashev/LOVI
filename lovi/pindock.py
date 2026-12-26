@@ -4,9 +4,11 @@ from PySide6.QtGui import QColor, QPen
 from PySide6.QtWidgets import QWidget
 
 from . import tips
+from .haze import puff
 from .home import Lively, draw_thing
 from .hotkey import art
 from .parts import font
+from .smart import halt
 from .widgets import T, animate, reduced_motion
 
 KEY, MOST = "pinned", 8
@@ -106,7 +108,33 @@ class Dock(QWidget):
     def __init__(self, parent):
         super().__init__(parent)
         self.spots, self.words, self.hot = [], "", False
-        self.move_ = None
+        self.move_, self.t, self.anim = None, 1.0, None
+
+    def appear(self, on):
+        """Пустая не выскакивает, а проступает и чуть поднимается; уходит так же мягко."""
+        if on == (self.isVisible() and self.t_goal > 0):
+            return
+        self.t_goal = float(on)
+        halt(self.anim)
+        full, self.full = getattr(self, "full", False), bool(self.spots)
+        if self.spots or full or reduced_motion():          # со значками капсула уже на экране, а последний уходит дымкой сам
+            self.t = 1.0
+            return self.setVisible(on)
+        if on and not self.isVisible():
+            self.t = 0.0
+            self.show()
+        self.anim = animate(self, self.t, float(on), 340 if on else 200, self.go, QEasingCurve.OutCubic if on else QEasingCurve.InOutSine, None if on else self.gone)
+
+    t_goal = 0.0
+
+    def go(self, value):
+        self.t = value
+        self.update()
+
+    def gone(self):
+        if self.t_goal == 0:
+            self.hide()
+            self.t = 1.0
 
     def wide(self, count):
         if count:
@@ -116,6 +144,13 @@ class Dock(QWidget):
 
     def paintEvent(self, _):
         p = tidy(self)
+        if self.t < 1 and not self.spots:
+            p.setOpacity(self.t)
+            c = QRectF(self.rect()).center()
+            k = .9 + .1 * self.t
+            p.translate(c.x(), c.y() + (1 - self.t) * 10)
+            p.scale(k, k)
+            p.translate(-c)
         box = QRectF(self.rect()).adjusted(1, 1, -1, -1)
         if self.spots or self.hot:
             p.setPen(QPen(QColor(T["ac" if self.hot else "line"]), 2 if self.hot else 1))
@@ -274,6 +309,12 @@ class Pins(QObject):
         for key, card in cards.items():
             card.set_pinned(key in keys)
         old = {spot.key: spot for spot in self.dock.spots}
+        if self.dock.isVisible():
+            if old and not keys:                 # ушёл последний: тает вся капсула
+                puff(self.dock, quick=True)
+            elif keys:
+                for key in old.keys() - set(keys):
+                    puff(old[key], quick=True)
         self.dock.spots = []
         for key in keys:
             spot = old.pop(key, None)
@@ -326,9 +367,10 @@ class Pins(QObject):
 
     def place(self, smooth=False):
         """Капсула по центру над поиском; при правке плавно растёт, соседи расступаются."""
+        self.box.make_room(smooth)
         dock = self.dock
         dock.words = DROP
-        dock.setVisible(self.box.showing() and bool(dock.spots or self.carried is not None))
+        dock.appear(self.box.showing() and bool(dock.spots or self.carried is not None))
         if self.offer is not None:
             self.offer.place() if self.calm() and not dock.spots else self.offer.leave()
         elif self.ripe and self.calm() and not self.pause.isActive():

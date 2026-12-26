@@ -13,7 +13,7 @@ from PySide6.QtGui import (QColor, QFontMetricsF, QImage, QLinearGradient, QPain
 from .widgets import T, reduced_motion
 
 LAND, RISE, FOLD, GO = 1.45, 1.1, .6, .95           # лёг на стёкла, слои поднялись, слои сошлись, улетел в ленту; секунд
-LEAST, HURRY = 1.8, .9                              # читаем на виду не меньше стольких секунд; если ждёт следующий лист — меньше
+LEAST, HURRY = 1.8, 1.25                            # читаем на виду не меньше стольких секунд; если ждёт следующий лист — меньше
 SIDE = 1100                                         # высота листа, с которой делаем слои
 
 
@@ -209,7 +209,26 @@ class Flow:
 
     def take(self, page, shot=None, corners=None):
         """page — лист программы; shot — снимок с телефона (QImage), corners — углы листа на нём долями."""
-        self.line.append({"page": page, "shot": shot, "corners": corners})
+        one = {"page": page, "shot": shot, "corners": corners, "set": False, "waits": 0.0}
+        self.line.append(one)
+        threading.Thread(target=self.prepare, args=(one, page.wide, page.stamp), daemon=True).start()
+
+    def prepare(self, one, wide, stamp):
+        """Тяжёлое заранее и в стороне: снимок с телефона огромный, и лист прилетал с заминкой."""
+        try:
+            shot = one["shot"]
+            if shot is not None and shot.height() > SIDE:
+                shot = shot.scaledToHeight(SIDE, Qt.SmoothTransformation)
+            if shot is not None:
+                shot = shot.convertToFormat(QImage.Format_RGB32)
+            if shot is not None and one["corners"] is not None:
+                one["table_image"] = self.table_of(shot, one["corners"])
+            if wide is not None and wide.height() > 1500:
+                one["wide"] = stamp, wide.scaledToHeight(1500, Qt.SmoothTransformation)
+            one["shot"] = shot
+        except Exception:
+            pass                        # обойдёмся тем, что есть: посчитается по ходу
+        one["set"] = True
 
     def holds(self, page):
         return self.now is not None and self.now["page"] is page or any(one["page"] is page for one in self.line)
@@ -230,8 +249,11 @@ class Flow:
         if self.now is None:
             if not self.line:
                 return
+            self.line[0]["waits"] += dt
+            if not self.line[0]["set"] and self.line[0]["waits"] < .8:
+                return
             self.now, self.t = self.line.pop(0), 0.0
-            self.now.update(share=0.0, fold=None, split=None, x=None, y=None, row=None)
+            self.now.update(share=0.0, fold=None, split=None, x=None, y=None, row=None, rush=None, press=getattr(self, "kept", 1.0))
         one = self.now
         self.t += dt
         if one["split"] is None and one["page"].wide is not None:
@@ -240,11 +262,16 @@ class Flow:
         if reading > 0 and one["fold"] is None:
             goal, timed = share(one["page"]), part(reading, 0, LEAST)
             goal = timed if goal is None else min(1.0 if done(one["page"]) else goal, timed)
-            one["share"] += (goal - one["share"]) * (1 - math.exp(-dt * 7))
+            if self.line and one["rush"] is None:               # ждёт следующий лист: свет проходит этот до конца, а дочитается он в ленте
+                one["rush"] = reading, one["share"]
+            if one["rush"]:
+                since, was = one["rush"]
+                one["share"] = max(one["share"], mixed(was, 1.0, soft(part(reading, since, since + HURRY * max(.45, 1 - was)))))
+            else:
+                one["share"] += (goal - one["share"]) * (1 - math.exp(-dt * 7))
             if goal >= 1 and one["share"] > .975:
                 one["share"] = 1.0
-            enough = reading > (HURRY if self.line else LEAST)
-            if enough and (one["share"] >= 1 or self.line):     # ждёт следующий лист: этот дочитается в ленте
+            if one["share"] >= 1 and (one["rush"] or reading > LEAST):
                 one["fold"] = self.t
         if one["split"] and one["split"].ready:
             x, y, row = one["split"].place(one["share"])
@@ -293,7 +320,7 @@ class Flow:
         if one is None:
             press, work = max(spring(part(self.rest, -.45, .6)), .0) if self.rest < .6 else 1.0, 0.0
         elif t < LAND + .05:
-            press, work = 1 - soft(part(t, LAND - .7, LAND + .05)), 0.0
+            press, work = mixed(one.get("press", 1.0), 1.0, soft(part(t, 0, .6))) * (1 - soft(part(t, LAND - .7, LAND + .05))), 0.0
         elif fold is None or t < fold + FOLD:
             press = spring(part(t, LAND + .05, LAND + RISE * 1.35))
             work = soft(part(t, LAND - .05, LAND + RISE * .9))
@@ -327,8 +354,8 @@ class Flow:
                 self.paper(p, view.at(lift[0]), box, sheet, 1 - work)
             elif work > .005:
                 self.layer(p, view.at(lift[n]), box, one["split"], n, work)
-        if on and ready and 0 < one["share"] < 1 and fold is None:
-            light = soft(one["share"] * 22) * soft((1 - one["share"]) * 22) * soft(part(work, .6, 1))
+        if on and ready and one["share"] > 0 and (fold is None or t < fold + .3):
+            light = soft(one["share"] * 22) * (1 - soft(part(t, fold, fold + .3)) if fold is not None else 1) * (soft(part(work, .6, 1)) if fold is None else 1)
             top = view.at(lift[2])
             warmth(p, top, box, one["x"], one["row"], light)
             curtain(p, top, view.at(lift[2] + high * .135), box, one["x"], one["y"], light)
@@ -371,7 +398,7 @@ class Flow:
                 p.restore()
         bow = 46 * math.sin(math.pi * q)
         now = [a + (b - a) * q - QPointF(0, bow * (1 if n < 2 else .55)) for n, (a, b) in enumerate(zip(front, down))]
-        white = 1.0 if shot is None or corners is None else soft(part(q, .3, .92))
+        white = soft(part(t, .35, LAND - .12))
         p.save()
         p.setOpacity(p.opacity() * seen)
         self.laid(p, now, self.mix(one, sheet, white), 1.0)
@@ -402,15 +429,18 @@ class Flow:
         ratio, page = p.device().devicePixelRatioF(), one["page"]
         key = (page.id, page.stamp, round(box.height() / 8), ratio)
         if one.get("sheet_for") != key:
-            made = page.wide.scaled(max(2, round(box.width() * ratio)), max(2, round(box.height() * ratio)), Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+            kept = one.get("wide")
+            made = (kept[1] if kept and kept[0] == page.stamp else page.wide).scaled(max(2, round(box.width() * ratio)), max(2, round(box.height() * ratio)), Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
             one["sheet"], one["sheet_for"], one["shot_flat"] = QPixmap.fromImage(made), key, None
         return one["sheet"]
 
     @staticmethod
     def mix(one, sheet, white):
-        """Лист на полпути от снимка к чистому."""
+        """Лист под сканером: линия идёт сверху вниз, над ней он уже чистый, под ней ещё снимок."""
         if white >= 1:
             return sheet
+        if one.get("shot_flat") is None and (one["shot"] is None or one["corners"] is None):
+            one["shot_flat"] = sheet                # из файла: сравнивать не с чем, идёт один свет
         if one.get("shot_flat") is None:            # снимок, вытянутый по углам листа: один раз
             shot, made = one["shot"], QPixmap(sheet.size())
             made.fill(QColor("#CFC5B2"))
@@ -428,36 +458,47 @@ class Flow:
             return one["shot_flat"]
         made = QPixmap(one["shot_flat"])
         q = QPainter(made)
-        q.setOpacity(white)
-        q.drawPixmap(QRectF(made.rect()), sheet, QRectF(0, 0, sheet.width(), sheet.height()))
+        wide, high = made.width(), made.height()
+        line, tail = high * white, high * .16
+        clean = QRectF(0, 0, wide, line)
+        q.drawPixmap(clean, sheet, clean)
+        glow = QLinearGradient(0, line - tail, 0, line)
+        glow.setColorAt(0, tinted(T["ac"], 0))
+        glow.setColorAt(1, tinted(T["ac"], .5))
+        q.fillRect(QRectF(0, max(0.0, line - tail), wide, min(tail, line)), glow)
+        for grow, strong in ((.012, .22), (.005, .5), (.0017, 1.0)):
+            q.fillRect(QRectF(0, line - high * grow, wide, 2 * high * grow), tinted("#FFFFFF" if strong == 1 else T["ac"], strong))
         q.end()
         return made
 
     @staticmethod
     def table(one):
-        """Стол вокруг листа: края мягкие, на месте самого листа пусто."""
         if one.get("table") is None:
-            from PIL import Image, ImageDraw, ImageFilter
-            shot = one["shot"]
-            w, h = max(2, round(shot.width() * 300 / shot.height())), 300
-            mask = Image.new("L", (w, h), 0)
-            draw = ImageDraw.Draw(mask)
-            draw.rounded_rectangle((w * .11, h * .08, w * .89, h * .92), 22, fill=255)
-            mask = mask.filter(ImageFilter.GaussianBlur(13))
-            hole = Image.new("L", (w, h), 255)
-            cx, cy = (sum(c[n] for c in one["corners"]) / 4 for n in (0, 1))
-            ImageDraw.Draw(hole).polygon([((cx + (x - cx) * 1.07) * w, (cy + (y - cy) * 1.06) * h) for x, y in one["corners"]], fill=0)
-            hole = hole.filter(ImageFilter.GaussianBlur(5))
-            made = shot.scaled(w, h, Qt.IgnoreAspectRatio, Qt.SmoothTransformation).convertToFormat(QImage.Format_ARGB32_Premultiplied)
-            for layer in (mask, hole):
-                data = layer.tobytes()
-                alpha = QImage(data, w, h, w, QImage.Format_Alpha8).copy()
-                q = QPainter(made)
-                q.setCompositionMode(QPainter.CompositionMode_DestinationIn)
-                q.drawImage(0, 0, alpha)
-                q.end()
-            one["table"] = QPixmap.fromImage(made)
+            one["table"] = QPixmap.fromImage(one.get("table_image") or Flow.table_of(one["shot"], one["corners"]))
         return one["table"]
+
+    @staticmethod
+    def table_of(shot, corners):
+        """Стол вокруг листа: края мягкие, на месте самого листа пусто."""
+        from PIL import Image, ImageDraw, ImageFilter
+        w, h = max(2, round(shot.width() * 300 / shot.height())), 300
+        mask = Image.new("L", (w, h), 0)
+        draw = ImageDraw.Draw(mask)
+        draw.rounded_rectangle((w * .11, h * .08, w * .89, h * .92), 22, fill=255)
+        mask = mask.filter(ImageFilter.GaussianBlur(13))
+        hole = Image.new("L", (w, h), 255)
+        cx, cy = (sum(c[n] for c in corners) / 4 for n in (0, 1))
+        ImageDraw.Draw(hole).polygon([((cx + (x - cx) * 1.07) * w, (cy + (y - cy) * 1.06) * h) for x, y in corners], fill=0)
+        hole = hole.filter(ImageFilter.GaussianBlur(5))
+        made = shot.scaled(w, h, Qt.IgnoreAspectRatio, Qt.SmoothTransformation).convertToFormat(QImage.Format_ARGB32_Premultiplied)
+        for layer in (mask, hole):
+            data = layer.tobytes()
+            alpha = QImage(data, w, h, w, QImage.Format_Alpha8).copy()
+            q = QPainter(made)
+            q.setCompositionMode(QPainter.CompositionMode_DestinationIn)
+            q.drawImage(0, 0, alpha)
+            q.end()
+        return made
 
     @staticmethod
     def glass(p, where, box, n, strength):

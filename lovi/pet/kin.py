@@ -233,7 +233,7 @@ def flaws(data):
         said.append("висит над полом")
     if box.bottom() > 5:
         said.append("уходит ногами под пол")
-    if -box.top() > 62 or box.width() > 84:
+    if -box.top() > (80 if (data.get("figure") or {}).get("ears") == "bunny" else 62) or box.width() > 84:
         said.append("слишком большой, не помещается")
     if -box.top() < 24:
         said.append("слишком маленький")

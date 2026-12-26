@@ -5,7 +5,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QFontMetricsF, QImage, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
-from .. import pace, voiceparts
+from .. import haze, pace, voiceparts
 from ..hotkey import art
 from ..hotkey.board import blend
 from ..hotkey.panel import scroller
@@ -14,9 +14,11 @@ from ..studio import face, text
 from ..toolparts import painter
 from ..voiceparts import cool
 from ..widgets import T, reduced_motion
+from ..widget.steps import invite
 from . import body, looks, own, roam, signs  # noqa: F401  signs раздаёт значки
 
 LEFT = Qt.AlignLeft | Qt.AlignVCenter
+SIZES = (("usual", "Обычный"), ("big", "Побольше"), ("huge", "Крупный"))
 MOODS = (("lazy", "Ленивый"), ("usual", "Обычный"), ("quick", "Шустрый"))
 GAP, TOP = 10, 52
 SHOW = ("walk", "sit", "own0", "dance", "own1", "ball", "own2", "own3", "sleep", "own4")       # чем занят крупный, пока ничего не выбрали
@@ -128,26 +130,7 @@ class Cast(QWidget):
                 self.invite(p, box) if n < 0 else self.card(p, box, n, body.HEROES[n], paper)
 
     def invite(self, p, box):
-        """«Свой»: пустое место, где по пунктиру бежит свет."""
-        hot, t = bool(self.hot and self.hot[0] < 0), self.room.clock
-        soft = QColor(T["ac"])
-        soft.setAlphaF(.17 if hot else .10)
-        p.setPen(Qt.NoPen)
-        p.setBrush(soft)
-        p.drawRoundedRect(box.adjusted(1, 1, -1, -1), 24, 24)
-        pen = QPen(QColor(T["ac"]), 1.8, Qt.CustomDashLine, Qt.RoundCap)
-        pen.setDashPattern([4, 4])
-        pen.setDashOffset(-t * 5)
-        p.setPen(pen)
-        p.setBrush(Qt.NoBrush)
-        p.drawRoundedRect(box.adjusted(8, 8, -8, -8), 18, 18)
-        c, r = QPointF(box.center().x(), box.top() + (box.height() - 50) / 2 + 4), 23 + math.sin(t * 2.4) * 1.2 + 2 * hot
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["ac"]))
-        p.drawEllipse(c, r, r)
-        art.sign(p, "plus", QRectF(c.x() - 10, c.y() - 10, 20, 20), T["on"], 2.4)
-        text(p, QRectF(box.left(), box.bottom() - 50, box.width(), 20), "Свой", 14, T["fg"], 700)
-        text(p, QRectF(box.left() + 3, box.bottom() - 30, box.width() - 6, 17), "Придумай через ИИ", 11.5 if box.width() > 130 else 10.5, T["mu"], 500, elide=True)
+        invite(p, box, bool(self.hot and self.hot[0] < 0), self.room.clock)
 
     def card(self, p, box, n, one, paper):
         from ..widget.page import scene
@@ -177,15 +160,17 @@ class Room(QWidget):
     def __init__(self, page):
         super().__init__(page)
         self.page, self.desk = page, page.desk
-        self.hot, self.act, self.clock, self.boxes, self.forge = "", -1, 0.0, {}, None
-        # значками, со словом рядом: вкладки, стиль и характер стоят на одной строке
-        self.styles = voiceparts.Marked([(k, "", "look:" + k) for k, _ in looks.LOOKS], self.kept["look"], 42)
+        self.hot, self.act, self.clock, self.boxes, self.forge, self.named = "", -1, 0.0, {}, None, True
+        # значками, со словом рядом: вкладки, стиль и активность стоят на одной строке
+        self.styles = voiceparts.Marked([(k, "", "look:" + k) for k, _ in looks.LOOKS], self.kept["look"], 36)
         self.moods = voiceparts.Marked([(k, "", "mood:" + k) for k, _ in MOODS], self.kept["mood"], 42)
-        for item, names in ((self.styles, looks.LOOKS), (self.moods, MOODS)):
+        self.sizes = voiceparts.Marked([(k, "", "size:" + k) for k, _ in SIZES], self.kept["size"], 34)
+        self.bars = (self.styles, "look"), (self.sizes, "size"), (self.moods, "mood")
+        for item, names in ((self.styles, looks.LOOKS), (self.sizes, SIZES), (self.moods, MOODS)):
             for part, (_, words) in zip(item.buttons, names):
                 part.setToolTip(words)
                 part.setAccessibleName(words)
-        for item, name in ((self.styles, "look"), (self.moods, "mood")):
+        for item, name in self.bars:
             item.setParent(self)
             item.changed.connect(lambda key, name=name: self.desk.pet_set(**{name: key}))
         self.cast = Cast(self)
@@ -207,7 +192,9 @@ class Room(QWidget):
 
     # --- разметка ---
     def resizeEvent(self, _):
-        self.styles.move(round(QFontMetricsF(face(13, 600)).horizontalAdvance("Отрисовка")) + 14, 0)
+        word = round(QFontMetricsF(face(13, 600)).horizontalAdvance("Отрисовка")) + 14
+        self.named = self.width() / 2 - 135 > word + self.styles.width()       # посередине вкладки: в узком окне остаются одни значки
+        self.styles.move(word if self.named else 0, 0)
         self.moods.move(self.width() - self.moods.width(), 0)
         self.measure()
 
@@ -219,7 +206,9 @@ class Room(QWidget):
         rows = self.chips(wide - 20)
         low = len(rows) * 36 + 74
         self.boxes = {"hero": hero, "stage": QRectF(8, TOP + 8, wide - 16, max(120, hero.height() - 16 - low))}
-        y = self.boxes["stage"].bottom() + 70
+        stage = self.boxes["stage"]
+        self.sizes.move(round(stage.center().x() - self.sizes.width() / 2), round(stage.bottom()) - 48)        # прямо под тем, кто растёт
+        y = stage.bottom() + 70
         for row in rows:
             x = 10.0
             for n, wide_ in row:
@@ -247,7 +236,7 @@ class Room(QWidget):
     def swap(self, on):
         """Мастерская вместо списка и обратно: снимок старого тает поверх нового."""
         voiceparts.melt(self, 0)
-        for item in (self.styles, self.moods, self.area):
+        for item in (self.styles, self.sizes, self.moods, self.area):
             item.setVisible(not on)
         self.forge.setVisible(on)
         self.page.tabs.raise_()
@@ -280,6 +269,12 @@ class Room(QWidget):
         Ask(self.window(), f"Удалить «{one.name}»?", ["Вместе с его рисунком и занятиями, вернуть не получится"], on_yes=lambda: self.gone(key))
 
     def gone(self, key):
+        place = next((k for k, n in enumerate(self.cast.order()) if n >= 0 and body.HEROES[n].key == key), None)
+        if place is None:
+            return self.drop(key)
+        haze.remove(self.cast, self.cast.cell(place), lambda: self.drop(key), rows=False, gap=GAP)
+
+    def drop(self, key):
         was = self.kept["who"]
         own.drop(key)
         self.cast.still.clear()
@@ -307,7 +302,7 @@ class Room(QWidget):
         self.timer.stop()
 
     def sync(self):
-        for item, name in ((self.styles, "look"), (self.moods, "mood")):
+        for item, name in self.bars:
             if item.key() != self.kept[name]:                        # select сам шлёт changed
                 item.select(self.kept[name])
         self.measure()
@@ -349,9 +344,9 @@ class Room(QWidget):
         if self.forge is not None and self.forge.isVisible():
             return
         p, seen = painter(self), QRectF(event.rect())
-        if seen.top() < TOP:
+        if seen.top() < TOP and self.named:
             text(p, QRectF(2, 0, 120, 38), "Отрисовка", 13, T["mu"], 600, align=LEFT)
-            text(p, QRectF(self.moods.x() - 132, 0, 120, 38), "Характер", 13, T["mu"], 600, align=Qt.AlignRight | Qt.AlignVCenter)
+            text(p, QRectF(self.moods.x() - 132, 0, 120, 38), "Активность", 13, T["mu"], 600, align=Qt.AlignRight | Qt.AlignVCenter)
         hero, stage, now = self.boxes["hero"], self.boxes["stage"], body.HEROES[self.who]
         paper = self.page.clear_paper()
         p.setPen(Qt.NoPen)
@@ -359,7 +354,7 @@ class Room(QWidget):
         p.drawRoundedRect(hero, 26, 26)
         scene(p, stage, paper)
         st = f"own{self.act}" if self.act >= 0 else SHOW[int(self.clock / 3) % len(SHOW)]
-        someone(p, stage, self.who, st, self.clock, min(2.5, stage.height() / 112, stage.width() / 118), self.kept["look"], self.devicePixelRatioF())
+        someone(p, stage, self.who, st, self.clock, min(2.5, stage.height() / 124, stage.width() / 118) * (.68 + .32 * (looks.SIZES[self.kept["size"]] - 1) / .3), self.kept["look"], self.devicePixelRatioF())
         if not stage.contains(seen):
             text(p, QRectF(20, stage.bottom() + 12, hero.width() - 40, 28), now.name, 21, T["fg"], 800, True, LEFT)
             text(p, QRectF(20, stage.bottom() + 39, hero.width() - 40, 20), now.note, 13, T["mu"], 500, align=LEFT)

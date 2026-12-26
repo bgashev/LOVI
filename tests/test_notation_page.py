@@ -13,9 +13,11 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
 APP = QApplication.instance() or QApplication([])
+from lovi import widgets as _w  # noqa: E402
+_w._still = False                 # на серверах анимации выключены
 
 from lovi.notation import model  # noqa: E402
-from lovi.notation.model import Q  # noqa: E402
+from lovi.notation.model import Q, spell  # noqa: E402
 
 
 class Host:
@@ -63,6 +65,100 @@ class Screen(unittest.TestCase):
             for _ in range(30):
                 QTest.qWait(8)
             self.page.grab().save(os.path.join(os.environ["LOVI_SHOTS"], name + ".png"))
+
+    def test_numbers_roll_and_sound_has_its_button(self):
+        """Темп катится цифрами, у звука своя кнопка, у инструментов в «Составе» значки."""
+        page = self.page
+        page.toggle_song()
+        APP.processEvents()
+        roll = page.song.rolls["bpm"]
+        now = roll.now
+        page.on_song("bpm+")
+        self.assertEqual((roll.was, roll.now, roll.up), (now, str(int(now) + 1), True))
+        QTest.qWait(90)
+        self.assertTrue(0 < roll.t < 1)
+        self.shot("notes_roll")
+        QTest.qWait(300)
+        self.assertEqual(roll.t, 1.0)
+        page.on_song("size-")
+        self.assertFalse(page.song.rolls["size"].up)
+        self.assertTrue(all(callable(row[2]) for row in page.band_entries()))
+        page.tone_btn.click()
+        self.assertTrue(page.sounds.isVisible() and page.song.isHidden())
+        self.shot("notes_tone")
+        page.tone_btn.click()
+        self.assertTrue(page.sounds.isHidden())
+
+    def test_empty_part_is_composed_with_one_click(self):
+        """На пустом стане стоит кнопка: одно нажатие — и партия написана, ещё одно — другой вариант."""
+        from lovi.notation import compose, edit
+        page = self.page
+        page.do(lambda: edit.set_parts(page.score, [("cello", 1)]))
+        APP.processEvents()
+        self.assertFalse(page.invites)                         # сочинять не под что
+        for n, (bass, tune) in enumerate(((48, 76), (45, 72), (41, 69), (43, 71))):
+            t = n * 4 * Q
+            page.do(lambda: edit.put(page.score, 1, 0, t, 4 * Q, [spell(bass, 0), spell(bass + 7, 0)]))
+            page.do(lambda: edit.put(page.score, 0, 0, t, 2 * Q, [spell(tune, 0)]))
+            page.do(lambda: edit.put(page.score, 0, 0, t + 2 * Q, 2 * Q, [spell(tune - 2, 0)]))
+        self.assertEqual(list(page.invites), [2])
+        QTest.qWait(260)
+        self.shot("notes_invite")
+        page.invites[2].click()
+        first = page.notes_of(2)
+        self.assertGreater(len(first), 3)
+        self.assertEqual(page.invites[2].text(), "Другой вариант")
+        QTest.qWait(200)
+        self.shot("notes_invite_done")
+        page.invites[2].click()
+        self.assertNotEqual(page.notes_of(2), first)
+        page.undo()
+        page.undo()
+        self.assertFalse(page.notes_of(2))
+        self.assertEqual(page.invites[2].text(), "Сочинить")
+
+    def test_only_one_panel_at_a_time(self):
+        """Окошки сменяют друг друга: открыто всегда одно, закрытое тает снимком."""
+        page = self.page
+        for go, panel in ((page.toggle_look, page.looks), (page.toggle_song, page.song), (page.toggle_sounds, page.sounds),
+                          (page.toggle_mixer, page.mixer)):
+            go()
+            self.assertEqual([x for x in page.panels if not x.isHidden()], [panel])
+            QTest.qWait(40)
+        QTest.qWait(420)
+        self.assertIsNone(page.mixer.graphicsEffect())         # доехало и стало обычным
+        page.toggle_mixer()
+        self.assertTrue(page.mixer.isHidden())
+        page.toggle_look()
+        page.escape()
+        self.assertTrue(page.looks.isHidden())
+
+    def test_last_chord_is_taken_not_struck(self):
+        """Точка пьесы: акцент не прибавляет удара, звуки входят снизу вверх, аккорд посреди пьесы не тронут."""
+        from lovi.notation import edit, sound
+        score = model.Score(bars=3)
+        for t in (0, 2 * 4 * Q):
+            chord = edit.put(score, 1, 0, t, 3 * Q, [spell(m, 1) for m in (40, 47, 56, 59, 64)])
+            edit.swap(score, chord, edit.moved(chord, arts=("acc",)))
+            edit.put(score, 1, 0, t + 3 * Q, Q, [spell(52, 1)]) if not t else None
+        rows = sound.notes(score)
+        first, last = rows[:5], rows[-5:]
+        self.assertLess(max(n[3] for n in last), max(n[3] for n in first) - .1)
+        self.assertEqual([n[2] for n in last], [40, 47, 56, 59, 64])
+        self.assertTrue(.05 < last[-1][0] - last[0][0] < .12)
+        self.assertEqual(first[0][0], first[-1][0])
+
+    def test_flag_of_grace_is_not_a_note(self):
+        from types import SimpleNamespace as N
+        from lovi.omr.reader.write import _lone_graces
+        small = lambda x, typ: N(kind="note", grace="acc", x=x, typ=typ, chord=0, voice=1)
+        one, ghost = small(268.4, "eighth"), small(269.7, "16th")
+        some = [one, ghost, N(kind="note", grace="none", x=293.0, typ="half", chord=0, voice=1)]
+        _lone_graces(some, 11.1)
+        self.assertEqual((len(some), some[0].grace), (2, "unacc"))
+        some = [small(820.2, "16th"), small(834.1, "16th")]
+        _lone_graces(some, 11.1)
+        self.assertEqual(len(some), 2)
 
     def point(self, t, staff, place):
         placed, x = self.page.layout_.spot(t)

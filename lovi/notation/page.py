@@ -10,18 +10,19 @@ from PySide6.QtWidgets import QFileDialog, QFrame, QLineEdit
 
 from .. import stats, store
 from ..analysis.icons import IconButton
-from ..analysis.score.piano import ROOMS
+
 from ..glidescroll import GlideScroll
 from ..studio import TOP, FullPage, drop_menu
 from ..toolparts import painter
 from ..voiceparts import cool
 from ..widgets import T
-from . import edit, files, midi_in, soundlook, take, templates
+from . import bandsigns, compose, drift, edit, files, midi_in, soundlook, take, templates
 from ..omr.check import Check
 from .keys_in import KeysIn
 from .model import CREDITS, LEFT, PARTS, Q, RIGHT, STRINGS, TUNING, VOICES, WHOLE, Pitch, Score, at_place, moved, spell
 from .paper import Layout, Press
 from .paper import FIELDS, said
+from .invite import Invite
 from .parts import EDGE, INNER, Looks, Mixer, NoteCard, Signs, Song, Tool, Transport, tiny
 from .sheet import Sheet, dress
 from .sound import Clock, Piano, bowed, gain, notes, pedal_moves
@@ -134,7 +135,7 @@ class NotesPage(FullPage):
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.NoFrame)
         self.scroll.setFocusPolicy(Qt.NoFocus)
-        self.scroll.verticalScrollBar().valueChanged.connect(lambda _: self.place_card())
+        self.scroll.verticalScrollBar().valueChanged.connect(lambda _: (self.place_card(), self.place_invites()))
         self.sheet.pressed.connect(self.on_press)
         self.sheet.dragged.connect(self.on_drag)
         self.sheet.released.connect(self.on_release)
@@ -144,6 +145,7 @@ class NotesPage(FullPage):
         self.linking = ""                            # рисуем лигу мышью: "slur" или "tie"
         self.looping, self.clicking, self.pace = False, False, 1.0
         self.whole = 0.0                             # сколько пьеса длится, с
+        self.invites, self.born = {}, {}              # {стан: кнопка «Сочинить»}; {стан: [вариант, снимок нот]}
         self.card = NoteCard(self)
         self.card.asked.connect(self.on_card)
         self.song = Song(self)
@@ -180,7 +182,10 @@ class NotesPage(FullPage):
         self.check = Check(self)                     # сверка сомнительных тактов с бумагой
         self.check.went.connect(self.go_bar)
         self.check.ended.connect(self.checked)
-        self.head = (self.look_btn, self.back_song, self.scan_btn, self.song_btn, self.file_btn)
+        self.tone_btn = IconButton("tone", "Настроить звук", self.toggle_sounds, "flat", self)
+        self.tone_btn.setToolTip("Где стоит рояль, сколько эха, яркость и ширина")
+        self.tone_btn.setFocusPolicy(Qt.NoFocus)
+        self.head = (self.look_btn, self.back_song, self.scan_btn, self.tone_btn, self.song_btn, self.file_btn)
         for one in self.head:
             one.corner = INNER
         self.transport = Transport(self)
@@ -418,7 +423,6 @@ class NotesPage(FullPage):
         if self.desk is None:
             self.piano.stop()
             self.close_song()
-            self.mixer.hide()
             self.check.hide()
             stats.track("tool.notes.scan")
             self.desk = Desk(self)
@@ -585,6 +589,7 @@ class NotesPage(FullPage):
         self.sheet.goal = self.sheet.ghost = None
         self.whole = Clock(self.score, self.pace).length
         self.sheet.set_layout(self.layout_)
+        self.place_invites()
         self.paint_state()
 
     def names(self, picked=None):
@@ -1172,17 +1177,36 @@ class NotesPage(FullPage):
 
     # --- пьеса -----------------------------------------------------------------------
     def toggle_song(self):
-        if self.song.isHidden():
+        def place():
             self.song.show()
             self.show_song()
-            self.place_card()
-        else:
-            self.close_song()
+        self.flip_panel(self.song, place)
+        self.place_card()
+
+    def toggle_sounds(self):
+        """Панель «Настройка звука» под своей кнопкой."""
+        box = self.tone_btn.geometry()
+        self.flip_panel(self.sounds, lambda: self.sounds.show_at(
+            max(box.right(), self.sounds.WIDE + 14), box.bottom() + 10, self.piano.look, self.height()))
+
+    @property
+    def panels(self):
+        return self.song, self.mixer, self.sounds, self.looks
+
+    def flip_panel(self, one, place):
+        """Открыть окошко или закрыть, если уже открыто. Остальные при этом уходят: на листе всегда одно."""
+        if not one.isHidden():
+            return drift.leave(one)
+        others = [x for x in self.panels if x is not one and not x.isHidden()]
+        for x in others:
+            drift.leave(x, quick=True)
+        place()
+        one.raise_()
+        drift.come(one, 70 if others else 0)
 
     def close_song(self):
-        self.song.hide()
-        self.mixer.hide()
-        self.sounds.hide()
+        for one in self.panels:
+            drift.leave(one)
 
     def show_song(self):
         if self.song.isHidden():
@@ -1190,7 +1214,7 @@ class NotesPage(FullPage):
         bar = self.score.bar_at(self.spot())
         values = {"key": key_name(*self.score.key(bar)), "meter": "%d/%d" % self.score.meter(bar),
                   "bpm": str(self.score.bpm), "bars": str(self.score.bars), "shift": "½ тона",
-                  "band": self.band_name(), "space": ROOMS[self.piano.space],
+                  "band": self.band_name(),
                   "pickup": next((n for n, d in PICKUPS if d == self.score.setup.get("pickup", 0)), "Свой"),
                   "row": str(self.score.setup.get("row") or "Авто"), "size": f"{self.score.setup.get('size', 100)}%"}
         box = self.song_btn.geometry()
@@ -1221,10 +1245,6 @@ class NotesPage(FullPage):
         elif name in ("size+", "size-"):
             to = max(60, min(130, self.score.setup.get("size", 100) + (5 if name[-1] == "+" else -5)))
             self.do(lambda: edit.set_setup(self.score, size=to if to != 100 else None))
-        elif name == "space":
-            box = self.song.geometry()
-            self.song.hide()
-            self.sounds.show_at(box.right(), box.top(), self.piano.look, self.height())
         elif name in ("shift+", "shift-"):
             n = 1 if name[-1] == "+" else -1
             self.do(lambda: edit.transpose(self.score, set(self.picked), n))
@@ -1253,8 +1273,8 @@ class NotesPage(FullPage):
         """Кто играет: отмеченные есть, щелчок добавляет или убирает."""
         here, tick = {k for k, _ in self.score.parts}, lambda on: tiny("check" if on else "blank")
         grand = 0 in self.score.staves
-        out = [("Рояль", lambda: self.change_band(lambda: edit.set_piano(self.score, not grand)), tick(grand))]
-        out += [(PARTS[key][1], lambda key=key: self.change_band(lambda: edit.toggle_part(self.score, key)), tick(key in here)) for key in PARTS]
+        out = [("Рояль", lambda: self.change_band(lambda: edit.set_piano(self.score, not grand)), bandsigns.row("piano", grand))]
+        out += [(PARTS[key][1], lambda key=key: self.change_band(lambda: edit.toggle_part(self.score, key)), bandsigns.row(key, key in here)) for key in PARTS]
         if here & set(TUNING):
             tabs = bool(self.score.setup.get("tabs"))
             out.append(("Табы под гитарой", lambda: self.do(lambda: edit.set_setup(self.score, tabs=0 if tabs else 1)), tick(tabs)))
@@ -1269,12 +1289,59 @@ class NotesPage(FullPage):
         if len(self.score.events) < count:
             self.say("Партия с нотами убрана. Вернуть: Ctrl+Z")
 
+    # --- партия одной кнопкой ------------------------------------------------------------
+    def notes_of(self, staff):
+        pair = (0, 1) if staff in (0, 1) else (staff,)
+        return tuple(sorted((e.t, e.d, e.staff, tuple(p.midi for p in e.pitches)) for e in self.score.events if e.staff in pair))
+
+    def lonely(self):
+        """[(стан, свежая ли партия)] — где предложить «Сочинить» или «Другой вариант»."""
+        out = []
+        for staff in self.score.staves:
+            if staff == 1:
+                continue
+            born = self.born.get(self.score.kind(staff))
+            fresh = bool(born) and born[1] == self.notes_of(staff)
+            if (fresh or compose.empty(self.score, staff)) and compose.ready(self.score, staff):
+                out.append((staff, fresh))
+        return out
+
+    def place_invites(self):
+        """Кнопка стоит на пустом стане в верхней строке, которая сейчас видна."""
+        if not self.layout_ or not hasattr(self, "invites"):
+            return
+        busy = self.piano.on or self.taking is not None or self.desk is not None or not self.check.isHidden()
+        want = {} if busy else dict(self.lonely())
+        for staff in [s for s in self.invites if s not in want]:
+            self.invites.pop(staff).leave()
+        if not want:
+            return
+        top = self.scroll.verticalScrollBar().value()
+        rows = [r for r in self.layout_.rows if self.sheet.on_screen(r.page, r.rect).top() >= top - 4] or self.layout_.rows[-1:]
+        placed = rows[0]
+        for staff, fresh in want.items():
+            if staff not in placed.row.order:
+                continue
+            high, low = placed.row.edges[placed.row.order.index(staff)]
+            box = self.sheet.on_screen(placed.page, QRectF(placed.x + placed.row.width, placed.y + high, 1, low - high))
+            item = self.invites.get(staff)
+            if item is None:
+                item = self.invites[staff] = Invite(self.sheet, lambda staff=staff: self.compose(staff))
+            item.put(box, fresh, PARTS[self.score.kind(staff)][1] if staff > 1 else "Рояль")
+
+    def compose(self, staff):
+        """Сочинить партию под то, что уже звучит. Ещё раз — другой вариант."""
+        key = self.score.kind(staff)
+        born = self.born.get(key)
+        seed = born[0] + 1 if born and born[1] == self.notes_of(staff) else 1
+        if self.do(lambda: compose.write(self.score, staff, seed)):
+            self.born[key] = [seed, self.notes_of(staff)]
+            stats.track("tool.notes.compose")
+            self.place_invites()
+
     # --- микшер ----------------------------------------------------------------------
     def toggle_mixer(self):
-        if not self.mixer.isHidden():
-            return self.mixer.hide()
-        self.close_song()
-        self.show_mixer()
+        self.flip_panel(self.mixer, self.show_mixer)
 
     def show_mixer(self):
         setup = self.score.setup
@@ -1310,8 +1377,17 @@ class NotesPage(FullPage):
     def set_sound(self, look):
         """Звучание меняется на ходу: играющая пьеса не прерывается."""
         self.piano.set_look(look)
+        self.look_kept = look
+        if not hasattr(self, "look_saver"):                 # на диск, когда рука остановилась, а не на каждом шаге ползунка
+            self.look_saver = QTimer(self)
+            self.look_saver.setSingleShot(True)
+            self.look_saver.setInterval(600)
+            self.look_saver.timeout.connect(self.keep_look)
+        self.look_saver.start()
+
+    def keep_look(self):
         settings = store.load_settings()
-        settings["notes_sound"] = look
+        settings["notes_sound"] = self.look_kept
         settings.pop("notes_space", None)
         store.save_settings(settings)
 
@@ -1446,7 +1522,7 @@ class NotesPage(FullPage):
         bar, high = self.scroll.verticalScrollBar(), self.scroll.viewport().height()
         if box.top() < bar.value() or box.bottom() > bar.value() + high:
             if not self.scroll.mine_now():
-                self.scroll.go(max(0, int(box.top() - 40)))
+                self.scroll.leap(max(0, int(box.top() - 40)))
         self.sheet.update()
         self.transport.update()
 
@@ -1697,7 +1773,7 @@ class NotesPage(FullPage):
         box = self.sheet.row_box(min(self.caret, self.score.end - 1))
         bar, high = self.scroll.verticalScrollBar(), self.scroll.viewport().height()
         if box.top() < bar.value() or box.bottom() > bar.value() + high:
-            self.scroll.go(max(0, int(box.top() - 40)))
+            self.scroll.leap(max(0, int(box.top() - 40)))
 
     def paste(self):
         if not self.piece:
@@ -1727,14 +1803,11 @@ class NotesPage(FullPage):
 
     def toggle_look(self):
         """Плашка «Тема»: лист и программа меняются в одном месте и друг другу не мешают."""
-        if not self.looks.isHidden():
-            return self.looks.hide()
-        self.mixer.hide()
-        self.close_song()
         at = self.look_btn.geometry()
         host = self.box.host
         right = min(self.width() - 16, max(self.looks.WIDE + 16, at.center().x() + self.looks.WIDE / 2))
-        self.looks.show_at(right, at.bottom() + 10, host.settings.get("notes_look", ""), host.settings.get("theme", "system"))
+        self.flip_panel(self.looks, lambda: self.looks.show_at(
+            right, at.bottom() + 10, host.settings.get("notes_look", ""), host.settings.get("theme", "system")))
 
     def sheet_look(self, mode):
         host = self.box.host
@@ -1762,13 +1835,7 @@ class NotesPage(FullPage):
             self.check.shut()
         elif self.taking:
             self.end_take()
-        elif not self.looks.isHidden():
-            self.looks.hide()
-        elif not self.sounds.isHidden():
-            self.sounds.hide()
-        elif not self.mixer.isHidden():
-            self.mixer.hide()
-        elif not self.song.isHidden():
+        elif any(not one.isHidden() for one in self.panels):
             self.close_song()
         elif self.piano.on:
             self.piano.stop()
@@ -1810,6 +1877,7 @@ class NotesPage(FullPage):
             item.setStyleSheet(f"QPushButton {{ background: {cool().name()}; border: none; border-radius: 22px; }}")
         self.caps = []
         x = self.width() - 22
+        self.tone_btn.setText("Настроить звук" if self.width() > 1380 else "Звук" if self.width() > 1080 else "")
         head = [i for i in self.head if not i.isHidden()]
         wides = [i.sizeHint().width() + (2 if i.text() else -6) for i in head]
         x -= sum(wides) + 10 + 2 * (len(head) - 1)
@@ -1855,6 +1923,7 @@ class NotesPage(FullPage):
         if not self.mixer.isHidden():
             self.show_mixer()
         self.place_card()
+        self.place_invites()
         self.show_song()
 
     def paintEvent(self, event):

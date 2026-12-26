@@ -161,9 +161,23 @@ def windows():
     return found
 
 
+_links = {}
+
+
+def program(app):
+    """Имя запущенной программы по файлу, ярлыку или названию: «Google Chrome.lnk» → «chrome»."""
+    app = app.strip()
+    if WINDOWS and app.lower().endswith(".lnk"):
+        if app not in _links:
+            from PySide6.QtCore import QFileInfo
+            _links[app] = QFileInfo(app).symLinkTarget()
+        app = _links[app] if _links[app].lower().endswith(".exe") else app
+    return os.path.splitext(os.path.basename(app.replace("\\", "/")))[0].lower()
+
+
 def matching(name):
     """Окна программы или с такими словами в заголовке."""
-    name = os.path.splitext(os.path.basename(name.strip()))[0].lower()
+    name = program(name)
     listed = windows()
     return [w for w in listed if name and name in w[2]] or [w for w in listed if name and name in w[1].lower()]
 
@@ -298,28 +312,89 @@ def quit_app(name):
 
 def processes():
     """Имена запущенных программ без «.exe», строчными."""
+    return {name for _, name in _table()}
+
+
+def roads():
+    """{программа: путь к её файлу} для тех, кого Windows даёт рассмотреть: это программы человека, а не служебные."""
+    if not WINDOWS:
+        _, out = quiet(["ps", "-axo", "comm="])
+        return {os.path.basename(line.strip()).lower(): line.strip() for line in out.splitlines() if line.strip().startswith("/")}
+    found, here, there = {}, wintypes.DWORD(), wintypes.DWORD()
+    kernel.ProcessIdToSessionId(os.getpid(), ctypes.byref(here))
+    for pid, name in _table():
+        if name in found or not kernel.ProcessIdToSessionId(pid, ctypes.byref(there)) or there.value != here.value:       # службы живут в своём сеансе
+            continue
+        handle = kernel.OpenProcess(0x1000, False, pid)
+        if handle:
+            road, size = ctypes.create_unicode_buffer(1024), wintypes.DWORD(1024)
+            if kernel.QueryFullProcessImageNameW(handle, 0, road, ctypes.byref(size)):
+                found[name] = road.value
+            kernel.CloseHandle(handle)
+    return found
+
+
+def _table():
+    """[(номер, имя)] всех процессов."""
     if WINDOWS:
         class Entry(ctypes.Structure):
             _fields_ = [("size", wintypes.DWORD), ("usage", wintypes.DWORD), ("pid", wintypes.DWORD), ("heap", ctypes.c_size_t), ("module", wintypes.DWORD),
                         ("threads", wintypes.DWORD), ("parent", wintypes.DWORD), ("base", wintypes.LONG), ("flags", wintypes.DWORD), ("name", wintypes.WCHAR * 260)]
         kernel.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
         kernel.Process32FirstW.argtypes = kernel.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(Entry)]
-        snap, entry, names = kernel.CreateToolhelp32Snapshot(2, 0), Entry(size=ctypes.sizeof(Entry)), set()
+        snap, entry, names = kernel.CreateToolhelp32Snapshot(2, 0), Entry(size=ctypes.sizeof(Entry)), []
         more = kernel.Process32FirstW(snap, ctypes.byref(entry))
         while more:
-            names.add(os.path.splitext(entry.name)[0].lower())
+            names.append((entry.pid, os.path.splitext(entry.name)[0].lower()))
             more = kernel.Process32NextW(snap, ctypes.byref(entry))
         kernel.CloseHandle(snap)
         return names
     _, out = quiet(["ps", "-axo", "comm="])
-    return {os.path.basename(line.strip()).lower() for line in out.splitlines() if line.strip()}
+    return [(0, os.path.basename(line.strip()).lower()) for line in out.splitlines() if line.strip()]
 
 
 SACRED = {"explorer", "csrss", "wininit", "winlogon", "services", "lsass", "smss", "svchost", "dwm", "system", "lovi"}
 
 
+def shut(names, hard=False, sleep=time.sleep, patience=6.0):
+    """Закрыть программы совсем, вместе со значком у часов. Сначала вежливо: у кого окно закрылось, того снимаем и из памяти.
+    У кого окно осталось, тот спрашивает о сохранении: его трогаем только при hard. Отдаёт [(имя, закрыта ли)]."""
+    names = [n for n in dict.fromkeys(program(n) for n in names) if n and n not in SACRED]
+    left = [n for n in names if n in processes()]
+    told, until = {n for n in names if n not in left}, time.monotonic() + patience
+    seen = lambda: {w[2] for w in windows()} if WINDOWS else set()
+    if WINDOWS:
+        for window, _, name in windows():
+            if name in left:
+                close(window)
+    else:
+        for name in left:
+            quit_app(name)
+    sleep(.8)
+    while left:
+        shown, late = seen(), time.monotonic() >= until
+        for name in list(left):
+            if name not in processes():
+                left.remove(name)
+            elif WINDOWS and name not in shown or late and hard:            # окна уже нет, осталась в трее
+                kill(name)
+                sleep(.2)
+                if late or name not in processes():
+                    left.remove(name)
+                    told |= {name} if name not in processes() else set()
+                continue
+            else:
+                continue
+            told.add(name)
+        if late:
+            break
+        if left:
+            sleep(.3)
+    return [(n, n in told) for n in names]
+
+
 def kill(name):
-    name = os.path.splitext(os.path.basename(name.strip()))[0].lower()
+    name = program(name)
     if not name or name in SACRED:
         raise Trouble("эту программу трогать нельзя: на ней держится Windows")
     if WINDOWS:
@@ -690,6 +765,18 @@ def launch(target, args="", app=False):
         return
     if quiet(["open", "-a", target, *([args] if args else [])] if MAC and app else ["open", target] if MAC else ["xdg-open", target])[0]:
         raise Trouble(f"не открылось: {os.path.basename(target) or target}")
+
+
+def wake(road):
+    """Снова открыть программу, свёрнутой: человек не просил её на экран."""
+    if WINDOWS:
+        try:
+            os.startfile(road, "open", "", os.path.dirname(road), 7)
+            return True
+        except OSError:
+            return False
+    app = road.split(".app/")[0] + ".app" if ".app/" in road else road
+    return not quiet(["open", "-g", app] if MAC else [road])[0]
 
 
 def reveal(path):

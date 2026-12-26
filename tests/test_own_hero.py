@@ -5,6 +5,7 @@ import os
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 home = tempfile.mkdtemp()
 os.environ.update(HOME=home, XDG_DATA_HOME=home, APPDATA=home, QT_QPA_PLATFORM="offscreen")
@@ -12,15 +13,18 @@ from PySide6.QtCore import QCoreApplication, Qt
 
 QCoreApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
 from PySide6.QtGui import QGuiApplication, QImage, QPainter
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 app = QApplication.instance() or QApplication([])
-from lovi.pet import figure, body, five, kin, looks, own, roam, tell
+from lovi import mirror
+from lovi.widget import steps
+from lovi.pet import dream, figure, body, five, kin, looks, own, roam, tell
 
 
 def sample():
     one = copy.deepcopy(tell.SAMPLE)
-    acts = [copy.deepcopy(a) for _, d in five.ALL for a in d["acts"][:1]]
+    acts = [copy.deepcopy(a) for _, d in five.ALL for a in d["acts"][:2]]
     for act in acts:                                    # чужие занятия двигают чужие детали: оставим только предметы и самого героя
         act["parts"] = {"hero": {"y": [[0, 0], [.5, -6], [1, 0]]}}
         act["props"] = []
@@ -56,6 +60,33 @@ class Reading(unittest.TestCase):
                 self.assertEqual(own.read(tell.pack(got)), got)
                 self.assertNotIn('"earL"', tell.pack(got))               # ИИ видит только то, что добавил сам
                 self.assertIn("scarf", [q["id"] for q in got["parts"]])
+
+    def test_hat_does_not_hide_ears(self):
+        """Зайчик с широкой шляпой остаётся зайчиком: она садится между ушами, уши видны почти целиком."""
+        act = {**tell.SAMPLE["acts"][0], "props": [], "parts": {"hero": {"y": [[0, 0], [.5, -8], [1, 0]]}}}
+        hat = {"id": "hat", "in": "head", "at": [0, -40], "draw": [{"path": "M-15-40C-15-60 15-60 15-40Z", "fill": "accent"}, {"oval": [0, -39.5, 22, 2.6], "fill": "dark"}]}
+        glasses = {"id": "glasses", "in": "head", "at": [0, -29], "draw": [{"oval": [-7.6, -29, 5, 5], "line": "dark", "wide": 1.4}]}
+        for ears in figure.EARS:
+            got = kin.check({**tell.FIGURE, "figure": {"ears": ears, "tail": "puff", "face": "muzzle"}, "parts": copy.deepcopy([hat, glasses]), "acts": [act] * 5})
+            parts = {q["id"]: q for q in got["parts"]}
+            wide = kin.outline(parts["hat"]["draw"][1]).boundingRect().width()
+            self.assertLessEqual(wide, figure.ROOM.get(ears, 44) + .3, ears)
+            self.assertEqual(parts["glasses"]["draw"], kin.check({**tell.FIGURE, "parts": [glasses], "acts": [act] * 5})["parts"][-1]["draw"])
+            self.assertEqual(own.read(tell.pack(got)), got)              # второй раз шляпа не усыхает
+        for broken in ([{"id": "hat", "in": "head", "draw": [{"path": "M", "fill": "accent"}]}], [{"id": "hat", "draw": 5}], [7]):
+            with self.assertRaises(kin.Bad):
+                kin.check({**tell.FIGURE, "figure": {"ears": "bunny"}, "parts": broken, "acts": [act] * 5})
+
+    def test_dream(self):
+        """Подряд идут разные миры, а внутри мира никто не повторяется, пока не выйдут все."""
+        for seed in range(30):
+            one = dream.Dream(seed)
+            got = [one.next() for _ in range(27)]
+            who = [g.split(". ")[0] for g in got]
+            home = [next(w for w, rows in dream.WORLDS.items() if q in rows) for q in who]
+            self.assertEqual(len(set(who)), 27)
+            self.assertTrue(all(a != b for a, b in zip(home, home[1:])))
+            self.assertLess(max(map(len, got)), 92)
 
     def test_side_face_is_noticed(self):
         got = kin.check({**tell.SAMPLE, "acts": tell.SAMPLE["acts"] * 5, "eyes": {"x": [8, 17], "y": -26, "r": [4, 5], "ink": "ink", "in": "body"}})
@@ -185,6 +216,11 @@ class Keeping(unittest.TestCase):
         self.assertEqual(own.mine(), [])
         self.assertEqual(len(body.HEROES), body.READY)
 
+    def test_example_act_is_real(self):
+        """Пример занятия из задания сам читается программой и чист."""
+        one = {**copy.deepcopy(tell.FIGURE), "acts": [copy.deepcopy(tell.ACT) for _ in range(5)]}
+        self.assertEqual(kin.flaws(own.read(json.dumps(one))), [])
+
     def test_prompt(self):
         words = tell.rules("сова, которая не выспалась")
         self.assertIn("сова, которая не выспалась", words)
@@ -225,11 +261,30 @@ class Workshop(unittest.TestCase):
         forge = room.forge
         self.shot("forge0")
         self.assertFalse(forge.make.isEnabled())
+        forge.muse.click()                                        # «Придумать»: пишется по буквам, правка руками дописывает сразу
+        self.wait(.25)
+        half, whole = forge.idea.text(), forge.writing
+        self.assertTrue(0 < len(half) < len(whole) and whole.startswith(half))
+        QTest.mouseClick(forge.idea.viewport(), Qt.LeftButton)
+        self.assertEqual((forge.idea.text(), forge.writing), (whole, None))
+        forge.muse.click()
+        self.wait(1.4)
+        self.assertNotEqual(forge.idea.text(), whole)
+        self.assertTrue(forge.make.isEnabled())
+        self.shot("forge_muse")
         forge.idea.setText("сова, которая вечно не выспалась")
         forge.weigh()
         forge.copy_task()
         self.assertTrue(tell.ours(QGuiApplication.clipboard().text()))
         self.assertFalse(forge.fresh)
+        self.wait(.7)
+        self.assertEqual(forge.step, 1)                            # кнопки, где создать
+        self.shot("forge_where")
+        QGuiApplication.clipboard().setText("другое")
+        with mock.patch.object(steps.QDesktopServices, "openUrl") as opened:
+            QTest.mouseClick(forge, Qt.LeftButton, pos=forge.chat_chips()["Gemini"].center().toPoint())
+        self.assertIn("gemini", opened.call_args[0][0].toString())
+        self.assertTrue(tell.ours(QGuiApplication.clipboard().text()))
         QGuiApplication.clipboard().setText("{ это не персонаж }" * 5)
         forge.paste_code()
         self.wait(.6)
@@ -237,13 +292,18 @@ class Workshop(unittest.TestCase):
         self.shot("forge_bad")
         QGuiApplication.clipboard().setText(json.dumps(sample(), ensure_ascii=False))
         forge.sniff()
-        self.assertTrue(forge.fresh)
-        forge.paste_code()
+        self.assertTrue(forge.fresh)                               # ответ скопирован: подхватится сам
+        self.wait(1.2)
+        self.assertEqual(forge.step, 2)
         for n in range(6):
             self.wait(.45)
             self.shot(f"birth{n}")
         self.wait(.6)
         self.assertTrue(forge.data and forge.scene.birth is None and not forge.go.isHidden())
+        forge.copy_shot()                                          # снимок для ИИ: позы и все занятия по три кадра
+        sheet = QGuiApplication.clipboard().image()
+        self.assertTrue(sheet.width() == 1500 and sheet.height() > 1000 and forge.waiting and all(mirror.room(line) for line in tell.LOOK))
+        forge.waiting = False
         forge.pose = "own0"
         self.wait(.3)
         self.shot("forge1")
@@ -261,8 +321,17 @@ class Workshop(unittest.TestCase):
         self.wait(.3)
         self.assertEqual(forge.edits, key)
         forge.wish.setText("шляпу побольше")
-        forge.copy_wish()
+        forge.asked = "Claude"
+        with mock.patch.object(steps.QDesktopServices, "openUrl") as opened:
+            forge.copy_wish()                                      # правку несём сразу в тот же чат
+        self.assertIn("claude", opened.call_args[0][0].toString())
         self.assertIn("шляпу побольше", QGuiApplication.clipboard().text())
+        self.shot("forge_wish")
+        again = sample()
+        again["note"] = "Теперь в большой шляпе"
+        QGuiApplication.clipboard().setText(json.dumps(again, ensure_ascii=False))
+        self.wait(1.4)
+        self.assertEqual((forge.data["note"], forge.edits), ("Теперь в большой шляпе", key))
         forge.finish()
         self.assertEqual([h.key for h in own.mine()], [key])
         self.wait(.3)

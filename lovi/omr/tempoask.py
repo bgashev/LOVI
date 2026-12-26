@@ -33,6 +33,7 @@ class Slide(QWidget):
         self.low, self.high = low, high
         self.value, self.shown, self.anim = value, float(value), None
         self.setFixedHeight(40)
+        self.setMaximumWidth(260)                 # длинный ползунок неудобно вести
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setAccessibleName(name)
@@ -111,7 +112,8 @@ class TempoAsk(QWidget):
         box.addSpacing(8)
         self.slide = Slide(bpm)
         self.slide.moved.connect(self.moved)
-        box.addWidget(self.slide)
+        box.addWidget(self.slide, 0, Qt.AlignHCenter)
+        self.slide.setMinimumWidth(260)
         box.addSpacing(12)
         self.kinds = GlassSegmented([(k, name) for k, name, _ in SPEEDS], close_to(bpm), 100, 38)
         self.kinds.changed.connect(self.picked)

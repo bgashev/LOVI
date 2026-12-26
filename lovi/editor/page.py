@@ -3,20 +3,21 @@ import os
 import threading
 import time
 
-from PySide6.QtCore import QEasingCurve, QObject, QPoint, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QEasingCurve, QObject, QPoint, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetricsF, QImage, QPainterPath, QPen
-from PySide6.QtWidgets import QFileDialog, QWidget
+from PySide6.QtWidgets import QApplication, QFileDialog, QWidget
 
-from .. import convert, pdfmaker, stats, toolwork, voiceparts
+from .. import convert, haze, pdfmaker, stats, toolwork, voiceparts
 from ..hotkey import art
 from ..hotkey.board import blend
 from ..hotkey.panel import LEFT, Flat
 from ..smart import halt
 from ..studio import TOP, FullPage, face, menu, text
 from ..toolparts import painter
-from ..voiceparts import header, place_header
+from ..voiceparts import cool, header, place_header
 from ..widgets import T, animate, reduced_motion
 from . import captions, colour, export, media, shelfstore, titles
+from .bin import Bin
 from .keys import letter
 from .model import FPS, FORMATS, LAYERS, History, Project, q, sort
 from .playback import Engine
@@ -27,7 +28,7 @@ from .view import View
 SIDE, GAP = 22, 10
 MODES = (("table", "Стол", "grid"), ("film", "Лента", "cut:film"), ("reel", "Рилс", "phone"))
 ABOUT = {"table": "Материалы, просмотр, свойства и дорожки", "film": "Почти весь экран занимает кадр", "reel": "Вертикальный кадр во всю высоту"}
-FRAMES = (("9:16", "Вертикальный", "Reels, TikTok, Shorts"), ("16:9", "Широкий", "YouTube, кино"), ("1:1", "Квадрат", "Лента и карусели"), ("led", "LED-экран", "1280×720"))
+FRAMES = (("9:16", "Вертикальный", "Reels, TikTok, Shorts"), ("16:9", "Широкий", "YouTube, кино"), ("1:1", "Квадрат", "Лента и карусели"), ("led", "LED-экран", "Экраны в городе"))
 SIZES = {"table": {"l": 250, "r": 262, "h": 232}, "film": {"l": 270, "r": 262, "h": 184}, "reel": {"l": 250, "r": 262, "h": 220}}
 LIMITS = {"l": (190, 420), "r": (210, 420), "h": (150, 420)}
 FILES = (*convert.VIDEO_TYPES, *convert.AUDIO_TYPES, *pdfmaker.TYPES)
@@ -153,10 +154,12 @@ class Grip(QWidget):
 
 
 class Start(QWidget):
-    """«Кадры»: выбери форму ролика или вернись к недавнему."""
+    """Начало работы: слева новый ролик строками, справа недавние. Пока их нет, одна плашка посередине."""
     born = Signal(str)
     opened = Signal(str)
     dropped = Signal(str)
+    asked = Signal()
+    ROW, HEAD, PAD = 60, 58, 10
 
     def __init__(self, page):
         super().__init__(page)
@@ -169,44 +172,41 @@ class Start(QWidget):
         halt(self.anim)
         self.t = 1.0
         if not reduced_motion() and self.isVisible():
-            self.anim = animate(self, 0.0, 1.0, 620, self.go, QEasingCurve.OutCubic)
+            self.anim = animate(self, 0.0, 1.0, 420, self.go, QEasingCurve.OutCubic)
         self.update()
 
     def go(self, value):
         self.t = value
         self.update()
 
-    def high(self):
-        """Пока недавних нет, выбор стоит посередине экрана."""
-        return 0.0 if self.rows else max(0.0, (self.height() - min(230.0, self.height() * .46) - 150) * .4)
+    def panel(self):
+        """Плашка «Новый ролик»."""
+        tall = self.HEAD + self.ROW * (len(FRAMES) + 1) + 13 + self.PAD
+        if self.rows:
+            return QRectF(0, 0, min(400.0, self.width() * .38), tall)
+        wide = min(520.0, self.width())
+        return QRectF((self.width() - wide) / 2, max(0.0, (self.height() - tall) * .42), wide, tall)
 
     def frames(self):
-        """Кадры стоят на одной линии и сохраняют настоящие пропорции."""
-        high = min(230.0, self.height() * (.36 if self.rows else .46))
-        wides = [min(high * FORMATS[f][0] / FORMATS[f][1], high * 1.45) for f, _, _ in FRAMES]
-        highs = [w * FORMATS[f][1] / FORMATS[f][0] for w, (f, _, _) in zip(wides, FRAMES)]
-        gap = max(16.0, min(34.0, (self.width() - 60 - sum(wides)) / 4))
-        x, y = (self.width() - sum(wides) - gap * 3) / 2, self.high() + 78 + high
-        out = {}
-        for (key, _, _), w, h in zip(FRAMES, wides, highs):
-            out["f:" + key] = QRectF(x, y - h, w, h)
-            x += w + gap
-        return out, y
+        """Форматы, а под чертой «Открыть файл»."""
+        box, out = self.panel(), {}
+        for n, key in enumerate([f"f:{k}" for k, _, _ in FRAMES] + ["o:"]):
+            out[key] = QRectF(box.left() + self.PAD, box.top() + self.HEAD + n * self.ROW + (13 if key == "o:" else 0), box.width() - 2 * self.PAD, self.ROW - 4)
+        return out
 
     def cards(self):
         if not self.rows:
             return {}
-        _, y = self.frames()
-        top = y + 112
-        count = max(2, int((self.width() - 40) // 210))
-        w = min(230.0, (self.width() - 40 - (count - 1) * 12) / count)
-        shown = self.rows[:count * max(1, int((self.height() - top) // 158))]
-        left = (self.width() - min(count, len(shown)) * (w + 12) + 12) / 2
-        return {"p:" + row[0]: QRectF(left + n % count * (w + 12), top + n // count * 158, w, 146) for n, row in enumerate(shown)}
+        left = self.panel().right() + 28
+        room = self.width() - left
+        count = max(1, int((room + 12) // 212))
+        w = (room - (count - 1) * 12) / count
+        shown = self.rows[:count * max(1, int((self.height() - 44) // 158))]
+        return {"p:" + row[0]: QRectF(left + n % count * (w + 12), 44 + n // count * 158, w, 146) for n, row in enumerate(shown)}
 
     def where(self, at):
-        for key, box in {**self.frames()[0], **self.cards()}.items():
-            if box.adjusted(-4, -4, 4, 46 if key[0] == "f" else 0).contains(at):
+        for key, box in {**self.frames(), **self.cards()}.items():
+            if box.contains(at):
                 return key, key[0] == "p" and QRectF(box.right() - 34, box.top() + 8, 26, 26).contains(at)
         return None
 
@@ -226,41 +226,57 @@ class Start(QWidget):
         found = self.where(event.position())
         if found:
             key, cross = found
+            if key == "o:":
+                return self.asked.emit()
             (self.dropped if cross else self.opened if key[0] == "p" else self.born).emit(key[2:])
+
+    def line(self, p, box, key, icon, name, hint, tail, v):
+        """Строка: слева форма кадра в настоящих пропорциях, справа размер, под мышью стрелка."""
+        hot = bool(self.hot and self.hot[0] == key)
+        p.setOpacity(v)
+        if hot:
+            p.setPen(Qt.NoPen)
+            p.setBrush(cool())
+            p.drawRoundedRect(box, 16, 16)
+        spot, ink = QPointF(box.left() + 32, box.center().y()), T["ac"] if hot else T["fg"]
+        if icon:
+            art.sign(p, icon, QRectF(spot.x() - 10, spot.y() - 10, 20, 20), ink, 1.9)
+        else:
+            w, h = FORMATS[key[2:]]
+            k = 30 / max(w, h)
+            shape = QRectF(0, 0, w * k, h * k)
+            shape.moveCenter(spot)
+            p.setPen(QPen(QColor(ink), 1.8))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(shape, 3.5, 3.5)
+            if key == "f:led":                                 # экран на опоре
+                p.drawLine(QPointF(spot.x(), shape.bottom()), QPointF(spot.x(), shape.bottom() + 5))
+        x, room = box.left() + 64, box.width() - 64 - (110 if tail else 34)
+        text(p, QRectF(x, box.top() + 9, room, 20), name, 14.5, T["fg"], 700, align=LEFT, elide=True)
+        text(p, QRectF(x, box.top() + 29, room, 18), hint, 12.5, T["mu"], 500, align=LEFT, elide=True)
+        text(p, QRectF(box.right() - 130, box.top(), 92 if hot else 114, box.height()), tail, 12.5, T["fg" if hot else "mu"], 600, align=Qt.AlignRight | Qt.AlignVCenter)
+        if hot:
+            art.sign(p, "cut:nxt", QRectF(box.right() - 30, box.center().y() - 8, 16, 16), T["ac"], 2.1)
+        p.setOpacity(1)
 
     def paintEvent(self, _):
         p = painter(self)
-        boxes, low = self.frames()
-        text(p, QRectF(0, self.high() + 14, self.width(), 40), "Каким будет ролик?", 27, T["fg"], 800, True)
+        box, rows = self.panel(), self.frames()
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["card"]))
+        p.drawRoundedRect(box, 26, 26)
+        text(p, QRectF(box.left() + 24, box.top() + 14, box.width() - 48, 34), "Новый ролик", 18, T["fg"], 800, True, LEFT)
         for n, (key, name, hint) in enumerate(FRAMES):
-            v = max(0.0, min(1.0, self.t * 1.6 - n * .15))
-            v = 1 - (1 - v) ** 3
-            box, hot = boxes["f:" + key], bool(self.hot and self.hot[0] == "f:" + key)
-            p.save()
-            p.setOpacity(v)
-            p.translate(box.center().x(), box.bottom())
-            k = (.8 + .2 * v) * (1.035 if hot else 1.0)
-            p.scale(k, k)
-            p.translate(-box.center().x(), -box.bottom())
-            path = QPainterPath()
-            path.addRoundedRect(box, 16, 16)
-            p.setClipPath(path)
-            scenery(p, box, n % 2 == 1, sun=False)
-            p.setClipping(False)
-            p.setPen(QPen(QColor(T["ac"]), 3) if hot else Qt.NoPen)
-            p.setBrush(Qt.NoBrush)
-            p.drawRoundedRect(box, 16, 16)
-            c = box.center()
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor(T["ac"]) if hot else QColor(255, 255, 255, 235))
-            p.drawEllipse(c, 21, 21)
-            art.sign(p, "plus", QRectF(c.x() - 9, c.y() - 9, 18, 18), "#FFFFFF" if hot else "#1B1917", 2.4)
-            p.restore()
-            text(p, QRectF(c.x() - 90, low + 12, 180, 22), name, 14.5, T["fg"], 700)
-            text(p, QRectF(c.x() - 90, low + 34, 180, 18), hint, 12, T["mu"], 500)
+            w, h = FORMATS[key]
+            self.line(p, rows["f:" + key], "f:" + key, "", name, hint, f"{w}×{h}", max(0.0, min(1.0, self.t * 1.8 - n * .16)))
+        last = rows["o:"]
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["line"]))
+        p.drawRect(QRectF(last.left() + 12, last.top() - 9, last.width() - 24, 1))
+        self.line(p, last, "o:", "dir", "Открыть видео или фото", "Или брось сюда. Формат возьму из файла", "", max(0.0, min(1.0, self.t * 1.8 - .64)))
         cards = self.cards()
         if cards:
-            text(p, QRectF(next(iter(cards.values())).left() + 4, low + 78, 300, 24), "Недавние", 16, T["fg"], 800, True, LEFT)
+            text(p, QRectF(next(iter(cards.values())).left() + 2, 6, 300, 28), "Недавние", 18, T["fg"], 800, True, LEFT)
         for row in self.rows:
             ident, name, when, shot, length, fmt = row
             if "p:" + ident not in cards:
@@ -341,6 +357,7 @@ class CutPage(FullPage):
         self.start.born.connect(self.new)
         self.start.opened.connect(self.open)
         self.start.dropped.connect(self.forget)
+        self.start.asked.connect(self.choose_files)
         self.start.refresh()
         self.view.clicked.connect(lambda: self.act("play"))
         self.view.picked.connect(self.pick)
@@ -510,7 +527,7 @@ class CutPage(FullPage):
         self.starting = on
         for item in (self.view, self.ribbon, self.shelf, self.props, self.play_bar, self.edit_bar, self.smart_bar, self.look_bar, *self.grips.values(), self.back_bar, self.save):
             item.setVisible(not on)
-        self.modes.setVisible(True)
+        self.modes.setVisible(not on)                       # как разложить окна, решают в самом монтаже
         self.start.setVisible(on)
         if on:
             self.start.refresh()
@@ -560,7 +577,11 @@ class CutPage(FullPage):
     def forget(self, ident):
         from ..llm.sure import Ask
         name = next((r[1] for r in self.start.rows if r[0] == ident), "проект")
-        Ask(self.window(), f"Удалить «{name}»?", ["Сами видео и фото останутся на месте"], on_yes=lambda: (shelfstore.drop(ident), self.start.refresh()))
+        Ask(self.window(), f"Удалить «{name}»?", ["Сами видео и фото останутся на месте"], on_yes=lambda: self.melt_project(ident))
+
+    def melt_project(self, ident):
+        box, act = self.start.cards().get("p:" + ident), lambda: (shelfstore.drop(ident), self.start.refresh())
+        act() if box is None else haze.remove(self.start, box, act, rows=False, gap=12)
 
     def store(self):
         try:
@@ -599,6 +620,7 @@ class CutPage(FullPage):
             except (OSError, ValueError):
                 return self.say("Этот проект не открывается")
         self.say("Читаю файлы")
+        where = list(where) if where else where
 
         def run():
             for path in paths:
@@ -620,7 +642,9 @@ class CutPage(FullPage):
         if new:
             self.draw_art(info)
         if where:
-            self.put(info["path"], *where)
+            clip = self.put(info["path"], *where)
+            if clip is not None and isinstance(where, list) and clip.track == where[0]:
+                where[1] = clip.end                             # следующий из этой же пачки встанет за ним, а не перед ним
         if self.shelf.key == "film":
             self.shelf.build()
         self.saver.start()
@@ -668,43 +692,81 @@ class CutPage(FullPage):
     def choose_files(self):
         paths, _ = QFileDialog.getOpenFileNames(self, "Видео, фото, музыка", self.home(), "Материалы (" + " ".join("*" + e for e in FILES) + ")")
         if paths:
-            self.take(paths)
+            self.take(paths, ("main", 0.0) if self.starting else None)
 
     def choose_music(self):
         paths, _ = QFileDialog.getOpenFileNames(self, "Музыка", self.home(), "Звук (" + " ".join("*" + e for e in convert.AUDIO_TYPES) + ")")
         if paths:
             self.take(paths, ("sound", 0.0))
 
+    def copy_credits(self):
+        from . import tunes
+        QApplication.clipboard().setText("\n".join(tunes.credits([c.path for c in self.project.clips])))
+        self.say("Подписи скопированы")
+
     def home(self):
         return str(self.box.host.settings.get("folder") or os.path.expanduser("~"))
 
-    def material_menu(self, row, at):
-        path = row["key"]
+    @property
+    def held(self):
+        """Выбранные материалы: пути. Живут, пока открыт проект."""
+        if getattr(self, "held_in", None) is not self.library:
+            self.held_in, self.held_ = self.library, set()
+        return self.held_
+
+    @held.setter
+    def held(self, paths):
+        self.held_in, self.held_ = self.library, set(paths)
+
+    def material_menu(self, paths, at):
+        path, many = paths[0], len(paths) > 1
         sign = lambda name: lambda p, box, ink: art.sign(p, name, box, ink)
-        rows = [("Вставить у головки", lambda: self.insert(path), sign("plus"))]
-        if self.library[path]["kind"] != "audio":
+        rows = [("Вставить у головки", lambda: self.insert_many(paths), sign("plus"))]
+        if not many and self.library[path]["kind"] != "audio":
             rows.append(("Положить поверх", lambda: self.put(path, "over", self.engine.t), sign("image")))
-        rows.append(("Убрать из материалов", lambda: self.throw(path), sign("bin")))
+        rows.append(("Убрать из материалов", lambda: self.throw(paths), sign("bin")))
         self.menu = menu(self, rows)
         self.menu.popup(at)
 
-    def throw(self, path):
-        if any(c.path == path for c in self.project.clips):
-            return self.say("Этот файл стоит на ленте: сначала убери клип")
-        self.library.pop(path, None)
+    def throw(self, paths):
+        busy = {c.path for c in self.project.clips} & set(paths)
+        going = [path for path in paths if path not in busy]
+        grid = next((g for g in self.shelf.findChildren(Bin) if g.isVisible()), None)
+        for n, row in enumerate(grid.rows if grid else ()):
+            if row["key"] in going:
+                haze.puff(grid, grid.cell(n), quick=True)
+        for path in going:
+            self.library.pop(path, None)
+            self.held.discard(path)
+        if busy:
+            self.say("Этот файл стоит на ленте: сначала убери клип" if len(paths) == 1 else f"Стоят на ленте, оставил: {len(busy)}")
         self.shelf.build()
         self.saver.start()
 
-    def insert(self, path):
-        """Умная вставка: видео и фото в ближайший стык, звук под головку."""
-        info = self.library.get(path)
-        if info:
-            self.put(path, "sound" if info["kind"] == "audio" else "main", 0.0 if info["kind"] == "audio" and not self.project.on("sound") else self.engine.t)
+    def insert_many(self, paths):
+        """Умная вставка: видео и фото в ближайший стык друг за другом, звук под головку."""
+        self.lay_out(paths, "main", self.engine.t, 0.0 if not self.project.on("sound") else self.engine.t)
+
+    def lay_out(self, paths, track, t, sound=None):
+        """Несколько файлов подряд одной правкой: Ctrl+Z убирает их разом."""
+        paths = [p for p in paths if p in self.library]
+        gone = [p for p in paths if not os.path.isfile(p)]
+        paths, sound = [p for p in paths if p not in gone], t if sound is None else sound
+        if gone:
+            self.say("Файл пропал с диска" if len(gone) == 1 else f"Пропали с диска: {len(gone)}")
+        for n, path in enumerate(paths):
+            loud = self.library[path]["kind"] == "audio"
+            clip = self.put(path, "sound" if loud and sort(track) != "sound" else track, sound if loud else t, n == len(paths) - 1)
+            if loud:
+                sound = clip.end
+            else:
+                t = clip.end
 
     def drop_on(self, what, track, t):
-        self.take(what, (track, t)) if isinstance(what, list) else self.put(what, track, t)
+        self.take(what, (track, t)) if isinstance(what, list) else self.lay_out(what, track, t)
 
-    def put(self, path, track, t):
+    def put(self, path, track, t, last=True):
+        """Поставить клип. last=False — за ним сразу встанут ещё, правку заканчивает последний."""
         info = self.library.get(path)
         if not info or not os.path.isfile(path):
             return self.say("Файл пропал с диска")
@@ -722,12 +784,15 @@ class CutPage(FullPage):
             clip = self.project.add(info, free, t, dur=min(5.0, info["length"] or 4.0))
         else:
             clip = self.project.insert(info, t)
+        if not last:
+            return clip
         self.ribbon.selected = clip.id
         self.commit()
         self.selected(clip.id)
         if first:
             self.ribbon.fit()
         self.scrub(clip.start + .02)
+        return clip
 
     # --- правки ---------------------------------------------------------------------
     def commit(self, rebuild=True, panels=True):
@@ -1464,6 +1529,8 @@ class CutPage(FullPage):
 
     def shutdown(self):
         self.work.cancel()
+        if getattr(self, "finder", None) is not None:
+            self.finder.leave()
         for _, stop in getattr(self, "waiting", {}).values():
             stop.set()
         self.saver.stop()

@@ -193,7 +193,7 @@ function stop(text) {
   if (audioWs) audioWs.close();
 }
 
-const socket = kind => new WebSocket("wss://" + location.host + base + "/ws?id=" + id + (kind ? "&kind=" + kind : ""));
+const socket = kind => window.LOVI ? LOVI.socket("ws?id=" + id + (kind ? "&kind=" + kind : "")) : new WebSocket("wss://" + location.host + base + "/ws?id=" + id + (kind ? "&kind=" + kind : ""));
 
 function openSound() {
   if (audioWs) audioWs.close();
@@ -208,6 +208,7 @@ function connect() {
   ws.onclose = () => {
     allowed = false;
     if (dead) return;
+    if (!opened && window.LOVI) { say("Компьютер не найден. Проверь, что Wi-Fi один"); setTimeout(connect, 1500); return; }
     if (!opened) { posting = true; tell({t:"hello", id, touch:true}); return; }  // Safari: идём через POST
     say("Переподключаюсь…"); setTimeout(connect, 700);
   };

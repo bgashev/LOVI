@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QAbstractButton, QFrame, QHBoxLayout, QLabel, QLi
 
 from ..parts import font
 from ..widgets import T, button
+from .. import haze
 from . import lens
 
 WIDE = 276
@@ -306,7 +307,11 @@ class Shelf(lens.Glass):
         chat = row.chat
         lens.drop(row, [("Открепить" if chat.get("pin") else "Закрепить", lambda: self.pin_chat(chat)),
                         ("Переименовать", lambda: self.edit(chat)),
-                        ("Удалить разговор", lambda: self.remove_chat(chat))])
+                        ("Удалить разговор", lambda: self.melt(row))])
+
+    def melt(self, row):
+        """Разговор уходит «Дымкой», остальные подтягиваются."""
+        haze.remove(row, row.rect(), lambda: self.remove_chat(row.chat), gap=self.list.spacing())
 
     def edit(self, chat):
         row = next((r for r in self.rows if r.chat is chat), None)

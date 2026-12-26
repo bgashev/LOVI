@@ -2,6 +2,7 @@
 import base64
 import io
 import json
+import re
 import sys
 import uuid
 
@@ -34,7 +35,7 @@ def new(kind, **more):
     if kind == "drag":
         step.update(to=[0, 0])
     if kind == "wheel":
-        step.update(lines=-5)
+        step.update(lines=-5, at=None)       # at — над каким местом крутили; None — где стоит мышь
     if kind in ("text", "keys"):
         step.update(value="")
     if kind == "wait":
@@ -54,6 +55,13 @@ def pack(image):
 
 def unpack(line):
     return Image.open(io.BytesIO(base64.b64decode(line))).convert("RGB") if line else None
+
+
+def sound(line):
+    """Похоже ли прочитанное на надпись: слова из букв одной азбуки, а не «okla - 1ло» и не «268»."""
+    words = re.findall(r"\w+", line)
+    good = [w for w in words if re.fullmatch(r"[A-Za-z]{3,}|[А-Яа-яЁёӘәҒғҚқҢңӨөҰұҮүҺһІі]{2,}", w)]
+    return bool(good) and sum(map(len, good)) >= .65 * sum(map(len, words))
 
 
 def many(count, one, few, lots):
@@ -103,7 +111,11 @@ def under(step):
         return ("нажми, чтобы свернуть" if step["open"] else "нажми, чтобы раскрыть") if step["steps"] else "ещё не записано"
     if not step["pic"] and step["how"] == "pic":
         return "место не выбрано"
-    return f"по картинке, сходство {step['like']}%" if step["how"] == "pic" else f"по точке {step['at'][0]} × {step['at'][1]}"
+    if step["how"] == "xy":
+        return f"по точке {step['at'][0]} × {step['at'][1]}"
+    # обычное не повторяем в каждой строке: пишем только то, что человек настроил сам
+    own = [f"сходство {step['like']}%"] * (step["like"] != LIKE) + {"skip": ["не найду, пропущу"], "stop": ["не найду, остановлюсь"]}.get(step["miss"], [])
+    return ", ".join(own) if own and kind != "see" else "жду до 30 секунд" if kind == "see" else "найду по картинке"
 
 
 def ready(step):
@@ -155,6 +167,8 @@ def clean(one):
 def mended(step):
     whole = new(step["kind"])
     whole.update({k: v for k, v in step.items() if k in whole})
+    if whole.get("name") and not sound(whole["name"]):         # прежние версии сохраняли и недочитанное: «okla - 1ло»
+        whole["name"] = ""
     if whole["kind"] == "rec":
         whole["steps"] = [mended(s) for s in whole["steps"] if s.get("kind") in KINDS and s.get("kind") != "rec"]
     return whole

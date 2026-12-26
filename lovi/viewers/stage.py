@@ -61,15 +61,18 @@ def face(size):
     return item
 
 
+LONG = 240          # длиннее ползунок не бывает нигде: через весь экран его неудобно вести. Сторож: tests/test_sliders.py
+
+
 class Fader(QWidget):
-    """Подпись, значение и ползунок «Стекло» под ними."""
+    """Подпись, значение и ползунок «Стекло» под ними. В широком месте — одной строкой: слово слева, короткий ползунок справа."""
     valueChanged = Signal(int)
 
     def __init__(self, title, low, high, value, show, changed):
         super().__init__()
         self.title, self.low, self.high, self.show_ = title, low, high, show
         self.mark = ""                  # значок перед подписью
-        self.now, self.home = value, value
+        self.now, self.home, self.held = value, value, False
         self.setFixedHeight(50)
         self.setCursor(Qt.PointingHandCursor)
         self.setAttribute(Qt.WA_Hover)
@@ -86,15 +89,25 @@ class Fader(QWidget):
             self.update()
             self.valueChanged.emit(value)
 
+    def wide(self):
+        return self.width() > LONG + 80
+
+    def groove(self):
+        """Где дорожка: под словами во всю узкую плашку или справа в строке."""
+        return QRectF(self.width() - LONG, 12, LONG, 26) if self.wide() else QRectF(0, 22, self.width(), 26)
+
     def take(self, x):
-        share = (x - 22) / max(1, self.width() - 44)
+        lane = self.groove()
+        share = (x - lane.left() - 22) / max(1, lane.width() - 44)
         self.setValue(round(self.low + max(0.0, min(1.0, share)) * (self.high - self.low)))
 
     def mousePressEvent(self, event):
-        self.take(event.position().x())
+        self.held = event.position().x() >= self.groove().left() - 6          # щелчок по слову значение не трогает
+        if self.held:
+            self.take(event.position().x())
 
     def mouseMoveEvent(self, event):
-        if event.buttons() & Qt.LeftButton:
+        if event.buttons() & Qt.LeftButton and self.held:
             self.take(event.position().x())
 
     def mouseDoubleClickEvent(self, _):
@@ -113,7 +126,10 @@ class Fader(QWidget):
         p = painter(self)
         p.setFont(font(12, False))
         p.setPen(QColor(T["mu"]))
-        left = 0
+        left, lane = 0, self.groove()
+        p.save()
+        if self.wide():
+            p.translate(0, 16)
         if self.mark:
             if ":" in self.mark:                        # «d:gap»: значок из общего набора
                 from ..hotkey import art
@@ -126,18 +142,19 @@ class Fader(QWidget):
         p.drawText(QRectF(left, 0, self.width() - left, 18), Qt.AlignLeft | Qt.AlignVCenter, self.title)
         p.setFont(font(12))
         p.setPen(QColor(T["fg"]))
-        p.drawText(QRectF(0, 0, self.width(), 18), Qt.AlignRight | Qt.AlignVCenter,
+        p.drawText(QRectF(0, 0, self.width() - (LONG + 14 if self.wide() else 0), 18), Qt.AlignRight | Qt.AlignVCenter,
                    self.show_(self.now))
+        p.restore()
         from ..showcase import glass_lens
-        groove = QRectF(0, 22, self.width(), 26)        # эталон «Стекло»: дорожка, тонкая линия и матовая линза
+        groove = lane                                   # эталон «Стекло»: дорожка, тонкая линия и матовая линза
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["soft"]))
         p.drawRoundedRect(groove, 13, 13)
-        x = 22 + (self.width() - 44) * (self.now - self.low) / max(1, self.high - self.low)
+        x = lane.left() + 22 + (lane.width() - 44) * (self.now - self.low) / max(1, self.high - self.low)
         p.setBrush(QColor(T["ac"]))
         if self.now > self.low:
-            p.drawRoundedRect(QRectF(13, 33, x - 13, 4), 2, 2)
-        glass_lens(p, QRectF(x - 19, 25, 38, 20), 10)
+            p.drawRoundedRect(QRectF(lane.left() + 13, lane.top() + 11, x - lane.left() - 13, 4), 2, 2)
+        glass_lens(p, QRectF(x - 19, lane.top() + 3, 38, 20), 10)
 
 
 class PlayButton(QAbstractButton):

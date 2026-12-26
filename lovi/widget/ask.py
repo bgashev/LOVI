@@ -5,6 +5,11 @@
 from .shelf import SIZES
 
 START, REMAKE, TWEAK, REAL = "You are a senior product designer", "Rebuild this widget to fit", "Revise this widget", "Rebuild this widget on real data"
+LOOKS = ("You built this widget without seeing it. This picture is a real screenshot of your code in all sizes. Judge it as a strict art director:",
+         "1) Is the main figure the first thing you see in each size? Is any text cut, pale, too small, touching the edge or lying on something?",
+         "2) Is there an empty quarter, a crooked margin, two left edges instead of one? Do the big sizes really show more than the small ones?",
+         "3) Does the idea read in one second, or is it just a card with text? Then make the metaphor bolder and larger.",
+         "Fix the weakest places, keep what is good, and send the WHOLE file again in one code block, with no other text.")
 CODE = "\n\nCURRENT CODE\n"
 LOOK = {"glass": "frosted glass over the user's wallpaper. Keep the page background fully transparent, the app draws the glass itself. Text is {ink}",
         "black": "a solid {ground} tile without borders or shadows. Text is {ink}",
@@ -54,7 +59,7 @@ The user resizes the tile and the wallpaper stays the same. Do not scale one lay
 - X 670×330: a hero on the left (45%), a richer second layer on the right: forecast, history, a list. New information, not the same three words with more air.
 Every larger size shows MORE USEFUL CONTENT, and no size has an empty quarter. The larger sizes need data that the small ones hide: fetch it all once, show what fits.
 - Build with CSS grid and named areas. Children that hold text get min-width: 0. Sizes come from clamp(), vw, vh and vmin.
-- Names, cities and statuses are shown in full: place them on their own line with the full width available. Two texts never compete for one line unless both fit with the longest realistic value. Test with «Петропавловск-Камчатский», «переменная облачность», «−38°», «1 250 000 ₸».
+- Names, cities and statuses are shown in full: place them on their own line with the full width available. Two texts never compete for one line unless both fit with the longest realistic value. Test with «Петропавловск-Камчатский», «переменная облачность», «−38°», «1 250 000 ₽».
 - Prefer a short natural wording to a cut one: «облачно» instead of «переменная обла…».
 - Mark everything that can disappear with data-drop="1", "2" or "3" (3 goes first). When a text does not fit, the app shrinks it slightly and then hides these elements. The main figure never has data-drop.
 - Controls are quieter than content. A refresh or settings control is a 28–32 px icon without a frame in a corner, visible on hover or focus. It must never be the largest or brightest shape in the tile.
@@ -65,6 +70,21 @@ FLEXIBILITY
 - Accept what people really type: any letter case, a comma or a dot, spaces inside numbers. A wrong city gives a short answer in place and keeps the old one.
 - Pressing the main figure switches to the next useful view of the same data where that makes sense (today → week, sum → rate).
 - Colours come from CSS variables on :root: --ink, --soft, --accent, --ground. No other place holds a raw colour of the text or the background.
+
+MECHANICS THAT WORK HERE (copy the way it is done, not the look; the layout and the concept are yours)
+```
+<body><main class="stage"><canvas id="art" aria-hidden="true"></canvas><p class="cap">…</p><button class="main" aria-label="…">…</button><p class="more" data-drop="2">…</p></main>
+<style>.stage{{position:relative;width:100%;height:100%;padding:16px;display:grid;gap:4px 12px;color:var(--ink)}} #art{{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}} .stage>*{{min-width:0}}
+html[data-size="S"] .stage{{grid-template:"cap" auto "main" 1fr/1fr}} html[data-size="X"] .stage{{grid-template:"cap more" auto "main more" 1fr/45% 1fr}} /* and M, L, T */</style>
+<script>
+const spring=(x=0,k=170,c=18)=>({{x,to:x,v:0,step(dt){{this.v+=((this.to-this.x)*k-this.v*c)*dt;this.x+=this.v*dt;return Math.abs(this.v)+Math.abs(this.to-this.x)>.002}}}});
+let last=0,on=false;const wake=()=>{{if(!on&&!document.hidden){{on=true;last=0;requestAnimationFrame(loop)}}}};
+function loop(t){{const dt=last?Math.min(.033,(t-last)/1000):.016;last=t;if(draw(dt)&&!document.hidden)requestAnimationFrame(loop);else on=false}} // draw returns true while something moves
+new ResizeObserver(()=>{{const d=devicePixelRatio||1,b=art.getBoundingClientRect();art.width=b.width*d;art.height=b.height*d;wake()}}).observe(art);
+document.addEventListener("visibilitychange",wake);
+(async()=>{{state=await lovi.load()||state;render();try{{await refresh()}}catch(e){{offline()}}}})();
+</script>
+```
 
 TECHNICAL RULES (all mandatory)
 1. One HTML file. CSS in <style>, JavaScript in <script>.
@@ -81,13 +101,14 @@ LIVE DATA (weather, rates, crypto and anything that changes by itself)
 Never invent numbers and never use random placeholders: an honest "no data" is better. The app fetches real data:
 const data = await lovi.get("https://…")   // a parsed object for JSON, otherwise a string; throws on failure
 - Write full https addresses in the code: the app only allows hosts that are visible in the file. Use only services without keys or sign-up.
-- City: https://geocoding-api.open-meteo.com/v1/search?name=Астана&count=1&language=ru → results[0].latitude, longitude, name
-- Weather: https://api.open-meteo.com/v1/forecast?latitude=51.17&longitude=71.43&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,is_day&daily=temperature_2m_max,temperature_2m_min&wind_speed_unit=ms&timezone=auto → current.temperature_2m, current.weather_code (WMO codes)
+The cities, countries and currencies below only show the format: take the real ones from the request. When it names none, let the user type the city or currency on the first launch instead of guessing.
+- City: https://geocoding-api.open-meteo.com/v1/search?name=Paris&count=1&language=ru → results[0].latitude, longitude, name
+- Weather: https://api.open-meteo.com/v1/forecast?latitude=48.85&longitude=2.35&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,is_day&daily=temperature_2m_max,temperature_2m_min&wind_speed_unit=ms&timezone=auto → current.temperature_2m, current.weather_code (WMO codes)
 - Hours and days ahead for the large sizes: add &hourly=temperature_2m,weather_code,precipitation_probability&forecast_days=7 and read hourly.time, daily.time
-- Air: https://air-quality-api.open-meteo.com/v1/air-quality?latitude=51.17&longitude=71.43&current=european_aqi,pm2_5
-- Sunrise and sunset: daily=sunrise,sunset in the weather request. Public holidays: https://date.nager.at/api/v3/PublicHolidays/2026/KZ
-- Time in another city needs no network: new Intl.DateTimeFormat("ru", {{timeZone: "Asia/Almaty", timeStyle: "short"}})
-- Currency: https://open.er-api.com/v6/latest/USD → rates.KZT, rates.RUB, rates.EUR
+- Air: https://air-quality-api.open-meteo.com/v1/air-quality?latitude=48.85&longitude=2.35&current=european_aqi,pm2_5
+- Sunrise and sunset: daily=sunrise,sunset in the weather request. Public holidays: https://date.nager.at/api/v3/PublicHolidays/2026/FR
+- Time in another city needs no network: new Intl.DateTimeFormat("ru", {{timeZone: "Europe/Paris", timeStyle: "short"}})
+- Currency: https://open.er-api.com/v6/latest/USD → rates.EUR, rates.RUB, rates.GBP
 - Crypto: https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd&include_24hr_change=true → bitcoin.usd
 - While loading, show a calm placeholder. On failure keep the last real data (store it with lovi.save) and show the time it is valid for. With no data at all, say there is no connection and offer a retry button.
 - Refresh every 15 minutes by itself, the refresh button asks for fresh data again. Let the user change the city or currency with a click and remember it.
@@ -115,6 +136,7 @@ Write a first version, then review it as a strict art director and fix what you 
 
 ANSWER
 Return only the finished code in one block, from <!DOCTYPE html> to </html>, with no text before or after it.
+If I later send a picture titled "HOW IT LOOKS IN THE APP", it is a screenshot of your work: look at it carefully, fix what is weak and send the whole file again.
 When I ask for changes later, send the whole file again, not a fragment."""
 
 

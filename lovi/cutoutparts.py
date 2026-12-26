@@ -12,7 +12,7 @@ from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QAbstractButton, QWidget
 
 from . import voiceparts
-from .glide import Glide
+from .glide import LONG, Glide
 from .parts import ActButton, font
 from .showcase import glass_lens
 from .toolparts import Compare, Swatches, blend, painter
@@ -459,7 +459,7 @@ class Stage(Compare):
     """Плашка с фото: «до и после» с линзой, Сияние, разбор на слои и стекло поверх."""
     touched = Signal()
     bare = False                     # без плашки: снимок лежит прямо на странице, как в редакторе
-    veiled = False                   # фото сейчас показывают «Слои»: своё не рисуем
+    veiled = False                   # фото сейчас показывает сканер: своё не рисуем
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -556,7 +556,7 @@ class Stage(Compare):
                 and not self.exploding)
 
     def finished_look(self):
-        """Готовое ровно так, как оно ляжет на странице, картинкой: на него сходятся «Слои»."""
+        """Готовое ровно так, как оно ляжет на странице, картинкой: на нём остаётся предмет, когда фон улетел."""
         area, ratio = self.fitted(), self.devicePixelRatioF()
         image = QImage(max(2, round(area.width() * ratio)), max(2, round(area.height() * ratio)), QImage.Format_ARGB32_Premultiplied)
         image.fill(Qt.transparent)
@@ -572,7 +572,7 @@ class Stage(Compare):
         return image
 
     def unveil(self):
-        """Слои сошлись: показываем готовое, черта плавно встаёт на место."""
+        """Фон улетел: показываем готовое, черта плавно встаёт на место."""
         self.veiled = False
         if self.after is not None and self.mode == "":
             self.anim = animate(self, 0.0, .42, 600, self._settle, QEasingCurve.InOutCubic)
@@ -643,6 +643,8 @@ class Stage(Compare):
                 p.fillRect(QRectF(area.left() + column * step, area.top() + row * step, step, step), colour)
 
     def paintEvent(self, _):
+        if self.veiled and self.bare:                  # под сканером рисовать нечего, а он просит кадр за кадром
+            return
         ratio = self.devicePixelRatioF()
         frame = QImage(int(self.width() * ratio), int(self.height() * ratio),
                        QImage.Format_ARGB32_Premultiplied)
@@ -968,8 +970,12 @@ class Slide(Glide):
     def set(self, value):
         super().set(round(value))
 
+    KNOB = 26
+
     def track(self):
-        return QRectF(146, 11, max(self.width() - 158, 60), 34)
+        """Дорожка под подписью, во всё место справа от значка: маленькой линзе есть где ходить."""
+        long = min(LONG, max(self.width() - 62 - 14, 60))
+        return QRectF(62, 28, long, 22)
 
     def paintEvent(self, _):
         p = painter(self)
@@ -979,24 +985,26 @@ class Slide(Glide):
         p.setBrush(fill())
         p.drawRoundedRect(QRectF(self.rect()), 22, 22)
         p.drawImage(QRectF(9, 6.5, 43, 43), badge(self.glyph))
-        p.setFont(face(14, 600))
-        p.setPen(QColor(T["ac" if self.hasFocus() else "fg"]))
-        p.drawText(QRectF(62, 11.5, 76, 18), Qt.AlignLeft | Qt.AlignVCenter, self.show_value(self.value))
-        p.setFont(face(11, 400))
-        p.setPen(QColor(T["mu"]))
-        p.drawText(QRectF(62, 29.5, 76, 15), Qt.AlignLeft | Qt.AlignVCenter, self.name)
         area = self.track()
+        line = QRectF(area.x(), 7, area.width(), 20)
+        p.setFont(face(13, 600))
+        p.setPen(QColor(T["ac" if self.hasFocus() else "fg"]))
+        p.drawText(line, Qt.AlignRight | Qt.AlignVCenter, self.show_value(self.value).replace("-", "−"))
+        p.setPen(QColor(T["mu"]))
+        p.drawText(line, Qt.AlignLeft | Qt.AlignVCenter, self.name)
+        way, half = area.width() - self.KNOB, self.KNOB / 2
+        spot = lambda value: area.x() + half + (value - self.low) / max(self.high - self.low, 1e-6) * way
+        middle, x, zero = area.center().y(), spot(self.value), spot(max(self.low, min(0, self.high)))
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["card"]))
-        p.drawRoundedRect(area, 17, 17)
-        if self.low < 0:
-            p.setBrush(QColor(T["line"]))
-            p.drawRoundedRect(QRectF(area.center().x() - 1, area.y() + 13, 2, 8), 1, 1)
-        share = (self.value - self.low) / max(self.high - self.low, 1e-6)
-        x = area.x() + 23 + share * (area.width() - 46)
+        p.setBrush(QColor(T["line"]))
+        p.drawRoundedRect(QRectF(area.x(), middle - 2, area.width(), 4), 2, 2)
+        if self.low < 0:                               # от нуля: влево минус, вправо плюс
+            p.drawRoundedRect(QRectF(zero - 1, middle - 5, 2, 10), 1, 1)
+        start = zero if self.low < 0 else area.x()
         p.setBrush(QColor(T["ac"]))
-        p.drawRoundedRect(QRectF(area.x() + 17, area.y() + 15, max(x - area.x() - 17, 4), 4), 2, 2)
-        glass_lens(p, QRectF(x - 23, area.y() + 3, 46, 28), 14)
+        if abs(x - start) > 1:
+            p.drawRoundedRect(QRectF(min(start, x), middle - 2, abs(x - start), 4), 2, 2)
+        glass_lens(p, QRectF(x - half, middle - 9, self.KNOB, 18), 9)
 
 
 class Switch(QAbstractButton):
@@ -1143,7 +1151,7 @@ class Backs(Swatches):
         super().choose(index)
 
     def _move(self, v):
-        self.spot = v
+        self.spot = max(0.0, min(len(self.KEYS) - 1.0, v))
         self.update()
 
     def mousePressEvent(self, event):

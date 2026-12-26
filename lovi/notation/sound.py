@@ -308,6 +308,46 @@ def feet(score):
     return sorted(out, key=lambda s: s.t)
 
 
+def closing(score, events):
+    """{(id, midi): (место снизу, сколько звуков)} — аккорды, которыми кончается пьеса или крупный раздел.
+
+    Такой аккорд не ударяют, а берут: рука погружается в клавиши снизу вверх, бас чуть раньше верха, середина тише,
+    акцент — это вес, а не толчок. Чем больше звуков разом, тем мягче каждый: иначе шесть нот складываются в грохот."""
+    by = {}
+    for e in events:
+        by.setdefault(e.t, []).append(e)
+    times, starts, out = sorted(by), score.starts(), {}
+    edges = {starts[b] for b, _, _ in score.keys if 0 < b < score.bars} | {starts[b] for b, _, _ in score.meters if 0 < b < score.bars}
+    edges |= {m.t for m in score.marks if m.kind in ("section", "tempo") and m.t} | {starts[b + 1] for b, k in score.repeats if k in ("end", "fine") and b < score.bars}
+    for n, t in enumerate(times):
+        some = by[t]
+        after = times[n + 1] if n + 1 < len(times) else None
+        long = max(e.d for e in some)
+        beat = 4 * Q // score.meter(score.bar_at(t))[1]
+        if after is not None:
+            if long < 2 * beat or after < t + long:
+                continue                                       # под ним ещё идёт движение: это не точка
+            quiet = after - (t + long) >= score.full(score.bar_at(t))
+            if not quiet and not any(t < edge <= after for edge in edges):
+                continue
+        tones = sorted({(p.midi, e.id) for e in some for p in e.pitches})
+        if len(tones) < 3 and after is not None:
+            continue
+        out |= {(id, midi): (k, len(tones)) for k, (midi, id) in enumerate(tones)}
+    return out
+
+
+def taken(made, e, place):
+    """Взять, а не ударить: см. closing()."""
+    out = []
+    for begin, seconds, midi, loud in made:
+        k, count = place.get((e.id, midi), (0, 1))
+        late = 0 if "arp" in e.arts else min(.10, .019 * (count - 1)) * (k / max(1, count - 1)) ** .85
+        weight = 1.0 if k == count - 1 else .95 if k == 0 else .8
+        out.append((begin + late, max(.05, seconds - late), midi, max(.12, loud * weight * min(1.0, (3 / count) ** .28))))
+    return out
+
+
 def notes(score, clock=None):
     """[(секунда, длительность, midi, сила)] всей пьесы по времени, с повторами."""
     clock = clock or Clock(score)
@@ -318,6 +358,8 @@ def notes(score, clock=None):
     events = sorted((e for e in score.sounding() if e.staff < 2), key=lambda e: e.t)      # струнные — в bowed()
     times = [e.t for e in events]
     after = _after(score) if any("gliss" in e.arts for e in events) else {}
+    place = closing(score, events)
+    ends = {id for id, _ in place}
     out = []
     for n, (at, a, b, rate) in enumerate(clock.pieces):
         for e in events[bisect_left(times, a):bisect_left(times, b)]:
@@ -327,7 +369,13 @@ def notes(score, clock=None):
                 .03 if e.t == score.starts()[score.bar_at(e.t)] else 0)
             if sudden.get(e.t):
                 loud = max(loud, .8)
-            made = _sounds(score, e, events, loud, begin, seconds, after.get(e.id))
+            point = e.id in ends and not e.loud and "stacc" not in e.arts
+            if point:                                      # точка пьесы или раздела: вес вместо удара
+                loud = min(.84, loud + .04 * bool({"acc", "marc"} & set(e.arts)))
+                made = taken(_sounds(score, replace(e, arts=tuple(a for a in e.arts if a not in ("acc", "marc"))), events, loud, begin, seconds,
+                                     after.get(e.id)), e, place)
+            else:
+                made = _sounds(score, e, events, loud, begin, seconds, after.get(e.id))
             held = next((s for s in pedals if s.t <= e.t < s.end), None)
             if held and held.end > e.end:                  # под педалью звук живёт до её снятия
                 until = clock.after(n, begin, held.end - e.t)
@@ -348,6 +396,7 @@ def bowed(score, clock=None):
         drums = score.kind(staff) == "drums"
         line = sorted((e for e in score.sounding() if e.staff == staff), key=lambda e: e.t)
         times = [e.t for e in line]
+        last = line[-1].t if line and not drums else None
         said = sorted((m.t, m.text.lower().startswith("pizz")) for m in score.marks
                       if m.kind == "words" and m.staff == staff and m.text.lower().startswith(("pizz", "arco")))
         rows = []
@@ -356,7 +405,7 @@ def bowed(score, clock=None):
                 begin = at + (e.t - a) / rate
                 seconds = clock.after(n, begin, e.d) - begin
                 loud = e.loud or levels[bisect_right(marks, e.t) - 1][1] - .04
-                loud += .13 * ("acc" in e.arts) + .19 * ("marc" in e.arts)
+                loud += (.13 * ("acc" in e.arts) + .19 * ("marc" in e.arts)) * (.3 if e.t == last else 1)      # последнюю ноту не толкают
                 ends = 0 if drums or e.loud else levels[bisect_right(marks, e.end - 1) - 1][1] - levels[bisect_right(marks, e.t) - 1][1]
                 pluck = next((on for t, on in reversed(said) if t <= e.t), False)
                 share = .5 if "stacc" in e.arts else .78 if "breath" in e.arts else 1.0
@@ -422,6 +471,14 @@ class Hall:
         self.gone = np.zeros((2, size), np.float32)
         self.quiet = 0
 
+    def follow(self, old):
+        """Принять дела у прежнего помещения: всё, что уже прозвучало, дозвучит в новом."""
+        order = np.concatenate([old.past[:, old.at:], old.past[:, :old.at]], axis=1)
+        n = min(order.shape[1], self.past.shape[1])
+        self.past[:, :n], self.at = order[:, :n], 0
+        self.rest, self.came, self.gone, self.quiet = old.rest.copy(), old.came.copy(), old.gone.copy(), 0
+        return self
+
     def feed(self, dry):
         """Сухой звук → столько же отклика."""
         size, count = self.BLOCK, self.parts.shape[1]
@@ -465,7 +522,9 @@ class Piano(QObject):
         self.timer = QTimer(self)
         self.timer.setInterval(8)
         self.timer.timeout.connect(self.flush)
+        self.rebuild, self.order_, self.next_hall = threading.Event(), None, None
         threading.Thread(target=self.prepare, daemon=True).start()
+        threading.Thread(target=self.architect, daemon=True).start()
 
     # --- звуки готовятся в фоне ---
     @staticmethod
@@ -533,22 +592,55 @@ class Piano(QObject):
     def set_space(self, space, pedal=None):
         """Сменить помещение на ходу: новое подхватывает со следующего звука."""
         pedal = self.pedal if pedal is None else pedal
-        if (space, pedal) != (self.space, self.pedal) or self.hall is None:
+        if (space, pedal) != (self.space, self.pedal) or self.hall is None and self.order_ is None:
             self.space, self.pedal = space, pedal
-            self.hall = Hall(space, pedal, self.look)
+            self.next_hall = None                   # зал строится до полусекунды: в стороне, нажатие и страница его не ждут
+            self.order_ = space, pedal, self.look
+            self.rebuild.set()
 
     def set_look(self, look):
         """Настройка звучания: помещение, хвост, яркость, ширина. Слышно со следующего кусочка звука."""
         heavy = any(look[k] != self.look[k] for k in ("space", "echo", "length", "strings"))
         self.look, self.space = dict(look), look["space"]
         self.polish.look = self.look
-        if heavy:
-            fresh = Hall(self.space, self.pedal, self.look)
-            if self.hall is not None and self.hall.parts.shape == fresh.parts.shape:      # хвост прошлых нот не обрываем
-                fresh.past, fresh.at = self.hall.past, self.hall.at
-            if self.hall is not None:
-                fresh.rest, fresh.came, fresh.gone = self.hall.rest, self.hall.came, self.hall.gone
+        if heavy:                                   # отклик зала считается до четверти секунды: в стороне, звук его не ждёт
+            self.order_ = self.space, self.pedal, self.look
+            self.rebuild.set()
+
+    def architect(self):
+        """Строит помещения по последнему заказу: пока ползунок едет, промежуточные пропускаем."""
+        warmed = False
+        while self.alive:
+            self.rebuild.wait(1.0)
+            if not warmed and self.rebuild.is_set():
+                warmed = True
+                import scipy.signal  # noqa: F401 — грузится до секунды: здесь, а не на первом звуке с «Яркостью»
+            if not self.rebuild.is_set():
+                continue
+            self.rebuild.clear()
+            order = self.order_
+            try:
+                made = Hall(*order)
+            except Exception:
+                continue
+            if order is self.order_:
+                self.next_hall = made
+            elif self.next_hall is None:            # тянут без остановки: пусть слышно и по дороге
+                self.next_hall = made
+
+    def echo(self, dry):
+        """Отклик помещения. Новое подхватывает плавно: кусочек звука звучат оба."""
+        fresh, self.next_hall = self.next_hall, None
+        if fresh is None:
+            return self.hall.feed(dry) if self.hall is not None else dry * 0
+        if self.hall is None:
             self.hall = fresh
+            return fresh.feed(dry) * np.linspace(0, 1, dry.shape[1], dtype=np.float32)
+        fresh.follow(self.hall)
+        was, now = self.hall.feed(dry), fresh.feed(dry)
+        self.hall = fresh
+        ramp = np.linspace(0, 1, dry.shape[1], dtype=np.float32)
+        return was * (1 - ramp) + now * ramp
 
     def close(self):
         self.timer.stop()
@@ -561,6 +653,7 @@ class Piano(QObject):
     def shutdown(self):
         self.alive = False
         self.wake.set()
+        self.rebuild.set()
         self.on = False
         self.close()
 
@@ -698,7 +791,7 @@ class Piano(QObject):
         self.at = b
         if self.hall is None:
             self.set_space(self.space)
-        out = self.polish(out + self.hall.feed(out))
+        out = self.polish(out + self.echo(out))
         # мягкий потолок вместо хрипа на громких аккордах
         out = np.where(np.abs(out) > .8, np.sign(out) * (.8 + .2 * np.tanh((np.abs(out) - .8) / .2)), out)
         return (out.T * 32767).astype("<i2").tobytes()

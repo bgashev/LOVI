@@ -138,7 +138,7 @@ RULES = (
     (r"(https?://\S+|\b[a-z0-9-]+\.(com|ru|kz|org|net|io|ai|app|me)(/\S*)?)", lambda m, t: s("site", url=m[1].rstrip(".,"))),
     (r"(подожд\w*|через) (\d+) сек\w*", lambda m, t: s("wait", seconds=int(m[2]))),
 )
-DANGER = ("command", "kill")            # это человек добавляет только сам
+DANGER = ("command", "kill", "shut")            # это человек добавляет только сам
 
 
 def wants(text):

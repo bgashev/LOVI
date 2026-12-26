@@ -1,5 +1,6 @@
 """Widget: галерея готовых виджетов и мастерская своих."""
 import base64
+import math
 import time
 import uuid
 
@@ -21,6 +22,7 @@ from ..pet import signs  # noqa: F401  значки вкладок и стиле
 from .desk import plate, shared
 from .kinds import KINDS, Look
 from .shop import Shop, scene
+from .steps import invite
 from .styles import inks
 
 SIDE, GAP = 22, 14
@@ -31,13 +33,16 @@ class Gallery(QWidget):
     put = Signal(str, str)
     put_mine = Signal(str)
     forget = Signal(str)
+    create = Signal()
     HIGH, STAGE = 262, 196
 
     def __init__(self, page):
         super().__init__(page)
         self.page, self.hot, self.pick, self.demos = page, None, {}, {k: kind(page.box.host, {}, True) for k, kind in KINDS.items()}
-        self.shots, self.flash, self.phase = {}, {}, 0.0
+        self.shots, self.flash = {}, {}
+        self.warm, self.phases = {}, {}      # насколько отозвались карточка (n) и кнопка (n, имя), 0…1; {n: ход рисунка, с}
         self.frozen, self.until, self.beat = None, 0.0, 0.0
+        self.hole = None                     # (место удалённой карточки, 0…1): соседи съезжаются к нему
         self.alive = QTimer(self)            # карточка под мышью живёт, остальные стоят
         tune(self.alive)
         self.alive.timeout.connect(self.live)
@@ -45,13 +50,13 @@ class Gallery(QWidget):
         self.setAccessibleName("Галерея виджетов")
 
     def items(self):
-        return [("mine", m) for m in self.page.desk.state["mine"]] + [("kind", KINDS[k]) for k in KINDS]
+        return [("new", None)] + [("mine", m) for m in self.page.desk.state["mine"]] + [("kind", KINDS[k]) for k in KINDS]
 
     def columns(self):
         return max(2, min(4, self.width() // 300))
 
     def fit(self):
-        n, c = len(self.items()), self.columns()
+        n, c = len(self.items()) + bool(self.hole), self.columns()
         self.setFixedHeight(-(-n // c) * (self.HIGH + GAP) + 6)
         self.update()
 
@@ -59,17 +64,53 @@ class Gallery(QWidget):
         self.fit()
 
     def cell(self, n):
+        if self.hole and n >= self.hole[0]:
+            a, b, t = self.seat(n + 1), self.seat(n), self.hole[1]
+            return b.translated((a.topLeft() - b.topLeft()) * (1 - t))
+        return self.seat(n)
+
+    def melt(self, name):
+        """Перед удалением своего: карточка тает дымком, потом соседи плавно занимают её место."""
+        from ..haze import Haze
+        n = next((n for n, (sort, one) in enumerate(self.items()) if sort == "mine" and one["id"] == name), None)
+        seen = self.visibleRegion().boundingRect()
+        box = self.cell(n).toAlignedRect().intersected(seen) if n is not None else seen
+        if n is None or box.isEmpty() or self.hole or reduced_motion():
+            return
+        self.hot, self.warm = None, {}                 # крестик и подсветку в дым не берём
+        shot, host = self.grab(box), self.window()
+        if Haze.over(host, shot, QRect(self.mapTo(host, box.topLeft()), box.size())) is None:
+            return
+        self.hole = n, 0.0
+        phases = {k: v for k, v in self.phases.items() if k != n}
+        self.phases = {k - (k > n): v for k, v in phases.items()}
+        QTimer.singleShot(680, self, lambda: animate(self, 0.0, 1.0, 460, self.close_up, QEasingCurve.InOutCubic, self.closed))
+
+    def close_up(self, t):
+        if self.hole:
+            self.hole = self.hole[0], t
+            self.update()
+
+    def closed(self):
+        self.hole = None
+        self.fit()
+
+    def seat(self, n):
         c = self.columns()
         w = (self.width() - (c - 1) * GAP) / c
         return QRectF(n % c * (w + GAP), n // c * (self.HIGH + GAP), w, self.HIGH)
 
     def size_of(self, item):
         sort, one = item
+        if sort == "new":
+            return "M"
         return one["s"] if sort == "mine" else self.pick.get(one.key, one.sizes[0] if one.key in ("clock", "mic") else one.sizes[-1] if one.key == "pcs" else one.sizes[0])
 
     def zones(self, n, item):
         """Размеры и кнопка «поставить» внутри карточки."""
         box, (sort, one) = self.cell(n), item
+        if sort == "new":
+            return {}
         out, x = {"add": QRectF(box.right() - 52, box.bottom() - 52, 38, 38)}, box.right() - 60
         if sort == "mine":
             out["gone"] = QRectF(box.right() - 40, box.top() + 14, 26, 26)
@@ -90,26 +131,50 @@ class Gallery(QWidget):
     def mouseMoveEvent(self, event):
         hot = self.hit(event.position())
         if hot != self.hot:
-            if not hot or not self.hot or hot[0] != self.hot[0]:
-                self.phase = 0.0
             self.hot = hot
-            if hot and not reduced_motion():
-                self.alive.start()
+            self.stir()
             self.setCursor(Qt.PointingHandCursor if hot else Qt.ArrowCursor)
             self.setToolTip({"add": "Поставить на стол", "gone": "Удалить из своих"}.get(hot[1], "") if hot else "")
             self.update()
 
     def leaveEvent(self, _):
         self.hot = None
-        self.alive.stop()
+        self.stir()
         self.update()
 
+    def aims(self):
+        """Что под мышью: сама карточка и кнопка в ней."""
+        return {self.hot[0], self.hot} if self.hot and self.hot[1] else {self.hot[0]} if self.hot else set()
+
+    def stir(self):
+        if reduced_motion():
+            self.warm = {name: 1.0 for name in self.aims()}
+            return
+        for name in self.aims():
+            self.warm.setdefault(name, 0.0)
+        if not self.alive.isActive():
+            self.beat = time.monotonic()
+            self.alive.start()
+
     def live(self):
-        if not self.hot or not self.isVisible():
+        """Карточка отзывается и успокаивается плавно, рисунок в ней разгоняется и замирает там, где был, без скачка в начало."""
+        if not self.isVisible():
             return self.alive.stop()
-        now = time.monotonic()
-        self.phase, self.beat = self.phase + min(.05, now - self.beat), now
-        self.update(self.cell(self.hot[0]).toAlignedRect())
+        now, aims = time.monotonic(), self.aims()
+        passed, self.beat = min(.05, now - self.beat), now
+        for name, value in list(self.warm.items()):
+            value += (float(name in aims) - value) * (1 - math.exp(-passed * (9 if name in aims else 7)))
+            if name in aims or value > .004:
+                self.warm[name] = value
+            else:
+                self.warm.pop(name)
+        for n in {name if isinstance(name, int) else name[0] for name in self.warm}:
+            self.phases[n] = self.phases.get(n) or float(int(now))
+            self.phases[n] += passed * self.warm.get(n, 0.0)
+            self.update(self.cell(n).toAlignedRect())
+        if not self.warm:
+            self.alive.stop()
+            self.update()
 
     def mouseReleaseEvent(self, event):
         found = self.hit(event.position())
@@ -117,6 +182,8 @@ class Gallery(QWidget):
             return
         n, key = found
         sort, one = self.items()[n]
+        if sort == "new":
+            return self.create.emit()
         if key.startswith("s:"):
             self.pick[one.key] = key[2:]
             return self.update()
@@ -167,6 +234,9 @@ class Gallery(QWidget):
             if not box.intersects(QRectF(area)):
                 continue
             (sort, one), size = item, self.size_of(item)
+            if sort == "new":
+                invite(p, box, self.warm.get(n, 0.0), self.phases.get(n, 0.0))
+                continue
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(T["card"]))
             p.drawRoundedRect(box, 26, 26)
@@ -174,10 +244,10 @@ class Gallery(QWidget):
             scene(p, stage, clear)
             w, h = shelf.SIZES[size]
             k = min(1.0, (stage.width() - 28) / w, (stage.height() - 24) / h)
-            on = self.hot and self.hot[0] == n
+            on = self.warm.get(n, 0.0)
             look = Look(look_name, sort == "kind" and one.hero, self.page.desk.state["style"], tones)
             p.save()
-            p.translate(stage.center().x() - w * k / 2, stage.center().y() - h * k / 2 - (2 if on else 0))
+            p.translate(stage.center().x() - w * k / 2, stage.center().y() - h * k / 2 - 3 * on)
             p.scale(k, k)
             inner = QRectF(0, 0, w, h)
             if paper is not None:
@@ -193,7 +263,7 @@ class Gallery(QWidget):
                     p.drawImage(inner, shot)
             else:
                 demo = self.demos[one.key]
-                demo.spots, demo.hot, demo.phase = {}, "", self.phase if on else 0.0
+                demo.spots, demo.hot, demo.phase = {}, "", self.phases.get(n, 0.0)
                 demo.paint(p, inner, size, look)
                 for name, place, hint, many in demo.fields(inner, size, look.style):
                     if not many:
@@ -206,21 +276,24 @@ class Gallery(QWidget):
             text(p, QRectF(box.left() + 20, box.bottom() - 32, room, 18), note, 12, T["mu"], 500, align=LEFT, elide=True)
             key_id = one["id"] if sort == "mine" else one.key
             for key, zone in zones.items():
-                hot = self.hot == (n, key)
+                hot = self.warm.get((n, key), 0.0)
                 p.setPen(Qt.NoPen)
                 if key == "add":
                     done = self.flash.get(key_id, 0) > time.monotonic()
-                    p.setBrush(blend(T["ac"], T["fg"], .12 if hot else 0) if on or done else cool())
+                    lit = 1.0 if done else on
+                    p.setBrush(blend(blend(cool(), T["ac"], lit), T["fg"], .12 * hot))
                     p.drawEllipse(zone)
-                    art.sign(p, "ok" if done else "plus", zone.adjusted(10, 10, -10, -10), "#FFFFFF" if on or done else T["fg"])
+                    art.sign(p, "ok" if done else "plus", zone.adjusted(10, 10, -10, -10), blend(T["fg"], "#FFFFFF", lit))
                 elif key == "gone":
                     if on:
-                        p.setBrush(QColor(20, 18, 17, 230 if hot else 170))
+                        p.setOpacity(on)
+                        p.setBrush(QColor(20, 18, 17, int(170 + 60 * hot)))
                         p.drawEllipse(zone)
                         art.sign(p, "x", zone.adjusted(7, 7, -7, -7), "#FFFFFF")
+                        p.setOpacity(1)
                 else:
                     chosen = key[2:] == size
-                    p.setBrush(blend(cool(), T["fg"], .1) if chosen else blend(T["card"], T["fg"], .05 if hot else 0))
+                    p.setBrush(blend(cool(), T["fg"], .1) if chosen else blend(T["card"], T["fg"], .06 * hot))
                     p.drawRoundedRect(zone, 15, 15)
                     text(p, zone, shelf.NAMES[key[2:]], 11.5, T["fg"] if chosen else T["mu"], 700)
 
@@ -240,9 +313,13 @@ class WidgetPage(FullPage):
         self.consent.hide()
         self.desk = shared(box.host)
         self.note, self.where = "", "ready"
-        self.tabs = voiceparts.Marked((("ready", "Готовые", "grid"), ("pet", "Персонаж", "tab:pet"), ("own", "Свой", "code")), "ready", 106)
+        self.tabs = voiceparts.Marked((("ready", "Виджеты", "grid"), ("pet", "Персонажи", "tab:pet")), "ready", 126)
         self.tabs.setParent(self)
-        self.tabs.changed.connect(self.turn)
+        self.tabs.changed.connect(self.pick_tab)
+        self.crafting = False                       # ушли из мастерской на другую вкладку: вернёмся в неё же
+        self.leave_shop = Flat("К виджетам", "back", slot=lambda: self.turn("ready"), high=38)
+        self.leave_shop.setParent(self)
+        self.leave_shop.hide()
         # подложка — значками: так вся строка управления помещается на одном уровне даже в узком окне
         self.looks = voiceparts.Marked([(k, "", "shelf:" + k) for k, _ in shelf.LOOKS], self.desk.state["look"], 42)
         for item, (_, name) in zip(self.looks.buttons, shelf.LOOKS):
@@ -265,7 +342,8 @@ class WidgetPage(FullPage):
         self.shop = self.room = None
         self.gallery.put.connect(self.put)
         self.gallery.put_mine.connect(self.put_mine)
-        self.gallery.forget.connect(self.forget)
+        self.gallery.forget.connect(self.ask_forget)
+        self.gallery.create.connect(lambda: self.turn("own"))
         self.desk.changed.connect(self.sync)
         self.desk.changed.connect(self.summoned)
         self.sync()
@@ -291,6 +369,8 @@ class WidgetPage(FullPage):
         self.looks.setVisible(self.where != "pet")
         self.tone.setVisible(self.where != "pet")
         self.tone.move(w - SIDE - self.tone.width(), line)
+        self.leave_shop.move(SIDE, line)
+        self.leave_shop.setVisible(self.where == "own")
         self.looks.move(self.tone.x() - 8 - self.looks.width(), line)
         wide = self.tabs.width()                    # узко: вкладки сдвигаются, чтобы соседи не задели
         middle = max(SIDE + self.styles.width() + 10, min((w - wide) // 2, self.looks.x() - 10 - wide))
@@ -351,8 +431,16 @@ class WidgetPage(FullPage):
         """Тумблер внизу: на вкладке персонажа прячет его, на остальных виджеты."""
         self.desk.pet_set(on=on) if self.where == "pet" else self.desk.turn(on)
 
+    def pick_tab(self, where):
+        self.turn("own" if where == "ready" and self.crafting else where)
+
     def turn(self, where):
-        order, move = ("ready", "pet", "own"), None
+        """ready — виджеты, own — мастерская внутри них, pet — персонажи."""
+        self.crafting = where == "own" or where == "pet" and self.where == "own"
+        self.tabs.blockSignals(True)
+        self.tabs.select("pet" if where == "pet" else "ready")
+        self.tabs.blockSignals(False)
+        order, move = ("ready", "own", "pet"), None
         if where != self.where:
             # вкладки остаются поверх, под ними едет всё остальное вместе со строкой настроек
             move = pageturn.Glide.catch(self, QRect(0, TOP + 50, self.width(), self.height() - TOP - 50 - 4), 1 if order.index(where) > order.index(self.where) else -1, (self.tabs,))
@@ -449,20 +537,18 @@ class WidgetPage(FullPage):
         self.sync()
 
     def keep(self, one):
-        """Свой готов: ложится в «Готовые» и сразу на стол."""
+        """Свой готов: ложится в «Виджеты» и сразу на стол."""
         old, self.shop.edits = self.shop.edits, None
         if old is not None and old in self.desk.state["all"]:
             was = old["data"]["code"]
             self.desk.state["mine"] = [m for m in self.desk.state["mine"] if m["code"] != was]
             self.desk.state["mine"].insert(0, one)
             self.desk.rewrite(old, one)
-            self.tabs.select("ready")
             self.turn("ready")
             return
         self.desk.state["mine"].insert(0, one)
         del self.desk.state["mine"][40:]
         shelf.save(self.desk.state)
-        self.tabs.select("ready")
         self.turn("ready")
         self.put_mine(one["id"])
         self.area.verticalScrollBar().setValue(0)
@@ -471,11 +557,19 @@ class WidgetPage(FullPage):
         """На столе нажали «Изменить» у своего виджета."""
         one, self.desk.wanted = self.desk.wanted, None
         if one is not None:
-            self.tabs.select("own")
             self.turn("own")
             self.shop.take(one)
 
+    def ask_forget(self, name):
+        """Крестик стоит рядом с кнопкой «поставить»: по случайному щелчку ничего не пропадает."""
+        from ..llm.sure import Ask
+        one = next((m for m in self.desk.state["mine"] if m["id"] == name), None)
+        if one is not None:
+            Ask(self.window(), f"Удалить «{one['name'] or 'Свой виджет'}»?", ["Из списка своих, вернуть не получится. На столе он останется, пока не уберёшь"],
+                on_yes=lambda: self.forget(name))
+
     def forget(self, name):
+        self.gallery.melt(name)
         self.desk.state["mine"] = [m for m in self.desk.state["mine"] if m["id"] != name]
         shelf.save(self.desk.state)
         self.note = "Удалил из своих. На столе он останется, пока не уберёшь"

@@ -358,6 +358,17 @@ class AccountPage(QWidget):
         self.setStyleSheet(face.sheet())  # тему могли сменить в соседнем разделе
         super().showEvent(event)
 
+    models_row = None
+
+    def models_counted(self):
+        """Модели посчитаны: строка показывает настоящий вес, а не тот, что был до подсчёта."""
+        try:
+            self.models_row.value = self.models_size() or "Пока нет"
+            self.models_row.setAccessibleName(f"{self.models_row.text()}. {self.models_row.value}")
+            self.models_row.update()
+        except (AttributeError, RuntimeError):          # раздел ещё не собран или уже пересобран
+            pass
+
     def refresh(self):
         self.setStyleSheet(face.sheet())
         self.flow, self.message, self.busy = "", "", False
@@ -422,7 +433,8 @@ class AccountPage(QWidget):
         safe.add(Path("mail", "Почта", who.get("email") or "", lambda: self.go("email"), top=False))
         safe.add(Path("key", "Пароль", "Код для смены придёт на почту", self.start_password))
         size = self.models_size() if callable(self.models_size) else ""
-        safe.add(Path("chip", "Модели LOVI AI", size or "Пока нет", self.open_models.emit))
+        self.models_row = Path("chip", "AI Модели", size or "Пока нет", self.open_models.emit)
+        safe.add(self.models_row)
         box.addWidget(safe)
         self._remote(box)
         leave = kit.Card("exit", "", header=False)

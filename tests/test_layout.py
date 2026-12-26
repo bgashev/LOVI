@@ -142,6 +142,30 @@ class Typing(unittest.TestCase):
         time.sleep(.05)
         self.app.processEvents()
 
+    def test_tail_is_not_a_word(self):
+        """Стёрли пробел и дописали слово, или поставили курсор в чужое: хвост отдельно не правим."""
+        keys = lambda text: text.translate(RU_TO_EN)
+        one, board = self.born(layout="ru")
+        self.press(one, board, keys("цифры ") + "⌫⌫⌫" + keys("фв "))
+        self.rest(one)
+        self.assertEqual(board.screen, "циффв ")
+        one, board = self.born(layout="ru")
+        self.press(one, board, "⌫")
+        board.screen = "циф"
+        self.press(one, board, keys("фв "))
+        self.rest(one)
+        self.assertEqual(board.screen, "циффв ")
+        one, board = self.born()                                    # целое слово после щелчка чиним, как раньше
+        one.forget()
+        self.press(one, board, "ghbdtn ")
+        self.rest(one)
+        self.assertEqual(board.screen, "привет ")
+        one, board = self.born()                                    # короткое начало подтянет следующее слово
+        one.forget()
+        self.press(one, board, "z levfk ")
+        self.rest(one)
+        self.assertEqual(board.screen, "я думал ")
+
     def test_fast_hands(self):
         """Печатают не останавливаясь: ни одна буква не потерялась и не осталась в чужой раскладке."""
         for pause in (0, .002, .02):

@@ -9,6 +9,7 @@ from shiboken6 import isValid
 
 from ..parts import font
 from ..widgets import T
+from .. import softcode
 from . import lens, dots
 
 WIDE, TALL = 460, 262
@@ -176,16 +177,11 @@ class BridgeCard(QWidget):
         self.line(p, QRectF(18, 35, WIDE - 36, 18), state, 12, T["ac"] if hub else T["mu"])
         square = QRectF(18, 62, 150, 150)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor("#ffffff" if hub else T["soft"]))
-        p.drawRoundedRect(square, 16, 16)
-        if hub and page.matrix:  # код всегда тёмный на светлом: так его читает любая камера
-            cells = len(page.matrix)
-            cell = 134 / cells
-            p.setBrush(QColor("#1d1b18"))
-            for row, values in enumerate(page.matrix):
-                for column, dark in enumerate(values):
-                    if dark:
-                        p.drawRect(QRectF(26 + column * cell, 70 + row * cell, cell + .4, cell + .4))
+        if hub and page.matrix:
+            softcode.plate(p, square, page.matrix, 16)
+        else:
+            p.setBrush(QColor(T["soft"]))
+            p.drawRoundedRect(square, 16, 16)
         y = 62
         if moving:
             share = sum(i.get("sent", i.get("got", 0)) / max(i.get("size") or 1, 1)

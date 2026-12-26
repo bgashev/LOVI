@@ -15,17 +15,17 @@ LEFT = Qt.AlignLeft | Qt.AlignVCenter
 TONES = {"dry": "#5F7488", "room": "#C08552", "salon": "#A8557A", "hall": "#B4553F", "church": "#6A63B8", "arena": "#2F8C8A"}
 # (ключ, имя, пояснение, от, до, как подписать)
 LINES = (("echo", "Отклик", "Сколько помещения слышно", 0, 200, "%"), ("length", "Хвост", "Как долго гаснет эхо", 50, 180, "%"),
-         ("bright", "Яркость", "От мягкого фетра до звонкого", -100, 100, ""), ("wide", "Ширина", "Насколько рояль разложен по сторонам", 0, 160, "%"),
-         ("strings", "Струны", "Как поют свободные струны под педалью", 0, 250, "%"), ("knock", "Механика", "Стук педали", 0, 250, "%"))
-SETS = (("Как есть", "undo", {}), ("Концерт", "stage", {"space": "hall", "echo": 120, "length": 110, "bright": 12, "wide": 120, "strings": 130}),
-        ("Мягко", "moon", {"space": "salon", "echo": 105, "bright": -55, "wide": 90, "strings": 140, "knock": 60}),
-        ("Чётко", "mic", {"space": "dry", "echo": 80, "bright": 30, "wide": 70, "strings": 50, "knock": 40}),
-        ("Далеко", "far", {"space": "church", "echo": 160, "length": 125, "bright": -30, "wide": 140, "strings": 160, "knock": 0}))
+         ("bright", "Яркость", "От мягкого фетра до звонкого", -100, 100, ""), ("wide", "Ширина", "Насколько рояль разложен по сторонам", 0, 160, "%"))
+USUAL = {**PLAIN, "echo": 120, "wide": 160}                    # так звучит, пока ничего не трогали
+SETS = (("Как есть", "undo", {}), ("Концерт", "stage", {"space": "hall", "echo": 120, "length": 110, "bright": 12, "wide": 120}),
+        ("Мягко", "moon", {"space": "salon", "echo": 105, "bright": -55, "wide": 90}),
+        ("Чётко", "mic", {"space": "dry", "echo": 80, "bright": 30, "wide": 70}),
+        ("Далеко", "far", {"space": "church", "echo": 160, "length": 125, "bright": -30, "wide": 140}))
 
 
 def clean(raw):
     """Настройки из файла: чужое и испорченное не берём."""
-    out = dict(PLAIN)
+    out = dict(USUAL)
     if isinstance(raw, str) and raw in ROOMS:                 # так помещение хранили раньше
         out["space"] = raw
     if isinstance(raw, dict):
@@ -194,18 +194,6 @@ def mark(p, box, key, tone):
         line((3, 12), (21, 12))
         line((7, 8), (3, 12), (7, 16))
         line((17, 8), (21, 12), (17, 16))
-    elif key == "strings":
-        for y, a in ((6, 1.2), (12, 2.6), (18, 1.2)):
-            path = QPainterPath(QPointF(3, y))
-            path.cubicTo(8, y - 2.4 * a, 9, y + 2.4 * a, 12, y)
-            path.cubicTo(15, y - 2.4 * a, 16, y + 2.4 * a, 21, y)
-            p.drawPath(path)
-    elif key == "knock":
-        line((4, 18), (20, 18))
-        path = QPainterPath(QPointF(9, 18))
-        path.cubicTo(8, 9, 10, 5, 12, 5)
-        path.cubicTo(14, 5, 16, 9, 15, 18)
-        p.drawPath(path)
     elif key == "stage":
         line((3, 19), (21, 19))
         line((7, 19), (10, 5), (14, 5), (17, 19))
@@ -284,7 +272,7 @@ class Sounds(QWidget):
     def pull(self, x):
         key = self.held
         _, _, _, low, high, _ = next(one for one in LINES if one[0] == key)
-        box, usual = self.boxes()[f"line.{key}"], PLAIN[key]
+        box, usual = self.boxes()[f"line.{key}"], USUAL[key]
         value = low + max(0.0, min(1.0, (x - box.left()) / box.width())) * (high - low)
         value = usual if abs(value - usual) < (high - low) * .025 else round(value)       # у обычного значения лёгкая защёлка
         if value != self.look[key]:
@@ -303,7 +291,7 @@ class Sounds(QWidget):
             return self.pull(event.position().x())
         if kind == "listen":
             return self.heard.emit()
-        self.look = {**self.look, "space": name} if kind == "room" else {**PLAIN, **SETS[int(name)][2]}
+        self.look = {**self.look, "space": name} if kind == "room" else {**USUAL, **SETS[int(name)][2]}
         self.update()
         self.changed.emit(dict(self.look))
         self.heard.emit()
@@ -323,7 +311,7 @@ class Sounds(QWidget):
     def mouseDoubleClickEvent(self, event):
         key = self.at(event.position())
         if key and key.startswith("line."):
-            self.look[key[5:]] = PLAIN[key[5:]]
+            self.look[key[5:]] = USUAL[key[5:]]
             self.changed.emit(dict(self.look))
             self.update()
 
@@ -335,7 +323,7 @@ class Sounds(QWidget):
         from ..showcase import glass_lens
         p, boxes = painter(self), self.boxes()
         card(p, QRectF(self.rect()), 16)
-        text(p, QRectF(18, 12, 200, 30), "Звучание", 16, T["fg"], 800, True, LEFT)
+        text(p, QRectF(18, 12, 200, 30), "Настройка звука", 16, T["fg"], 800, True, LEFT)
         box = boxes["listen"]
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["ac2"] if self.hot == "listen" else T["ac"]))
@@ -353,7 +341,7 @@ class Sounds(QWidget):
             text(p, QRectF(box.left() + 2, box.bottom() - 21, box.width() - 40, 20), title, 12.5, T["fg" if on else "mu"], 700, align=LEFT)
             text(p, QRectF(box.right() - 42, box.bottom() - 21, 40, 20), f"{SPACES[key][0]:g} с".replace(".", ","), 11, T["mu"], 600, align=Qt.AlignRight | Qt.AlignVCenter)
         for n, (title, sign, look) in enumerate(SETS):
-            box, on = boxes[f"set.{n}"], {**PLAIN, **look} == self.look
+            box, on = boxes[f"set.{n}"], {**USUAL, **look} == self.look
             p.setPen(QPen(QColor(T["ac"]), 1.6) if on else Qt.NoPen)
             p.setBrush(QColor(T["line"]) if self.hot == f"set.{n}" else cool())
             p.drawRoundedRect(box.adjusted(.8, .8, -.8, -.8), 9, 9)
@@ -361,7 +349,7 @@ class Sounds(QWidget):
             text(p, box.adjusted(25, 0, -4, 0), title, 11.5, T["fg"], 700, align=LEFT)
         for key, title, _, low, high, unit in LINES:
             box, value = boxes[f"line.{key}"], self.look[key]
-            y, usual = box.center().y(), PLAIN[key]
+            y, usual = box.center().y(), USUAL[key]
             p.setPen(Qt.NoPen)
             p.setBrush(cool())
             p.drawRoundedRect(QRectF(16, y - 16, 32, 32), 9, 9)

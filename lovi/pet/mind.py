@@ -43,6 +43,7 @@ class Mind:
         self.mouse, self.rush, self.puffs, self.rested = None, 0.0, [], False
         # сценки: что играет, куда идёт ради неё, рост и полуширина героя, где человек тащит файл
         self.scene, self.errand, self.words, self.tall, self.half = None, None, None, 42.0, 17.0
+        self.let = False                 # стряхнули: этот файл ему не отдадут, пока его не отпустят
         self.drag, self.miss, self.fun, self.ask, self.facts = None, 0.0, 25.0, None, {}
 
     # --- мир ---
@@ -327,7 +328,9 @@ class Mind:
             self.words[1] -= d
             if self.words[1] <= 0:
                 self.words = None
-        if self.scene is None and self.drag and self.miss <= 0 and self.on is not None and self.st not in AWAY:
+        if self.drag is None:
+            self.let = False
+        if self.scene is None and self.drag and not self.let and self.miss <= 0 and self.on is not None and self.st not in AWAY:
             self.errand, self.scene = None, scenes.Hang(self)
         if self.scene is not None:
             now = self.scene

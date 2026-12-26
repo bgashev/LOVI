@@ -137,7 +137,7 @@ def score(key, balance, room, notes=None):
 
 
 def plain(keys, advised, room, mine="", notes=None):
-    """Обычный выбор для тех, кто не разбирается: {ключ: (место, значок, для чего, почему)}. Не больше четырёх-пяти."""
+    """Обычный выбор для тех, кто не разбирается: {ключ: (место, значок, для чего, почему)}. Не больше четырёх."""
     fits = [k for k in keys if k != mine and room(k) != "no"]
     out, taken = {}, {advised}
 
@@ -154,8 +154,6 @@ def plain(keys, advised, room, mine="", notes=None):
     heavy_ = [k for k in chat if weight(k) > weight(advised)]
     take(0, "bolt", "Быстрая", "Отвечает сразу, для простых просьб", sorted(light, key=lambda k: -score(k, 0, room(k), notes)))
     take(2, "wand", "Самая умная", "Длинные тексты и сложные вопросы, отвечает дольше", sorted(heavy_, key=lambda k: -score(k, 1, room(k), notes)))
-    take(3, "globe", "Казахский язык", "Пишет и переводит на казахский, русский и английский",
-         sorted((k for k in fits if k in catalog.KAZAKH), key=lambda k: (room(k) != "ok", -weight(k))))
     if mine and mine not in out and mine in keys:
         out[mine] = 4, "ok", "Твоя сейчас", "Модель, которая уже работает в LOVI AI"
     return out

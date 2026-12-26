@@ -49,13 +49,26 @@ def draw(p, kind, box, color):
         if kind == "prev":
             p.translate(24, 0)
             p.scale(-1, 1)
-        fill((6, 7), (14, 12), (6, 17))
-        line((18, 7), (18, 17))
-    elif kind == "loop":
-        line((6, 17), (4, 14), (4, 10), (7, 7), (18, 7))
-        line((15, 4), (18, 7), (15, 10))
-        line((18, 7), (20, 10), (20, 14), (17, 17), (6, 17))
-        line((9, 14), (6, 17), (9, 20))
+        fill((6.2, 6.8), (14.6, 12), (6.2, 17.2))
+        line((18.6, 6.4), (18.6, 17.6))
+    elif kind == "tone":                       # рояльная волна с ручкой: звук, который настраивают
+        line((4, 14), (4, 10))
+        line((8, 17), (8, 7))
+        line((12, 20), (12, 4))
+        line((16, 16), (16, 8))
+        line((20, 13), (20, 11))
+    elif kind == "loop":                       # две дуги со стрелками, углы скруглены
+        path = QPainterPath(QPointF(3.6, 11.4))
+        path.cubicTo(3.6, 8.4, 5.6, 6.6, 8.4, 6.6)
+        path.lineTo(19.6, 6.6)
+        path.moveTo(20.4, 12.6)
+        path.cubicTo(20.4, 15.6, 18.4, 17.4, 15.6, 17.4)
+        path.lineTo(4.4, 17.4)
+        p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
+        p.drawPath(path)
+        line((16.8, 3.6), (19.8, 6.6), (16.8, 9.6))
+        line((7.2, 14.4), (4.2, 17.4), (7.2, 20.4))
     elif kind in ("in", "out"):
         line((7, 12), (17, 12))
         if kind == "in":
@@ -85,17 +98,38 @@ def draw(p, kind, box, color):
         p.drawRoundedRect(QRectF(9, 3, 6, 11), 3, 3)
         p.drawArc(QRectF(6, 5, 12, 13), 180 * 16, 180 * 16)
         line((12, 18), (12, 21))
-    elif kind == "rec":
+    elif kind == "rec":                        # точка в кольце: запись, а не просто точка
+        p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
+        p.drawEllipse(QRectF(3.6, 3.6, 16.8, 16.8))
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(color))
-        p.drawEllipse(QRectF(6, 6, 12, 12))
-    elif kind == "mix":
-        for x, y in ((6, 9), (12, 15), (18, 7)):
-            line((x, 4), (x, 20))
-            p.drawEllipse(QRectF(x - 2.4, y - 2.4, 4.8, 4.8))
-    elif kind == "metro":
-        line((9, 20), (7, 6), (17, 6), (15, 20), (9, 20))
-        line((12, 16), (16, 7))
+        p.drawEllipse(QRectF(8, 8, 8, 8))
+    elif kind == "mix":                        # три фейдера: ручки сплошные, дорожка у ручки прервана
+        for x, y in ((5.4, 14.6), (12, 8), (18.6, 12.8)):
+            line((x, 3.8), (x, y - 4.2))
+            line((x, y + 4.2), (x, 20.2))
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(color))
+            p.drawRoundedRect(QRectF(x - 2.9, y - 1.9, 5.8, 3.8), 1.9, 1.9)
+    elif kind == "metro":                      # пирамидка с маятником и грузиком
+        path = QPainterPath(QPointF(9.3, 4.6))
+        path.cubicTo(9.6, 3.6, 10.2, 3.2, 11, 3.2)
+        path.lineTo(13, 3.2)
+        path.cubicTo(13.8, 3.2, 14.4, 3.6, 14.7, 4.6)
+        path.lineTo(18.5, 18.3)
+        path.cubicTo(18.9, 19.8, 18.1, 20.8, 16.6, 20.8)
+        path.lineTo(7.4, 20.8)
+        path.cubicTo(5.9, 20.8, 5.1, 19.8, 5.5, 18.3)
+        path.closeSubpath()
+        p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
+        p.drawPath(path)
+        line((6.8, 16), (17.2, 16))
+        line((11.4, 15.6), (18.6, 5.8))
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(color))
+        p.drawEllipse(QRectF(13.6, 7.6, 4.6, 4.6))
     elif kind == "notes":
         p.setPen(pen)
         p.setBrush(QColor(color))

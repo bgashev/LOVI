@@ -22,7 +22,7 @@ from .curtain import SLOW, Curtain
 from . import store as appstore
 from . import brush, convert, pdfmaker, photo, photoframe, stats, toolwork, viewers, voice, voiceparts
 from .screentext import glyphs
-from . import layershow
+from . import bgscan
 from .voicelayers import VoiceLayers
 from .brushview import Canvas
 from .compressor import Player
@@ -78,6 +78,7 @@ TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr
          ("disk", "Память", "Что занимает диск", "tool.disk"),
          ("timer", "Timer", "Выключить, сон, не спать", "tool.timer"),
          ("hotkey", "HotKey", "Одно нажатие, цепочка дел", "tool.hotkey"),
+         ("qwerty", "QWERTY", "Чинит раскладку сама", "tool.qwerty"),
          ("clicker", "Clicker", "Нажимает вместо тебя", "tool.clicker"),
          ("widget", "Widget", "Виджеты на рабочем столе", "tool.widget"),
          ("dock", "Dock", "Программы под рукой", "tool.dock"),
@@ -100,7 +101,8 @@ WORDS = {"bridge": "мост дроп телефон передать отпра
          "disk": "память диск место занято анализ большие файлы дубликаты очистка windirstat",
          "scanner": "сканер отсканировать скан документ бумага договор чек паспорт телефон камера pdf пдф сфотографировать лист camscanner",
          "timer": "таймер выключение выключить сон спать перезагрузка перезагрузить отбой не спать бодрствование кофеин caffeine",
-         "hotkey": "горячие клавиши хоткей hot key сценарий автоматизация макрос сочетание шорткат раскладка punto пунто ударение жирный зачеркнуть цепочка",
+         "hotkey": "горячие клавиши хоткей hot key сценарий автоматизация макрос сочетание шорткат сокращения ударение жирный зачеркнуть цепочка",
+         "qwerty": "раскладка qwerty йцукен punto switcher пунто свитчер опечатки ghbdtn не тот язык переключить клавиатура исправить слово",
          "clicker": "кликер автокликер кликать нажимать повторять мышь запись действий макрос робот рутина автоматизация clicker",
          "widget": "виджет виджеты рабочий стол часы календарь заметка погода html свой виджет widget",
          "dock": "док панель запуска ярлыки программы игры закрепить панель задач лаунчер launcher taskbar mac",
@@ -134,7 +136,7 @@ CATEGORIES = (
     ("video", "Видео", "", "", ("loader", "editor", "video", "record", "webcam", "viewplayer", "voice", "convert", "compress")),
     ("audio", "Аудио", "", "", ("loader", "audio", "voice", "analysis", "metro", "tuner", "notes", "dictate", "viewplayer", "convert", "compress")),
     ("photo", "Фото", "", "", ("viewphoto", "scanner", "vector", "viewcdr", "convert", "compress")),
-    ("other", "Прочее", "", "", ("viewpdf", "scanner", "bridge", "qr", "viewarchive", "viewtorrent", "touchpad", "disk", "timer", "hotkey", "clicker", "widget", "dock")))
+    ("other", "Прочее", "", "", ("viewpdf", "scanner", "bridge", "qr", "viewarchive", "viewtorrent", "touchpad", "disk", "timer", "hotkey", "qwerty", "clicker", "widget", "dock")))
 # не инструменты, но лежат рядом с ними
 EXTRA = (("bridge", "Drop", "Файлы между устройствами"),)
 PHOTO = tuple(pdfmaker.TYPES)
@@ -142,7 +144,7 @@ PHOTO = tuple(pdfmaker.TYPES)
 
 def suits(key, path):
     ext = os.path.splitext(path)[1].lower()
-    if key in ("qr", "record", "llm", "touchpad", "webcam", "disk", "metro", "tuner", "dictate", "timer", "hotkey", "clicker", "widget", "dock"):  # файлы с витрины не берут
+    if key in ("qr", "record", "llm", "touchpad", "webcam", "disk", "metro", "tuner", "dictate", "timer", "hotkey", "qwerty", "clicker", "widget", "dock"):  # файлы с витрины не берут
         return False
     if key in SOON:   # инструмент в разработке: файлы ему не предлагаем
         return False
@@ -1187,6 +1189,7 @@ class Studio(Page):
 
 class Cutout(Studio):
     """«Удалить фон»: фото на плашке с линзой «до и после», справа слои «Объект» и «Фон»."""
+    brewed = Signal(str, object)
     key, title, empty = "cutout", "Удалить фон", "Брось сюда фото"
     SIDE_VIEW = 1100  # до какого размера уменьшать для показа
     WIDE = photoframe.WIDE        # колонка «Слои»: та же, что у остальных режимов
@@ -1226,8 +1229,10 @@ class Cutout(Studio):
         self.view.touched.connect(self.hide_menus)
         self.view.bare = True
         self.handle = photoframe.Handle(self)
-        self.show_ = layershow.Show(self.view)      # «Слои»: пока нейросеть ищет человека, и когда он поднимается с фона
+        self.show_ = bgscan.Scan(self)         # сияние, пока нейросеть ищет человека, и «Дымка», когда фон уходит
         self.show_.over.connect(self.view.unveil)
+        self.brewed.connect(self.fly_away)
+        self.brewing = None
         self.tools = Tools(self.view)
         self.tools.layers.connect(self.toggle_layers)
         self.tools.hold.connect(self.view.hold)
@@ -1247,9 +1252,9 @@ class Cutout(Studio):
         self.bg.thumb = self.paint_back
         self.bg.opened.connect(lambda: self.open_layer(self.bg))
         self.obj.set_open(True, False)
-        self.edge = Slide("edge", "Край", -4, 4, 0)
+        self.edge = Slide("edge", "Край", -4, 4, -1)
         self.edge.setToolTip("Минус поджимает край и убирает кайму, плюс расширяет")
-        self.soft = Slide("soft", "Мягкость", -5, 5, 0)
+        self.soft = Slide("soft", "Мягкость", -5, 5, -1)
         self.soft.setToolTip("Минус делает край жёстче, плюс мягче")
         for slide in (self.edge, self.soft):
             slide.setParent(self.obj)
@@ -1833,21 +1838,13 @@ class Cutout(Studio):
                 self.small = (path, toolwork.load_picture(path, self.SIDE_VIEW)[0])
             image = self.small[1]
             after = subject = shape = None
+            if reveal and path in self.masks and self.show_.state == "run":
+                return self.brew(path, image)               # склейка в стороне: сияние не запинается
             if path in self.masks:
                 after = qpixmap(toolwork.compose(image, self.masks[path], **self.look(),
                                                  edits=self.edits.get(path)))
                 if path not in self.cutouts:
                     self.cutouts[path] = self.object_thumb(image, self.masks[path])
-            if after is not None and reveal and self.show_.state == "run":      # предмет поднимается с фото, фон тает
-                clear = qpixmap(toolwork.compose(image, self.masks[path], **{**self.look(), "back": "clear"},
-                                                 edits=self.edits.get(path)))
-                self.view.show_pair(self.view.before or qpixmap(image), after)
-                self.view.cut = 0.0
-                self.show_.finish(clear.toImage(), True, self.view.fitted(), self.view.finished_look())
-                self.view.think(False)
-                self.show_film()
-                self.write_notes()
-                return self.update()
             if after is not None and reveal:  # предмет: по нему идёт свет и пробегает блик
                 clear = toolwork.compose(image, self.masks[path], **{**self.look(), "back": "clear"},
                                          edits=self.edits.get(path))
@@ -1872,15 +1869,55 @@ class Cutout(Studio):
         self.write_notes()
         self.update()
 
+    def brew(self, path, image):
+        """Готовое считаем в своём потоке, фон улетит, когда оно будет: fly_away."""
+        if self.brewing == path:
+            return
+        self.brewing = path
+        mask, look, edits = self.masks[path], self.look(), self.edits.get(path)
+
+        def work():
+            try:
+                clear = toolwork.compose(image, mask, **{**look, "back": "clear"}, edits=edits)
+                after = clear if look["back"] == "clear" else toolwork.compose(image, mask, **look, edits=edits)
+                made = after, clear, self.object_small(image, mask)
+            except Exception:
+                made = None
+            try:
+                self.brewed.emit(path, made)
+            except RuntimeError:                            # инструмент уже закрыли
+                pass
+        threading.Thread(target=work, daemon=True).start()
+
+    def fly_away(self, path, made):
+        """Фон улетает, предмет остаётся."""
+        self.brewing = None
+        if not self.paths or self.paths[self.index] != path or path not in self.masks:
+            return
+        if made is None or self.show_.state != "run" or self.view.before is None:
+            self.unshow()
+            return self.show_at(self.index)
+        after, clear, small = made
+        self.cutouts[path] = qpixmap(small)
+        self.view.show_pair(self.view.before, qpixmap(after))
+        self.view.cut = 0.0
+        self.show_.finish(qpixmap(clear), self.view.finished_look())
+        self.view.think(False)
+        self.show_film()
+        self.write_notes()
+        self.update()
+
     def think(self, on):
-        """Пока нейросеть думает, фото лежит на стёклах; если анимации выключены — прежнее сияние по кромке."""
+        """Пока нейросеть думает, вокруг фото переливается сияние; если анимации выключены — прежнее сияние по кромке."""
         if on and not self.show_.playing and self.view.before is not None and self.view.after is None:
             self.view.zoom, self.view.pan = 1.0, QPointF()
             photo = self.view.before.toImage()
-            self.show_.setGeometry(self.view.rect())
-            self.view.veiled = self.show_.start(photo, self.view.fitted(), top=lambda: layershow.sketch(photo))
-        elif not on and self.show_.state == "run":
-            self.show_.stop()           # остановили или не вышло: фото ложится обратно
+            high = min(bgscan.UP, self.view.y())                # дыму есть куда подняться над фото
+            room = self.view.geometry().adjusted(-bgscan.MARGIN, -high, bgscan.MARGIN, bgscan.MARGIN).intersected(self.rect())
+            self.show_.setGeometry(room)
+            self.view.veiled = self.show_.start(photo, self.view.fitted().translated(QPointF(self.view.pos() - room.topLeft())))
+        elif not on and self.show_.state == "run" and self.brewing is None:
+            self.show_.stop()           # остановили или не вышло: сияние гаснет
         self.view.think(on and not self.show_.playing)
 
     def unshow(self):
@@ -1888,12 +1925,15 @@ class Cutout(Studio):
         self.view.veiled = False
 
     @staticmethod
-    def object_thumb(image, mask):
+    def object_small(image, mask):
         from PIL import Image
         small = image.convert("RGBA")
         small.thumbnail((160, 160))
         small.putalpha(mask.resize(small.size, Image.BILINEAR))
-        return qpixmap(small)
+        return small
+
+    def object_thumb(self, image, mask):
+        return qpixmap(self.object_small(image, mask))
 
     def status(self):
         if not self.loaded():
@@ -1967,7 +2007,6 @@ class Cutout(Studio):
         if self.work.running:
             word = "Убираю…" if caption == "Убираю фон" else caption
             self.go_btn.run(share, caption=f"{word} {share * 100:.0f}%")
-            self.show_.push(share)
         if self.ready_here() and self.view.after is None:
             self.show_at(self.index, True)
         else:
@@ -3717,7 +3756,7 @@ FULL = {"qr": ("qrscreen", "QrScreen"), "audio": ("soundlab.page", "SoundLab"), 
         "eraser": ("eraser", "EraserPage"), "record": ("screenrec.page", "RecordPage"),
         "llm": ("llm.page", "LlmPage"), "touchpad": ("touchpad.page", "TouchPadPage"),
         "webcam": ("phonecam.page", "PhoneCamPage"),
-        "disk": ("disk.page", "DiskPage"), "timer": ("timer.page", "TimerPage"), "hotkey": ("hotkey.page", "HotKeyPage"), "clicker": ("clicker.page", "ClickerPage"), "widget": ("widget.page", "WidgetPage"), "dock": ("dock.page", "DockPage"), "scanner": ("scan.page", "ScanPage"), "metro": ("metro.page", "MetroPage"), "tuner": ("tuner.page", "TunerPage"),
+        "disk": ("disk.page", "DiskPage"), "timer": ("timer.page", "TimerPage"), "hotkey": ("hotkey.page", "HotKeyPage"), "qwerty": ("hotkey.qwerty", "QwertyPage"), "clicker": ("clicker.page", "ClickerPage"), "widget": ("widget.page", "WidgetPage"), "dock": ("dock.page", "DockPage"), "scanner": ("scan.page", "ScanPage"), "metro": ("metro.page", "MetroPage"), "tuner": ("tuner.page", "TunerPage"),
         "dictate": ("dictate.page", "DictatePage"),
         "notes": ("notation.page", "NotesPage"),
         "viewpdf": ("office.pdfpage", "PdfPage"),
@@ -4413,7 +4452,31 @@ class Toolbox(QWidget):
 
     def root_top(self):
         """Верх блока «заголовок — папки», по центру между шапкой и полем поиска."""
-        return TOP + max(0, (self.height() - TOP - 96 - 256 - (pindock.HIGH + pindock.GAP if self.pins.dock.spots else 0)) // 2)
+        return TOP + max(0, (self.height() - TOP - 96 - 256 - round((pindock.HIGH + pindock.GAP) * self.shelf)) // 2)
+
+    shelf, shelf_anim = 0.0, None            # сколько места отдано полке: 0 — пустая, 1 — с инструментами
+
+    def make_room(self, smooth):
+        """Полка опустела или появилась: заголовок с папками плавно встаёт на новое место вместе со своими надписями."""
+        goal = float(bool(self.pins.dock.spots))
+        halt(self.shelf_anim)
+        self.shelf_anim = None
+        if self.shelf == goal:
+            return
+
+        def step(v):
+            self.shelf = v
+            top = self.root_top()
+            for card in self.shown() if root else ():
+                if card.home is not None:
+                    card.home = QPoint(card.home.x(), top + 86)
+                    card.move(card.home)
+            self.update()                    # заголовок и подсказку рисует сама витрина: без этого от них остаются обрывки
+        root = getattr(self, "sight", "") == "root" and not self.page
+        if smooth and root and self.isVisible() and not reduced_motion():
+            self.shelf_anim = animate(self, self.shelf, goal, 320, step, QEasingCurve.InOutCubic)
+        else:
+            step(goal)
 
     def hideEvent(self, event):
         self.land()

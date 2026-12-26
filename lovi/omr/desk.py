@@ -9,7 +9,7 @@ from PySide6.QtGui import QColor, QFontMetricsF, QLinearGradient, QPainter, QPai
 from PySide6.QtWidgets import QFileDialog, QWidget
 
 from .. import pace
-from .. import layers
+from .. import layers, softcode
 from ..phonecam import guide
 from ..studio import TOP, card, face, text
 from ..toolparts import painter
@@ -26,8 +26,9 @@ HINTS = {"page": ("page", "Наведи телефон на ноты"), "edges":
          "ok": ("ok", "Отлично, замри"), "next": ("next", "Снято. Клади следующую страницу"),
          "music": ("music", "Не вижу нотных линеек"), "close": ("closer", "Ближе к выделенному куску")}
 STEPS = (("scan", "Наведи камеру на код", "Телефон и компьютер в одной сети"),
-         ("shield", "Телефон предупредит о сайте", "Так и должно быть: сайт открывает твой компьютер"),
-         ("tap", "Нажми «Начать»", "И разреши телефон здесь"))
+         ("tap", "Нажми «Начать»", "Телефон спросит про камеру, разреши"),
+         ("shield", "Разреши телефон здесь", "Один раз. Снимки идут прямо на этот компьютер"))
+WARN = ("shield", "Телефон предупредит о сайте", "Нет интернета, и страницу открывает сам компьютер")          # без интернета второй шаг такой
 
 
 def ease(x):
@@ -129,7 +130,7 @@ class Desk(QWidget):
 
     def on_change(self):
         hub = self.session.hub
-        address = hub.url if hub else ""
+        address = self.session.link if hub else ""
         if address != getattr(self, "address", None):
             self.address, self.code = address, None
             if address:
@@ -153,7 +154,7 @@ class Desk(QWidget):
     def on_landed(self, page):
         self.scroll_to(page)
         if (self.session.phone or self.SHOW_FILES) and self.picked is None:      # снимок ложится на стёкла, а в ленту придёт уже прочитанным
-            self.flow.line = self.flow.line[-1:]            # PDF на полсотни страниц: на сцене только свежие, остальные уже в ленте
+            self.flow.line = self.flow.line[-2:]            # PDF на полсотни страниц: на сцене только свежие, остальные уже в ленте
             return self.flow.take(page, getattr(page, "shot", None), getattr(page, "corners", None))
         self.fly = (page, self.live_box(), time.monotonic())
         if not self.session.phone:
@@ -397,11 +398,11 @@ class Desk(QWidget):
         self.paint_plate(p, plate, now)
         y = plate.bottom() + 26
         problem = self.session.problem
-        text(p, QRectF(box.left(), y, box.width(), 34), problem or "Наведи камеру телефона на код", 25, T["fg"], 800, True)
+        text(p, QRectF(box.left(), y, box.width(), 34), problem or ("Наведи камеру телефона на код" if self.code else "Готовлю код"), 25, T["fg"], 800, True)
         y += 50
         wide = min(212.0, (box.width() - 24) / 3)
         x = box.center().x() - (3 * wide + 24) / 2
-        for n, (icon, title, note) in enumerate(self.STEPS):
+        for n, (icon, title, note) in enumerate((self.STEPS[0], WARN, self.STEPS[1]) if self.session.plain else self.STEPS):
             cell = QRectF(x + n * (wide + 12), y, wide, 104)
             born = ease((now - self.born - .12 - n * .09) / .5)
             p.save()
@@ -416,25 +417,15 @@ class Desk(QWidget):
             text(p, QRectF(cell.left() + 14, cell.top() + 54, wide - 26, 44), note, 11, T["mu"], 500, align=Qt.AlignLeft | Qt.AlignTop | Qt.TextWordWrap)
             p.restore()
         y += 118
-        if y + 40 <= self.height() - 70:
+        if self.session.plain and y + 40 <= self.height() - 70:
             self.pill(p, QRectF(box.center().x() - 124, y, 248, 38), "Телефон ругается на сайт?", "guide", "shield", active=active, quiet=True)
 
     picture = staticmethod(art.page)
 
     def paint_plate(self, p, box, now):
-        """Белая пластина с кодом; пока телефона нет, по ней проходит мягкий блик."""
+        """Светлая плашка с кодом."""
         plate, pad = self.plate(box)
         p.drawPixmap(QPointF(box.left() - pad, box.top() - pad), plate)
-        if not self.code:
-            return
-        p.save()
-        p.setClipPath(self.rounded(box, 30))
-        sweep = (now * .28) % 1.6 - .3
-        beam = QLinearGradient(box.left() + box.width() * (sweep - .2), box.top(), box.left() + box.width() * (sweep + .2), box.bottom())
-        for at, alpha in ((0, 0), (.5, .22), (1, 0)):
-            beam.setColorAt(at, tinted(T["ac"], alpha))
-        p.fillRect(box, beam)
-        p.restore()
 
     def plate(self, box):
         ratio, pad = self.devicePixelRatioF(), 30
@@ -450,19 +441,12 @@ class Desk(QWidget):
             p.setPen(Qt.NoPen)
             for grow, alpha in ((14, 8), (8, 14), (3, 22)):
                 p.setBrush(QColor(0, 0, 0, alpha))
-                p.drawRoundedRect(own.adjusted(-grow, -grow + 8, grow, grow + 8), 30 + grow, 30 + grow)
-            p.setBrush(QColor("#FFFFFF"))
-            p.drawRoundedRect(own, 30, 30)
+                p.drawRoundedRect(own.adjusted(-grow, -grow + 8, grow, grow + 8), 24 + grow, 24 + grow)
             if self.code:
-                cell = (own.width() - 26) / len(self.code)
-                path = QPainterPath()
-                path.setFillRule(Qt.WindingFill)
-                for y, row in enumerate(self.code):
-                    for x, dark in enumerate(row):
-                        if dark:        # чуть внахлёст: иначе между клетками видны волоски
-                            path.addRect(QRectF(own.left() + 13 + x * cell - .2, own.top() + 13 + y * cell - .2, cell + .4, cell + .4))
-                p.fillPath(path, QColor("#161412"))
+                softcode.plate(p, own, self.code, 24)
             else:
+                p.setBrush(QColor(softcode.PAPER))
+                p.drawRoundedRect(own, 24, 24)
                 art.sign(p, "wifi", QRectF(own.center().x() - 26, own.center().y() - 26, 52, 52), QColor("#C9C2B8"))
             p.end()
             self.plate_, self.plate_for = made, key
