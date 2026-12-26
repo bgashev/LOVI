@@ -49,6 +49,7 @@ from .shot import ShotCard
 from . import stats
 from . import dictate
 from .radar import Radar
+from .toolparts import DropZone
 from .toolbox import SOON, Toolbox
 from . import dropclip, dropspot, voiceparts
 from .depth import (IconButton, ModeRow, Poster, Stage, WIDE)
@@ -4818,9 +4819,17 @@ class Window(QWidget):
             self.island.raise_()
             self.raise_chrome()
             self.island.set_hunt(True)
+            self.warm_zones(True)
         elif engine.find_urls(data.text() or " ".join(u.toString() for u in data.urls())):
             event.acceptProposedAction()
             self.hot = True
+
+    def warm_zones(self, on):
+        """Пунктирная рамка открытого инструмента оживает, пока файл несут над окном: событий мыши у неё в это время нет."""
+        page = self.tools.page
+        for zone in page.findChildren(DropZone) if page else ():
+            if zone.isVisible() or not on:
+                zone.warm(on)
 
     def chat_page(self):
         """Открытый на экране чат LOVI AI или None."""
@@ -4842,6 +4851,7 @@ class Window(QWidget):
 
     def dragLeaveEvent(self, _):
         self.hot = False
+        self.warm_zones(False)
         if self.chat_page():
             self.chat_page().drop_fx.leave()
         self.phone_page.drag_leave()
@@ -4852,6 +4862,7 @@ class Window(QWidget):
     def dropEvent(self, event):
         data = event.mimeData()
         self.hot = False
+        self.warm_zones(False)
         files = local_files(data)
         if not self.radar.isHidden():
             self.radar.dropped(event.position(), files or dropclip.from_mime(data))
