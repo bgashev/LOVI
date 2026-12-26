@@ -395,6 +395,28 @@ class OnDesk(unittest.TestCase):
             app.processEvents()
             time.sleep(.004)
 
+    def test_sees_dock(self):
+        """Док для него преграда и опора: сквозь и позади не ходит, стоя наверху не проваливается."""
+        from PySide6.QtCore import QRectF
+        d = self.desk
+        d.pet_set(on=True)
+        pet = d.pet
+        room = pet.area.availableGeometry()
+        slab = QRectF(room.center().x() - 200, room.bottom() - 70, 400, 56)
+        bar = type("Bar", (), {"footprint": lambda _: slab})()
+        d.host.dock = type("Dock", (), {"bar": bar, "state": {"pos": "b"}})()
+        pet.look_around()
+        stand = next(w for w in pet.mind.walls if w.key == "dock")
+        self.assertAlmostEqual(stand.y + stand.h, pet.mind.floor.y, delta=1)
+        m = pet.mind
+        m.scene, m.on, m.x, m.y = None, m.floor, stand.x - 60, m.floor.y
+        m.dir, m.tx = 1, stand.x + stand.w + 60
+        m.go("walk", 9)
+        for _ in range(200):
+            m.step(.03)
+            self.assertFalse(m.hits(stand, m.x, m.y, -7, 12, 24) and m.on is m.floor, (m.x, m.y, m.st))
+        d.host.dock = None
+
     def test_let_out_change_and_hide(self):
         d = self.desk
         self.assertIsNone(d.pet)

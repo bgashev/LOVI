@@ -73,6 +73,11 @@ class Roam(QWidget):
             box = tile.geometry()
             if tile.isVisible() and whole.intersects(box):
                 walls.append(mind.Stand("wall", *self.units(box.x(), box.y()), *self.units(box.width(), box.height()), tile.title(), ident))
+        dock = getattr(getattr(self.desk, "host", None), "dock", None)
+        slab = dock.bar.footprint() if dock is not None and dock.bar is not None else None
+        if slab is not None and whole.intersects(slab.toAlignedRect()):     # док — такая же преграда, как виджет: обойти нельзя, залезть можно
+            low = room.bottom() + 1 if dock.state["pos"] == "b" else slab.bottom()
+            walls.append(mind.Stand("wall", *self.units(slab.x(), slab.y()), *self.units(slab.width(), max(slab.height(), low - slab.y())), "Dock", "dock"))
         icons = [mind.Stand("icon", *self.units(x, y), *self.units(w, h), "", key) for key, (x, y, w, h) in self.boxes
                  if whole.contains(QPoint(round(x + w / 2), round(y + h / 2))) and not any(s.x < (x + w / 2) / self.k < s.x + s.w and s.y < (y + h / 2) / self.k < s.y + s.h for s in walls)]
         self.mind.world(room.left() / self.k, room.top() / self.k, (room.right() + 1) / self.k, (room.bottom() + 1) / self.k, icons, walls)
