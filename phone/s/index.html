@@ -145,98 +145,91 @@ window.LOVI_AC = ac;
 if (secret.length < 16) { document.documentElement.classList.add("lone"); return; }
 window.LOVI = LoviPipe.phone({url: "wss://nszndchtspjtlravojda.supabase.co/realtime/v1/websocket?vsn=1.0.0&apikey=sb_publishable_vFF6GL8gdKPUewkIgUV8Zg_5EejLV1g", secret});})();</script><style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none}
-:root{--ac:#ff5c39;--ink:#0d0c0b;--fg:#f6f2ec;--mu:rgba(246,242,236,.62);--glass:rgba(16,14,13,.62);--edge:rgba(255,255,255,.12);--spring:cubic-bezier(.2,1.25,.35,1);--soft:cubic-bezier(.22,.8,.24,1)}
+:root{--ac:#ff5c39;--ink:#0d0c0b;--fg:#f6f2ec;--mu:rgba(246,242,236,.62);--soft:cubic-bezier(.22,.8,.24,1)}
 html,body{margin:0;height:100%;overflow:hidden;background:var(--ink);color:var(--fg);font:600 15px/1.35 -apple-system,system-ui,sans-serif;overscroll-behavior:none}
 #draw{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
-video{position:fixed;border-radius:26px;object-fit:cover}
-video{opacity:0;transition:opacity .6s}
+/* «Нить»: чёрный фон, белые слова, тонкая линия вокруг листа. Ни капсул, ни стекла */
+video{position:fixed;object-fit:cover;opacity:0;transition:opacity .6s;-webkit-mask:linear-gradient(transparent,#000 5% 95%,transparent);mask:linear-gradient(transparent,#000 5% 95%,transparent)}
 .live video{opacity:1}
-#fade{position:fixed;inset:0;pointer-events:none;background:radial-gradient(120% 40% at 50% 108%,color-mix(in srgb,var(--ac) 20%,transparent),transparent 70%)}
-svg{fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;display:block}
+svg{fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;display:block}
 button{border:0;font:inherit;color:inherit;background:none;padding:0;cursor:pointer}
-.glass{background:var(--glass);border:1px solid var(--edge);-webkit-backdrop-filter:blur(18px) saturate(1.3);backdrop-filter:blur(18px) saturate(1.3)}
-/* подсказка: капсула сама меняет ширину, строки сменяют друг друга */
-#hint{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 16px);transform:translateX(-50%);height:46px;border-radius:23px;overflow:hidden;transition:width .42s var(--spring),opacity .3s;opacity:0}
+button:disabled{opacity:.5}
+/* верх и низ */
+.bar{position:fixed;left:26px;right:26px;display:flex;justify-content:space-between;align-items:center;opacity:0;transition:opacity .5s .1s;font-weight:500;font-size:16px}
+.live .bar{opacity:1}
+#top{top:calc(env(safe-area-inset-top) + 6px);height:48px}
+#dock{bottom:calc(env(safe-area-inset-bottom) + 18px);height:72px;display:grid;grid-template-columns:1fr 72px 1fr}
+.key{min-width:44px;height:48px;display:grid;align-items:center;transition:opacity .25s,color .25s}
+.key:active{opacity:.5}
+#auto{justify-items:start;opacity:.5}
+#auto.on{opacity:1}
+#auto span{display:flex;align-items:center;gap:9px}
+#auto span::before{content:"";width:7px;height:7px;border-radius:50%;box-shadow:inset 0 0 0 1.5px currentColor;transition:background .25s,box-shadow .25s}
+#auto.on span::before{background:var(--ac);box-shadow:none}
+#done{justify-items:end;opacity:0;pointer-events:none}
+#done.on{opacity:1;pointer-events:auto}
+#torch{display:none;justify-self:end;justify-items:end}
+#torch svg{width:26px;height:26px}
+#torch.on{color:#ffd266}
+#shot{width:72px;height:72px;border-radius:50%;border:1.5px solid #fff;padding:6px;transition:transform .16s}
+#shot:active{transform:scale(.94)}
+#shot em{display:block;height:100%;border-radius:50%;background:#fff;transition:transform .3s var(--soft)}
+.busy #shot em{transform:scale(.8)}
+#count{position:relative;height:24px;font-variant-numeric:tabular-nums}
+/* подсказка: одно слово сменяет другое */
+#hint{position:fixed;left:0;right:0;bottom:calc(env(safe-area-inset-bottom) + 108px);height:26px;text-align:center;font-weight:500;font-size:17px;opacity:0;transition:opacity .3s;pointer-events:none}
 .live #hint{opacity:1}
-#hint div{position:absolute;left:0;top:0;height:46px;display:flex;align-items:center;gap:10px;padding:0 18px 0 14px;white-space:nowrap;transition:transform .42s var(--soft),opacity .26s,filter .26s}
-#hint div.in{transform:translateY(26px);opacity:0;filter:blur(6px)}
-#hint div.out{transform:translateY(-26px);opacity:0;filter:blur(6px)}
-#hint svg{width:22px;height:22px;color:var(--ac)}
-/* низ */
-#dock{position:fixed;left:0;right:0;bottom:calc(env(safe-area-inset-bottom) + 20px);display:grid;grid-template-columns:1fr auto 1fr;align-items:center;padding:0 22px;opacity:0;transform:translateY(30px);transition:opacity .5s .1s,transform .6s .1s var(--soft)}
-.live #dock{opacity:1;transform:none}
-#stack{position:relative;width:58px;height:78px;justify-self:start}
-#stack i{position:absolute;inset:0;border-radius:9px;background:#fff center/cover;box-shadow:0 6px 16px rgba(0,0,0,.4);transition:transform .5s var(--spring),opacity .3s}
-#stack b{position:absolute;right:-9px;top:-9px;min-width:24px;height:24px;padding:0 6px;border-radius:12px;background:var(--ac);color:#fff;font-size:13px;display:grid;place-items:center;transform:scale(0);transition:transform .4s var(--spring);z-index:3}
-#stack.some b{transform:scale(1)}
-#shot{position:relative;width:84px;height:84px;transition:transform .16s}
-#shot:active{transform:scale(.92)}
-#shot svg{position:absolute;inset:0;width:84px;height:84px;transform:rotate(-90deg)}
-#shot circle{stroke-width:4}
-#shot .way{stroke:rgba(255,255,255,.28)}
-#shot .go{stroke:var(--ac);stroke-dasharray:245;stroke-dashoffset:245;transition:stroke-dashoffset .12s linear}
-#shot em{position:absolute;inset:11px;border-radius:50%;background:#fff;transition:inset .3s var(--spring),background .3s}
-.busy #shot em{inset:24px;background:var(--ac)}
-#side{justify-self:end;display:flex;gap:10px}
-.key{width:52px;height:52px;border-radius:26px;display:grid;place-items:center;transition:transform .16s,background .25s,color .25s}
-.key:active{transform:scale(.9)}
-.key svg{width:24px;height:24px}
-.key.on{background:#ffd266;color:#1d1a17;border-color:transparent}
-#auto.on{background:var(--ac);color:#fff}
-#torch{display:none}
-#done{position:fixed;right:18px;top:calc(env(safe-area-inset-top) + 88px);height:44px;border-radius:22px;padding:0 18px;display:flex;align-items:center;gap:8px;opacity:0;transform:translateX(40px);pointer-events:none;transition:opacity .3s,transform .5s var(--spring)}
-#done.on{opacity:1;transform:none;pointer-events:auto}
-#done svg{width:20px;height:20px;color:var(--ac)}
-#flash{position:fixed;inset:0;background:#fff;opacity:0;pointer-events:none}
+#hint div,#count div{position:absolute;inset:0;white-space:nowrap;transition:transform .42s var(--soft),opacity .28s}
+#hint .in,#count .in{transform:translateY(14px);opacity:0}
+#hint .out,#count .out{transform:translateY(-14px);opacity:0}
 /* улетающая страница */
-.fly{position:fixed;border-radius:8px;background:#fff center/100% 100%;box-shadow:0 18px 50px rgba(0,0,0,.5);z-index:4;transform-origin:0 0}
+.fly{position:fixed;background:#fff center/100% 100%;box-shadow:0 18px 50px rgba(0,0,0,.5);z-index:4;transform-origin:0 0}
 /* переснять кусок */
-#fix{position:fixed;left:14px;right:14px;bottom:calc(env(safe-area-inset-bottom) + 122px);border-radius:26px;padding:12px;display:flex;gap:14px;align-items:center;opacity:0;transform:translateY(40px) scale(.96);pointer-events:none;transition:opacity .3s,transform .55s var(--spring)}
+#fix{position:fixed;left:0;right:0;bottom:calc(env(safe-area-inset-bottom) + 146px);padding:18px 26px;display:flex;gap:18px;align-items:center;background:rgba(13,12,11,.92);opacity:0;transform:translateY(24px);pointer-events:none;transition:opacity .3s,transform .5s var(--soft)}
 #fix.on{opacity:1;transform:none;pointer-events:auto}
-#fix .leaf{position:relative;flex:none;width:92px;height:126px;border-radius:10px;background:#fff center/100% 100%;overflow:hidden}
-#fix .leaf u{position:absolute;border-radius:6px;background:color-mix(in srgb,var(--ac) 34%,transparent);box-shadow:0 0 0 2px var(--ac);animation:beat 1.3s ease-in-out infinite}
+#fix .leaf{position:relative;flex:none;width:92px;height:126px;background:#fff center/100% 100%;overflow:hidden}
+#fix .leaf u{position:absolute;background:color-mix(in srgb,var(--ac) 28%,transparent);box-shadow:0 0 0 1.5px var(--ac);animation:beat 1.3s ease-in-out infinite}
 @keyframes beat{50%{opacity:.45}}
-#fix p{margin:0 0 4px;font-size:16px;font-weight:800}
-#fix span{display:block;color:var(--mu);font-size:13px;font-weight:500}
-#skip{margin-top:10px;height:36px;padding:0 16px;border-radius:18px;background:rgba(255,255,255,.12);font-size:13px}
+#fix p{margin:0 0 4px;font-size:17px;font-weight:600}
+#fix span{display:block;color:var(--mu);font-size:14px;font-weight:400}
+#skip{height:44px;font-size:15px;font-weight:500;color:var(--fg);text-decoration:underline;text-underline-offset:5px;text-decoration-color:rgba(255,255,255,.35)}
 /* начало */
-#hello{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;padding:28px;text-align:center;background:radial-gradient(110% 60% at 50% 105%,color-mix(in srgb,var(--ac) 26%,transparent),transparent 70%),var(--ink);transition:opacity .5s,transform .7s var(--soft);z-index:6}
-.live #hello{opacity:0;transform:scale(1.08);pointer-events:none}
-#hello h1{margin:0;font-size:26px;font-weight:850;letter-spacing:-.02em}
-#hello p{margin:0;color:var(--mu);font-weight:500;max-width:290px}
-#start{height:58px;padding:0 44px;border-radius:29px;background:var(--ac);color:#fff;font-size:17px;font-weight:800;box-shadow:0 12px 34px color-mix(in srgb,var(--ac) 45%,transparent);transition:transform .16s}
-#start:active{transform:scale(.95)}
-#art{width:190px;height:220px;color:var(--fg);animation:float 5s ease-in-out infinite}
-@keyframes float{50%{transform:translateY(-8px)}}
+#hello{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:28px;text-align:center;background:var(--ink);transition:opacity .5s;z-index:6}
+.live #hello{opacity:0;pointer-events:none}
+#hello h1{margin:14px 0 0;font-size:24px;font-weight:600;letter-spacing:-.015em}
+#hello p{margin:0;color:var(--mu);font-weight:400;font-size:16px;max-width:300px}
+#start,#more{margin-top:18px;height:54px;padding:0 42px;border-radius:27px;background:#fff;color:var(--ink);font-size:17px;font-weight:600;transition:transform .16s,opacity .2s}
+#start:active,#more:active{transform:scale(.96)}
+#art{width:170px;height:197px;color:var(--fg)}
 #beam{animation:scan 2.6s cubic-bezier(.5,0,.5,1) infinite alternate}
 @keyframes scan{from{transform:translateY(0)}to{transform:translateY(136px)}}
 #art .n{opacity:.25;animation:note 5.2s infinite}
 @keyframes note{0%,100%{opacity:.25}30%,62%{opacity:1}}
-#over{position:fixed;inset:0;display:none;place-content:center;justify-items:center;gap:12px;text-align:center;padding:30px;background:var(--ink);z-index:7}
-#over svg{width:64px;height:64px;color:var(--ac)}
-#over h1{margin:0;font-size:23px}#over p{margin:0;color:var(--mu);font-weight:500}
-#more{justify-self:center;margin-top:12px;height:48px;padding:0 26px;border-radius:24px;transition:transform .16s}
-#more:active{transform:scale(.95)}
+#over{position:fixed;inset:0;display:none;place-content:center;justify-items:center;gap:8px;text-align:center;padding:30px;background:var(--ink);z-index:7}
+#over svg{width:44px;height:44px;margin-bottom:10px}
+#over h1{margin:0;font-size:20px;font-weight:600}#over p{margin:0;color:var(--mu);font-weight:400;font-size:16px}
+/* снятые листы веером */
+#fan{position:relative;width:200px;height:150px;margin-bottom:22px;display:none}
+.shots #fan{display:block}.shots #over svg{display:none}
+#fan i{position:absolute;left:50px;top:0;width:100px;height:141px;background:#fff center/100% 100%;box-shadow:0 0 0 1px var(--ink),0 6px 20px #0009;animation:fan .7s .12s var(--soft) both}
+@keyframes fan{from{transform:none}}
 .gone #more{display:none}
 .dead #over{display:grid;animation:come .5s}
 @keyframes come{from{opacity:0}}
-@media (prefers-reduced-motion:reduce){#art,#beam,#art .n{animation:none}}
+@media (prefers-reduced-motion:reduce){#beam,#art .n,#fan i{animation:none}}
 </style><script>document.documentElement.style.setProperty('--ac', LOVI_AC)</script></head><body>
-<video id="view" playsinline muted autoplay></video><div id="fade"></div><canvas id="draw"></canvas>
-<div id="hint" class="glass"></div>
-<button id="done" class="glass"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Готово</button>
-<div id="fix" class="glass"><div class="leaf"></div><div><p id="fixt"></p><span>Наведи телефон ближе, чтобы этот кусок занял весь экран. Он сам встанет на своё место.</span><button id="skip">Оставить как есть</button></div></div>
-<div id="dock"><div id="stack"><b>0</b></div>
-<button id="shot" aria-label="Снять"><svg viewBox="0 0 84 84"><circle class="way" cx="42" cy="42" r="39"/><circle class="go" cx="42" cy="42" r="39"/></svg><em></em></button>
-<div id="side"><button id="torch" class="key glass" aria-label="Фонарик"><svg viewBox="0 0 24 24"><path d="M8 3h8l-1.6 5.2V20a1 1 0 0 1-1 1h-2.8a1 1 0 0 1-1-1V8.2zM8.6 6.5h6.8M12 12v2.4"/></svg></button>
-<button id="auto" class="key glass on" aria-label="Снимать самому"><svg viewBox="0 0 24 24"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M9 15.5l3-7 3 7M10 13.4h4"/></svg></button></div></div>
-<div id="flash"></div>
-<div id="hello"><svg id="art" viewBox="0 0 190 220"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--ac)" stop-opacity="0"/><stop offset="1" style="stop-color:var(--ac)" stop-opacity=".55"/></linearGradient><clipPath id="c"><rect x="24" y="16" width="142" height="188" rx="18"/></clipPath></defs>
-<rect x="24" y="16" width="142" height="188" rx="18" fill="rgba(255,255,255,.06)" stroke="rgba(255,255,255,.22)" stroke-width="1.5"/>
+<video id="view" playsinline muted autoplay></video><canvas id="draw"></canvas>
+<div id="top" class="bar"><button id="auto" class="key on" aria-label="Снимать самому"><span>Авто</span></button><button id="done" class="key">Готово</button></div>
+<div id="hint"></div>
+<div id="fix"><div class="leaf"></div><div><p id="fixt"></p><span>Наведи телефон ближе, чтобы этот кусок занял весь экран. Он сам встанет на своё место.</span><button id="skip">Оставить как есть</button></div></div>
+<div id="dock" class="bar"><div id="count"></div><button id="shot" aria-label="Снять"><em></em></button>
+<button id="torch" class="key" aria-label="Фонарик"><svg viewBox="0 0 24 24"><path d="M8 3.500h8l-1.600 5V20a.8.8 0 0 1-.8.8h-3.200a.8.8 0 0 1-.8-.8V8.500zM8.500 6.500h7M12 12v2"/></svg></button></div>
+<div id="hello"><svg id="art" viewBox="0 0 190 220"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--ac)" stop-opacity="0"/><stop offset="1" style="stop-color:var(--ac)" stop-opacity=".55"/></linearGradient><clipPath id="c"><rect x="24" y="16" width="142" height="188" rx="2"/></clipPath></defs>
+<rect x="24" y="16" width="142" height="188" rx="2" fill="rgba(255,255,255,.06)" stroke="rgba(255,255,255,.22)" stroke-width="1.5"/>
 <g class="n"><rect x="44" y="38" width="26" height="26" rx="8" style="fill:var(--ac)" stroke="none"/></g><g stroke="currentColor" stroke-width="4"><g class="n" style="animation-delay:.1s"><path d="M82 46h52"/></g><g class="n" style="animation-delay:.2s"><path d="M82 57h34"/></g><g class="n" style="animation-delay:0.40s"><path d="M46 84h98"/></g><g class="n" style="animation-delay:0.65s"><path d="M46 97h98"/></g><g class="n" style="animation-delay:0.90s"><path d="M46 110h60"/></g><g class="n" style="animation-delay:1.15s"><path d="M46 123h98"/></g><g class="n" style="animation-delay:1.40s"><path d="M46 136h98"/></g></g><g class="n" style="animation-delay:1.7s" stroke-width="2"><rect x="46" y="152" width="44" height="34" rx="6"/><path d="M50 180l12-14 9 9 6-5 9 10"/></g><g class="n" style="animation-delay:1.8s" style="stroke:var(--ac)" stroke-width="2.6"><path d="M104 178c8-20 12-20 12-6s6 8 10-2 6 8 16 2"/></g><g clip-path="url(#c)"><g id="beam"><rect x="24" y="4" width="142" height="40" fill="url(#g)" stroke="none"/><path d="M24 44h142" style="stroke:var(--ac)" stroke-width="2.5"/></g></g>
-<g style="stroke:var(--ac)" stroke-width="4"><path d="M10 34V20A16 16 0 0 1 26 4h14M150 4h14a16 16 0 0 1 16 16v14M180 186v14a16 16 0 0 1-16 16h-14M40 216H26a16 16 0 0 1-16-16v-14"/></g></svg>
+</svg>
 <h1>Сканер</h1><p id="why">Положи лист на стол и наведи телефон. Снимать буду сам, как только лист станет чётким.</p><button id="start">Начать</button></div>
-<div id="over"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><h1 id="overt"></h1><p id="overn"></p><button id="more" class="glass">Снять ещё</button></div>
+<div id="over"><div id="fan"></div><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><h1 id="overt"></h1><p id="overn"></p><button id="more">Снять ещё</button></div>
 <script type="text/plain" id="eye">
 "use strict";
 /* Глаз телефона: где в кадре лист. Та же сеть, что lovi/omr/leaf.py на компьютере, и те же проверки ответа:
@@ -302,7 +295,7 @@ if (typeof importScripts === "function") {
 "use strict";
 if (!window.LOVI) throw 0;
 const $ = id => document.getElementById(id), body = document.body, view = $("view");
-const small = document.createElement("canvas"), sx = small.getContext("2d", {alpha:false});
+const shots = [], small = document.createElement("canvas"), sx = small.getContext("2d", {alpha:false});
 const draw = $("draw"), dx = draw.getContext("2d");
 let id; try { id = localStorage.getItem("lovicam"); } catch (e) {}
 if (!id) { id = Math.random().toString(36).slice(2) + Date.now().toString(36); try { localStorage.setItem("lovicam", id); } catch (e) {} }
@@ -318,16 +311,17 @@ const I = {
   ok:'<path d="M5 12.5l4.500 4.500L19 7.500"/>', next:'<path d="M5 12h13M13 6.500l5.500 5.500-5.500 5.500"/>', music:'<path d="M9 18V6l10-2v12"/><circle cx="6.500" cy="18" r="2.500"/><circle cx="16.500" cy="16" r="2.500"/>', wait:'<circle cx="12" cy="12" r="8.500"/><path d="M12 7.500V12l3 2"/>'};
 const W = {page:["page","Наведи на лист"], edges:["page","Нужен весь лист в кадре"], closer:["closer","Чуть ближе"], back:["back","Отодвинься: край обрезан"], dark:["dark","Темно, включи свет"], blur:["blur","Ловлю резкость"], hold:["hold","Держи ровно"], ok:["ok","Отлично, замри"], next:["next","Снято. Следующая страница"], music:["music","Не вижу листа"], close:["closer","Ближе к выделенному куску"], shake:["hold","Смазалось. Замри на секунду"], wait:["wait","Разреши телефон на компьютере"], lost:["wait","Ищу компьютер"], far:["wait","Не нахожу компьютер. Проверь, что Wi-Fi один"], send:["ok","Отправляю"]};
 let said = "", saidAt = 0, pending = null;
+function swap(box, text) {  // старая строка уходит вверх, новая приходит снизу
+  const line = document.createElement("div"); line.className = "in"; line.textContent = text;
+  box.querySelectorAll("div").forEach(old => { old.className = "out"; setTimeout(() => old.remove(), 420); });
+  box.append(line); line.offsetWidth; line.className = "";
+}
 function hint(key) {
   if (key === said) { pending = null; return; }
   const now = performance.now();
   // подсказка не мельтешит: новая ждёт, пока прошлую успеют прочесть
   if (now - saidAt < 650) { pending = key; return; }
-  said = key; saidAt = now; pending = null;
-  const box = $("hint"), [icon, text] = W[key], line = document.createElement("div");
-  line.className = "in"; line.innerHTML = '<svg viewBox="0 0 24 24">' + I[icon] + "</svg>" + text;
-  box.querySelectorAll("div").forEach(old => { old.className = "out"; setTimeout(() => old.remove(), 420); });
-  box.append(line); box.style.width = line.offsetWidth + "px"; line.offsetWidth; line.className = "";
+  said = key; saidAt = now; pending = null; swap($("hint"), W[key][1]);
 }
 setInterval(() => pending && hint(pending), 120);
 
@@ -335,7 +329,7 @@ setInterval(() => pending && hint(pending), 120);
 let F = [0, 0, 1, 1];
 function fit() {  // кадр виден целиком: человеку важно, влез ли лист
   const vw = view.videoWidth, vh = view.videoHeight; if (!vw) return;
-  const up = 76, low = 128, room = innerHeight - up - low, k = Math.min((innerWidth - 12) / vw, room / vh), w = vw * k, h = vh * k;
+  const safe = $("top").getBoundingClientRect().top || 0, up = safe + 48, low = 142 + Math.max(0, safe - 6) * .6, room = innerHeight - up - low, k = Math.min(innerWidth / vw, room / vh), w = vw * k, h = vh * k;
   F = [(innerWidth - w) / 2, up + (room - h) / 2, w, h];
   Object.assign(view.style, {left:F[0] + "px", top:F[1] + "px", width:w + "px", height:h + "px"});
 }
@@ -343,17 +337,13 @@ addEventListener("resize", fit); view.addEventListener("resize", fit); view.addE
 const place = p => [F[0] + p[0] * F[2], F[1] + p[1] * F[3]];
 const mix = (a, b, k) => a + (b - a) * k;
 const accent = getComputedStyle(document.documentElement).getPropertyValue("--ac").trim();
-function rounded(q, r) {
-  dx.beginPath();
-  for (let i = 0; i < 4; i++) {
-    const a = q[(i + 3) % 4], b = q[i], c = q[(i + 1) % 4], la = Math.hypot(a[0]-b[0], a[1]-b[1]) || 1, lc = Math.hypot(c[0]-b[0], c[1]-b[1]) || 1, ra = Math.min(r, la / 3), rc = Math.min(r, lc / 3);
-    const s = [b[0] + (a[0]-b[0]) / la * ra, b[1] + (a[1]-b[1]) / la * ra], e = [b[0] + (c[0]-b[0]) / lc * rc, b[1] + (c[1]-b[1]) / lc * rc];
-    i ? dx.lineTo(...s) : dx.moveTo(...s); dx.quadraticCurveTo(...b, ...e);
-  }
-  dx.closePath();
+const trace = (q, on) => { on || dx.beginPath(); q.forEach((p, i) => i ? dx.lineTo(...p) : dx.moveTo(...p)); dx.closePath(); };
+function thread(q, share) {  // первая доля обхода листа
+  const L = q.map((p, i) => Math.hypot(q[(i + 1) % 4][0] - p[0], q[(i + 1) % 4][1] - p[1])); let left = share * (L[0] + L[1] + L[2] + L[3]);
+  dx.beginPath(); dx.moveTo(...q[0]);
+  for (let i = 0; i < 4 && left > 0; i++) { const k = Math.min(1, left / (L[i] || 1)), b = q[(i + 1) % 4]; dx.lineTo(mix(q[i][0], b[0], k), mix(q[i][1], b[1], k)); left -= L[i]; }
+  dx.stroke();
 }
-// свечение слоями: размытая тень на весь экран роняла телефону кадры
-function glow(width) { const was = dx.globalAlpha; for (const [wide, light] of [[26, .07], [16, .12], [9, .22]]) { dx.globalAlpha = was * light; dx.lineWidth = width + wide; dx.stroke(); } dx.globalAlpha = was; dx.lineWidth = width; dx.stroke(); }
 let before = 0, gone = -9999;
 /* «Магнит»: без листа уголки дышат посередине, нашёлся — с пружиной садятся на него и дальше едут следом. */
 function idle(now) { const b = Math.sin(now / 420) * .012, x = .23 - b, y = .23 - b; return [[x, y], [1 - x, y], [1 - x, 1 - y], [x, 1 - y]]; }
@@ -372,34 +362,26 @@ function paint(now) {
   if (draw.width !== Math.round(w * k)) { draw.width = Math.round(w * k); draw.height = Math.round(h * k); }
   dx.setTransform(k, 0, 0, k, 0, 0); dx.clearRect(0, 0, w, h);
   shownShare = mix(shownShare, share, 1 - Math.pow(.8, dt));
-  document.querySelector("#shot .go").style.strokeDashoffset = 245 * (1 - shownShare);
   if (!allowed || fixing || resting) { quad = null; caught = grip = 0; return; }
   if (goal && !caught) caught = now; else if (!goal) { if (caught) gone = now; caught = 0; }
   const fresh = caught && now - caught < 480 && caught - gone > 1200;           // «магнит» — только когда листа давно не было
   if (goal) pull(ahead(now), ms / 1000, fresh ? 300 : 420, fresh ? 24 : 41); else pull(idle(now), ms / 1000, 26, 10.2);
   grip = mix(grip, goal ? 1 : 0, 1 - Math.pow(goal ? .86 : .92, dt));
-  const q = quad.map(place), round = 16, pop = fresh ? 1 + .5 * Math.sin(Math.PI * Math.min(1, (now - caught) / 330)) : 1;
-  dx.save(); dx.beginPath(); dx.roundRect ? dx.roundRect(F[0], F[1], F[2], F[3], 26) : dx.rect(...F); dx.clip();
-  if (grip > .02) { dx.fillStyle = `rgba(8,7,6,${.42 * grip})`; dx.beginPath(); dx.rect(...F); q.slice().reverse().forEach((p, i) => i ? dx.lineTo(...p) : dx.moveTo(...p)); dx.closePath(); dx.fill("evenodd"); }
-  dx.lineJoin = dx.lineCap = "round"; dx.globalAlpha = grip;
-  // по мере готовности линия цвета программы обегает лист
-  if (shownShare > .01) {
-    let len = 0; for (let i = 0; i < 4; i++) len += Math.hypot(q[i][0]-q[(i+1)%4][0], q[i][1]-q[(i+1)%4][1]);
-    rounded(q, round); dx.setLineDash([len * shownShare, len]); dx.strokeStyle = accent;
-    glow(5); dx.setLineDash([]);
-  }
-  // уголки
-  dx.globalAlpha = .75 + .25 * grip; dx.lineWidth = 5 * pop; dx.strokeStyle = "#fff";
-  for (let i = 0; i < 4; i++) {
-    const b = q[i], a = q[(i+3)%4], c = q[(i+1)%4], f = (t, l) => { const d = Math.hypot(t[0]-b[0], t[1]-b[1]) || 1; return [b[0] + (t[0]-b[0]) / d * l, b[1] + (t[1]-b[1]) / d * l]; };
-    dx.beginPath(); dx.moveTo(...f(a, 30)); dx.lineTo(...f(a, round)); dx.quadraticCurveTo(...b, ...f(c, round)); dx.lineTo(...f(c, 30)); dx.stroke();
-  }
-  dx.globalAlpha = grip;
-  // пока снимок летит на компьютер, по листу идёт луч
+  const q = quad.map(place), cx = (q[0][0] + q[2][0]) / 2, cy = (q[0][1] + q[2][1]) / 2, off = 5 + 24 * (1 - grip) ** 2;
+  dx.save(); dx.beginPath(); dx.rect(...F); dx.clip();
+  if (grip > .02) { dx.fillStyle = `rgba(8,7,6,${.36 * grip})`; dx.beginPath(); dx.rect(...F); trace(q.slice().reverse(), true); dx.fill("evenodd"); }
+  const out = q.map(p => { const d = Math.hypot(p[0] - cx, p[1] - cy) || 1; return [p[0] + (p[0] - cx) / d * off, p[1] + (p[1] - cy) / d * off]; });      // нить затягивается вокруг листа
+  const fade = sweep >= 0 ? Math.max(0, 1 - sweep * 3) : 1;
+  dx.lineJoin = "miter"; dx.lineCap = "butt"; dx.globalAlpha = grip * fade * .7; dx.lineWidth = 1; dx.strokeStyle = "#fff"; trace(out); dx.stroke();
+  if (shownShare > .01) { dx.globalAlpha = grip * fade; dx.lineWidth = 2.5; dx.strokeStyle = accent; thread(out, shownShare); }
+  // снято: по листу сверху вниз идёт линия, за ней бумага светлеет
   if (sweep >= 0) {
-    sweep = Math.min(1, sweep + .028 * dt);
-    const y = sweep, l = [mix(q[0][0], q[3][0], y), mix(q[0][1], q[3][1], y)], r = [mix(q[1][0], q[2][0], y), mix(q[1][1], q[2][1], y)];
-    dx.strokeStyle = accent; dx.beginPath(); dx.moveTo(...l); dx.lineTo(...r); glow(4);
+    sweep = Math.min(1, sweep + .026 * dt);
+    const soft = sweep * sweep * (3 - 2 * sweep), at = y => [[mix(q[0][0], q[3][0], y), mix(q[0][1], q[3][1], y)], [mix(q[1][0], q[2][0], y), mix(q[1][1], q[2][1], y)]], [l, r] = at(soft), [a, b] = at(Math.max(0, soft - .14));
+    dx.globalAlpha = .26 * grip; dx.fillStyle = "#fff"; trace([q[0], q[1], r, l]); dx.fill();
+    const tail = dx.createLinearGradient(0, a[1], 0, l[1]); tail.addColorStop(0, accent + "00"); tail.addColorStop(1, accent + "80");
+    dx.globalAlpha = grip; dx.fillStyle = tail; trace([a, b, r, l]); dx.fill();
+    dx.strokeStyle = "#fff"; dx.lineWidth = 1.5; dx.beginPath(); dx.moveTo(...l); dx.lineTo(...r); dx.stroke();
     if (sweep >= 1) sweep = -1;
   }
   dx.globalAlpha = 1; dx.restore();
@@ -549,7 +531,6 @@ async function burst() {
 }
 async function take() {
   shooting = true; body.classList.add("busy"); share = 1;
-  $("flash").animate([{opacity:.0}, {opacity:.75, offset:.25}, {opacity:0}], {duration:320, easing:"ease-out"});
   if (navigator.vibrate) navigator.vibrate(18);
   sweep = 0; const mine = eye && !fixing ? mark || goal : null;      // контур того мига, когда снимали
   try {
@@ -580,23 +561,21 @@ function rest() { shooting = false; share = still = doubt = 0; can = calm = fals
 
 /* ---------- страница снята: летит в стопку ---------- */
 function landed(m) {
-  rest(); pages = m.n; if (resting) return;
-  const stack = $("stack"), to = stack.getBoundingClientRect(), fly = document.createElement("div"), pic = new Image();
+  rest(); pages = m.n; shots.push(m.img); if (shots.length > 3) shots.shift(); if (resting) return;
+  const to = $("count").getBoundingClientRect(), fly = document.createElement("div"), pic = new Image();
   fly.className = "fly"; fly.style.backgroundImage = `url(${m.img})`; body.append(fly);
   pic.onload = () => {      // лист отрывается от стола, выпрямляется и летит в стопку
     const k = Math.min(F[2] * .8 / pic.width, F[3] * .8 / pic.height), w = pic.width * k, h = pic.height * k, x = F[0] + (F[2] - w) / 2, y = F[1] + (F[3] - h) / 2;
     Object.assign(fly.style, {left:x + "px", top:y + "px", width:w + "px", height:h + "px"});
-    const from = quad && goal ? skew(w, h, quad.map(place).map(p => [p[0] - x, p[1] - y])) : "scale(.92)", z = to.width / w;
-    fly.animate([{transform:from, opacity:quad && goal ? 1 : 0, easing:"cubic-bezier(.3,.9,.3,1)"}, {transform:"none", opacity:1, offset:.5}, {transform:"none", offset:.6, easing:"cubic-bezier(.55,0,.2,1)"},
-      {transform:`translate(${to.left - x}px,${to.top - y}px) scale(${z},${to.height / h}) rotate(-4deg)`}], {duration:860, fill:"forwards"});
+    const from = quad && goal ? skew(w, h, quad.map(place).map(p => [p[0] - x, p[1] - y])) : "scale(.92)", z = 34 / w;
+    fly.animate([{transform:from, opacity:quad && goal ? 1 : 0, easing:"cubic-bezier(.3,.9,.3,1)"}, {transform:"none", opacity:1, offset:.5}, {transform:"none", opacity:1, offset:.6, easing:"cubic-bezier(.55,0,.2,1)"}, {opacity:1, offset:.9},
+      {transform:`translate(${to.left - x}px,${to.top - y - 14}px) scale(${z})`, opacity:0}], {duration:860, fill:"forwards"});
   };
   pic.src = m.img;
   setTimeout(() => {
     fly.remove();
-    const leaf = document.createElement("i"); leaf.style.backgroundImage = `url(${m.img})`; stack.append(leaf);
-    const all = [...stack.querySelectorAll("i")]; while (all.length > 3) all.shift().remove();
-    all.forEach((e, i) => { const deep = all.length - 1 - i; e.style.transform = `translate(${deep * 4}px,${-deep * 4}px) rotate(${deep * 4 - 3}deg)`; });
-    stack.className = "some"; stack.querySelector("b").textContent = pages; $("done").classList.add("on");
+    swap($("count"), pages + " " + (pages % 10 === 1 && pages % 100 !== 11 ? "страница" : pages % 10 > 1 && pages % 10 < 5 && (pages % 100 < 10 || pages % 100 > 20) ? "страницы" : "страниц"));
+    $("done").classList.add("on");
     if (navigator.vibrate) navigator.vibrate(8);
   }, 850);
 }
@@ -643,7 +622,10 @@ function got(m) {
   else if (m.t === "gone") { allowed = false; tell({t:"hello", id, touch:true}); }
 }
 const END = ["Готово", "Страницы на компьютере. Телефон можно убрать."];
-function cover(title, note, icon = "ok") { $("overt").textContent = title; $("overn").textContent = note; document.querySelector("#over svg").innerHTML = I[icon]; body.classList.add("dead"); }
+function cover(title, note, icon = "ok") { $("overt").textContent = title; $("overn").textContent = note; document.querySelector("#over svg").innerHTML = I[icon]; body.classList.add("dead");
+  body.classList.toggle("shots", icon === "ok" && shots.length > 0); const fan = $("fan"), mid = (shots.length - 1) / 2; fan.innerHTML = "";
+  shots.forEach((img, i) => { const leaf = document.createElement("i"); leaf.style.backgroundImage = `url(${img})`; leaf.style.transform = `translateX(${(i - mid) * 38}px) rotate(${(i - mid) * 5}deg)`; fan.append(leaf); });
+}
 function dark() {  // камера и фонарик гаснут, телефону можно спать
   if (view.srcObject) view.srcObject.getTracks().forEach(t => t.stop());
   view.srcObject = null; torch = false; $("torch").classList.remove("on"); goal = mark = speed = odd = null; trail = [];
