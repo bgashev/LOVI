@@ -160,21 +160,46 @@ function alike(a, b) {  // одна ли это картинка: у части 
   let ab = 0, aa = 0, bb = 0; for (let i = 0; i < n; i++) { const x = d[i * 4 + 1] - ma, y = d[(i + n) * 4 + 1] - mb; ab += x * y; aa += x * x; bb += y * y; }
   return aa < n * 40 ? null : bb > 0 && ab / Math.sqrt(aa * bb) > .9;
 }
-let sheet = null;
+let sheet = null, roll = [];
+function seek(bmp) {  // углы листа на картинке, в её долях
+  const side = bmp.width > bmp.height, [w, h, l, t] = side ? place(bmp.height, bmp.width) : place(bmp.width, bmp.height);
+  if (!sheet) { sheet = new OffscreenCanvas(WIDE, HIGH).getContext("2d", {willReadFrequently:true, alpha:false}); sheet.imageSmoothingQuality = "high"; }
+  sheet.setTransform(1, 0, 0, 1, 0, 0); sheet.fillStyle = "rgb(114,114,114)"; sheet.fillRect(0, 0, WIDE, HIGH);
+  if (side) { sheet.translate(l, t + h); sheet.rotate(-Math.PI / 2); sheet.drawImage(bmp, 0, 0, h, w); } else sheet.drawImage(bmp, l, t, w, h);
+  let q = look(sheet.getImageData(0, 0, WIDE, HIGH).data);
+  if (q) { q = q.map(p => [(p[0] + .5 - l) / w, (p[1] + .5 - t) / h]); if (side) q = order(q.map(p => [1 - p[1], p[0]])); }
+  return q;
+}
+/* Серия снимка живёт здесь, экран её не ждёт. Полных кадров держим три: самый чёткий, тот, что лучше всех его дополняет,
+   и место для следующего. Рамку ищем на самом выбранном кадре: дёрнул рукой, и прежняя уже не про него. */
+const total = a => { const b = a.slice().sort((x, y) => x - y); return b[2] + b[3] + b[4] + b[5]; };
+const adds = (a, b) => a.reduce((s, v, i) => s + Math.max(0, v / Math.max(1, b[i]) - 1.6), 0);      // где a заметно резче b
+async function series({shot, w, h, q, first, last}) {
+  if (first) roll = [];
+  if (shot) {
+    const one = roll[2] || {ctx:new OffscreenCanvas(w, h).getContext("2d", {willReadFrequently:true, alpha:false})};
+    try { one.ctx.drawImage(shot, 0, 0, w, h); } finally { shot.close(); }
+    one.marks = tiles(one.ctx, w, h, q); roll[2] = one;
+    const [best, ...rest] = roll.filter(Boolean).sort((a, b) => total(b.marks) - total(a.marks));
+    rest.sort((a, b) => adds(b.marks, best.marks) - adds(a.marks, best.marks));
+    roll = [best, rest[0], rest[1]];
+  }
+  if (!last) return postMessage({series:true});
+  const [best, more] = roll, pack = async (one, quality) => (await one.ctx.canvas.convertToBlob({type:"image/jpeg", quality})).arrayBuffer();
+  const out = {q:seek(best.ctx.canvas), jpg:await pack(best, .92), more:more && adds(more.marks, best.marks) > .5 ? await pack(more, .9) : null};
+  roll.forEach(one => { if (one) one.ctx.canvas.width = one.ctx.canvas.height = 0; }); roll = [];      // iPhone держит память холстов до последнего
+  postMessage({series:out}, out.more ? [out.jpg, out.more] : [out.jpg]);
+}
 if (typeof importScripts === "function") {
   mind = wakeMind(Uint8Array.from(atob(LEAF), c => c.charCodeAt(0)));
   onmessage = async e => {
+    if (e.data.series) return series(e.data).catch(() => { roll = []; postMessage({series:null}); });
     let {bmp, send, raw, w:wide, h:high} = e.data;
     if (raw) {      // кадр пришёл целиком: уменьшаем здесь, экран в это время свободен
       let mine = null; try { mine = await createImageBitmap(raw, {resizeWidth:wide, resizeHeight:high, resizeQuality:"medium"}); } catch (x) {} raw.close();
       if (bmp) { postMessage({same:!!mine && alike(bmp, mine)}); if (mine) mine.close(); } else if (mine) bmp = mine; else return postMessage({same:false, lost:true});
     }
-    const side = bmp.width > bmp.height, [w, h, l, t] = side ? place(bmp.height, bmp.width) : place(bmp.width, bmp.height);
-    if (!sheet) { sheet = new OffscreenCanvas(WIDE, HIGH).getContext("2d", {willReadFrequently:true, alpha:false}); sheet.imageSmoothingQuality = "high"; }
-    sheet.setTransform(1, 0, 0, 1, 0, 0); sheet.fillStyle = "rgb(114,114,114)"; sheet.fillRect(0, 0, WIDE, HIGH);
-    if (side) { sheet.translate(l, t + h); sheet.rotate(-Math.PI / 2); sheet.drawImage(bmp, 0, 0, h, w); } else sheet.drawImage(bmp, l, t, w, h);
-    let q = look(sheet.getImageData(0, 0, WIDE, HIGH).data);
-    if (q) { q = q.map(p => [(p[0] + .5 - l) / w, (p[1] + .5 - t) / h]); if (side) q = order(q.map(p => [1 - p[1], p[0]])); }
+    const q = seek(bmp);
     postMessage({q});
     if (send) { const big = new OffscreenCanvas(bmp.width, bmp.height); big.getContext("2d", {alpha:false}).drawImage(bmp, 0, 0); const jpg = await (await big.convertToBlob({type:"image/jpeg", quality:.62})).arrayBuffer(); postMessage({jpg}, [jpg]); }
     bmp.close();
@@ -335,12 +360,12 @@ let resting = false, known = false, load = null, snap = null, tries = 0;     // 
 function wake() {
   if (eye || !window.Worker || !window.OffscreenCanvas || !window.createImageBitmap) return;
   try {
-    eye = new Worker(URL.createObjectURL(new Blob([$("eye").textContent], {type:"text/javascript"})));
-    eye.onmessage = e => { const m = e.data; if ("same" in m) { if (m.same) whole = Math.min(3, whole + 1); else if (m.same === false) whole = -1; if (m.lost) looking = sending = false; } else if (m.jpg) ship(e.data.jpg); else { looking = false; if (whole === 3) cost = mix(cost, performance.now() - asked, .2); follow(m.q); } };
+    eye = new Worker(URL.createObjectURL(new Blob([$("eye").textContent, "\nconst mix = " + mix + ";\n" + tiles], {type:"text/javascript"})));
+    eye.onmessage = e => { const m = e.data; if ("series" in m) rolled(m.series); else if ("same" in m) { if (m.same) whole = Math.min(3, whole + 1); else if (m.same === false) whole = -1; if (m.lost) looking = sending = false; } else if (m.jpg) ship(e.data.jpg); else { looking = false; if (whole === 3) cost = mix(cost, performance.now() - asked, .2); follow(m.q); } };
     eye.onerror = blind;
   } catch (e) { blind(); }
 }
-function blind() { if (eye) eye.terminate(); eye = null; looking = sending = false; window.OffscreenCanvas = undefined; if (allowed) ready(); }
+function blind() { rolled(null); if (eye) eye.terminate(); eye = null; looking = sending = false; window.OffscreenCanvas = undefined; if (allowed) ready(); }
 const ready = () => tell({t:"ready", auto, own:!!eye});
 async function ship(buffer) { try { if (allowed) await push(1, buffer); } catch (e) {} finally { sending = false; } }
 /* Две рамки. mark — где лист на самом деле: по нему решаем, замерла ли рука, и его шлём со снимком.
@@ -393,7 +418,7 @@ async function frames(now) {
   if (!allowed || shooting && !eye || resting || !view.videoWidth) return;
   const line = posting || ws && ws.readyState === 1 && inflight < 2 && ws.bufferedAmount < 200000;
   if (eye) {
-    if (looking || now - last < Math.max(50, whole === 3 ? cost * 1.25 : cost * 5)) return;      // уменьшаем сами — не больше пятой части времени: экран важнее
+    if (looking || rolling || now - last < Math.max(50, whole === 3 ? cost * 1.25 : cost * 5)) return;      // уменьшаем сами — не больше пятой части времени: экран важнее
     last = now; looking = true;
     const send = line && !shooting && !sending && now - sentAt > (fixing ? 150 : 380), k = Math.min(1, (send ? fixing ? 1080 : 720 : 360) / Math.max(view.videoWidth, view.videoHeight));
     if (send) { sending = true; sentAt = now; }      // крупно и часто — только когда переснимаем кусок, а так компьютеру хватает мелкого кадра узнать новый лист
@@ -427,8 +452,8 @@ function shoot() { if (shooting || !allowed || resting) return; if (!fixing) try
 /* Серия вместо одного кадра: рука дрожит, и один кадр из шести почти всегда чётче остальных. Меряем резкость по
    двенадцати кусочкам листа; решает самый слабый из них, а не среднее: мутный угол портит всю страницу. */
 const FRAMES = 6;
-function crisp(ctx, w, h) {
-  const q = goal && !fixing ? goal : [[.1, .08], [.9, .08], [.9, .92], [.1, .92]], side = Math.min(128, w >> 3), got = [];
+function tiles(ctx, w, h, q) {
+  q = q || [[.1, .08], [.9, .08], [.9, .92], [.1, .92]]; const side = Math.min(128, w >> 3), got = [];
   for (let r = 0; r < 4; r++) for (let c = 0; c < 3; c++) {
     const u = .2 + .3 * c, v = .14 + .24 * r, at = i => mix(mix(q[0][i], q[1][i], u), mix(q[3][i], q[2][i], u), v);
     const x = Math.max(0, Math.min(w - side, Math.round(at(0) * w - side / 2))), y = Math.max(0, Math.min(h - side, Math.round(at(1) * h - side / 2)));
@@ -436,8 +461,28 @@ function crisp(ctx, w, h) {
     for (let j = 1; j < side; j += 2) for (let i = 1; i < side; i++) { const k = (j * side + i) * 4 + 1, gx = d[k] - d[k - 4], gy = d[k] - d[k - side * 4]; a += gx * gx; b += gy * gy; }
     got.push(Math.min(a, b * .8));      // смаз гасит края только в одну сторону: считаем худшую
   }
-  got.sort((a, b) => a - b); return got[2] + got[3] + got[4] + got[5];
+  return got;
 }
+function crisp(ctx, w, h) { const got = tiles(ctx, w, h, goal && !fixing ? goal : null).sort((a, b) => a - b); return got[2] + got[3] + got[4] + got[5]; }
+/* Кадры серии уходят в фоновый поток: там их меряют, выбирают и сжимают. Оттуда — {jpg, q: рамка с этого же кадра,
+   more: второй кадр, если местами он резче}. null — не вышло, снимаем по-старому. */
+let rolled = () => {}, rolling = false;
+const hand = (message, gifts = []) => new Promise(done => { const late = setTimeout(() => done(null), 5000); rolled = v => { clearTimeout(late); done(v); }; eye.postMessage({series:true, ...message}, gifts); });
+async function series() {
+  const w = view.videoWidth, h = view.videoHeight, q = goal && !fixing ? goal : null, till = performance.now() + 700; let n = 0, seen = -1;
+  rolling = true;
+  try {
+    while (n < FRAMES && performance.now() < till && !(resting && n)) {
+      if (view.currentTime === seen) { await new Promise(r => setTimeout(r, 8)); continue; }
+      seen = view.currentTime;
+      const shot = whole === 3 ? new VideoFrame(view) : await createImageBitmap(view);
+      if (!eye || !await hand({shot, w, h, q, first:!n}, [shot])) return null;
+      n++;
+    }
+    return n && eye ? await hand({last:true}) : null;
+  } catch (e) { return null; } finally { rolling = false; }
+}
+let seal = null;        // рамка того мига, когда пойман лучший кадр
 async function burst() {
   const w = view.videoWidth, h = view.videoHeight, make = () => { const c = document.createElement("canvas"); c.width = w; c.height = h; return c; };
   let best = make(), spare = make(), top = -1, seen = -1;
@@ -446,8 +491,8 @@ async function burst() {
     if (view.currentTime !== seen) {
       seen = view.currentTime; n++;
       const ctx = spare.getContext("2d", {alpha:false}); ctx.drawImage(view, 0, 0);
-      let mark = 0; try { mark = crisp(ctx, w, h); } catch (e) {}
-      if (mark > top) { top = mark; [best, spare] = [spare, best]; }
+      let power = 0; try { power = crisp(ctx, w, h); } catch (e) {}
+      if (power > top) { top = power; seal = eye && !fixing ? mark || goal : null; [best, spare] = [spare, best]; }
     }
     await new Promise(r => setTimeout(r, 22));
   } while (n < FRAMES && performance.now() < till && !resting);     // «Готово» нажали посреди серии: берём, что есть
@@ -457,20 +502,21 @@ async function burst() {
 async function take() {
   shooting = true; body.classList.add("busy"); share = 1;
   if (navigator.vibrate) navigator.vibrate(18);
-  const mine = eye && !fixing ? mark || goal : null;      // контур того мига, когда снимали
+  const was = eye && !fixing ? mark || goal : null;
   try {
-    let blob = null;
+    let blob = null, mine = null, more = null;
     const long = Math.max(view.videoWidth, view.videoHeight);
     if (long < 3000 && window.ImageCapture) {      // у Android снимок матрицы крупнее кадра видео
       try { blob = await Promise.race([new ImageCapture(track).takePhoto(), new Promise(r => setTimeout(r, 2500))]); } catch (e) {}
       if (blob && blob.type !== "image/jpeg") blob = null;
       if (blob && blob.size > 14e6) blob = null;
     }
-    if (!blob) {
-      blob = await jpeg(await burst(), .92);
-    }
+    if (blob) { mine = eye && !fixing ? mark || goal : null; if (was && mine && spread(was, mine) > .03) mine = null; }      // пока снимал, рука ушла: чей контур, не знаем
+    let data = blob && await blob.arrayBuffer();
+    if (!data && eye) { const got = await series(); if (got) { data = got.jpg; more = got.more; mine = fixing ? null : got.q; } }
+    if (!data) { data = await (await jpeg(await burst(), .92)).arrayBuffer(); mine = seal; }
     hint("send");
-    load = {quad:mine, data:await blob.arrayBuffer(), at:0};
+    load = {quad:mine, own:!!was, more, data, at:0};
     if (resting) dark();
     await deliver();
   } catch (e) { shooting = false; body.classList.remove("busy"); }
@@ -480,7 +526,7 @@ async function take() {
 async function deliver() {
   if (!load || !allowed || load.at && performance.now() - load.at < 15000) return;
   const mine = load; mine.at = performance.now();
-  try { if (mine.quad) await tell({t:"quad", q:mine.quad}); await push(3, mine.data); } catch (e) { mine.at = 0; }
+  try { if (mine.own || mine.more) await tell({t:"quad", q:mine.quad}); if (mine.more) await push(4, mine.more); await push(3, mine.data); } catch (e) { mine.at = 0; }
 }
 function rest() { shooting = false; share = still = doubt = 0; can = calm = false; holdOff = performance.now() + 450; body.classList.remove("busy"); }
 

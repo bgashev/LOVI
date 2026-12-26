@@ -86,7 +86,7 @@ class Paper(unittest.TestCase):
         photo = shoot(leaf(), shade=False, curve=.03)
         quad = paper.find(paper.grey(photo, 720))
         rows = lambda image: np.diff(flat.ink_rows(image).mean(1)).std()
-        self.assertGreater(rows(flat.straighten(photo, quad)), 1.25 * rows(flat.straighten(photo, quad, bend=False)))
+        self.assertGreater(rows(flat.straighten(photo, quad)), 1.25 * rows(paper.flatten(photo, quad)))
 
     def test_tilted_scan_and_sideways(self):
         page = leaf()
