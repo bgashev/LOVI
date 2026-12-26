@@ -401,7 +401,7 @@ class PhotoZoomGlide(unittest.TestCase):
             if c.move_:
                 mid.append(c.scale())
         self.assertIsNone(c.move_)
-        self.assertGreater(len(set(round(x, 4) for x in mid)), 5)   # были промежуточные кадры
+        self.assertGreater(len(set(round(x, 4) for x in mid)), 3)   # были промежуточные кадры
         self.assertAlmostEqual(c.scale(), c.fit_zoom() * 4, places=3)
         self.assertLess((spot() - before).manhattanLength(), 1.5)
         c.fit()

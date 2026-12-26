@@ -410,7 +410,8 @@ class OnDesk(unittest.TestCase):
         self.assertEqual(pet.size(), usual)
         from PySide6.QtCore import QPoint
         at = [QPoint(320, 220)]
-        with mock.patch.object(things, "pressed", lambda: at[0] is not None and len(at) > 1), mock.patch("lovi.pet.roam.QCursor.pos", lambda: at[0]):
+        with mock.patch.object(things, "pressed", lambda: at[0] is not None and len(at) > 1), mock.patch("lovi.pet.roam.QCursor.pos", lambda: at[0]), mock.patch.object(things, "hidden", lambda *a: False):
+            pet.covered = False                                          # на сервере стол закрыт чужим окном
             self.run_for(.1)
             at.append(1)
             self.run_for(.1)

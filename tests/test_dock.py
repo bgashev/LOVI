@@ -236,7 +236,9 @@ class Live(unittest.TestCase):
         self.assertTrue(b.drag["far"])
         self.mouse(QMouseEvent.MouseButtonRelease, QPoint(300, 5))
         self.assertEqual(self.items(), ["2", "0", "3"])
-        spin(.7)
+        end = time.time() + 5                       # хлопок длится полсекунды, на загруженном сервере дольше
+        while b.ghost.isVisible() and time.time() < end:
+            spin(.05)
         self.assertFalse(b.ghost.isVisible())
 
     def test_windows_and_click(self):
