@@ -75,12 +75,10 @@ class Dock(QObject):
         """Развёрнутые окна не заходят под док. Если док прячется, место ему не нужно."""
         if self.bar is None or self.state["hide"] or not self.state["room"]:
             return self.room.give()
-        from .bar import AWAY, PAD
+        from .bar import PAD
         screen = self.bar.screen_()
         area, k = screen.geometry(), screen.devicePixelRatio()
-        if self.state["pos"] == "b" and not self.state["bar"]:
-            pass                                                    # панель задач на месте: док встаёт над ней, Windows сама сдвинет
-        self.room.take(self.bar, self.state["pos"], (round(area.left()), round(area.top()), round(area.width() * k), round(area.height() * k)), round((self.state["size"] + 2 * PAD + 2 * AWAY) * k))
+        self.room.take(self.bar, self.state["pos"], (round(area.left()), round(area.top()), round(area.width() * k), round(area.height() * k)), round((self.state["size"] + 2 * PAD + self.bar.away() + 10) * k))
 
     # --- панель задач ---
     def taskbar(self, show):
