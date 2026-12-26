@@ -9,7 +9,7 @@ home = tempfile.mkdtemp()
 os.environ.update(HOME=home, XDG_DATA_HOME=home, APPDATA=home, QT_QPA_PLATFORM="offscreen")
 from PIL import Image, ImageDraw
 from PySide6.QtCore import QEvent, QPointF, Qt
-from PySide6.QtGui import QKeyEvent
+from PySide6.QtGui import QKeyEvent, QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
@@ -144,6 +144,30 @@ class Run(unittest.TestCase):
         self.assertIn(("at", 1055, 472), self.done)
         self.assertFalse(self.hands.own.held)
 
+    def test_twin_buttons_nearest_wins(self):
+        """Две одинаковые кнопки: берём ту, что ближе к записанному месту."""
+        self.page = window(colours=("#1e9d5a", "#1e9d5a"))
+        d = ImageDraw.Draw(self.page)
+        for bx in (720, 920):
+            d.rounded_rectangle((bx, 220, bx + 150, 264), 9, "#1e9d5a")
+            d.text((bx + 48, 235), "Save", fill="#ffffff")
+        for at in (795, 995):
+            pic = self.page.crop((at - 81, 214, at + 81, 270))
+            self.done.clear()
+            self.go([steps.new("click", pic=steps.pack(pic), spot=[81, 28], at=[at, 242])])
+            self.assertIn(("at", at, 242), self.done)
+
+    def test_moving_window_is_waited_for(self):
+        """Окно ещё выезжает: нажатие ждёт, пока оно встанет."""
+        began = time.monotonic()
+        eye.fake = lambda: window((max(0, 300 - int((time.monotonic() - began) * 400)), 0))
+        self.assertTrue(self.go([self.place()])[1])
+        self.assertIn(("at", 795, 242), self.done)
+
+    def test_wheel_turns_where_it_was_recorded(self):
+        self.go([self.place(), steps.new("wheel", lines=-2, at=[900, 500])])
+        self.assertIn(("at", 960, 530), self.done)           # окно съехало на 60×30, и прокрутка вместе с ним
+
     def test_recorded_group(self):
         group = steps.new("rec", steps=[steps.new("text", value="а"), steps.new("text", value="б")])
         seen = []
@@ -157,6 +181,18 @@ class Keep(unittest.TestCase):
         self.assertEqual(steps.title(steps.new("rec", steps=[steps.new("wait")] * 7)), "Запись, 7 действий")
         self.assertEqual(steps.under(steps.new("wait", seconds=1.5)), "1,5 с")
         self.assertEqual(steps.ready(steps.new("click")), "место не выбрано")
+
+    def test_names_make_sense(self):
+        for good in ("Сохранить", "Save as", "Войти"):
+            self.assertTrue(steps.sound(good), good)
+        for bad in ("268", "okla - 1ло", "2b8", "l1", "—"):
+            self.assertFalse(steps.sound(bad), bad)
+        part = Image.new("RGB", (132, 44), "#222222")
+        d = ImageDraw.Draw(part)
+        d.rectangle((0, 12, 20, 30), fill="#dddddd")          # обрезанное слово у края
+        self.assertIsNone(watch.whole_words(part))
+        d.rectangle((60, 12, 90, 30), fill="#dddddd")
+        self.assertGreater(watch.whole_words(part).width, 80)
 
     def test_disk(self):
         one = {"id": "a", "name": "Отчёт", "times": 3, "steps": [steps.new("text", value="привет"), {"kind": "чужое"}]}
@@ -268,6 +304,48 @@ class Page(unittest.TestCase):
         self.assertEqual(one.note, "Готово: 2 раза")
         self.assertIsNone(one.pill)
         self.assertEqual("".join(d[1] for d in one.runner.hands.own.done if d[0] == "text"), "АксуАксу")
+
+    def test_dragged_row_never_hangs(self):
+        """Отпустили мимо окна или окно спрятали: строка возвращается на место."""
+        one = self.page
+        for kind in ("click", "wheel", "text", "keys"):
+            one.one["steps"].append(steps.new(kind))
+        one.one["steps"][0].update(pic=steps.pack(button(window())), spot=[81, 28], at=[795, 242], name="Сохранить")
+        one.sync()
+        self.spin(.6)
+        rows = one.list
+        if os.environ.get("SHOT"):
+            from lovi.widgets import T, THEMES
+            T.update({**THEMES["dark"], "ac": "#9391ff"})
+        send = lambda y, held: rows.mouseMoveEvent(QMouseEvent(QEvent.MouseMove, QPointF(200, y), QPointF(200, y), Qt.NoButton, held, Qt.NoModifier))
+        QTest.mousePress(rows, Qt.LeftButton, pos=rows.box(rows.rows[1]).center().toPoint())
+        send(120, Qt.LeftButton)
+        send(5000, Qt.LeftButton)
+        self.assertLessEqual(max(rows.at.values()), max(rows.goal.values()) + 4)
+        self.assertEqual([s["kind"] for s in one.one["steps"]], ["click", "text", "keys", "wheel"])
+        send(90, Qt.LeftButton)
+        self.spin(.3)
+        if os.environ.get("SHOT"):
+            one.grab().save(os.environ["SHOT"] + "clicker_drag.png")
+        send(90, Qt.NoButton)
+        self.assertIsNone(rows.drag)
+        self.spin(.8)
+        self.assertEqual(rows.at, rows.goal)
+        one.choose(0)
+        self.spin(.6)
+        if os.environ.get("SHOT"):
+            one.grab().save(os.environ["SHOT"] + "clicker.png")
+
+    def test_failed_step_is_shown(self):
+        one = self.page
+        one.one["steps"] += [steps.new("wait", seconds=.1), steps.new("click", pic=steps.pack(Image.effect_noise((90, 40), 90).convert("RGB")), at=[5, 5], miss="stop")]
+        one.press("run")
+        end = time.time() + 6
+        while one.runner.on and time.time() < end:
+            self.spin(.05)
+        self.spin(.1)
+        self.assertEqual(one.now, (1, None))
+        self.assertIn("не нашёл", one.note)
 
     def test_empty_step_is_told(self):
         self.page.append("keys")
