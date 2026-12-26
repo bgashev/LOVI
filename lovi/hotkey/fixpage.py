@@ -1,4 +1,5 @@
 """Содержимое QWERTY: что это даёт, проба тут же, счёт и белый список."""
+import math
 import os
 import time
 
@@ -15,7 +16,7 @@ from ..voiceparts import Marked, cool
 from ..widgets import T, animate, reduced_motion
 from . import art, guard, morph, system
 from .board import blend
-from .hud import Drop, ease, tinted
+from .hud import Drop, ease
 from .panel import LEFT, Flat, scroller
 
 GAP, PAD = 14, 28
@@ -48,32 +49,60 @@ class Roll(QWidget):
         self.update()
 
     def paintEvent(self, _):
+        """Слово стоит на клавишах: они по очереди переворачиваются с тех букв на эти, а внизу переезжает раскладка."""
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
-        turn, t = (0, 2.0) if reduced_motion() else divmod(time.monotonic() - self.began, self.ONE)
+        turn, t = (0, 2.4) if reduced_motion() else divmod(time.monotonic() - self.began, self.ONE)
         was, now = WORDS[int(turn) % len(WORDS)]
         if not self.on:
             t = min(t, .9)
-        font = face(max(30, min(78, self.width() / 8.2, self.height() * .62)), 700)
-        size = QFontMetricsF(font)
-        high = size.height()
-        rolls = [ease((t - 1.05 - n * .05) / .42) for n in range(len(was))]
-        cells = [size.horizontalAdvance(a) * (1 - r) + size.horizontalAdvance(b) * r for a, b, r in zip(was, now, rolls)]
-        x, y = (self.width() - sum(cells)) / 2, (self.height() - high) / 2
-        seen = 1.0 if reduced_motion() else ease(t / .3) * (1 - ease((t - self.ONE + .3) / .3))
-        p.setFont(font)
-        p.setOpacity(max(0.0, min(1.0, seen)))
-        p.setClipRect(QRectF(0, y - 4, self.width(), high + 8))
-        fg = T["fg"] if self.on else T["mu"]
-        for a, b, wide, r in zip(was, now, cells, rolls):
-            cell = QRectF(x - 20, y, wide + 40, high)
-            if r < 1:
-                p.setPen(tinted(fg, 1 - r))
-                p.drawText(cell.translated(0, -high * r), Qt.AlignCenter, a)
-            if r > 0:
-                p.setPen(tinted(T["ac"], r))
-                p.drawText(cell.translated(0, high * (1 - r)), Qt.AlignCenter, b)
-            x += wide
+        n, gap = len(was), 8
+        tongue = self.height() >= 118                      # в низком окне переключатель раскладки прячем
+        wide = min(70.0, (self.width() - gap * (n - 1) - 8) / n)
+        high = min(wide * 1.16, self.height() - (46 if tongue else 14))
+        x = (self.width() - n * wide - gap * (n - 1)) / 2
+        top = (self.height() - high - (40 if tongue else 0)) / 2
+        out = 0.0 if reduced_motion() else ease((t - self.ONE + .34) / .3)
+        font = face(max(16, min(wide * .66, high * .52)), 800, True)
+        base = cool()
+        for i, (a, b) in enumerate(zip(was, now)):
+            come = 1.0 if reduced_motion() else ease((t - i * .045) / .32)
+            seen = come * (1 - out)
+            if seen <= .01:
+                continue
+            turned = ease((t - 1.05 - i * .1) / .46)
+            squash = max(.04, abs(math.cos(math.pi * turned)))
+            lift = -12 * math.sin(math.pi * turned) + 18 * (1 - come) - 10 * out
+            new = turned >= .5
+            top_face = blend(base, T["ac"], 1) if new else blend(base, T["fg"], .05)
+            key = QRectF(x + i * (wide + gap), top + lift + high * (1 - squash) / 2, wide, high * squash)
+            radius = min(16.0, wide * .24)
+            p.setOpacity(seen)
+            p.setPen(Qt.NoPen)
+            p.setBrush(blend(top_face, "#000000", .28))                       # бортик клавиши
+            p.drawRoundedRect(key.translated(0, 5 * squash), radius, radius)
+            p.setBrush(top_face)
+            p.drawRoundedRect(key, radius, radius)
+            p.save()
+            p.translate(key.center())
+            p.scale(1, squash)
+            p.setFont(font)
+            p.setPen(QColor(T["on"] if new else T["fg" if self.on else "mu"]))
+            p.drawText(QRectF(-wide / 2, -high / 2, wide, high), Qt.AlignCenter, b if new else a)
+            p.restore()
+        if tongue:
+            russian = any("а" <= c <= "я" for c in was)
+            move = ease((t - 1.0) / .42)
+            spot = (1 - move if russian else move)          # 0 — EN, 1 — РУ
+            pill = QRectF(self.width() / 2 - 48, top + high + 20, 96, 26)
+            p.setOpacity(1 - out)
+            p.setPen(Qt.NoPen)
+            p.setBrush(base)
+            p.drawRoundedRect(pill, 13, 13)
+            p.setBrush(blend(base, T["ac"], .3))
+            p.drawRoundedRect(QRectF(pill.x() + 3 + 45 * spot, pill.y() + 3, 45, 20), 10, 10)
+            for k, word in enumerate(("EN", "РУ")):
+                text(p, QRectF(pill.x() + 3 + 45 * k, pill.y() + 3, 45, 20), word, 11, T["fg" if abs(spot - k) < .5 else "mu"], 800)
 
 
 class Big(QAbstractButton):
