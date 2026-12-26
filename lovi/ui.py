@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (QLabel, QApplication, QFileDialog, QGraphicsOpaci
                                QWidget, QSystemTrayIcon)
 
 from . import fileicons
-from . import (__version__, accent, appupdate, components, cookiejar, engine, prober, store,
+from . import (__version__, accent, appupdate, comeback, components, cookiejar, engine, prober, store,
                trayicon, tips, upkeep, viewers)
 from . import caught, movemodels, pace, warmup
 from . import legal, scale, terms
@@ -457,6 +457,7 @@ class Window(QWidget):
         self.form_anim = None
 
         self.setWindowTitle(NAME)
+        self.comeback = comeback.Comeback(self)      # файл подержали над нашим значком в панели задач
         self.setWindowIcon(make_icon())
         self.setAcceptDrops(True)
         self.resize(936, 640)
@@ -3950,6 +3951,8 @@ class Window(QWidget):
             for widget in self.findChildren(QWidget):
                 widget.update()
             self.update()
+        if event.type() in (event.Type.ActivationChange, event.Type.WindowStateChange) and getattr(self, "comeback", None):
+            self.comeback.aside = self.isMinimized() or not self.isActiveWindow()
         if event.type() == event.Type.ActivationChange and self.isActiveWindow() and getattr(self, "devices", None):
             self.devices.focus()
         super().changeEvent(event)
