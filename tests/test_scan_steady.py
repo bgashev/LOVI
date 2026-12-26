@@ -71,6 +71,39 @@ class Steady(unittest.TestCase):
         from test_scan_edges import on_phone
         self.check(on_phone([image for image, _ in self.frames]))
 
+    @unittest.skipUnless(shutil.which("node"), "нет Node")
+    def test_frame_glides(self):
+        """То, что видит человек: рамка на лежащем листе стоит, на ходу едет без рывков, одинокий промах и моргание сети её не дёргают."""
+        page = open(PAGE, encoding="utf-8").read()
+        cut = lambda a, b: page[page.index(a):page.index(b, page.index(a))]
+        source = """
+let clock = 0; const performance = {now:() => clock};
+let goal = null, speed = null, quad = null, pace = null, share = 0, fixing = false, shooting = false, seenAt = 0, still = 0, trail = [], calm = false, calmAt = 0, can = false, canAt = 0, holdOff = 0, doubt = 0, auto = false;
+const hint = () => {}, shoot = () => {}, mix = (a, b, k) => a + (b - a) * k;
+""" + cut("function ahead(now)", "function paint(now)") + cut("let mark = null", "async function frames(") + """
+let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647, noise = s => (rnd() + rnd() + rnd() - 1.5) * s;
+const base = [[.2,.15],[.8,.16],[.82,.85],[.18,.84]];
+function run(place, miss) {
+  goal = speed = quad = pace = mark = null; seenAt = clock; const rows = [];
+  for (let f = 0; f < 420; f++) { clock += 1000 / 60;
+    if (f % 4 === 0) { const kind = miss(f), at = place(f); follow(kind === "blink" ? null : base.map((p, i) => [p[0] + at + noise(.008) + (kind === "jump" && i === 1 ? .2 : 0), p[1] + noise(.008)])); }
+    if (goal) { pull(ahead(clock), 1 / 60, 420, 41); rows.push([place(f), quad.map(p => p.slice())]); } else rows.push(null); }
+  return rows.slice(90);
+}
+const step = rows => { let top = 0; for (let n = 2; n < rows.length; n++) for (let i = 0; i < 4; i++) for (let j = 0; j < 2; j++) top = Math.max(top, Math.abs(rows[n][1][i][j] - 2 * rows[n-1][1][i][j] + rows[n-2][1][i][j])); return top; };
+const roam = rows => Math.max(...[0,1,2,3].flatMap(i => [0,1].map(j => { const v = rows.map(r => r[1][i][j]); return Math.max(...v) - Math.min(...v); })));
+const lag = rows => Math.max(...rows.map(r => Math.abs(r[1].reduce((s, p) => s + p[0], 0) / 4 - .5 - r[0])));
+const calmed = run(() => 0, () => ""), moved = run(f => .1 * Math.sin(f / 60 * 2.2), () => ""), hurt = run(() => 0, f => f % 60 === 0 ? "jump" : f % 100 > 80 ? "blink" : "");
+console.log(JSON.stringify({calm:roam(calmed), jerk:step(calmed), moveJerk:step(moved), lag:lag(moved), hurt:hurt.every(Boolean) ? roam(hurt) : 9}));
+"""
+        with tempfile.TemporaryDirectory() as folder:
+            got = json.loads(subprocess.run(["node", node(source, folder)], capture_output=True, text=True, check=True, timeout=60).stdout)
+        self.assertLess(got["calm"], .007, got)           # сеть шумит на ±0,012, рамка гуляет меньше чем на 0,7 % кадра
+        self.assertLess(got["jerk"], .0006, got)
+        self.assertLess(got["moveJerk"], .0030, got)
+        self.assertLess(got["lag"], .035, got)
+        self.assertLess(got["hurt"], .010, got)
+
     def test_new_place_is_noticed(self):
         """Лист переложили: рамка сразу на новом месте, а не держится за пустой стол."""
         for shift in (0, 26):

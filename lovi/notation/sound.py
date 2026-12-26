@@ -1,13 +1,14 @@
 """Рояль редактора: играет с любого места сразу, ноты готовятся чуть впереди игры."""
 import threading
 from bisect import bisect_left, bisect_right
+from dataclasses import replace
 
 import numpy as np
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtMultimedia import QAudioFormat, QAudioSink, QMediaDevices
 
 from ..analysis.score import bows, piano
-from .model import Q, STRINGS, at_place
+from .model import LEFT, Q, STRINGS, Span, at_place
 from . import voices
 
 RATE = piano.RATE
@@ -245,8 +246,9 @@ def _sounds(score, e, line, loud, begin, seconds, after=None):
     top = e.pitches[-1]
     if e.grace:
         begin = max(begin, .07)                            # перед самой первой нотой форшлагу тоже нужно место
-        for g in e.grace:
-            out.append((max(0.0, begin - .07), .09, g.midi, loud * .8))
+        step = 0 if "gch" in arts else min(.07, .28 / len(e.grace))        # подряд — друг за другом, аккордом — разом
+        for n, g in enumerate(e.grace):
+            out.append((max(0.0, begin - .07 - step * (len(e.grace) - 1 - n)), max(.09, step), g.midi, loud * .8))
     wave = None
     fifths, _ = score.key_at(e.t)
     if arts & {"trill", "mord", "prall", "turn"}:
@@ -272,13 +274,47 @@ def _sounds(score, e, line, loud, begin, seconds, after=None):
     return out
 
 
+def feet(score):
+    """Где держать педаль. К знакам в нотах добавляем пропуски: если левая рука играет ровно ту же фигуру, что рядом под педалью,
+    пианист нажмёт её и здесь. В сами ноты ничего не дописываем."""
+    spans = sorted((s for s in score.spans if s.kind == "pedal"), key=lambda s: s.t)
+    if not spans:
+        return spans
+    low = sorted((e for e in score.sounding() if e.staff == LEFT), key=lambda e: e.t)
+    times = [e.t for e in low]
+
+    def figure(a, b):
+        """Рисунок куска: когда вступает каждая нота и куда идёт мелодия. Короткие и колкие фигуры не в счёт."""
+        some = low[bisect_left(times, a):bisect_left(times, b)]
+        if len(some) < 3 or any(e.end > b or {"stacc", "marc"} & set(e.arts) for e in some):
+            return None
+        tops = [max(p.midi for p in e.pitches) for e in some]
+        return tuple((e.t - a, e.d) for e in some), tuple((y > x) - (y < x) for x, y in zip(tops, tops[1:]))
+    out, edge = list(spans), 0
+    for n, s in enumerate([*spans, Span(score.end, score.end, "pedal", LEFT)]):      # последний — конец пьесы
+        long, a, b = s.end - s.t, edge, s.t
+        edge = max(edge, s.end)
+        want = figure(s.t, s.end) if long > 0 and b - a >= long else None
+        while want and b - long >= a and figure(b - long, b) == want:            # назад от знака, пока фигура та же
+            b -= long
+            out.append(replace(s, t=b, end=b + long))
+        if n and want is None and a < b:                                         # и вперёд от прошлого знака
+            was = spans[n - 1]
+            long = was.end - was.t
+            want, a = figure(was.t, was.end) if b - a >= long > 0 else None, was.end
+            while want and a + long <= b and figure(a, a + long) == want:
+                out.append(replace(was, t=a, end=a + long))
+                a += long
+    return sorted(out, key=lambda s: s.t)
+
+
 def notes(score, clock=None):
     """[(секунда, длительность, midi, сила)] всей пьесы по времени, с повторами."""
     clock = clock or Clock(score)
     levels = loudness(score)
     marks = [t for t, _ in levels]
     sudden = {m.t: m.text for m in score.marks if m.kind == "dynam" and m.text in ("sfz", "fp")}
-    pedals = sorted((s for s in score.spans if s.kind == "pedal"), key=lambda s: s.t)
+    pedals = feet(score)
     events = sorted((e for e in score.sounding() if e.staff < 2), key=lambda e: e.t)      # струнные — в bowed()
     times = [e.t for e in events]
     after = _after(score) if any("gliss" in e.arts for e in events) else {}
@@ -358,7 +394,7 @@ def tone_key(part, midi, seconds, loud, pluck=False, tied=False):
 
 def pedal_moves(score, clock):
     """[(секунда, отпускают ли)] — когда нога работает педалью."""
-    spans = sorted((s for s in score.spans if s.kind == "pedal"), key=lambda s: s.t)
+    spans = feet(score)
     out = []
     for n, (at, a, b, rate) in enumerate(clock.pieces):
         for s in spans:
@@ -372,9 +408,9 @@ class Hall:
     """Помещение вживую: свёртка маленькими блоками, задержка 12 мс спрятана в самом отклике."""
     BLOCK = 512
 
-    def __init__(self, space, pedal):
+    def __init__(self, space, pedal, look=None):
         size = self.BLOCK
-        tail = piano.answer(space, pedal)[:, size:]
+        tail = piano.answer(space, pedal, look)[:, size:]
         count = max(1, -(-tail.shape[1] // size))
         padded = np.zeros((2, count * size), np.float32)
         padded[:, :tail.shape[1]] = tail
@@ -425,6 +461,7 @@ class Piano(QObject):
         self.lock, self.wake, self.alive = threading.Lock(), threading.Event(), True
         self.wanted = []
         self.space, self.pedal, self.hall = piano.DEFAULT, False, None
+        self.look, self.polish = dict(piano.PLAIN), piano.Polish()
         self.timer = QTimer(self)
         self.timer.setInterval(8)
         self.timer.timeout.connect(self.flush)
@@ -498,7 +535,20 @@ class Piano(QObject):
         pedal = self.pedal if pedal is None else pedal
         if (space, pedal) != (self.space, self.pedal) or self.hall is None:
             self.space, self.pedal = space, pedal
-            self.hall = Hall(space, pedal)
+            self.hall = Hall(space, pedal, self.look)
+
+    def set_look(self, look):
+        """Настройка звучания: помещение, хвост, яркость, ширина. Слышно со следующего кусочка звука."""
+        heavy = any(look[k] != self.look[k] for k in ("space", "echo", "length", "strings"))
+        self.look, self.space = dict(look), look["space"]
+        self.polish.look = self.look
+        if heavy:
+            fresh = Hall(self.space, self.pedal, self.look)
+            if self.hall is not None and self.hall.parts.shape == fresh.parts.shape:      # хвост прошлых нот не обрываем
+                fresh.past, fresh.at = self.hall.past, self.hall.at
+            if self.hall is not None:
+                fresh.rest, fresh.came, fresh.gone = self.hall.rest, self.hall.came, self.hall.gone
+            self.hall = fresh
 
     def close(self):
         self.timer.stop()
@@ -547,7 +597,7 @@ class Piano(QObject):
         keys = [self.key(*n[1:]) for n in line]
         self.zero = self.at + int(.12 * RATE)
         self.queue = [(self.zero + int((n[0] - begin) * RATE), k, level) for n, k in zip(line, keys)]
-        self.queue += [(self.zero + int((at - begin) * RATE), ("pedal", up), level) for at, up in moves if at >= begin]
+        self.queue += [(self.zero + int((at - begin) * RATE), ("pedal", up), level * self.look["knock"] / 100) for at, up in moves if at >= begin]
         self.queue += [(self.zero + int((at - begin) * RATE), ("click", strong), 1.0) for at, strong in clicks
                        if begin - .006 <= at < finish]
         for part, rows, *force in band:            # смычок начинает чуть раньше доли: звуку нужно раскрыться
@@ -648,7 +698,7 @@ class Piano(QObject):
         self.at = b
         if self.hall is None:
             self.set_space(self.space)
-        out = out + self.hall.feed(out)
+        out = self.polish(out + self.hall.feed(out))
         # мягкий потолок вместо хрипа на громких аккордах
         out = np.where(np.abs(out) > .8, np.sign(out) * (.8 + .2 * np.tanh((np.abs(out) - .8) / .2)), out)
         return (out.T * 32767).astype("<i2").tobytes()

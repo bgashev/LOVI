@@ -535,7 +535,7 @@ def _voices(events: list[Event], sp: float, single_staff_part: bool = True,
         if ONSET_GAPS and RHYTHM_DECODE:
             # one voice on a one-staff part (a string, a singer): its events cannot overlap; a keyboard staff's
             # notes may sit in voices the reading merged
-            done = square.FINAL and (square.flowing(order, bar_len, _duration) or square.whole(order, bar_len, _duration))
+            done = square.FINAL and (square.stream(order, bar_len, _duration) or square.flowing(order, bar_len, _duration) or square.whole(order, bar_len, _duration))
             sc = 0.0 if done else _decode_rhythm(order, strict=single_staff_part and len(vs) == 1, bar_len=bar_len)
             if score is not None and sc is not None:
                 score.append(sc)
@@ -1482,6 +1482,7 @@ def write(rd: Reading, texts: list[dict] | None = None, title: str | None = None
     square.FINAL = True
     built, all_durs, _ = build(meter)
     together.settle(built, _voice_starts, _time_len, Event)     # LOVI: станы такта сверяем друг с другом по столбцам
+    together.untangle(built, _voice_starts, _time_len, Event)
     all_durs.update(e.dur for ms in built for m in ms for st in m["staves"] if st for evs in st["voices"].values() for e in evs)
 
     _number_endings(built)

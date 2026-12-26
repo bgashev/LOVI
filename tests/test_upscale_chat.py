@@ -63,6 +63,7 @@ class SheetShape(unittest.TestCase):
         self.assertEqual(page.rows("image"), [])   # моделей рисования больше нет
         self.assertTrue(page.panel.isVisible())   # меню моделей из поля
         self.assertEqual({r.kind for r in page.panel.rows}, {"text"})
+        page.panel.settle()                         # окно ещё вырастает: показываем сразу
         self.assertTrue(page.panel.body.isVisible())
         w.close()
 

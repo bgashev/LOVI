@@ -22,7 +22,13 @@ SAMPLE = {
 }
 
 
+FIGURE = {"name": "Уголёк", "note": "Смелый соня", "gait": "step", "figure": {"ears": "cat", "tail": "long", "face": "muzzle", "marks": ["belly", "socks"]},
+          "colors": {"main": "#4A4E69", "light": "#F2E9E4", "dark": "#2B2D42", "accent": "#FFB703", "blush": "#F28482", "scarf": "#E63946"},
+          "parts": [{"id": "scarf", "role": "extra", "in": "body", "at": [0, -17], "clean": True, "draw": [{"path": "M-9-18.500C-4-14.500 4-14.500 9-18.500L9.500-15C4-11-4-11-9.500-15Z", "fill": "scarf"}, {"path": "M4-14C6-11 6.500-8 6-5L9.500-5.500C10-9 9-13 7.500-15Z", "fill": "scarf"}]}]}
+
+
 def rules(idea):
+    figure = json.dumps(FIGURE, ensure_ascii=False, separators=(",", ":"))
     sample = json.dumps(SAMPLE, ensure_ascii=False, separators=(",", ":"))
     return f"""{START}. Invent one small character that lives on the user's desktop: it walks along the taskbar and icons, sits, sleeps, dances, plays with a ball, jumps down with a parachute and has five activities of its own. You answer with data (JSON), not code. The app draws and animates it.
 
@@ -36,6 +42,21 @@ CONCEPT FIRST (think silently, do not print it)
 2. Find a silhouette that is recognisable when filled with one flat colour. One bold feature (horns, a huge hat, a long neck, a missing side) beats ten small details.
 3. The five activities must belong to this character only. Swap test: if another character could do the same thing and nothing would look wrong, invent another one. Each is a tiny story with a beginning, an action and a result, not just wobbling. At least four of the five use props, and at least one is funny or unexpected.
 4. The user may ask for something abstract (a shape, a planet, a blot). Then skip eyes, mouth and legs and let movement carry the character.
+
+READY FIGURE (use it for every animal, beast or furry creature: fox, cat, dog, bear, panda, rabbit, mouse, dragon, penguin, owl and so on)
+Drawing an animal by numbers without seeing it almost always ends in an ugly one: bulging eyes, a crooked muzzle, stick legs. So the app has a charming hand-drawn figure: a big head, large eyes set low and wide, a tiny nose, short paws, a living face. You choose and colour it, then add what makes this character unique.
+"figure": {{"ears": "fox" | "cat" | "bear" | "bunny" | "dog" (floppy) | "mouse" | "horns" | "none", "tail": "fluffy" (huge, foxlike) | "long" | "puff" | "short" | "dragon" | "none", "face": "mask" (fox, red panda: light cheeks with tufts) | "muzzle" | "patches" (panda, raccoon) | "beak" (penguin, owl, chick) | "plain", "marks": any of "belly", "socks", "stripes", "spots", "brow"}}
+With "figure" set these colours: "main" (fur, saturated and warm, not dirty), "light" (cheeks, belly, tail tip), "dark" (paws, stripes, inner ear), "accent", optional "blush" and "ink". Do NOT send legs, eyes, mouth or cheeks. The figure already has the parts body, head, face, nose, earL, earR, armL, armR, tail: move them in acts, never redraw them.
+Reference points of the figure: top of the head y = -46, ears up to y = -57, eyes at (±7.6, -28.8), nose (0, -24.5), chin y = -16, neck y = -18, hands at (±13.5, -9), belly (0, -10), the big tail reaches x = -34.
+In "parts" add 1 to 4 things of your own that tell who this is: a hat ("in": "head"), glasses, a scarf ("in": "body", y about -17), a backpack ("back": true), a flower behind the ear. They must not cover the eyes.
+Example of the beginning of such an answer (acts are still required): {figure}
+Draw freely, without "figure", only what is not an animal: a teapot, a ghost, a robot, a planet, a person, a blot.
+
+CUTENESS (unless the user asks for scary or grumpy)
+- Childlike proportions: the head is about 60% of the height, the body is small, limbs are short and thick.
+- Eyes: large, dark, on one line slightly BELOW the middle of the head, at least 13 units apart, fully inside the head, without eyeballs ("white"). Face the viewer, never a side profile with a long snout.
+- Round shapes everywhere, a small nose, a small smile, soft blush right under the outer corners of the eyes.
+- Two or three clean warm colours. No stray lines, freckles or stripes without a reason.
 
 DRAWING
 - Coordinates: (0,0) is the ground between the feet, x grows to the right, y grows DOWN, so everything above the ground has a negative y. The character faces right.
@@ -74,6 +95,7 @@ EXAMPLE of the format only (one act instead of five; do not copy the character o
 BEFORE YOU ANSWER
 Draw it in your mind and check as a strict art director, twice:
 - Is the silhouette clear and charming? Would someone show it to a friend?
+- If it is an animal, did you use "figure"? Do your own things sit exactly on its reference points?
 - Do all parts touch each other, is nothing floating, are the eyes inside the face?
 - Does every hand reach the prop it uses? Do props sit on the ground instead of hanging in the air?
 - Are there exactly five acts, each moving, each with its own idea and its own icon?
@@ -88,7 +110,12 @@ When I ask for changes later, send the whole JSON again, not a fragment."""
 
 
 def pack(data):
-    return json.dumps({k: v for k, v in data.items() if not k.startswith("_")}, ensure_ascii=False, separators=(",", ":"))
+    data = {k: v for k, v in data.items() if not k.startswith("_")}
+    if data.get("figure"):                          # готовую фигуру программа дорисует сама: ИИ видит только своё
+        from .figure import IDS
+        data = {k: v for k, v in data.items() if k not in ("legs", "eyes", "mouth", "cheeks")}
+        data["parts"] = [p for p in data["parts"] if p["id"] not in IDS]
+    return json.dumps(data, ensure_ascii=False, separators=(",", ":"))
 
 
 def tweak(data, wish):

@@ -124,7 +124,7 @@ class QueuePanel(QWidget):
             for path in paths:
                 item = QListWidgetItem()
                 item.setData(Qt.UserRole, path)
-                item.setToolTip(path)
+                item.setToolTip(os.path.join(os.path.basename(os.path.dirname(path)), os.path.basename(path)))
                 self.list.addItem(item)
         if playing in paths:
             self.list.scrollToItem(self.list.item(paths.index(playing)))

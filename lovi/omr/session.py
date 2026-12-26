@@ -17,6 +17,7 @@ from PySide6.QtGui import QImage
 from .. import bridge, store, toolwork
 from ..phonecam import cert, server
 from . import join, leaf, paper, reading
+from .reader import trace
 
 PAGE = Path(__file__).with_name("camera.html")
 PHOTO = 16 * 1024 * 1024            # самый большой снимок
@@ -65,12 +66,7 @@ class Page:
         return [n for n, (box, sure) in enumerate(self.result["bars"]) if self.shaky(n, box, sure)]
 
     def shaky(self, n, box, sure):
-        return sure < reading.DOUBT or n in self.changed or self.foggy(box)
-
-    @property
-    def changed(self):
-        """Такты, где записано не то, что прочитано."""
-        return {one["bar"] for one in self.result.get("fixes", ())}
+        return trace.worry(sure, [one for one in self.result.get("fixes", ()) if one["bar"] == n]) >= trace.ASK or self.foggy(box)
 
     def foggy(self, box):
         """Попал ли такт на мутный кусок заметной своей частью."""
@@ -496,6 +492,9 @@ class Session(QObject):
                     raise                           # на листе правда нет нот: второй раз не поможет
                 except Exception:                   # сбой на ровном месте (память, упал помощник): пробуем ещё раз сами
                     page.result = reading.page(page.clean, progress, halted)
+                if page.result.get("turned"):       # лежал вверх ногами: на экране и в сверке он тоже встаёт как надо
+                    page.flat = page.flat.transpose(Image.ROTATE_180)
+                    page.measure()
                 page.state, page.share = "done", 1.0
             except toolwork.Cancelled:
                 page.state = "wait"

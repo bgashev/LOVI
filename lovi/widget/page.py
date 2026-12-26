@@ -132,7 +132,7 @@ class Gallery(QWidget):
 
     def freeze(self):
         """Страница въезжает: карточки рисуем один раз и двигаем готовую картинку, иначе въезд дёргается."""
-        self.frozen, self.until = None, time.monotonic() + .5
+        self.frozen, self.until = None, time.monotonic() + .9
 
     def paintEvent(self, event):
         if time.monotonic() < self.until:
@@ -147,7 +147,7 @@ class Gallery(QWidget):
                 self.draw(p, seen)
                 p.end()
                 self.frozen = self.size(), seen, shot
-                QTimer.singleShot(520, self, self.thaw)
+                QTimer.singleShot(950, self, self.thaw)
             if self.frozen[1].contains(event.rect()):
                 p = QPainter(self)
                 p.drawPixmap(self.frozen[1].topLeft(), self.frozen[2])
@@ -361,6 +361,8 @@ class WidgetPage(FullPage):
         self.area.setVisible(where == "ready")
         if self.room:
             self.room.setVisible(where == "pet")
+        if where == "ready" and move is not None:
+            self.gallery.freeze()               # снимок для движения и первый показ после него — одна и та же картинка
         self.sync()
         if self.shop:
             self.shop.setVisible(where == "own")

@@ -148,7 +148,7 @@ class Desktop(unittest.TestCase):
         note.grab_it(QPoint(0, 0))
         note.move(clock.pos() + QPoint(9, 7))                   # бросили прямо на часы
         d.settle(note)
-        spin(.5)
+        spin(6, lambda: note.pos() == d.corner(note.one))       # доехал
         self.assertFalse(clock.geometry().intersects(note.geometry()))
         self.assertTrue(d.resize(note, "L"))
         self.assertEqual((note.width(), note.height()), (330, 330))
@@ -255,6 +255,20 @@ class Own(unittest.TestCase):
         self.assertEqual(got[1]["zoom"], {})
         ruler.deleteLater()
 
+    def test_cut_text_is_eased_and_reported(self):
+        from lovi.widget import web
+        page_ = ("<!DOCTYPE html><style>*{box-sizing:border-box}html,body{margin:0;width:100%;height:100vh;overflow:hidden;font:700 15px sans-serif}.r{display:flex;gap:8px;width:46vw}"
+                 ".r span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}</style><div class=r><span>Павлодар</span><span DROP>переменная облачность</span></div></html>")
+        got = []
+        ruler = web.Measure()
+        ruler.done.connect(got.append)
+        ruler.take(page_.replace("DROP", 'data-drop="2"'))
+        spin(20, lambda: got)
+        self.assertNotIn("M", got[0].get("cut", {}))                     # второстепенное уступило место
+        self.assertIn("«переменная облачность»", ask.troubles({"M": ["переменная облачность"]}))
+        self.assertTrue(ask.ours(ask.tweak("<b>1</b>", ask.troubles({"M": ["а"]}), "M")))
+        ruler.deleteLater()
+
     def test_answer_is_seen_in_clipboard(self):
         (shelf.store.data_dir() / shelf.FILE).unlink(missing_ok=True)
         host = Host()
@@ -325,7 +339,7 @@ class Own(unittest.TestCase):
 
     def test_task(self):
         words = ask.words("погода", "T", "black", False)
-        for part in ("погода", "670×160", "634×124", "no libraries", "solid white", "CONCEPT FIRST", "MOTION", "BEFORE YOU ANSWER"):
+        for part in ("погода", "670×160", "638×128", "no libraries", "solid white", "CONCEPT FIRST", "MOTION", "BEFORE YOU ANSWER"):
             self.assertIn(part, words)
         fit = (330, 160)
         for made in (words, ask.remake("<b>1</b>", "M", fit), ask.tweak("<b>1</b>", "живее", "M"), ask.real("<b>1</b>", "погода", "M"), "Ты опытный дизайнер интерфейсов…"):

@@ -156,10 +156,16 @@ class RunStage(QWidget):
             self.on_open(self.units[index])
 
     def wheelEvent(self, event):
-        room = len(self.units) * (ROW + GAP) - GAP - self.area().height()
-        self.scroll = min(max(self.scroll - event.angleDelta().y() / 2, 0), max(room, 0))
+        if self.coast is None:
+            from .coast import Coast
+            self.coast = Coast(self, lambda: self.scroll, self.slide_to, lambda: (0, max(0, len(self.units) * (ROW + GAP) - GAP - self.area().height())))
+        self.coast.wheel(event, 96)
+
+    coast = None
+
+    def slide_to(self, value):
+        self.scroll = value
         self.update()
-        event.accept()
 
     # --- рисунок ---
     def paintEvent(self, _):

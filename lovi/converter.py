@@ -343,10 +343,18 @@ class PageList(QWidget):
         self.update()
 
     def wheelEvent(self, event):
-        delta = event.angleDelta()
-        self.scroll_to(self.scroll - (delta.y() or delta.x()) / 2)
-        if self.drag is not None:
-            self.follow()
+        if self.coast is None:
+            from .coast import Coast
+
+            def go(value):
+                self.scroll_to(value)
+                if self.drag is not None:
+                    self.follow()
+            self.coast = Coast(self, lambda: self.scroll, go, lambda: (0, self.room()))
+        turn = event.angleDelta()
+        self.coast.wheel(event, 96, turn.y() or turn.x())
+
+    coast = None
 
     def keyPressEvent(self, event):
         key, ctrl = event.key(), event.modifiers() & Qt.ControlModifier

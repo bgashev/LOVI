@@ -260,6 +260,7 @@ class Viewer(Helper, ViewerWindow):
     def build_panel(self):
         percent = lambda v: f"{v}%"
         self.panel = Panel(self.stage)
+        self.panel.closed.connect(lambda: self.show_page(None))
 
         def page(*items, stretch=True):
             holder = QWidget()
@@ -381,8 +382,8 @@ class Viewer(Helper, ViewerWindow):
         for deck in self.decks:
             deck.wave.share, deck.wave.peaks = 0.0, self.waves.get(path) or []
         self.resume_at = self.memory.get("places", {}).get(path, 0)
-        if self.pipe.eq.flat:
-            self.pipe.stop()  # новый файл на ровном эквалайзере — обычным путём
+        if self.pipe.eq.flat and not self.sound:
+            self.pipe.stop()  # фильм на ровном эквалайзере идёт обычным путём: так картинка точно вровень со звуком
         if self.sound:
             self.show_track(path)
         else:
@@ -580,15 +581,14 @@ class Viewer(Helper, ViewerWindow):
             self.open_page("eq")
 
     def apply_eq(self, gains):
-        """Пока эквалайзер ровный и тон не сдвинут, звук идёт обычным путём, без обработки."""
-        self.pipe.eq.set(gains)
-        self.pipe.shift.set(self.key, self.player.playbackRate())
+        """Музыка идёт через запас всегда: обычный путь Qt после нескольких пауз начинает хрипеть."""
+        self.pipe.tune(gains, self.key, self.player.playbackRate())
         self.memory["eq"] = list(gains)
         # уже идём через фильтр — там и остаёмся: переключать пути посреди движения ручки —
         # это щелчки и паузы
-        wanted = not self.pipe.eq.flat or self.key != 0 or self.pipe.on
+        wanted = not self.pipe.eq.flat or self.key != 0 or self.pipe.on or self.sound
         self.eq.note = ""
-        if wanted and not self.pipe.start():
+        if wanted and not self.pipe.start() and (self.key or not self.pipe.eq.flat):
             self.eq.note = "Звуковая карта не поддерживает эквалайзер"
             if self.key:
                 self.say("Звуковая карта не даёт менять тон")
@@ -869,8 +869,7 @@ class Viewer(Helper, ViewerWindow):
 
     def state_changed(self, state):
         playing = state == QMediaPlayer.PlayingState
-        if not playing:
-            self.pipe.clear()
+        self.pipe.play(playing, self.player.mediaStatus() == QMediaPlayer.EndOfMedia)
         for item in (*(deck.play for deck in self.decks), self.mini.play_button if self.mini else None):
             if item:
                 item.icon_name = "pause" if playing else "play"

@@ -25,7 +25,13 @@ _busy, _guard = {}, threading.Lock()
 
 
 def folder():
-    return store.data_dir() / "models"
+    return store.models_dir()
+
+
+def busy():
+    """Качается ли сейчас хоть одна нейросеть."""
+    with _guard:
+        return bool(_busy)
 
 
 def words(size):

@@ -18,7 +18,8 @@ WILDS = (("", "Обычный"), ("lava", "Лава"), ("rope", "Верёвка"
          ("horizon", "Горизонт"), ("dots", "Точки"), ("lens", "Линза"), ("string", "Струна"), ("light", "Свет"), ("fold", "Складка"), ("arc", "Дуга"))      # живут снизу и сверху
 THEMES = (("dark", "Тёмный"), ("light", "Светлый"), ("auto", "Как в Windows"))
 SHOWS = (("always", "Всегда"), ("big", "Кроме развёрнутых окон"), ("desk", "Только на рабочем столе"))
-CHOICE = {"wild": WILDS, "theme": THEMES, "show": SHOWS, "style": STYLES, "pos": PLACES, "hover": HOVERS, "launch": STARTS, "mark": MARKS}
+SIGNS = (("", "Как есть"), ("line", "Линия"), ("duo", "Два тона"), ("own", "Свой цвет"), ("tile", "Плитка"))      # перерисованные значки
+CHOICE = {"sign": SIGNS, "wild": WILDS, "theme": THEMES, "show": SHOWS, "style": STYLES, "pos": PLACES, "hover": HOVERS, "launch": STARTS, "mark": MARKS}
 RANGE = {"size": (34, 80, 52), "gap": (2, 24, 9), "power": (10, 100, 60), "rise": (0, 300, 10), "along": (0, 100, 50),
          "round": (0, 100, 68), "clear": (0, 100, 54), "edge": (0, 100, 38), "shade": (0, 100, 0), "pad": (4, 26, 10)}
 TONES = {"tint": "", "lava": "#F0703F"}              # цвет подложки (пусто — без цвета) и цвет лавы
@@ -86,6 +87,8 @@ def tidy(raw):
     for item in raw.get("items") if isinstance(raw.get("items"), list) else []:
         if isinstance(item, dict) and item.get("k") in KINDS and (item.get("path") or item["k"] == "gap"):
             clean = {**one(item["k"], item.get("path", ""), item.get("name", ""), item.get("target", ""), item.get("args", "")), "id": str(item.get("id") or uuid.uuid4().hex[:8])[:16]}
+            if item.get("sg") in ("letter", "same"):
+                clean["sg"] = item["sg"]
             if clean["id"] not in seen and len(made["items"]) < MOST:
                 seen.add(clean["id"])
                 made["items"].append(clean)

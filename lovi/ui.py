@@ -3,7 +3,6 @@ import html
 import math
 import os
 import random
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -23,7 +22,7 @@ from PySide6.QtWidgets import (QLabel, QApplication, QFileDialog, QGraphicsOpaci
 from . import fileicons
 from . import (__version__, accent, appupdate, components, cookiejar, engine, prober, store,
                trayicon, tips, upkeep, viewers)
-from . import caught, pace, warmup
+from . import caught, movemodels, pace, warmup
 from . import legal, scale, terms
 from .brand import NAME, Caption, icon_pixmap
 from .bridgepage import BridgePage, PhoneButton
@@ -517,6 +516,7 @@ class Window(QWidget):
         self.spot = dropspot.Spot(self)
         self.late_done = False
         QTimer.singleShot(1500, self.start_late)
+        QTimer.singleShot(9000, movemodels.tidy)
         self.reveal = Reveal(self)
         self.build_drawer()
         self.sheet = prefs.PrefsWindow(self, self.settings_closed)
@@ -4077,36 +4077,25 @@ class Window(QWidget):
 
         page = sheet.add_page("Папка")
         tone = prefs.kit.TONES["folder"]
-        card = prefs.Card("folder", "Загрузки", "Папка, куда ложится всё скачанное", tone)
-        self.folder_label = Elided(self.settings["folder"], "mpath")
-        self.folder_label.setStyleSheet("font-size: 14px")
-        line = QHBoxLayout()
-        line.setSpacing(12)
-        line.addWidget(self.folder_label, 1)
-        for item in prefs.kit.twins(("open", "Открыть", self.open_folder),
-                                    ("folder", "Сменить", self.choose_folder)):
-            line.addWidget(item)
-        card.gap(6)
-        card.add_layout(line)
+        from .prefs.places import Drives, PlaceRow
+        card = prefs.Card("folder", "Папки", "Что где лежит. Модели можно увезти на другой диск", tone)
+        self.folder_row = PlaceRow("load", "Загрузки", self.settings["folder"], self.open_folder, self.choose_folder, top=False)
+        self.folder_label = self.folder_row.path
+        self.llm_path = PlaceRow("spark", "Модели LOVI AI", str(llm_store.Store(self.llm_folder() or None).folder),
+                                 lambda: self.reveal_folder(self.llm_path.path.full), self.choose_llm_folder)
+        self.tool_path = PlaceRow("tool", "Модели инструментов", str(store.models_dir()),
+                                  lambda: self.reveal_folder(self.tool_path.path.full), self.choose_tool_folder)
+        self.llm_path.moved.connect(self.llm_moved)
+        self.tool_path.moved.connect(lambda _: self.refresh_places())
+        for item in (self.folder_row, self.llm_path, self.tool_path):
+            card.add(item)
         self.folder_note = TroubleLine()   # говорит, только когда с папкой что-то не так
         card.add(self.folder_note)
-        card.gap(10)
         page.addWidget(card)
-        card = prefs.Card("box", "Модели", "Где лежат нейросети", tone)
-        self.llm_path = prefs.PathRow(
-            "box", "Модели LOVI AI", str(llm_store.Store(self.llm_folder() or None).folder),
-            "При смене папки модели не переезжают",
-            *prefs.kit.twins(("open", "Открыть", lambda: self.reveal_folder(self.llm_path.path.full)),
-                             ("folder", "Сменить", self.choose_llm_folder)), top=False)
-        card.add(self.llm_path)
-        tool_models = store.data_dir() / "models"
-        card.add(prefs.PathRow(
-            "tool", "Модели инструментов", str(tool_models), "Фон, звук, апскейл",
-            *prefs.kit.twins(("open", "Открыть", lambda: self.reveal_folder(tool_models)))))
-        page.addWidget(card)
-        card = prefs.Card("disk", "Диск", None, tone, header=False)
-        self.disk_label = label("", "muted")
-        card.add(prefs.Row("disk", "Свободно на диске", None, self.disk_label, top=False))
+        card = prefs.Card("disk", "Место на диске", "Цветом отмечены модели LOVI", tone)
+        self.drives = Drives()
+        card.gap(4)
+        card.add(self.drives)
         page.addWidget(card)
 
         self.build_drop_settings(sheet.add_page("Drop"))
@@ -4229,16 +4218,49 @@ class Window(QWidget):
 
     def choose_llm_folder(self):
         page = self.llm_page()
-        if page and (page.work.running or page.reply.running):
-            return self.folder_note.setText("LOVI AI занята: дождись конца работы")
-        now = str(llm_store.Store(self.llm_folder() or None).folder)
-        folder = QFileDialog.getExistingDirectory(self, "Где хранить модели", now)
+        if self.llm_path.moving or page and (page.work.running or page.reply.running):
+            return self.llm_path.say(trouble="LOVI AI занята: дождись конца работы")
+        now = self.llm_path.path.full
+        folder = QFileDialog.getExistingDirectory(self, "Где хранить модели LOVI AI", now)
+        if not folder or os.path.normcase(os.path.normpath(folder)) == os.path.normcase(os.path.normpath(now)):
+            return
+        server = llm_ready.engine.shared()          # открытую модель Windows не отдаст
+        self.ai_keeper.stop_reading()
+        items = movemodels.ai_items(now)
+        if any(server.uses(Path(now) / name) for name in items):
+            server.let_go()
+        self.llm_path.carry(folder, lambda: None, items)
+
+    def llm_moved(self, folder):
+        self.set_option("llm_folder", folder)
+        page = self.llm_page()
+        if page:
+            page.models = llm_store.Store(folder)
+            page.sync()
+        self.models_page.build()
+        self.refresh_places()
+
+    def choose_tool_folder(self):
+        from . import modelload
+        if self.tool_path.moving or modelload.busy():
+            return self.tool_path.say(trouble="Сейчас скачивается модель: дождись конца")
+        folder = QFileDialog.getExistingDirectory(self, "Где хранить модели инструментов", self.tool_path.path.full)
         if folder:
-            self.set_option("llm_folder", folder)
-            self.llm_path.path.set(folder)
-            if page:
-                page.models = llm_store.Store(folder)
-                page.sync()
+            goal = movemodels.spot(folder)
+            self.tool_path.carry(goal, lambda: movemodels.settle_tools(goal))
+
+    def refresh_places(self):
+        """Пути, вес моделей и место на дисках."""
+        if not self.llm_path.moving:
+            self.llm_path.path.set(str(llm_store.Store(self.llm_folder() or None).folder))
+        if not self.tool_path.moving:
+            self.tool_path.path.set(str(store.models_dir()))
+        from .prefs import modelrows
+        ai, tools = self.llm_path.path.full, self.tool_path.path.full
+        first, second = movemodels.size(ai, movemodels.ai_items(ai)), movemodels.size(tools)
+        for row, weight in ((self.llm_path, first), (self.tool_path, second)):
+            row.say(modelrows.size_text(weight) if weight else "пока пусто", "")
+        self.drives.put([(self.settings["folder"], 0), (ai, first), (tools, second)])
 
     def llm_loading(self):
         """Что LOVI AI качает сейчас: (ключ, имя, вес, доля, этап, как остановить) или None."""
@@ -4275,12 +4297,7 @@ class Window(QWidget):
     def refresh_settings(self):
         self.id_page.refresh()
         self.models_page.build()
-        self.llm_path.path.set(str(llm_store.Store(self.llm_folder() or None).folder))
-        try:
-            free = shutil.disk_usage(self.settings["folder"]).free
-            self.disk_label.setText(f"{free / 1e9:.0f} ГБ")
-        except OSError:
-            self.disk_label.setText("неизвестно")
+        self.refresh_places()
 
     def build_logins(self):
         """Входы на площадки живут в «Загрузчике»: капсула в шапке и панель под ней."""

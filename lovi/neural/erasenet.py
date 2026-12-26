@@ -33,7 +33,7 @@ _lock = threading.Lock()
 
 
 def folder():
-    return store.data_dir() / "models"
+    return store.models_dir()
 
 
 def files():

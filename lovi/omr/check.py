@@ -17,7 +17,8 @@ from .desk import Desk, blend, ease, fitted, tinted
 from .reader import trace
 
 SIZE = QSize(600, 212)
-KEYS = (("prev", "Прошлый такт"), ("fine", "Всё верно"), ("next", "Следующий такт"), ("shut", "Закрыть сверку"))
+MOST = 10            # больше вопросов подряд не задаём
+KEYS = (("rest", "Показать и мелкие сомнения"), ("prev", "Прошлый такт"), ("fine", "Всё верно"), ("next", "Следующий такт"), ("shut", "Закрыть сверку"))
 
 
 class Check(QWidget):
@@ -30,7 +31,7 @@ class Check(QWidget):
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.NoFocus)
         self.setAccessibleName("Сверка с оригиналом")
-        self.queue, self.at, self.total = [], 0, 0
+        self.queue, self.rest, self.at, self.total = [], [], 0, 0
         self.now, self.old, self.way, self.since = None, None, 1, 0.0
         self.over, self.glow = None, {}
         self.rise = 0.0
@@ -39,10 +40,29 @@ class Check(QWidget):
         self.clock.timeout.connect(self.beat)
         self.hide()
 
-    def begin(self, places, limit):
+    @staticmethod
+    def sift(places):
+        """Что показать: (важное, остальное). Одинаковые правки — одним вопросом, важного не больше десятка даже на целый сборник."""
+        groups = {}
+        for bar, (page, box, sure, own) in enumerate(places):
+            heavy = trace.worry(sure, own)
+            if not box or heavy < trace.ASK:
+                continue
+            words = [trace.say(one) for one in sorted(own, key=trace.weight, reverse=True) if trace.weight(one)]
+            same = tuple(sorted({(one["kind"], one["was"], one["now"]) for one in own if trace.weight(one)})) if sure >= trace.SHAKY else ()
+            groups.setdefault((same or bar), []).append((heavy, bar, page, box, words))
+        rows = []
+        for some in groups.values():
+            heavy, bar, page, box, words = max(some, key=lambda one: (one[0], -one[1]))
+            rows.append((heavy, bar, page, box, words, len(some) - 1))
+        rows.sort(key=lambda one: -one[0])
+        most = max(3, min(MOST, len(places) // 8))
+        cut = lambda part: [one[1:] for one in sorted(part, key=lambda one: one[1])]
+        return cut(rows[:most]), cut(rows[most:])
+
+    def begin(self, places):
         """places — [(Page, рамка в долях листа, уверенность, правки не по листу)] по тактам партитуры."""
-        self.queue = [(bar, page, box, [trace.say(one) for one in own]) for bar, (page, box, sure, own) in enumerate(places)
-                      if box and (own or sure < limit)]
+        self.queue, self.rest = self.sift(places)
         self.at, self.total = 0, len(self.queue)
         if not self.queue:
             return self.hide()
@@ -53,7 +73,7 @@ class Check(QWidget):
 
     def turn(self, way):
         self.at = (self.at + way) % len(self.queue)
-        bar, page, box, _ = self.queue[self.at]
+        bar, page, box, *_ = self.queue[self.at]
         self.old, self.way, self.since = self.now, way or 1, time.monotonic()
         self.now = self.cut(page, box)
         self.clock.start()
@@ -71,6 +91,14 @@ class Check(QWidget):
         piece.thumbnail((1100, 420))
         own = (x0 * wide - area[0]) / max(1, area[2] - area[0]), (x1 * wide - area[0]) / max(1, area[2] - area[0])
         return picture(piece), own
+
+    def more(self):
+        """Сам попросил и мелочи: добавляем их в очередь по порядку тактов."""
+        now = self.queue[self.at]
+        self.queue, self.rest = sorted(self.queue + self.rest, key=lambda one: one[0]), []
+        self.at = self.queue.index(now)
+        self.total = len(self.queue)
+        self.update()
 
     def fine(self):
         """С этим тактом всё в порядке: убираем из очереди."""
@@ -99,7 +127,7 @@ class Check(QWidget):
     def boxes(self):
         y = self.height() - 52
         return {"prev": QRectF(self.width() / 2 - 128, y, 40, 40), "fine": QRectF(self.width() / 2 - 80, y, 160, 40),
-                "next": QRectF(self.width() / 2 + 88, y, 40, 40), "shut": QRectF(self.width() - 46, 10, 34, 34)}
+                "next": QRectF(self.width() / 2 + 88, y, 40, 40), **({"rest": QRectF(16, y + 3, 128, 34)} if self.rest else {}), "shut": QRectF(self.width() - 46, 10, 34, 34)}
 
     @property
     def said(self):
@@ -113,7 +141,8 @@ class Check(QWidget):
         text(p, QRectF(20, 10, 300, 34), "Сверь с бумагой", 15, T["fg"], 800, True, Qt.AlignLeft | Qt.AlignVCenter)
         bar = self.queue[self.at][0] + 1 if self.queue else 0
         said = self.said
-        line = f"такт {bar}  ·  {self.at + 1} из {len(self.queue)}" + (f"  ·  {said[0]}" if said else "")
+        alike = self.queue[self.at][4] if self.queue else 0
+        line = f"такт {bar}  ·  {self.at + 1} из {len(self.queue)}" + (f"  ·  ещё {alike} таких же" if alike else "") + (f"  ·  {said[0]}" if said else "")
         more = f"  и ещё {len(said) - 1}" if len(said) > 1 else ""
         p.setFont(face(12, 600))
         wide, meter = self.width() - 158 - 56, p.fontMetrics()
@@ -146,7 +175,9 @@ class Check(QWidget):
             p.drawRoundedRect(box, box.height() / 2, box.height() / 2)
             ink = QColor(T["on"] if main else T["fg"])
             c = box.center()
-            if main:
+            if key == "rest":
+                text(p, box, f"Ещё {len(self.rest)} мелких", 12, T["mu"], 600)
+            elif main:
                 art.sign(p, "ok", QRectF(box.left() + 18, c.y() - 9, 18, 18), ink, 2.4)
                 text(p, box.adjusted(26, 0, 0, 0), "Всё верно", 14, T["on"], 700)
             else:
@@ -155,8 +186,11 @@ class Check(QWidget):
     def mouseMoveEvent(self, event):
         self.over = next((k for k, box in self.boxes().items() if box.contains(event.position())), None)
         self.setCursor(Qt.PointingHandCursor if self.over else Qt.ArrowCursor)
-        self.setToolTip(dict(KEYS).get(self.over) or "\n".join(line[:1].upper() + line[1:] for line in self.said))
         self.clock.start()
+
+    def tip_at(self, point):
+        key, box = next(((k, box) for k, box in self.boxes().items() if box.contains(point)), (None, None))
+        return (dict(KEYS)[key], box) if key else ("\n".join(line[:1].upper() + line[1:] for line in self.said), None)
 
     def leaveEvent(self, _):
         self.over = None
@@ -171,5 +205,7 @@ class Check(QWidget):
             self.fine()
         elif key == "shut":
             self.shut()
+        elif key == "rest":
+            self.more()
         elif key and self.queue:
             self.turn(1 if key == "next" else -1)

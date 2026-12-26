@@ -148,13 +148,13 @@ class PlayerTest(unittest.TestCase):
         drag(self.view.stage, 600, 200, 260)
         self.assertTrue(wait(lambda: self.view.path == self.songs[1]))
 
-    def test_click_pauses(self):
+    def test_click_past_buttons_keeps_playing(self):
         self.view.load(self.songs[0])
         stage, state = self.view.stage, self.view.player.playbackState
         self.assertTrue(wait(lambda: state() == state().PlayingState))
         mouse(stage, QEvent.MouseButtonPress, 480, 260)
         mouse(stage, QEvent.MouseButtonRelease, 480, 260, Qt.NoButton)
-        self.assertEqual(state(), state().PausedState)
+        self.assertEqual(state(), state().PlayingState)      # музыку случайным нажатием не остановить
 
     def test_wave_follows_loudness(self):
         from lovi.viewers import peaks

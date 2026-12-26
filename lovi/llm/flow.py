@@ -2,14 +2,14 @@
 import math
 
 from PySide6.QtCore import QEasingCurve, QPoint, QPointF, QRect, QRectF, Qt, QTimer, QVariantAnimation
-from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen, QPixmap, QRegion
+from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPainterPath, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import (QAbstractButton, QHBoxLayout, QLabel,
                                QPushButton, QWidget)
 
 from .. import voiceparts
 from ..parts import font
 from ..widgets import T, reduced_motion
-from . import chatlook, lens
+from . import lens
 from .edges import gauss
 
 GUTTER = 56      # поле слева под рой
@@ -65,19 +65,29 @@ def keep_room(widget):
 
 
 class Fly(QWidget):
-    """Призрак своей реплики: отрывается от поля ввода и встаёт на место в ленте."""
+    """Призрак своей реплики: отрывается от поля ввода и встаёт на место в ленте.
 
-    def __init__(self, parent, text, start, target, field, done):
+    Летит готовый снимок настоящей реплики: буквы разложены один раз и сразу так, как лягут. Раньше текст заново
+    переносился по строкам на каждом кадре, и длинный прыгал и тормозил."""
+    TALL = 150          # выше этого плашка раскрывается снизу вверх, а не растягивает буквы
+
+    def __init__(self, parent, shot, start, target, seen, field, done):
+        """target — где стоит реплика целиком, seen — видимая часть ленты: за неё не вылетаем."""
         super().__init__(parent)
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
-        self.setGeometry(parent.rect())
-        self.text, self.start, self.target = text, QRectF(start), QRectF(target)
-        self.field, self.done, self.share = QColor(field), done, 0.0
+        whole, start, seen = QRectF(target), QRectF(start), QRectF(seen)
+        goal = whole.intersected(seen)
+        goal = goal if goal.height() > 20 else whole
+        room = goal.united(start).adjusted(-4, -4, 4, 4).toAlignedRect()
+        self.setGeometry(room)
+        off = QPointF(room.topLeft())
+        self.start, self.target, self.whole = start.translated(-off), goal.translated(-off), whole.translated(-off)
+        self.shot, self.field, self.done, self.share, self.last = shot, QColor(field), done, 0.0, None
         self.move_ = QVariantAnimation(self)
-        self.move_.setDuration(440)
+        self.move_.setDuration(520 if goal.height() > self.TALL else 440)
         self.move_.setStartValue(0.0)
         self.move_.setEndValue(1.0)
-        self.move_.setEasingCurve(QEasingCurve.OutCubic)
+        self.move_.setEasingCurve(QEasingCurve.OutQuint)
         self.move_.valueChanged.connect(self.step)
         self.move_.finished.connect(self.land)
         self.landed = False
@@ -88,9 +98,13 @@ class Fly(QWidget):
         self.raise_()
         self.move_.start()
 
+    def box(self):
+        a, b, k = self.start, self.target, self.share
+        return QRectF(a.x() + (b.x() - a.x()) * k, a.y() + (b.y() - a.y()) * k, a.width() + (b.width() - a.width()) * k, a.height() + (b.height() - a.height()) * k)
+
     def step(self, value):
-        self.share = float(value)
-        self.update()
+        was, self.share = self.box(), float(value)
+        self.update(was.united(self.box()).adjusted(-3, -3, 3, 3).toAlignedRect())      # страницу под нами зря не перерисовываем
 
     def land(self):
         if self.landed:
@@ -104,21 +118,23 @@ class Fly(QWidget):
             self.deleteLater()
 
     def paintEvent(self, _):
-        k = self.share
-        a, b = self.start, self.target
-        box = QRectF(a.x() + (b.x() - a.x()) * k, a.y() + (b.y() - a.y()) * k,
-                     a.width() + (b.width() - a.width()) * k, a.height() + (b.height() - a.height()) * k)
+        k, box = self.share, self.box()
         end = plate()
-        fill = QColor(*(round(x + (y - x) * k) for x, y in zip(self.field.getRgb()[:3], end.getRgb()[:3])))
+        fill = QColor(*(round(x + (y - x) * min(1.0, k * 2.5)) for x, y in zip(self.field.getRgb()[:3], end.getRgb()[:3])))
         p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
         p.setPen(Qt.NoPen)
         p.setBrush(fill)
         radius = min(22, box.height() / 2)
         p.drawRoundedRect(box, radius, radius)
-        p.setPen(QColor(T["fg"]))
-        p.setFont(chatlook.font())
-        p.drawText(box.adjusted(16, 10, -16, -6), Qt.TextWordWrap | Qt.AlignLeft | Qt.AlignTop, self.text)
+        shape = QPainterPath()
+        shape.addRoundedRect(box, radius, radius)
+        p.setClipPath(shape)
+        p.setOpacity(min(1.0, .25 + k * 1.1))
+        # короткая держится за верх, высокая раскрывается от нижней строки
+        top = box.bottom() - (self.target.bottom() - self.whole.top()) if self.target.height() > self.TALL else box.top() + (self.whole.top() - self.target.top())
+        p.drawPixmap(QPointF(round(box.left()), top), self.shot)
+        p.end()
 
 
 def snapshot(page, card):

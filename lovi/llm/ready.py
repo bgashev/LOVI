@@ -18,13 +18,19 @@ BOOT = 90              # секунд после запуска: окно и а�
 SETTLE = 15            # секунд после запуска программа принадлежит человеку: модель не грузим
 CALM = 1.2             # и дальше начинаем, только когда мышь на миг затихла
 SLEEP = 30 * 60        # секунд без LOVI AI — модель уходит из памяти
-STRONG = 15.0          # ГБ: компьютер «на 16 ГБ» система показывает чуть меньше
+STRONG = 14.4          # ГБ: компьютер «на 16 ГБ» система показывает меньше, часть забирает встроенная видеокарта
 REREAD = 20 * 60       # файл, прочитанный недавно, ещё лежит в кэше
 
 
 def holds(ram, gb):
     """Можно ли держать модель в памяти: ПК от 16 ГБ и модель не больше половины памяти."""
-    return ram >= STRONG and 0 < gb <= ram * .5
+    return ram >= STRONG and 0 < gb <= ram * .52
+
+
+def opening(slow=False):
+    """Начало любого разговора слово в слово: по нему движок узнаёт, что уже читал."""
+    from . import page, persona, skills
+    return persona.BRIEF if slow else "\n\n".join((page.SYSTEM, skills.ABOUT, page.TABLES))
 
 
 def fits_cache(ram, gb):
@@ -54,6 +60,7 @@ class Keeper(QObject):
         except Exception:
             self.ram = 0
         self.server = engine.shared()
+        self.server.opening = opening
         self.sleep = QTimer(self)
         self.sleep.setSingleShot(True)
         self.sleep.timeout.connect(self.doze)

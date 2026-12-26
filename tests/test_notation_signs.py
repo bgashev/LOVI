@@ -246,7 +246,7 @@ class Room(unittest.TestCase):
         from lovi.analysis.score import piano
         click = np.zeros((2, 60000), np.float32)
         click[:, 0] = 1
-        late = [float(np.square(piano.room(click, space)[:, 30000:]).sum()) for space in piano.ROOMS]
+        late = [float(np.square(piano.room(click, space)[:, 30000:]).sum()) for space in piano.MAIN]
         self.assertEqual(late, sorted(late))
 
 

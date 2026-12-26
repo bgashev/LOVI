@@ -131,9 +131,10 @@ static int helper();
 struct App {
     HWND wnd = 0; HDC dc = 0; HBITMAP dib = 0; DWORD* bits = 0; Bitmap* canvas = 0; Bitmap* plate = 0; int w = 0, h = 0; F zoom = 1;
     PrivateFontCollection fonts; std::vector<FontFamily*> faces; std::vector<HANDLE> loaded;
-    bool light = false, still = false, desk = true, llm = false, over = false, quit = false, stopping = false, small = false, fresh = false, cleaning = false, update = false;
+    bool light = false, still = false, desk = true, llm = false, over = false, quit = false, stopping = false, small = false, fresh = false, cleaning = false, update = false, late = false;
+    HANDLE opened = 0; F fade = 1;       // обновление: программа, которую открыли сами; late — она не показалась, нужна кнопка
     Str setup, version, dir, data; int need = 1536; std::vector<Place> places; bool picking = false;
-    int state = HELLO, from = -1, to = -1, idx = -1, orb = -1, tour = 0, hot = 0, down = 0, focus = 0; F k = 1, hold = 0, p = 0, goal = 0, born = 0, lmcap = 0; int step = -1; double left = 0; F began = 0;
+    int state = HELLO, from = -1, to = -1, idx = -1, orb = -1, tour = 0, hot = 0, down = 0, focus = 0; F k = 1, hold = 0, p = 0, goal = 0, born = 0, lmcap = 0; int step = -1; F began = 0;
     F mx = -999, my = -999; std::vector<F> waves; std::vector<Zone> zones; HANDLE child = 0; HANDLE job = 0; F knob = 1;
     const Theme& T() { return light ? LIGHT : DARK; }
 
@@ -356,7 +357,6 @@ static void ui(Graphics& g) {
         int mb = a.megabytes(); big(g, x, 440, 0, S_ok, mb ? L"Готово, " + size_of(mb) : Str(L"Готово, добавлю потом"), ID_BACK);
     } else if (a.state == WORK) {
         F y = 104; { Part p(g, 0); wchar_t b[20]; swprintf(b, 20, L"%d%%", (int)roundf(a.p * 100)); say(g, b, x, y + 16, HEAD, 28, tone(t.fg, p.a)); Str line = a.stopping ? L"Останавливаю и убираю за собой" : Str(STEPS[std::max(0, a.step)]);
-            if (!a.stopping && a.left > 0 && a.p < .985f) { wchar_t q[60]; if (a.left > 75) swprintf(q, 60, L". Осталось около %d мин", (int)ceil(a.left / 60)); else swprintf(q, 60, L". Осталось %d с", std::max(1, (int)ceil(a.left / 5) * 5)); line += q; }
             say(g, line, x, y + 48, MEDIUM, 14, tone(t.mu, p.a)); }
         y += 78; for (int i = 0; i < 4; i++) {
             Part p(g, .05f * i); F c = y + 22 + 44 * i; bool done = i < a.step, now = i == a.step; if (i) fill(g, RectF(x + 10, c - 33, 2, 22), 1, tone(i <= a.step ? t.ac : t.line, p.a)); RectF r(x, c - 11, 22, 22);
@@ -368,10 +368,21 @@ static void ui(Graphics& g) {
         if (can_stop()) { F w = wide(g, L"Отменить", SEMI, 13); say(g, L"Отменить", x + 340, 467, SEMI, 13, tone(hot(ID_CANCEL) ? t.fg : t.mu), 2); zone(ID_CANCEL, RectF(x + 340 - w - 8, 453, w + 16, 28)); }
     } else if (a.state == READY) {
         F y = 104; { Part p(g, 0); say(g, a.update ? L"LOVI Studio обновлена" : L"LOVI Studio готова", x, y + 16, HEAD, 28, tone(t.fg, p.a)); say(g, L"Версия " + a.version + L" установлена", x, y + 48, MEDIUM, 14, tone(t.mu, p.a)); }
+        if (a.update) {                    // нажимать нечего: программа откроется сама, а окно уйдёт, когда она появится
+            y += 78; for (int i = 0; i < 4; i++) {
+                F c = y + 22 + 44 * i; if (i) fill(g, RectF(x + 10, c - 33, 2, 22), 1, tone(t.ac)); RectF q(x, c - 11, 22, 22); fill(g, q, 11, tone(t.ac)); sign(g, S_ok, x + 11, c, 12, Color(255, 255, 255, 255), 3.2f); say(g, STEPS[i], x + 36, c, SEMI, 14, tone(t.fg));
+            }
+            if (a.late) { big(g, x, 440, 0, S_play, L"Открыть", ID_OPEN); }
+            else {
+                fill(g, RectF(x, 440, 340, 6), 3, tone(t.soft)); F run = fmodf(g_clock * .75f, 1.f), wave = run * run * (3 - 2 * run), from = std::max(0.f, wave * 1.35f - .35f), till = std::min(1.f, wave * 1.35f);
+                if (a.still) { from = 0; till = 1; } if (till > from) fill(g, RectF(x + 340 * from, 440, std::max(6.f, 340 * (till - from)), 6), 3, tone(t.ac)); say(g, L"Открываю LOVI Studio", x, 467, MEDIUM, 13, tone(t.mu));
+            }
+        } else {
         y += 76; y += folder_row(g, x, y, .06f, L"Папка программы", L"Показать", ID_SHOW) + 9;
         if (!a.update) { Part p(g, .12f); fill(g, RectF(x, y, 340, 60), 17, tone(t.soft, p.a)); sign(g, S_pc, x + 24, y + 30, 16, tone(t.mu, p.a)); say(g, a.desk ? L"Ярлык на рабочем столе" : L"Ищи LOVI в меню «Пуск»", x + 45, y + 30, SEMI, 14, tone(t.fg, p.a)); sign(g, S_ok, x + 316, y + 30, 16, tone(t.ac, p.a)); }
         y += 69; if (!a.update && (a.count() || a.llm)) { Part p(g, .16f); fill(g, RectF(x, y, 340, 60), 17, tone(t.soft, p.a)); sign(g, S_ai, x + 24, y + 30, 16, tone(t.mu, p.a)); say(g, a.count() ? L"Умные функции" : L"LOVI AI", x + 45, y + 21, SEMI, 14, tone(t.fg, p.a)); say(g, L"Скачаются в программе, ждать не нужно", x + 45, y + 40, MEDIUM, 12.5f, tone(t.mu, p.a)); }
         big(g, x, 440, .2f, S_play, L"Открыть", ID_OPEN);
+        }
     } else {
         F y = 104; { Part p(g, 0); say(g, L"Не установилось", x, y + 16, HEAD, 28, tone(t.fg, p.a)); say(g, L"Прошлая версия и твои файлы на месте.", x, y + 50, MEDIUM, 14, tone(t.mu, p.a)); say(g, L"Закрой LOVI, если она открыта, проверь место", x, y + 70, MEDIUM, 14, tone(t.mu, p.a)); say(g, L"на диске и попробуй ещё раз.", x, y + 90, MEDIUM, 14, tone(t.mu, p.a)); }
         big(g, x, 440, .1f, S_again, L"Попробовать ещё раз", ID_AGAIN);
@@ -389,7 +400,7 @@ static void frame(F d) {
         { GraphicsPath path; round_path(path, RectF(PX, PY, PW, PH), 20); TextureBrush skin(a.plate); skin.ScaleTransform(1 / a.zoom, 1 / a.zoom); skin.TranslateTransform(PX * a.zoom, PY * a.zoom); g.FillPath(&skin, &path); }
         ui(g); ring(g, RectF(0, 0, W, H), 26, a.light ? Color(24, 0, 0, 0) : Color(26, 255, 255, 255), 1);
     }
-    GdiFlush(); RECT r; GetWindowRect(a.wnd, &r); POINT where = {r.left, r.top}, zero = {0, 0}; SIZE size = {a.w, a.h}; BLENDFUNCTION how = {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+    GdiFlush(); RECT r; GetWindowRect(a.wnd, &r); POINT where = {r.left, r.top}, zero = {0, 0}; SIZE size = {a.w, a.h}; BLENDFUNCTION how = {AC_SRC_OVER, 0, (BYTE)(255 * a.fade), AC_SRC_ALPHA};
     UpdateLayeredWindow(a.wnd, 0, &where, &size, a.dc, &zero, 0, &how, ULW_ALPHA);
 }
 
@@ -467,7 +478,7 @@ static void press(int id) {
     case ID_ALL: { bool v = a.count() != SMARTS; for (auto& s : SMART) s.on = v; break; }
     case ID_LLM: a.llm = !a.llm; if (a.llm) a.waves.push_back(g_clock); break;
     case ID_AGAIN: case ID_GO:
-        a.p = a.goal = 0; a.step = -1; a.left = 0; a.stopping = false; a.began = g_clock;
+        a.p = a.goal = 0; a.step = -1; a.stopping = false; a.began = g_clock;
         if (!start()) { a.go(SORRY); break; }
         a.go(WORK); a.idx = (a.idx + 1) % 6; a.shape(a.idx); break;
     case ID_CANCEL: stop_it(); break;
@@ -488,7 +499,6 @@ static void think(F d) {
     if (!a.goal) a.p = std::min(.05f, a.p + d * .02f);                    // установщик распаковывает сам себя: ход уже виден
     a.p += (std::max(a.p, a.goal) - a.p) * std::min(1.f, d * 5);
     int s = a.p < .06f ? 0 : a.p < .72f ? 1 : a.p < .95f ? 2 : 3; if (s != a.step) { if (a.step >= 0) a.waves.push_back(g_clock); a.step = s; }
-    F gone = g_clock - a.began; if (a.p > .08f && gone > 3) { double l = gone / a.p * (1 - a.p); a.left = a.left ? a.left + (l - a.left) * std::min(1.0, d * .8) : l; }
     if (a.child && WaitForSingleObject(a.child, 0) == WAIT_OBJECT_0) {
         DWORD code = 1; GetExitCodeProcess(a.child, &code); CloseHandle(a.child); a.child = 0;
         if (a.stopping && !a.cleaning && code) { a.cleaning = true; a.child = CreateThread(0, 0, clean, new Str(a.dir), 0, 0); if (!a.child) { a.go(HELLO); a.sphere(); } }
@@ -518,7 +528,7 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         if (wp == VK_ESCAPE) { if (a.picking) a.picking = false; else if (a.state == CHOOSE) press(ID_BACK); else press(ID_CLOSE); }
         else if (wp == VK_TAB && !a.zones.empty()) { size_t n = a.zones.size(), i = 0; for (; i < n; i++) if (a.zones[i].id == a.focus) break; int way = GetKeyState(VK_SHIFT) < 0 ? -1 : 1; a.focus = a.zones[i == n ? (way > 0 ? 0 : n - 1) : (i + n + way) % n].id; }
         else if (wp == VK_SPACE && a.focus) press(a.focus);
-        else if (wp == VK_RETURN) press(a.focus ? a.focus : a.state == HELLO ? ID_GO : a.state == CHOOSE ? ID_BACK : a.state == READY ? ID_OPEN : a.state == SORRY ? ID_AGAIN : 0); return 0;
+        else if (wp == VK_RETURN) press(a.focus ? a.focus : a.state == HELLO ? ID_GO : a.state == CHOOSE ? ID_BACK : a.state == READY ? (a.update && !a.late ? 0 : ID_OPEN) : a.state == SORRY ? ID_AGAIN : 0); return 0;
     case WM_SETTINGCHANGE: a.light = system_light(); return 0;
     case WM_DPICHANGED: { RECT* r = (RECT*)lp; surface(HIWORD(wp) / 96.f); SetWindowPos(w, 0, r->left, r->top, a.w, a.h, SWP_NOZORDER | SWP_NOACTIVATE); return 0; }
     case WM_CLOSE: press(ID_CLOSE); return 0;
@@ -540,6 +550,20 @@ static void load_fonts() {
 }
 
 // setup — путь к самому установщику, dir — куда ставить, data — папка настроек LOVI. 0 — всё сделано, 1 — окно не открылось
+// Видно ли уже окно открытой программы: до этого установщик не уходит, иначе на экране на миг пусто
+struct Seek { DWORD pid; bool found; };
+static BOOL CALLBACK look_for(HWND w, LPARAM p) {
+    Seek& s = *(Seek*)p; DWORD pid = 0; GetWindowThreadProcessId(w, &pid); RECT r; if (pid != s.pid || !IsWindowVisible(w) || !GetWindowRect(w, &r) || r.right - r.left < 300 || r.bottom - r.top < 200) return TRUE;
+    s.found = true; return FALSE;
+}
+static bool open_quiet() {
+    App& a = *A; Str exe = a.dir + L"\\LOVI.exe"; AllowSetForegroundWindow(ASFW_ANY);
+    SHELLEXECUTEINFOW e = {}; e.cbSize = sizeof e; e.fMask = SEE_MASK_NOCLOSEPROCESS; e.hwnd = a.wnd; e.lpVerb = L"open"; e.lpFile = exe.c_str(); e.lpDirectory = a.dir.c_str(); e.nShow = SW_SHOWNORMAL;
+    if (!ShellExecuteExW(&e)) return false;
+    a.opened = e.hProcess; return true;
+}
+static bool in_sight() { Seek s = {A->opened ? GetProcessId(A->opened) : 0, false}; if (s.pid) EnumWindows(look_for, (LPARAM)&s); return s.found; }
+
 extern "C" __declspec(dllexport) int __stdcall HalfShow(const wchar_t* setup, const wchar_t* version, const wchar_t* dir, const wchar_t* data, int need, int test) {
     // test: 1–3 проверки сборки, -1 обновление из программы, -2 оно же со снимками и без запуска
     const bool update = test < 0, snap = test == -2; if (update) test = 0;
@@ -558,7 +582,7 @@ extern "C" __declspec(dllexport) int __stdcall HalfShow(const wchar_t* setup, co
             typedef UINT(WINAPI * Dpi)(HWND); Dpi dpi = (Dpi)(void*)GetProcAddress(GetModuleHandleW(L"user32"), "GetDpiForWindow"); F zoom = (dpi ? dpi(w) : 96) / 96.f; F ww = (F)(mi.rcWork.right - mi.rcWork.left), wh = (F)(mi.rcWork.bottom - mi.rcWork.top);
             zoom = std::min(zoom, std::min(ww / W, wh / H)); app.wnd = w; surface(zoom); SetWindowPos(w, 0, mi.rcWork.left + (int)(ww - app.w) / 2, mi.rcWork.top + (int)(wh - app.h) / 2, app.w, app.h, SWP_NOZORDER);
             app.sphere(); app.k = 1; app.from = app.to; frame(.016f); ShowWindow(w, SW_SHOW); SetForegroundWindow(w); timeBeginPeriod(1);
-            LARGE_INTEGER rate, last, now; QueryPerformanceFrequency(&rate); QueryPerformanceCounter(&last); out = 0; int shots = 0; F shown = 0; bool went = false; F ready = 0;
+            LARGE_INTEGER rate, last, now; QueryPerformanceFrequency(&rate); QueryPerformanceCounter(&last); out = 0; int shots = 0; F shown = 0; bool went = false, asked = false; F ready = 0, leaving = 0;
             while (!app.quit || app.child) {
                 MSG m; while (PeekMessageW(&m, 0, 0, 0, PM_REMOVE)) { if (m.message == WM_QUIT) app.quit = true; TranslateMessage(&m); DispatchMessageW(&m); }
                 QueryPerformanceCounter(&now); F d = (F)((now.QuadPart - last.QuadPart) / (double)rate.QuadPart); last = now; if (test) d = 1 / 60.f; d = std::min(d, .04f); g_clock += d; think(d); if (!IsIconic(w)) frame(d);
@@ -566,7 +590,15 @@ extern "C" __declspec(dllexport) int __stdcall HalfShow(const wchar_t* setup, co
                     shown += d; if (!went && shown > .5f) { went = true; press(ID_GO); }
                     auto keep = [&](const wchar_t* name) { CLSID png = {0x557cf406, 0x1a04, 0x11d3, {0x9a, 0x73, 0, 0, 0xf8, 0x1e, 0xf3, 0x2e}}; app.canvas->Save((app.data + name).c_str(), &png, 0); };
                     if (snap && !shots && app.state == WORK && app.goal > .3f) { shots = 1; keep(L"\\half-update.png"); }
-                    if (app.state == READY && !app.child && (ready += d) > 1.8f) { if (snap) { keep(L"\\half-updated.png"); app.quit = true; } else press(ID_OPEN); }
+                    if (app.state == READY && !app.child && !app.late) {        // открыли, дождались её окна, растаяли
+                        ready += d; if (snap && ready > 1.4f) { keep(L"\\half-updated.png"); app.quit = true; }
+                        else if (!snap && !asked && ready > .9f) { asked = true; if (!open_quiet()) app.late = true; ready = 1; }
+                        else if (asked && !leaving) {
+                            bool seen = in_sight(), gone = app.opened && WaitForSingleObject(app.opened, 0) == WAIT_OBJECT_0;
+                            // программа уже была открыта и передала просьбу своему окну: процесс закрылся сразу и без ошибки
+                            DWORD code = 0; if (gone) GetExitCodeProcess(app.opened, &code); if (gone && code) app.late = true; else if (seen || gone || ready > 15) leaving = .001f;
+                        } else if (leaving) { leaving += d; app.fade = 1 - std::min(1.f, std::max(0.f, (leaving - .2f) / .3f)); if (leaving > .52f) app.quit = true; }
+                    }
                     if (snap && app.state == SORRY) app.quit = true;
                 }
                 if (test) {                                         // проверка сборки: снимки всех экранов рядом с установщиком
@@ -582,7 +614,7 @@ extern "C" __declspec(dllexport) int __stdcall HalfShow(const wchar_t* setup, co
             }
             timeEndPeriod(1); DestroyWindow(w);
         }
-        for (auto f : app.faces) delete f; delete app.canvas; delete app.plate; if (app.dib) DeleteObject(app.dib); if (app.dc) DeleteDC(app.dc); if (app.job) CloseHandle(app.job); app.wnd = 0; A = 0;
+        for (auto f : app.faces) delete f; delete app.canvas; delete app.plate; if (app.dib) DeleteObject(app.dib); if (app.dc) DeleteDC(app.dc); if (app.job) CloseHandle(app.job); if (app.opened) CloseHandle(app.opened); app.wnd = 0; A = 0;
     }
     if (SUCCEEDED(com)) CoUninitialize(); GdiplusShutdown(token); if (aware && was) aware(was); __asm__ volatile("fnclex; fldcw %0" : : "m"(x87)); __builtin_ia32_ldmxcsr(sse & ~0x3Fu); return out;
 }

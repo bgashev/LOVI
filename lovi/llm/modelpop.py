@@ -5,7 +5,7 @@
 Интерфейс как у прежней шторки (open_for, build, sync, hide, kind), чтобы страница не менялась."""
 from PySide6.QtCore import (QAbstractAnimation, QEasingCurve, QPoint, QPointF, QPropertyAnimation, QRectF, Qt,
                             QTimer, Signal)
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFontMetricsF, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import QAbstractButton, QFrame, QScrollArea, QWidget
 
 from .. import voiceparts
@@ -13,7 +13,7 @@ from ..parts import font
 from ..showcase import glass_lens, sign
 from ..toolparts import heading
 from ..voiceparts import cool, pick
-from ..widgets import T, animate
+from ..widgets import T, animate, reduced_motion
 from ..smart import halt
 from . import catalog, fitness, lens
 
@@ -339,6 +339,10 @@ class Go(QAbstractButton):
         self.setEnabled(enabled and not quiet)
         self.update()
 
+    def need(self):
+        """Ширина, при которой словам просторно."""
+        return round(QFontMetricsF(font(14, True)).horizontalAdvance(self.text())) + 25 + 2 * 24
+
     def enterEvent(self, _):
         self.update()
 
@@ -472,7 +476,8 @@ class Foot(QWidget):
         self.update()
 
     def place(self):
-        wide = min(230, max(190, self.width() // 3)) if not self.pop.narrow else 178
+        base = min(230, max(190, self.width() // 3)) if not self.pop.narrow else 178
+        wide = max(base, self.go.need())                # по словам: значку и подписи нужен воздух по краям
         x = self.width() - wide
         self.go.setGeometry(x, (self.height() - 46) // 2, wide, 46)
         for button in (self.trash, self.fresh):
@@ -558,6 +563,47 @@ class Melt(QWidget):
         p.end()
 
 
+class Rise(QWidget):
+    """Готовый снимок окна: вырастает из нижней панели и туда же уходит. Само окно в это время не пересчитывается."""
+    IN, OUT = 360, 240
+
+    def __init__(self, pop, shot, box, up, done=None):
+        super().__init__(pop.parentWidget())
+        self.shot, self.box, self.up, self.t, self.done, self.anim = shot, QRectF(box), up, 0.0, done, None
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setGeometry(pop.geometry())
+        self.show()
+        self.raise_()
+
+    def go(self):
+        self.anim = animate(self, 0.0, 1.0, self.IN if self.up else self.OUT, self.step, QEasingCurve.OutQuint if self.up else QEasingCurve.InOutCubic, self.over)
+
+    def step(self, value):
+        self.t = value
+        self.update()
+
+    def over(self):
+        halt(self.anim)
+        done, self.done = self.done, None
+        if done:
+            done()
+        self.hide()
+        self.deleteLater()
+
+    def paintEvent(self, _):
+        v = self.t if self.up else 1 - self.t
+        p = QPainter(self)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        p.setOpacity(min(1.0, v * 1.5) if self.up else v)
+        foot = QPointF(self.box.center().x(), self.box.bottom())
+        k = .955 + .045 * v
+        p.translate(foot + QPointF(0, 20 * (1 - v)))
+        p.scale(k, k)
+        p.translate(-foot)
+        p.drawPixmap(QPointF(0, 0), self.shot)
+        p.end()
+
+
 class ModelPop(QWidget):
     """Прозрачный слой во всю страницу; само окно стоит над полем ввода."""
     kind = "text"
@@ -569,6 +615,7 @@ class ModelPop(QWidget):
         self.full = bool(page.box.host.settings.get(FULL))
         self.simple = {}               # обычный выбор: {ключ: (место, значок, для чего, почему)}
         self.high, self.was, self.k, self.anim = 0, 0, 1.0, None
+        self.rise = None               # снимок, пока окно появляется
         self.body = QFrame(self)
         self.body.setObjectName("pop")
         try:
@@ -712,9 +759,43 @@ class ModelPop(QWidget):
         self.build()
         QTimer.singleShot(0, self.place)
         QTimer.singleShot(80, self.place)
+        if not reduced_motion() and self.page.isVisible():
+            self.place()
+            shot = self.photo()
+            self.settle()
+            self.rise = Rise(self, shot, self.body.geometry(), True, self.settle)
+            self.body.hide()
+            self.update()
+            self.rise.go()
+
+    def settle(self):
+        """Снимок доехал (или человек уже нажал): дальше живое окно."""
+        rise, self.rise = self.rise, None
+        self.body.show()
+        if rise is not None and rise.done is not None:
+            rise.done = None
+            rise.over()
+        self.update()
+
+    def photo(self):
+        ratio = self.devicePixelRatioF()
+        shot = QPixmap(round(self.width() * ratio), round(self.height() * ratio))
+        shot.setDevicePixelRatio(ratio)
+        shot.fill(Qt.transparent)
+        self.render(shot, QPoint(0, 0), QRegion(self.rect()), QWidget.DrawChildren)
+        return shot
+
+    def hide(self):
+        """Уходит туда же, откуда вырос; само окно свободно сразу."""
+        if self.isVisible() and self.rise is None and not reduced_motion() and self.window().isVisible() and not self.window().isMinimized():
+            leaving = Rise(self, self.photo(), self.body.geometry(), False)
+            super().hide()
+            return leaving.go()
+        super().hide()
 
     def turn(self, mode):
         """Обычный выбор ↔ расширенный: окно плавно меняет рост."""
+        self.settle()
         self.full = mode == "full"
         self.page.remember_setting(FULL, self.full)
         self.was, self.k = self.body.height(), 0.0
@@ -811,6 +892,8 @@ class ModelPop(QWidget):
             self.place()
 
     def paintEvent(self, _):
+        if self.rise is not None:
+            return
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
         box = QRectF(self.body.geometry()).adjusted(.5, .5, -.5, -.5)
@@ -839,8 +922,12 @@ class ModelPop(QWidget):
         return words + ("" if seen else ", скорость примерная")
 
     def mousePressEvent(self, event):
+        if self.rise is not None:
+            return self.settle()
         if not self.body.geometry().contains(event.position().toPoint()):
             self.hide()
 
     def hideEvent(self, _):
+        if self.rise is not None:
+            self.settle()
         self.tick.stop()

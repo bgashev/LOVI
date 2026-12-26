@@ -59,9 +59,18 @@ class Keyboard(QWidget):
         return QRectF(box.left(), box.top() + 50, box.width(), box.height() - 60)
 
     def wheelEvent(self, event):
-        if self.side().contains(event.position()):
-            self.slid = max(0.0, min(max(0.0, len(self.mine()) * 62 - self.window().height()), self.slid - event.angleDelta().y() * .5))
-            self.update()
+        if not self.side().contains(event.position()):
+            return event.ignore()
+        if self.coast is None:
+            from ..coast import Coast
+            self.coast = Coast(self, lambda: self.slid, self.slide_to, lambda: (0, max(0.0, len(self.mine()) * 62 - self.window().height())))
+        self.coast.wheel(event, 96)
+
+    coast = None
+
+    def slide_to(self, value):
+        self.slid = value
+        self.update()
 
     def combo(self, name):
         return "+".join([*(NAMES[m] for m in ("ctrl", "alt", "shift", "win") if m in self.held()), "Пробел" if name == "SPACE" else name])

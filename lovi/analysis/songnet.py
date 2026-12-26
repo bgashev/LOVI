@@ -114,7 +114,7 @@ class Net:
         import onnxruntime as ort
 
         from .. import store
-        folder = store.data_dir() / "models"
+        folder = store.models_dir()
 
         def make(path):
             options = ort.SessionOptions()

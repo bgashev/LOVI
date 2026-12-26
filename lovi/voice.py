@@ -64,7 +64,7 @@ def fetch(progress=_never, cancelled=_never, opener=None, studio=False):
                           cancelled, opener)
         done += size
     if studio:
-        (store.data_dir() / "models" / OLD_EXTRA).unlink(missing_ok=True)
+        (store.models_dir() / OLD_EXTRA).unlink(missing_ok=True)
 
 
 def strong_enough():
@@ -166,7 +166,7 @@ def open_model(name=NAME):
             made.enable_cpu_mem_arena = False  # иначе пик памяти заметно выше
             return made
 
-        return device.Net(store.data_dir() / "models" / name, options)
+        return device.Net(store.models_dir() / name, options)
     except Exception as error:
         raise toolwork.Failed("нейросеть не запустилась: " + str(error)[:100]) from None
 
@@ -399,7 +399,7 @@ def make(path, targets, kind, progress=_never, cancelled=_never, net=None, studi
     if studio:
         twice = second is not None
         if second is None:
-            best = BestNet(store.data_dir() / "models" / BEST)
+            best = BestNet(store.models_dir() / BEST)
             second, twice = (lambda piece: best_vocal_of(piece, best)), best.on_gpu
         voice = separate_best(mix, second, report, cancelled, twice)
         music = mix - voice

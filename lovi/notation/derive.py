@@ -4,10 +4,11 @@ from dataclasses import dataclass, field
 from .model import Q, VOICES, WHOLE
 
 VALUES = [(WHOLE >> k, dots) for k in range(7) for dots in (1, 0)]     # (основа, точек) от длинных к коротким
+TWICE = {(WHOLE >> k) * 7 // 4: (WHOLE >> k, 2) for k in range(1, 5)}   # две точки: только нотам, паузы так не пишут
 
 
 def ticks(base, dots):
-    return base * 3 // 2 if dots else base
+    return base * (2 ** (dots + 1) - 1) // 2 ** dots
 
 
 @dataclass
@@ -61,7 +62,7 @@ def _single(length):
 
 def split(a, b, n, d, rest=False):
     """[(место, основа, точек)] для звука или паузы от a до b внутри такта n/d."""
-    value = _single(b - a)
+    value = _single(b - a) or (None if rest else TWICE.get(b - a))
     step = Q // 16
     inner = [(strength(x, n, d), x) for x in range(a - a % step + step, b, step)]
     top = max(inner, default=(-9, 0), key=lambda i: (i[0], -i[1]))
@@ -232,6 +233,13 @@ def beams(items, n, d, early=0):
 
 def _real(item):
     return item.d * item.tuplet.den // item.tuplet.num if item.tuplet else item.d
+
+
+def silent(voices, staff):
+    """Голоса стана, чьи паузы не рисуем: если рядом звучит главный голос, пауза второго только наслаивается на его ноты."""
+    here = [v for (s, v), items in voices.items() if s == staff and items]
+    sounding = [v for v in here if any(i.event for i in voices[staff, v])]
+    return set(here) - {min(sounding)} if sounding else set()
 
 
 @dataclass

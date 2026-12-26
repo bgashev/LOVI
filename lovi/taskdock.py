@@ -27,6 +27,7 @@ TOAST = 3.2
 MOST = 5
 CELL, TALL, CHEV, PAD = 34, 32, 26, 4      # капсула: значок, высота, стрелка, поля
 SLOW = .30       # с: появиться и пропасть
+LEAVE = .46           # секунд уходит закрытая строка
 
 
 class Job:
@@ -175,6 +176,12 @@ def ago(when, now):
     return "вчера" if passed < 172800 else f"{passed // 86400:.0f} дн. назад"
 
 
+def soft(t):
+    """Плавно и в начале, и в конце."""
+    t = max(0.0, min(1.0, t))
+    return t * t * (3 - 2 * t)
+
+
 def ease(t):
     return t * t * (3 - 2 * t)
 
@@ -192,11 +199,14 @@ class Living:
     """То, что плавно появляется и плавно пропадает: at — насколько оно уже тут."""
 
     def __init__(self, entry, at=0.0):
-        self.entry, self.at, self.goal = entry, at, 1.0
+        self.entry, self.at, self.goal, self.wait = entry, at, 1.0, 0.0
 
     def step(self, passed):
+        if self.wait > 0:                       # уходят не все разом, а друг за другом
+            self.wait -= passed
+            return
         if self.at != self.goal:
-            by = passed / SLOW
+            by = passed / (SLOW if self.goal else LEAVE)
             self.at = min(self.goal, self.at + by) if self.goal > self.at else max(self.goal, self.at - by)
 
 
@@ -208,11 +218,13 @@ def merge(old, entries, calm=False):
         one = have.pop(entry.key, None)
         if one is None:
             one = Living(entry, 1.0 if calm else 0.0)
-        one.entry, one.goal = entry, 1.0
+        one.entry, one.goal, one.wait = entry, 1.0, 0.0
         out.append(one)
-    before = None
+    before, turn = None, 0
     for one in old:
         if one.entry.key in have:
+            if one.goal:
+                one.wait, turn = turn * .055, turn + 1
             one.goal = 0.0
             if calm or one.at <= 0:
                 continue
@@ -596,8 +608,10 @@ class TaskDock(QWidget):
             self.place()
             self.update()
 
+    bare = 0.0
+
     def busy(self):
-        return self.strip.moving() or any(one.at != one.goal for one in self.living) or self.opened and self.grow < .999 or not self.opened and self.grow > 0
+        return bool(self.opened and self.bare) or self.strip.moving() or any(one.at != one.goal for one in self.living) or self.opened and self.grow < .999 or not self.opened and self.grow > 0
 
     # --- место в шапке: соседи главнее ---
     def left(self):
@@ -673,8 +687,15 @@ class TaskDock(QWidget):
             self.grow += (1.0 - self.grow) * (1 - math.exp(-passed * 15))
             self.grow = 1.0 if self.grow > .999 else self.grow
             self.setAttribute(Qt.WA_TransparentForMouseEvents, False)
+            if self.living and not any(one.goal for one in self.living):
+                self.bare = now + 1.0           # закрыли последний: скажем об этом и уйдём сами
+            elif self.living:
+                self.bare = 0.0
+            elif self.bare and now > self.bare:
+                self.bare = 0.0
+                self.close_panel()
         elif self.grow > 0:
-            self.grow = max(0.0, self.grow - passed / .16)
+            self.grow = max(0.0, self.grow - passed / .24)
             if not self.grow:
                 self.hide()
         for row in self.rows.values():
@@ -744,10 +765,12 @@ class TaskDock(QWidget):
 
     @staticmethod
     def high(one):
-        return (SPLIT if one.entry.sort == "title" else ROW) * ease(one.at)
+        whole = SPLIT if one.entry.sort == "title" else ROW
+        # сначала строка отъезжает, и только потом под ней плавно смыкается место
+        return whole * (ease(one.at) if one.goal else soft(one.at / .72))
 
     def body(self):
-        rows = sum(map(self.high, self.living)) or ROW
+        rows = max(ROW, sum(map(self.high, self.living)))         # пустая панель той же высоты: в конце ничего не подпрыгивает
         most = self.height() - 56 - 16 - HEAD - FOOT
         wide = min(WIDE, self.width() - 32)
         return QRectF(min(self.left(), self.width() - wide - 16), 52, wide, HEAD + min(rows, max(most, ROW)) + FOOT)
@@ -779,7 +802,15 @@ class TaskDock(QWidget):
             self.shut_spare()
 
     def wheelEvent(self, event):
-        self.scroll = max(0.0, min(self.hidden_part(), self.scroll - event.angleDelta().y() / 2))
+        if self.coast is None:
+            from .coast import Coast
+            self.coast = Coast(self, lambda: self.scroll, self.slide_to, lambda: (0, self.hidden_part()))
+        self.coast.wheel(event, 96)
+
+    coast = None
+
+    def slide_to(self, value):
+        self.scroll = value
         self.update()
 
     def keyPressEvent(self, event):
@@ -790,10 +821,12 @@ class TaskDock(QWidget):
     # --- вид ---
     def paintEvent(self, _):
         p = painter(self)
-        come = max(0.0, min(1.0, self.grow))
+        come = max(0.0, min(1.0, self.grow if self.opened else soft(self.grow)))
         p.setOpacity(come)
-        p.translate(0, (come - 1) * 12)
         body = self.body()
+        p.translate(body.left() + 40, body.top())               # растёт из своей кнопки и туда же уходит
+        p.scale(.965 + .035 * come, .965 + .035 * come)
+        p.translate(-body.left() - 40, -body.top() + (come - 1) * 10)
         self.scroll = min(self.scroll, self.hidden_part())
         p.setPen(Qt.NoPen)
         for spread, alpha in ((12, 8), (7, 12), (3, 16)):   # мягкая тень
@@ -821,18 +854,36 @@ class TaskDock(QWidget):
             y += high
         p.restore()
         p.setOpacity(come)
-        if not self.living:
+        bare = 1 - min(1.0, sum(soft(one.at * 1.4) for one in self.living))
+        if bare > .01:                                          # проступает, пока уходит последняя строка
+            words = "Всё закрыто"
+            p.setOpacity(come * bare)
+            p.setFont(font(13))
+            wide = p.fontMetrics().horizontalAdvance(words)
+            x, y = area.center().x() - (wide + 34) / 2, area.center().y() + (1 - bare) * 8
+            tone = QColor(T["ac"])
+            tone.setAlphaF(.18)
+            p.setPen(Qt.NoPen)
+            p.setBrush(tone)
+            p.drawEllipse(QPointF(x + 12, y), 12, 12)
+            tick = QPainterPath(QPointF(x + 7.5, y + .5))
+            tick.lineTo(x + 10.8, y + 3.8)
+            tick.lineTo(x + 16.8, y - 3)
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor(T["ac"]), 2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.drawPath(tick)
             p.setPen(QColor(T["mu"]))
-            p.setFont(font(12, False))
-            p.drawText(area, Qt.AlignCenter, "Ничего не открыто")
+            p.drawText(QRectF(x + 34, y - 12, wide + 6, 24), Qt.AlignLeft | Qt.AlignVCenter, words)
+            p.setOpacity(come)
         self.foot(p, body)
 
     def row(self, p, box, one, come, area):
         from .home import draw_thing
-        entry, k = one.entry, ease(one.at)
+        entry, k = one.entry, ease(one.at) if one.goal else soft((one.at - .4) / .6)
         p.setOpacity(come * k * k)
         whole = SPLIT if entry.sort == "title" else ROW
-        box = QRectF(box.left() + 14 * (k - 1), box.center().y() - whole / 2, box.width(), whole)
+        away = 14 * (k - 1) if one.goal else 46 * (1 - k)       # новая приходит слева, ненужная уезжает вправо
+        box = QRectF(box.left() + away, (box.center().y() if one.goal else box.top() + box.height() / 2) - whole / 2, box.width(), whole)
         if entry.sort == "title":
             p.setPen(QColor(T["mu"]))
             p.setFont(font(11))

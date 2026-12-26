@@ -216,7 +216,7 @@ def sessions():
         made.enable_cpu_mem_arena = False
         return made
 
-    return tuple(device.Net(store.data_dir() / "models" / item[0], options) for item in (MAIN, HEADS))
+    return tuple(device.Net(store.models_dir() / item[0], options) for item in (MAIN, HEADS))
 
 
 def listen(audio, main, heads, progress=lambda _: None, cancelled=lambda: False):

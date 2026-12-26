@@ -13,7 +13,7 @@ from ..smart import halt
 from ..studio import face, menu, text
 from ..toolparts import painter
 from ..widgets import T, animate, reduced_motion
-from . import faces, shelf, wild, win
+from . import faces, redraw, shelf, wild, win
 from .extra import FLAGS, Fan, Ghost, Preview, float_
 from .row import THIN, Row, drop, hop, squish
 
@@ -57,6 +57,7 @@ class Bar(QWidget):
         self.preview.closed.connect(lambda w: system.close(w) if win.WINDOWS else None)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
+        self.turner, self.redrawn = redraw.Turner(), float(bool(self.state["sign"]))      # превращения значков; насколько перерисованы живые блоки
         self.waited = None                                        # с какой секунды мышь стоит над панелью задач
         self.timer.setTimerType(Qt.PreciseTimer)
         self.quick = 8 if (self.screen_().refreshRate() or 60) > 90 else 16
@@ -304,13 +305,16 @@ class Bar(QWidget):
         self.mouse_ = at
         self.dwell_on(self.under(hot) if hot is not None else None)
         ready = self.album.work()
+        goal = float(bool(self.state["sign"]))
+        if self.redrawn != goal:
+            self.redrawn = goal if reduced_motion() else max(goal - 1, min(goal, self.redrawn + dt / .5)) if goal else max(0.0, self.redrawn - dt / .5)
         level = self.meter.now() if self.state["media"] and row.shown > .1 else 0.0
         self.level += (level - self.level) * .35
         if self.scene and row.shown > .02 and (self.over or self.sight not in ("big", "full")):       # под чужим окном сцена спит
             moving = True
-        alive = moving or ready or self.jumps or self.drag or self.coming or self.moving or self.level > .01 or self.state["clock"] and row.shown > .05
+        alive = moving or ready or self.turner.busy() or self.redrawn != goal or self.jumps or self.drag or self.coming or self.moving or self.level > .01 or self.state["clock"] and row.shown > .05
         self.moving = False
-        want = self.quick if alive and not (self.state["clock"] and not moving and not self.jumps and not self.drag) else 100 if self.state["clock"] and row.shown > .05 else 70
+        want = self.quick if alive and not (self.state["clock"] and not moving and not self.jumps and not self.drag and not self.turner.busy() and self.redrawn == goal) else 100 if self.state["clock"] and row.shown > .05 else 70
         if self.scene and want == self.quick and row.hot < .02 and not any(self.clock - t < 2 for t in self.hits.values()):
             want = max(want, 16)                                  # сцена просто живёт: 120 кадров в секунду ей ни к чему
         if self.timer.interval() != want:
@@ -548,6 +552,8 @@ class Bar(QWidget):
                 rows.append(("Закрепить", lambda: self.dock.pin(shelf.one("app", item["path"], item["name"], item["target"])), sign("pin")))
             else:
                 place = [i["id"] for i in self.state["items"]].index(key)
+                if self.state["sign"]:
+                    rows.append(("Другой знак", lambda: self.dock.resign(key), sign("edit")))
                 rows += [("Разделитель справа" if not self.upright() else "Разделитель ниже", lambda: self.dock.pin(shelf.one("gap"), place + 1), sign("even")), ("Убрать из дока", lambda: self.remove(key), sign("bin"))]
         rows.append(("Настроить Dock", self.dock.open_page, sign("cog")))
         self.menu_ = menu(self, rows)
@@ -666,7 +672,15 @@ class Bar(QWidget):
     # --- вид ---
     def face(self, key):
         item = self.item(key)
-        return self.album.get(item, self.state["mono"]) if item else self.block_face(key)
+        return self.turner.look(self.album, item, self.kind())[0] if item else self.block_face(key)
+
+    def kind(self, bare=False):
+        """Какими сейчас рисуем значки. bare — без подложки, прямо на обоях."""
+        look = self.state["sign"]
+        if not look:
+            return self.state["mono"]
+        bare = bare or self.state["style"] == "line" or self.state["style"] != "black" and self.state["clear"] > 78
+        return "sign", look, "#FFFFFF" if bare else self.inked(255).name(), bare
 
     def block_face(self, key):
         from PySide6.QtGui import QPixmap
@@ -677,6 +691,19 @@ class Bar(QWidget):
         return QPixmap.fromImage(image)
 
     def block_paint(self, p, box, key):
+        q = self.redrawn if self.state["sign"] != "tile" else 0.0
+        if q < 1:
+            p.save()
+            p.setOpacity(p.opacity() * (1 - q))
+            self.block_plain(p, box, key)
+            p.restore()
+        if q > 0:                                                # рядом с линиями и живой блок линией
+            p.save()
+            p.setOpacity(p.opacity() * q)
+            faces.block_line(p, box, key, self.inked(255), self.level, self.clock)
+            p.restore()
+
+    def block_plain(self, p, box, key):
         if key == "@clock":
             faces.clock(p, box)
         elif key == "@media":
@@ -825,6 +852,7 @@ class Bar(QWidget):
         return far if self.state["pos"] == "b" or self.mood in wild.MIRROR else self.thick() - far
 
     def portrait(self, key, kind):
+        look = self.state["sign"]
         if key[0] == "@":
             if kind == "ink":
                 if key not in self.album.kept:
@@ -835,7 +863,11 @@ class Bar(QWidget):
                 self.album.kept[key, "live"] = stamp, self.block_face(key)
             return self.album.kept[key, "live"][1]
         item = self.item(key)
-        return self.album.get(item, kind or self.state["mono"]) if item else None
+        if not item or kind == "real":
+            return self.album.get(item, False) if item else None
+        if kind == "ink":
+            return self.turner.flat(self.album, item, ("sign", "line", "#FFFFFF", False) if look else "ink", "ink")
+        return self.turner.flat(self.album, item, self.kind(True))
 
     def stage(self, p):
         v = self.view()
@@ -923,8 +955,10 @@ class Bar(QWidget):
                 p.setOpacity(.85)
             self.block_paint(p, box, key)
         else:
-            pix = self.album.get(self.item(key), state["mono"]) if self.item(key) else None
-            if pix is None:
+            pix, turn = self.turner.look(self.album, self.item(key), self.kind()) if self.item(key) else (None, None)
+            if turn is not None and pix is not None:
+                redraw.paint(p, box, pix, turn, self.devicePixelRatioF())
+            elif pix is None:
                 p.setPen(Qt.NoPen)
                 p.setBrush(QColor(255, 255, 255, 34))
                 p.drawRoundedRect(box.adjusted(3, 3, -3, -3), box.width() * .25, box.width() * .25)

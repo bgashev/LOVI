@@ -43,6 +43,56 @@ class Rules(unittest.TestCase):
         self.assertIn("полчаса", ready.note(32))
 
 
+class Prime(unittest.TestCase):
+    """Наставления читаются заранее, один раз за запуск, и не мешают настоящему вопросу."""
+
+    def test_reads_once_and_gives_way(self):
+        import http.server
+        import json
+        seen, hold = [], threading.Event()
+
+        class Engine(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                seen.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+                hold.wait(3)
+                try:
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b"{}")
+                except OSError:
+                    pass
+
+            def log_message(self, *_):
+                pass
+        web = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Engine)
+        threading.Thread(target=web.serve_forever, daemon=True).start()
+        server = engine.Server()
+        server.port, server.key, server.slow = web.server_address[1], "k", False
+        server.process, server.opening = mock.Mock(pid=7), ready.opening
+        hold.set()
+        self.assertTrue(server.prime())
+        self.assertFalse(server.prime())                                  # второй раз незачем
+        from lovi.llm import page, skills
+        first = seen[0]["messages"][0]["content"]
+        self.assertEqual(first, "\n\n".join((page.SYSTEM, skills.ABOUT, page.TABLES)))      # слово в слово с настоящим разговором
+        self.assertEqual((len(seen), seen[0]["max_tokens"]), (1, 1))
+        hold.clear()
+        server.process, got = mock.Mock(pid=8), []
+        work = threading.Thread(target=lambda: got.append(server.prime()))
+        work.start()
+        end = time.monotonic() + 3
+        while len(seen) < 2 and time.monotonic() < end:
+            time.sleep(.01)
+        server.abort()                                                    # пришёл настоящий вопрос
+        work.join(8)                                                      # Windows ждёт, пока ответит сама та сторона
+        self.assertEqual(got, [False])
+        self.assertIsNone(server.wire)
+        server.process, server.slow = mock.Mock(pid=9), True
+        self.assertFalse(server.prime(gentle=True))                       # слабый ПК тихим прогревом не мучаем
+        hold.set()
+        web.shutdown()
+
+
 class Warm(unittest.TestCase):
     def test_gentle_warm_then_person_waits_same_load(self):
         """Человек пишет, пока идёт фоновый прогрев: ответ ждёт его, второй загрузки нет."""

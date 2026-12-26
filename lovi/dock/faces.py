@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QFileIconProvider
 
 from ..hotkey import art
 from ..studio import text
-from . import shelf, win
+from . import shelf, signs, win
 
 SIDE = 192
 PICTURES = (".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".tif", ".tiff")
@@ -282,8 +282,9 @@ class Album:
 
     def __init__(self, aside=None):
         self.kept, self.queue, self.made = {}, OrderedDict(), deque()
-        self.aside = win.WINDOWS if aside is None else aside
+        self.aside, self.signing = win.WINDOWS if aside is None else aside, set()
         self.lock, self.doing, self.hands, self.age = threading.Condition(), set(), [], 0
+        self.tones, self.asked, self.signed, self.signer = {}, OrderedDict(), deque(), None      # цвета программ; какие знаки перерисовать; готовые; кто рисует
 
     def file(self, item):
         stamp = 0
@@ -295,7 +296,10 @@ class Album:
         return shelf.links() / f"{name}-{stamp}.png"
 
     def get(self, item, mono=False):
-        """QPixmap или None, если ещё не готов. mono: False — как есть, True — серый, "ink" — один знак белым."""
+        """QPixmap или None, если ещё не готов. mono: False — как есть, True — серый, "ink" — один знак белым,
+        ("sign", вид, цвет линии, тень) — перерисованный."""
+        if isinstance(mono, tuple):
+            return self.sign(item, mono)
         key = item["id"], mono
         if key in self.kept:
             return self.kept[key]
@@ -311,6 +315,54 @@ class Album:
                     self.queue.popitem(last=False)
         return None
 
+    def sign(self, item, kind):
+        """Перерисованный значок. Рисуется в стороне из готовой картинки, до тех пор None."""
+        key = item["id"], (*kind, item.get("sg", ""))
+        if key not in self.kept and key not in self.asked:
+            base = self.get(item, False)
+            if base is not None:
+                self.asked[key] = dict(item), kind, base.toImage(), self.age
+        return self.kept.get(key)
+
+    def shown(self, name, kind, sg):
+        """Картинка, которой значок был нарисован до сих пор."""
+        return self.kept.get((name, (*kind, sg) if isinstance(kind, tuple) else kind))
+
+    def draw_sign(self, key):
+        item, kind, base, age = self.asked[key]
+        try:
+            own = self.tones.get(key[0], 0)
+            if own == 0:
+                own = self.tones[key[0]] = hue(base)
+            image = signs.face(item, *kind[1:3], own, base, kind[3])
+        except Exception:                                               # знак не вышел: значок остаётся своим
+            image = base
+        self.signed.append((key, image, age))
+
+    def draw_signs(self):
+        while True:
+            left = [k for k in list(self.asked) if k not in self.signing]
+            if not left:
+                return
+            self.signing.add(left[0])
+            self.draw_sign(left[0])
+
+    def work_signs(self):
+        if self.aside and self.asked and not (self.signer and self.signer.is_alive()):
+            self.signing = {k for k, *_ in self.signed}
+            self.signer = threading.Thread(target=self.draw_signs, daemon=True)
+            self.signer.start()
+        elif not self.aside and self.asked:
+            self.draw_sign(next(iter(self.asked)))
+        fresh = []
+        while self.signed and len(fresh) < 4:
+            key, image, age = self.signed.popleft()
+            self.asked.pop(key, None)
+            if age == self.age:
+                self.kept[key] = QPixmap.fromImage(image)
+                fresh.append(key[0])
+        return fresh
+
     def only(self, names):
         """Из списка сейчас видно только это: остальные его значки подождут."""
         with self.lock:
@@ -319,7 +371,7 @@ class Album:
 
     def waits(self):
         """Есть ли что ждать."""
-        return bool(self.queue or self.doing or self.made)
+        return bool(self.queue or self.doing or self.made or self.asked)
 
     @staticmethod
     def far(item):
@@ -342,7 +394,7 @@ class Album:
 
     def work(self):
         """Шаг в окне программы: забрать готовое и сделать одно лёгкое. Отдаёт имена того, что появилось."""
-        fresh = []
+        fresh = self.work_signs()
         while self.made and len(fresh) < 6:
             age, name, pair = self.made.popleft()
             with self.lock:
@@ -387,6 +439,7 @@ class Album:
     def drop(self, name=None):
         if name is None:
             self.age += 1                                               # то, что ещё делается, уже устарело
+            self.tones.clear()
         for key in [k for k in self.kept if name is None or k[0] == name]:
             del self.kept[key]
 
@@ -451,6 +504,28 @@ def trash(p, box, full):
             p.drawRoundedRect(QRectF(-inner.width() * .13, -inner.height() * .17, inner.width() * .26, inner.height() * .34), 2, 2)
             p.restore()
     art.sign(p, "bin", inner, "#FFFFFF", 1.7)
+
+
+def block_line(p, box, key, ink, level, t):
+    """Живой блок линией, как перерисованные значки."""
+    k, c = box.width() * .84 / 24, box.center()
+    if key == "@clock":
+        now = time.localtime()
+        p.setPen(QPen(ink, 1.8 * k, Qt.SolidLine, Qt.RoundCap))
+        p.setBrush(Qt.NoBrush)
+        p.drawEllipse(c, 9 * k, 9 * k)
+        for turn, long in ((now.tm_hour % 12 / 12 + now.tm_min / 720, 4.2), (now.tm_min / 60, 6)):
+            p.drawLine(c, c + QPointF(math.sin(turn * math.tau), -math.cos(turn * math.tau)) * long * k)
+    elif key == "@media":
+        p.setPen(QPen(ink, 1.8 * k, Qt.SolidLine, Qt.RoundCap))
+        loud = min(1.0, level * 1.7)
+        for n in range(5):
+            high = (2.2 + (1.6, 3.4, 5.4, 3.0, 1.4)[n] * (1 - loud) * .5 + 7 * loud * abs(math.sin(t * (5.1 + n * 1.3) + n * 1.9))) * k
+            x = c.x() + (n - 2) * 3.8 * k
+            p.drawLine(QPointF(x, c.y() - high), QPointF(x, c.y() + high))
+    else:
+        w = box.width() * .08
+        art.sign(p, "down" if key == "@down" else "bin", box.adjusted(w, w, -w, -w), ink, 1.8)
 
 
 BLOCKS = {"@media": "Музыка", "@down": "Загрузки", "@clock": "Часы", "@bin": "Корзина"}

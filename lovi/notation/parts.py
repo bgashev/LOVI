@@ -14,6 +14,9 @@ from ..widgets import T
 from . import glyphs
 
 
+EDGE, INNER = 13, 9          # скругление плашек и кнопок внутри них: строго, без капсул
+
+
 class Tool(QAbstractButton):
     """Квадратная кнопка общей плашки со своим рисунком."""
 
@@ -44,7 +47,7 @@ class Tool(QAbstractButton):
             if not self.on:
                 fill.setAlpha(140)
             p.setBrush(fill)
-            p.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
+            p.drawRoundedRect(rect, INNER, INNER)
         ink = QColor(T["ac"] if self.on and self.kind == "pen" else T["fg"])
         if not self.isEnabled():
             ink.setAlpha(80)
@@ -531,6 +534,7 @@ class Transport(QWidget):
 
     @staticmethod
     def dress(item, tip):
+        item.corner = 11 if item.look == "go" else INNER
         item.setToolTip(tip)
         item.setAccessibleName(tip.partition("  ·")[0])
         item.setFocusPolicy(Qt.NoFocus)
@@ -556,7 +560,7 @@ class Transport(QWidget):
         p = painter(self)
         p.setPen(Qt.NoPen)
         p.setBrush(cool())
-        p.drawRoundedRect(QRectF(self.rect()), 26, 26)
+        p.drawRoundedRect(QRectF(self.rect()), EDGE + 1, EDGE + 1)
         if self.wide:
             now, whole = self.page.clock_now()
             stamp = lambda s: f"{int(s) // 60}:{int(s) % 60:02d}"
@@ -578,6 +582,7 @@ class Song(QWidget):
         for name, title in self.ROWS:
             if name in self.PICK:
                 self.pick[name] = IconButton("", "", lambda name=name: self.asked.emit(name), "flat", self)
+                self.pick[name].corner = INNER
                 self.pick[name].setAccessibleName(title)
             else:
                 self.less[name] = Tool("out", title + ": меньше", lambda name=name: self.asked.emit(name + "-"), self)
@@ -610,17 +615,22 @@ class Song(QWidget):
 
     def paintEvent(self, _):
         p = painter(self)
-        card(p, QRectF(self.rect()), 22)
+        card(p, QRectF(self.rect()), 16)
         for n, (name, title) in enumerate(self.ROWS):
             y = 10 + n * self.STEP
-            tiny(name)(p, QRectF(20, y + 12.5, 20, 20), T["mu"])
-            text(p, QRectF(52, y, 130, self.STEP), title, 13, T["mu"], 600, align=Qt.AlignLeft | Qt.AlignVCenter)
+            plate = QColor(T["ac"])                           # значок на своей плитке в цвет программы
+            plate.setAlpha(34)
+            p.setPen(Qt.NoPen)
+            p.setBrush(plate)
+            p.drawRoundedRect(QRectF(16, y + 6.5, 32, 32), 9, 9)
+            tiny(name)(p, QRectF(23, y + 13.5, 18, 18), T["ac"])
+            text(p, QRectF(60, y, 130, self.STEP), title, 13, T["fg"], 600, align=Qt.AlignLeft | Qt.AlignVCenter)
             p.setPen(Qt.NoPen)
             p.setBrush(cool())
             if name in self.pick:
-                p.drawRoundedRect(QRectF(self.pick[name].geometry()).adjusted(-2, -2, 2, 2), 22, 22)
+                p.drawRoundedRect(QRectF(self.pick[name].geometry()).adjusted(-2, -2, 2, 2), 10, 10)
             else:
-                p.drawRoundedRect(QRectF(self.width() - 150, y + 3, 132, 40), 20, 20)
+                p.drawRoundedRect(QRectF(self.width() - 150, y + 3, 132, 40), 10, 10)
                 text(p, QRectF(self.width() - 110, y, 50, self.STEP), self.values.get(name, ""), 14, None, 700)
 
 
@@ -658,7 +668,7 @@ class Looks(QWidget):
         box = QRectF(self.rect()).adjusted(1, 1, -1, -1)
         p.setPen(QPen(QColor(T["line"]), 1.4))
         p.setBrush(QColor(T["card"]))
-        p.drawRoundedRect(box, 24, 24)
+        p.drawRoundedRect(box, 16, 16)
         p.setFont(font(12))
         for y, sign, words in ((14, "file", "Лист с нотами"), (88, "window", "Вся программа")):
             icon(p, sign, QPointF(26, y + 9), T["mu"], 17)
@@ -744,7 +754,7 @@ class Mixer(QWidget):
     def paintEvent(self, _):
         from ..showcase import glass_lens
         p = painter(self)
-        card(p, QRectF(self.rect()), 22)
+        card(p, QRectF(self.rect()), 16)
         for n, (key, name, value, mute, alone) in enumerate(self.rows):
             slide, first, second = self.boxes(n)
             quiet = mute or not alone and any(r[4] for r in self.rows)
