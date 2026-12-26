@@ -10,12 +10,12 @@ from .. import store
 
 FILE, MOST = "dock.json", 60
 STYLES = (("glass", "Стекло"), ("black", "Чёрный"), ("isles", "Острова"), ("line", "Линия"))
-PLACES = (("l", "Слева"), ("b", "Снизу"), ("r", "Справа"))
+PLACES = (("l", "Слева"), ("t", "Сверху"), ("b", "Снизу"), ("r", "Справа"))
 HOVERS = (("zoom", "Лупа"), ("lift", "Волна"), ("glow", "Свет"), ("calm", "Спокойно"))
 STARTS = (("hop", "Прыжок"), ("drop", "Капля"), ("ring", "Кольцо"))
 MARKS = (("dot", "Точка"), ("bar", "Черта"), ("glow", "Свечение"))
 WILDS = (("", "Обычный"), ("lava", "Лава"), ("rope", "Верёвка"), ("water", "Аквариум"), ("space", "Невесомость"), ("neon", "Неон"),
-         ("horizon", "Горизонт"), ("dots", "Точки"), ("lens", "Линза"), ("string", "Струна"), ("light", "Свет"), ("fold", "Складка"), ("arc", "Дуга"))      # живут только снизу
+         ("horizon", "Горизонт"), ("dots", "Точки"), ("lens", "Линза"), ("string", "Струна"), ("light", "Свет"), ("fold", "Складка"), ("arc", "Дуга"))      # живут снизу и сверху
 THEMES = (("dark", "Тёмный"), ("light", "Светлый"), ("auto", "Как в Windows"))
 SHOWS = (("always", "Всегда"), ("big", "Кроме развёрнутых окон"), ("desk", "Только на рабочем столе"))
 CHOICE = {"wild": WILDS, "theme": THEMES, "show": SHOWS, "style": STYLES, "pos": PLACES, "hover": HOVERS, "launch": STARTS, "mark": MARKS}
@@ -79,7 +79,7 @@ def tidy(raw):
     for key in TONES:
         if isinstance(raw.get(key), str) and re.fullmatch(r"#[0-9a-fA-F]{6}", raw[key]):
             made[key] = raw[key]
-    if made["wild"]:
+    if made["wild"] and made["pos"] not in ("b", "t"):
         made["pos"] = "b"
     made["screen"] = str(raw.get("screen", ""))[:80]
     seen = set()

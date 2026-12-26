@@ -1153,13 +1153,20 @@ class Window(QWidget):
                     min(max(self.height(), page.want[1]), room.height()))
             if self.grown is None:
                 self.grown = self.geometry()
-            self.setMinimumSize(*least)
+            if getattr(self.tools, "curtain", None) is None:
+                self.setMinimumSize(*least)
             if want != (self.width(), self.height()):
                 box = QRect(0, 0, *want)
                 box.moveCenter(self.geometry().center())
                 box.moveLeft(max(room.left(), min(box.left(), room.right() - box.width() + 1)))
                 box.moveTop(max(room.top(), min(box.top(), room.bottom() - box.height() + 1)))
-                self.setGeometry(box)
+                cover = getattr(self.tools, "curtain", None)
+                if cover is not None:           # инструмент открывается: окно подрастёт вместе с ним, а не прыжком
+                    cover.grow(self, box)
+                else:
+                    self.setGeometry(box)
+            if getattr(self.tools, "curtain", None) is not None:
+                self.tools.curtain.least = self, least
         elif self.grown is not None and not (self.section == TOOLS and self.state == "home"):
             before, self.grown = self.grown, None
             self.setMinimumSize(720, 620)

@@ -103,7 +103,7 @@ class Flow(unittest.TestCase):
         self.page = self.win.findChild(toolbox.PhotoEdit)
         self.hub = self.page.parentWidget()
         self.hub.add([self.src])
-        spin(lambda: self.page.small is not None)
+        spin(lambda: self.page.small is not None and self.win.tools.curtain is None)      # инструмент открылся до конца
 
     def set(self, key, value):
         self.page.moved(key, value)

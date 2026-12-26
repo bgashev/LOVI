@@ -193,6 +193,14 @@ def grey(image):
     return flat
 
 
+def spots_differ(tone, seen):
+    """Значок собран из нескольких ровных цветных кусков? У картинок и переливов такого нет."""
+    colours = (tone[seen] * 5.99).astype(np.int32)
+    _, counts = np.unique(colours[:, 0] * 36 + colours[:, 1] * 6 + colours[:, 2], return_counts=True)
+    big = counts[counts > .07 * len(colours)]
+    return 2 <= len(big) <= 6 and big.sum() > .72 * len(colours)
+
+
 def ink(image):
     """Знак из чужого значка: белый силуэт на прозрачном, его можно залить любым цветом. У плитки со знаком берём то,
     что отличается от её фона, у пёстрой картинки светлое на тёмном."""
@@ -225,6 +233,20 @@ def ink(image):
                     mask = np.clip((gap - edge) / (most - edge) * 1.25, 0, 1) * solid * (far < .93)
                     if not .015 < (mask > .5).mean() < .55:
                         mask = None
+    if mask is None and spots_differ(tone, seen):                  # пёстрый значок из крупных кусков (Chrome): куски разводим щелями
+        near = np.zeros((h, w), np.float32)
+        for d in (2, 4):
+            for axis in (0, 1):
+                step = np.abs(np.roll(tone, d, axis) - np.roll(tone, -d, axis)).max(2)
+                near = np.maximum(near, step * (np.roll(solid, d, axis) * np.roll(solid, -d, axis) > .5))
+        mask = solid * np.clip(1.25 - near * 4.5, 0, 1)
+        box = top, low, left, right
+        if (mask > .5).sum() < .45 * seen.sum():
+            mask = None
+        else:
+            sheet = np.repeat((mask * 255).round().astype(np.uint8)[..., None], 4, 2)
+            made = QImage(sheet.tobytes(), w, h, w * 4, QImage.Format_ARGB32_Premultiplied)
+            return onto(made.copy(int(left), int(top), int(right - left), int(low - top)), .94)
     if mask is None:                                               # сам себе силуэт: пёстрое внутри отличаем яркостью
         dim, bright = np.percentile(light[seen], (6, 94))
         rich = (light - dim) / max(.12, bright - dim) if bright - dim > .22 else np.ones_like(light)
@@ -255,12 +277,13 @@ def hue(image):
 class Album:
     """Готовые значки. Чужие достаём у Windows в стороне, окно их не ждёт. Первым делаем то, что попросили последним:
     список пролистали — нужны значки, которые видно сейчас, а не те, что промелькнули."""
+    HANDS = 3                       # потоков: система отдаёт значок долго, а ждёт больше, чем считает
     LINE, REST = 60, 15.0           # сколько просьб помним; сколько секунд поток ждёт новых
 
     def __init__(self, aside=None):
         self.kept, self.queue, self.made = {}, OrderedDict(), deque()
         self.aside = win.WINDOWS if aside is None else aside
-        self.lock, self.doing, self.thread, self.age = threading.Condition(), set(), None, 0
+        self.lock, self.doing, self.hands, self.age = threading.Condition(), set(), [], 0
 
     def file(self, item):
         stamp = 0
@@ -275,6 +298,10 @@ class Album:
         """QPixmap или None, если ещё не готов. mono: False — как есть, True — серый, "ink" — один знак белым."""
         key = item["id"], mono
         if key in self.kept:
+            return self.kept[key]
+        if mono and (item["id"], False) in self.kept:                    # серый и знак делаем, только когда попросят
+            image = self.kept[item["id"], False].toImage()
+            self.kept[key] = QPixmap.fromImage(ink(image) if mono == "ink" else grey(image))
             return self.kept[key]
         with self.lock:
             if item["id"] not in self.doing:
@@ -307,7 +334,7 @@ class Album:
             image = picture(item)
             if file is not None and not item["id"].startswith("x:"):
                 image.save(str(file), "PNG", 90)                        # 90 — почти без сжатия, зато быстро
-        return image, grey(image), ink(image)
+        return (image,) if item["id"].startswith("m:") else (image, grey(image), ink(image))     # в списке программ нужен только сам значок
 
     def keep(self, name, looks):
         for kind, one in zip((False, True, "ink"), looks):
@@ -327,10 +354,11 @@ class Album:
             near = next((k for k in reversed(self.queue) if not (self.aside and self.far(self.queue[k]))), None)
             item = self.queue.pop(near) if near is not None else None
             if self.aside and self.queue:
-                if self.thread is None or not self.thread.is_alive():
-                    self.thread = threading.Thread(target=self.run, daemon=True)
-                    self.thread.start()
-                self.lock.notify()
+                self.hands = [t for t in self.hands if t.is_alive()]
+                while len(self.hands) < min(self.HANDS, len(self.queue)):
+                    self.hands.append(threading.Thread(target=self.run, daemon=True))
+                    self.hands[-1].start()
+                self.lock.notify_all()
         if item is not None:
             self.keep(near, self.make(item))
             fresh.append(near)
@@ -344,7 +372,6 @@ class Album:
                 name = next((k for k in reversed(self.queue) if self.far(self.queue[k])), None)
                 if name is None:
                     if not self.lock.wait(self.REST):
-                        self.thread = None
                         return
                     continue
                 item, age = self.queue.pop(name), self.age
@@ -353,7 +380,7 @@ class Album:
                 pair = self.make(item)
             except Exception:                                           # одна кривая программа не лишит значков остальные
                 image = signed("app", TONES[0], (item["name"] or "?")[:1].upper())
-                pair = image, grey(image), ink(image)
+                pair = image,
             self.made.append((age, name, pair))
             time.sleep(.002)
 

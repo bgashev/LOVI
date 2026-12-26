@@ -338,6 +338,113 @@ class Live(unittest.TestCase):
                 b.grab()
         self.assertGreater(shelf.slab({**d.state, "theme": "light", "tint": ""}).lightnessF(), .9)
 
+    def test_top(self):
+        """Док сверху: обычный и необычные стоят у верхнего края, значки не вверх ногами, мышь их находит."""
+        from lovi.dock import wild
+        d = self.dock
+        for name in ("a.exe", "b.exe", "c.exe"):
+            d.pin_paths([self.file(name)])
+        d.set(on=True, pos="t")
+        b = d.bar
+        b.row.settle(d.state, b.length())
+        self.assertEqual(b.geometry().top(), b.screen_().geometry().top())
+        for key in b.row.keys:
+            if key[0] != "|":
+                self.assertLess(b.cell_box(key).bottom(), 90)
+        for name in wild.SCENES:
+            d.set(wild=name)
+            self.assertEqual(d.state["pos"], "t")
+            b.row.settle(d.state, b.length())
+            for _ in range(40):
+                b.clock += .016
+                b.grab()
+            if os.environ.get("SHOT"):
+                b.grab().save(os.environ["SHOT"] + "top_" + name + ".png")
+            for key, (place, size) in b.places.items():
+                self.assertTrue(-size * .5 < place.y() < b.thick() + b.away() + size * .4, (name, place))
+                self.assertEqual(b.under(place.x()), key)
+        d.set(wild="lava", pos="b")
+        self.assertEqual(d.state["wild"], "lava")
+        self.assertEqual(shelf.tidy({"wild": "lava", "pos": "t"})["pos"], "t")
+
+    def test_called_over_taskbar(self):
+        """Спрятан, а у края панель задач: зовём мышью у самого края или у верха панели, и не ровно по центру."""
+        d = self.dock
+        d.pin_paths([self.file("a.exe")])
+        with mock.patch.object(win, "panel", lambda *_: 48):
+            d.set(on=True, hide=True)
+            b = d.bar
+            b.panel = 48
+
+            def lives(x, up, times=30):
+                at = b.mapToGlobal(QPoint(round(b.row.start + x), b.height() - 1 - up))
+                with mock.patch.object(bar.QCursor, "pos", return_value=at):
+                    for _ in range(times):
+                        b.last -= .03
+                        b.tick()
+                return b.row.shown > .5
+            away = lambda: lives(0, b.height() - 5, 80)
+            self.assertFalse(away())
+            self.assertTrue(lives(20, 0))                        # самый край экрана
+            self.assertFalse(away())
+            self.assertTrue(lives(20, 52))                       # чуть выше панели задач
+            self.assertFalse(away())
+            self.assertTrue(lives(-100, 52))                     # немного в стороне
+            self.assertFalse(away())
+            self.assertFalse(lives(20, 24))                      # на самой панели человек занят своим
+            self.assertFalse(lives(20, 52, 2))                   # проехал мимо
+
+    def test_lava_is_smooth(self):
+        """Лава — контур, а не точки: медленная капля сдвигается на доли точки каждый кадр."""
+        from lovi.dock import wild
+        import numpy as np
+        tops = []
+        for n in range(12):
+            y, x = np.mgrid[0:40, 0:60].astype(np.float32) * 4
+            q = np.clip(1 - ((x - 120 - n * .13) ** 2 + (y - 80) ** 2) / 900, 0, 1)
+            field = q * q * (3 - 2 * q)
+            box = wild.Contour.path(field, .4, 0, 0, 4).boundingRect()
+            tops.append(box.center().x())
+        steps = [b - a for a, b in zip(tops, tops[1:])]
+        self.assertTrue(all(.02 < s < .30 for s in steps), steps)
+        self.assertEqual(wild.Contour.path(np.zeros((9, 9), np.float32), .4, 0, 0, 4).elementCount(), 0)
+
+    def test_wheel_scrolls_page(self):
+        """Колесо над ползунком листает страницу, а не меняет настройку."""
+        from PySide6.QtGui import QWheelEvent
+        from PySide6.QtWidgets import QScrollArea
+        from lovi.viewers.stage import Fader
+        roll = lambda item: item.wheelEvent(QWheelEvent(QPointF(20, 30), QPointF(20, 30), QPoint(0, 0), QPoint(0, -120), Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False))
+        inside, free = (Fader("x", 0, 100, 50, str, lambda v: None) for _ in range(2))
+        area = QScrollArea()
+        area.setWidget(inside)
+        roll(inside)
+        roll(free)
+        self.assertEqual((inside.value(), free.value()), (50, 49))
+
+    def test_nothing_glows_without_mouse(self):
+        """Мышь ушла: каждая сцена успокаивается и ни один значок не выделен."""
+        from lovi.dock import wild
+        for name, made in wild.SCENES.items():
+            scene, shots = made(), []
+            for near in (False, True, False):
+                v = wild.View(600, 180, 48, 12)
+                v.keys = list("abcd")
+                for n in range(150):
+                    for i, key in enumerate(v.keys):
+                        v.x[key], v.big[key], v.near[key] = 200 + i * 60, 48, float(near and i == 2)
+                    v.hot, v.mouse, v.t, v.dt = float(near), (320, 140) if near else None, 5.0 + n * 0, .016
+                    image = QImage(600, 190, QImage.Format_ARGB32_Premultiplied)
+                    image.fill(0)
+                    p = faces.brush(image)
+                    scene.paint(p, v)
+                    p.end()
+                shots.append(image)
+            if name in ("lens", "dots", "fold", "light", "horizon", "neon"):
+                self.assertNotEqual(shots[1], shots[0], name)
+                far = sum(shots[0].pixelColor(x, y) != shots[2].pixelColor(x, y) for x in range(0, 600, 3) for y in range(0, 190, 3))
+                self.assertLess(far, 12, name)
+
     def test_ink(self):
         """Знак вырезается из плитки: фон уходит, буква остаётся."""
         sheet = faces.signed("", "#5A7BFF", "P")
@@ -521,7 +628,7 @@ class Page(unittest.TestCase):
             open(os.path.join(folder, name), "wb").write(b"1")
             page.add([os.path.join(folder, name)])
         for where in ("look", "wild", "move", "act", "mix"):
-            page.tabs.select(where)
+            (page.looks if where == "wild" else page.tabs).select(where)
             page.turn(where)
             spin(.6)
             if os.environ.get("SHOT"):
@@ -536,6 +643,12 @@ class Page(unittest.TestCase):
         QTest.mouseClick(grid, Qt.LeftButton, Qt.NoModifier, grid.cell(2).center().toPoint())
         self.assertEqual(page.dock.state["wild"], "lens")
         spin(.3)
+        page.turn("move")
+        self.assertFalse(page.looks.isVisible())
+        page.turn("look")                                        # вернулись в «Вид»: снова «Темы», где и были
+        self.assertEqual(page.where, "wild")
+        page.turn("look")
+        self.assertEqual(page.where, "look")
         page.turn("mix")
         item = next(i for i in page.library.rows if i["path"] == "timer")
         page.toggle(item)

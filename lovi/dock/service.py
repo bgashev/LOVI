@@ -47,9 +47,10 @@ class Dock(QObject):
 
     # --- перемены ---
     def set(self, **what):
-        if what.get("wild"):                                     # необычные доки живут только снизу
-            what["pos"] = "b"
-        elif what.get("pos", "b") != "b" or "style" in what:       # поставили сбоку или выбрали обычный стиль
+        if what.get("wild"):                                     # необычные доки живут снизу и сверху
+            if what.get("pos", self.state["pos"]) not in ("b", "t"):
+                what["pos"] = "b"
+        elif what.get("pos", "b") not in ("b", "t") or "style" in what:       # поставили сбоку или выбрали обычный стиль
             what["wild"] = ""
         self.state.update(what)
         self.keep()
