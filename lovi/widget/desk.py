@@ -3,7 +3,7 @@ import sys
 import time
 
 from PySide6.QtCore import QEasingCurve, QEvent, QObject, QPoint, QRect, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QGuiApplication, QImage, QImageReader, QPainterPath, QPen
+from PySide6.QtGui import QColor, QGuiApplication, QImage, QImageReader, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QLineEdit, QPlainTextEdit, QWidget
 
 from ..hotkey import art
@@ -676,10 +676,31 @@ class Desk(QObject):
         self.state["all"].remove(one)
         self.tiles.pop(one["id"], None)
         shelf.save(self.state)
-        animate(tile, 1.0, 0.0, 180, tile.setWindowOpacity, QEasingCurve.InCubic, lambda: (tile.hide(), tile.deleteLater()))
+        if self.melt(tile):
+            tile.hide()
+            tile.deleteLater()
+        else:
+            animate(tile, 1.0, 0.0, 180, tile.setWindowOpacity, QEasingCurve.InCubic, lambda: (tile.hide(), tile.deleteLater()))
         if not self.tiles:
             self.pulse.stop()
         self.changed.emit()
+
+    def melt(self, tile):
+        """Виджет уходит дымком. False — не вышло снять или движения не просили: пусть просто погаснет."""
+        from .dust import Dust
+        if not tile.isVisible():
+            return False
+        shot = tile.grab()
+        if tile.view is not None:                      # страница рисует себя сама, в общий снимок попадает не всегда
+            p = QPainter(shot)
+            path = QPainterPath()
+            path.addRoundedRect(QRectF(tile.view.geometry()), ROUND, ROUND)
+            p.setRenderHint(QPainter.Antialiasing)
+            p.setClipPath(path)
+            p.drawPixmap(tile.view.geometry(), tile.view.grab())
+            p.end()
+        self.dust = Dust.over(None, shot, tile.geometry(), lambda: setattr(self, "dust", None))
+        return self.dust is not None
 
     def back(self):
         """Вернуть последний убранный."""

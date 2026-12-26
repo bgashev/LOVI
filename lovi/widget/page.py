@@ -42,6 +42,7 @@ class Gallery(QWidget):
         self.shots, self.flash = {}, {}
         self.warm, self.phases = {}, {}      # насколько отозвались карточка (n) и кнопка (n, имя), 0…1; {n: ход рисунка, с}
         self.frozen, self.until, self.beat = None, 0.0, 0.0
+        self.hole = None                     # (место удалённой карточки, 0…1): соседи съезжаются к нему
         self.alive = QTimer(self)            # карточка под мышью живёт, остальные стоят
         tune(self.alive)
         self.alive.timeout.connect(self.live)
@@ -55,7 +56,7 @@ class Gallery(QWidget):
         return max(2, min(4, self.width() // 300))
 
     def fit(self):
-        n, c = len(self.items()), self.columns()
+        n, c = len(self.items()) + bool(self.hole), self.columns()
         self.setFixedHeight(-(-n // c) * (self.HIGH + GAP) + 6)
         self.update()
 
@@ -63,6 +64,38 @@ class Gallery(QWidget):
         self.fit()
 
     def cell(self, n):
+        if self.hole and n >= self.hole[0]:
+            a, b, t = self.seat(n + 1), self.seat(n), self.hole[1]
+            return b.translated((a.topLeft() - b.topLeft()) * (1 - t))
+        return self.seat(n)
+
+    def melt(self, name):
+        """Перед удалением своего: карточка тает дымком, потом соседи плавно занимают её место."""
+        from .dust import Dust
+        n = next((n for n, (sort, one) in enumerate(self.items()) if sort == "mine" and one["id"] == name), None)
+        seen = self.visibleRegion().boundingRect()
+        box = self.cell(n).toAlignedRect().intersected(seen) if n is not None else seen
+        if n is None or box.isEmpty() or self.hole or reduced_motion():
+            return
+        self.hot, self.warm = None, {}                 # крестик и подсветку в дым не берём
+        shot, host = self.grab(box), self.window()
+        if Dust.over(host, shot, QRect(self.mapTo(host, box.topLeft()), box.size())) is None:
+            return
+        self.hole = n, 0.0
+        phases = {k: v for k, v in self.phases.items() if k != n}
+        self.phases = {k - (k > n): v for k, v in phases.items()}
+        QTimer.singleShot(680, self, lambda: animate(self, 0.0, 1.0, 460, self.close_up, QEasingCurve.InOutCubic, self.closed))
+
+    def close_up(self, t):
+        if self.hole:
+            self.hole = self.hole[0], t
+            self.update()
+
+    def closed(self):
+        self.hole = None
+        self.fit()
+
+    def seat(self, n):
         c = self.columns()
         w = (self.width() - (c - 1) * GAP) / c
         return QRectF(n % c * (w + GAP), n // c * (self.HIGH + GAP), w, self.HIGH)
@@ -536,6 +569,7 @@ class WidgetPage(FullPage):
                 on_yes=lambda: self.forget(name))
 
     def forget(self, name):
+        self.gallery.melt(name)
         self.desk.state["mine"] = [m for m in self.desk.state["mine"] if m["id"] != name]
         shelf.save(self.desk.state)
         self.note = "Удалил из своих. На столе он останется, пока не уберёшь"

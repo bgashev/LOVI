@@ -7,8 +7,8 @@ from unittest import mock
 
 home = tempfile.mkdtemp()
 os.environ.update(HOME=home, XDG_DATA_HOME=home, APPDATA=home, QT_QPA_PLATFORM="offscreen", QTWEBENGINE_DISABLE_SANDBOX="1")
-from PySide6.QtCore import QCoreApplication, QPoint, QPointF, QRectF, Qt
-from PySide6.QtGui import QImage, QPainter
+from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, QRectF, Qt
+from PySide6.QtGui import QImage, QMouseEvent, QPainter
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
@@ -199,6 +199,31 @@ class Desktop(unittest.TestCase):
         self.assertIn("нет места", line)
         boxes = [t.geometry() for t in self.desk.tiles.values()]
         self.assertFalse(any(a.intersects(b) for n, a in enumerate(boxes) for b in boxes[n + 1:]))
+
+    def test_removed_tile_melts(self):
+        """Со стола виджет уходит дымком: окно с дымом не ловит мышь и само себя убирает."""
+        from lovi.widget import dust
+        shot = QImage(300, 200, QImage.Format_ARGB32_Premultiplied)
+        shot.fill(0xff336699)
+        cloud = dust.Cloud(shot, 1.0)
+        whole = cloud.frame(0.0)
+        self.assertEqual(whole.pixel(dust.SIDE + 150, dust.UP + 100), 0xff336699)        # в первый миг это та же картинка
+        middle = cloud.frame(dust.SPAN)
+        self.assertEqual(middle.pixel(dust.SIDE + 150, dust.UP + 199) >> 24, 0)          # низ уже растаял
+        self.assertIsNone(cloud.frame(cloud.long))
+        d = self.desk
+        d.add("clock", "S")
+        tile = next(iter(d.tiles.values()))
+        spin(.3)
+        place = tile.geometry()
+        with mock.patch.object(dust, "reduced_motion", lambda: False):
+            d.remove(tile)
+        self.assertFalse(d.tiles)
+        smoke = d.dust
+        self.assertTrue(smoke.isVisible() and smoke.windowFlags() & Qt.WindowTransparentForInput)
+        self.assertTrue(smoke.geometry().contains(place))
+        spin(3.0)
+        self.assertIsNone(d.dust)
 
     def test_hide_and_show(self):
         self.desk.add("clock", "M")
@@ -528,7 +553,8 @@ class Tabs(unittest.TestCase):
         if os.environ.get("SHOT"):
             one.grab().save(os.environ["SHOT"] + "gallery.png")
         with mock.patch("lovi.widget.page.reduced_motion", lambda: False):                         # карточка отзывается плавно и так же успокаивается
-            QTest.mouseMove(one.gallery, one.gallery.cell(1).center().toPoint())
+            at = one.gallery.cell(1).center()
+            one.gallery.mouseMoveEvent(QMouseEvent(QEvent.MouseMove, at, at, Qt.NoButton, Qt.NoButton, Qt.NoModifier))
             spin(.06)
             self.assertTrue(0 < one.gallery.warm[1] < .9)
             spin(.6)
@@ -548,8 +574,21 @@ class Tabs(unittest.TestCase):
             QTest.mouseClick(one.gallery, Qt.LeftButton, pos=gone)                                    # случайный щелчок ничего не удаляет
             self.assertEqual(len(one.desk.state["mine"]), 1)
             [ask] = one.window().findChildren(Ask)
-            ask.on_yes()
+            from lovi.widget import dust
+            with mock.patch("lovi.widget.page.reduced_motion", lambda: False), mock.patch("lovi.widget.dust.reduced_motion", lambda: False):
+                ask.on_yes()
         self.assertFalse(one.desk.state["mine"])
+        ask.hide()
+        self.assertEqual(len(one.window().findChildren(dust.Dust)), 1)                                # карточка уходит дымком…
+        was = one.gallery.cell(1).left()
+        spin(.4)
+        if os.environ.get("SHOT"):
+            one.window().grab().save(os.environ["SHOT"] + "dust.png")
+        self.assertEqual(one.gallery.cell(1).left(), was)
+        spin(2.6)
+        self.assertIsNone(one.gallery.hole)                                                           # …соседи съехались, следов нет
+        self.assertLess(one.gallery.cell(1).left() + one.gallery.cell(1).top() * 9, was + one.gallery.seat(2).top() * 9 + 1)
+        self.assertFalse(one.window().findChildren(dust.Dust))
         ask.deleteLater()
         QTest.mouseClick(one.gallery, Qt.LeftButton, pos=one.gallery.cell(0).center().toPoint())      # первая карточка «Свой»
         spin(.6)
