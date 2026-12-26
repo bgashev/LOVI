@@ -388,6 +388,11 @@ class Service(QObject):
             one.apps = {name: app["mode"] for name, app in self.apps.items()}
             one.known = None
 
+    def drip(self, was, now):
+        """Капля рядом с курсором: когда слово накрыть нельзя или так выбрали."""
+        if self.host.settings.get("layout_show", "wave"):
+            self.drop_.play(was, now)
+
     def flip_chosen(self):
         """Перевернуть выделенное. Зовёт сторож из своего потока."""
         from .spell import flip
@@ -436,7 +441,10 @@ class Service(QObject):
             from .guard import Guard
             from .hud import Drop
             self.layout, self.drop_ = Guard(self), Drop()
-            self.layout.fixed.connect(self.drop_.play)
+            from .morph import Veil
+            self.veil = Veil(lambda: self.host.settings)
+            self.layout.veil = self.veil
+            self.layout.bare.connect(self.drip)
             self.layout.fixed.connect(lambda was, _: self.count(len(was.split())))
             self.layout.spared.connect(self.spare)
             from .guard import plain

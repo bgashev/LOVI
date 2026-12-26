@@ -143,6 +143,7 @@ class Guard(QObject):
     Нашлось, что исправить: клавиши человека на эти 20–60 мс придерживаем, правим слово и отпускаем их уже в верной раскладке.
     Поэтому быстрая печать не мешает правке, а Enter уходит с исправленным словом."""
     fixed = Signal(str, str)            # было, стало
+    bare = Signal(str, str)             # исправили без накладки: показать каплю
     grown = Signal(str)                 # развернули сокращение
     spared = Signal(str)                # человек вернул слово: больше не трогаем
     learned = Signal(str)               # незнакомое слово набрали трижды: похоже, оно своё
@@ -164,6 +165,7 @@ class Guard(QObject):
         self.choose, self.tapped, self.clean = None, 0.0, False    # кто перевернёт выделенное; когда отпустили Shift; был ли он один
         self.jobs = queue.Queue()
         self.layout, self.short, self.expand = True, [], None       # чинить ли раскладку; сокращения и кто их вставляет
+        self.veil = None                # накладка с анимацией: снимает слово до и после правки
         self.busy = False               # печатаем сами: себя не слушаем (Mac своих нажатий не помечает)
         self.ear = None
         self.board = board
@@ -450,7 +452,9 @@ class Guard(QObject):
         self.line, self.word, self.trail, self.last = parts[:-1], parts[-1], [], None
         self.turn = {"was": turn["was"], "step": turn["step"] + 1, "now": made, "at": time.monotonic()}
         self.release(lang)
-        self.fixed.emit(full[same:].strip() or words[-1], made[same:].strip() or made.split()[-1])
+        old, new = full[same:].strip() or words[-1], made[same:].strip() or made.split()[-1]
+        self.fixed.emit(old, new)
+        self.bare.emit(old, new)
 
     def allowed(self, window, short=False):
         if system.MAC:
@@ -519,9 +523,14 @@ class Guard(QObject):
         lang = tongue(made) or "ru"
         if lang == "ru" and self.kazakh and not often(plain(made), "ru") and often(plain(made), "kk"):
             lang = "kk"
+        shot = self.veil.before(was, now) if self.veil is not None and end == " " else None
+        if shot and self.board.front() != window:
+            self.veil.drop_.emit()
+            return self.release(None)
         self.board.erase(len(was))
         time.sleep(.012)
         self.board.put(now)
+        place = self.veil.wait(now) if shot else None
         if tongue(word) != lang:
             self.board.switch(lang)
             limit = time.monotonic() + .25               # программа переключается не сразу: до этого буквы человека придерживаем
@@ -533,10 +542,14 @@ class Guard(QObject):
         if end == " " and len(self.line) >= many:
             self.line = [*self.line[:-many], *now.split()]
         alone = self.release(lang, caps)
+        if shot:
+            self.veil.after(shot, now, place)
         self.trail = []
         if alone and end == " ":
             self.last = was, now, end, time.monotonic()
         self.fixed.emit(was, now)
+        if not shot:
+            self.bare.emit(was, now)
 
     def release(self, lang, caps=False):
         """Отпустить придержанные клавиши по порядку. lang — в какой раскладке их печатать, None — как были. True — была только та, что кончила слово."""
