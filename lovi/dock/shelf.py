@@ -31,7 +31,7 @@ KINDS = ("app", "file", "folder", "site", "tool", "gap")
 
 
 def usual():
-    return {**{k: v[0][0] for k, v in CHOICE.items()}, "pos": "b", **{k: v[2] for k, v in RANGE.items()}, **FLAGS, **TONES, "screen": "", "items": []}
+    return {**{k: v[0][0] for k, v in CHOICE.items()}, "pos": "b", "show": "big", **{k: v[2] for k, v in RANGE.items()}, **FLAGS, **TONES, "screen": "", "items": []}
 
 
 def light(state):
