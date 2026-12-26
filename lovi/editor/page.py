@@ -4,8 +4,8 @@ import threading
 import time
 
 from PySide6.QtCore import QEasingCurve, QObject, QPoint, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFontMetricsF, QImage, QPainterPath, QPen
-from PySide6.QtWidgets import QApplication, QFileDialog, QWidget
+from PySide6.QtGui import QColor, QFontMetricsF, QImage, QIntValidator, QPainterPath, QPen
+from PySide6.QtWidgets import QApplication, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QVBoxLayout, QWidget
 
 from .. import convert, haze, pdfmaker, stats, toolwork, voiceparts
 from ..hotkey import art
@@ -19,7 +19,7 @@ from ..widgets import T, animate, reduced_motion
 from . import captions, colour, export, media, shelfstore, titles
 from .bin import Bin
 from .keys import letter
-from .model import FPS, FORMATS, LAYERS, History, Project, q, sort
+from .model import FPS, FORMATS, LAYERS, SIDE_MAX, SIDE_MIN, History, Project, own_key, own_size, q, sort
 from .playback import Engine
 from .ribbon import Ribbon, ghost, tall_time
 from .side import Grid, Props, Shelf, scenery
@@ -181,7 +181,7 @@ class Start(QWidget):
 
     def panel(self):
         """Плашка «Новый ролик»."""
-        tall = self.HEAD + self.ROW * (len(FRAMES) + 1) + 13 + self.PAD
+        tall = self.HEAD + self.ROW * (len(FRAMES) + 2) + 13 + self.PAD
         if self.rows:
             return QRectF(0, 0, min(400.0, self.width() * .38), tall)
         wide = min(520.0, self.width())
@@ -190,7 +190,7 @@ class Start(QWidget):
     def frames(self):
         """Форматы, а под чертой «Открыть файл»."""
         box, out = self.panel(), {}
-        for n, key in enumerate([f"f:{k}" for k, _, _ in FRAMES] + ["o:"]):
+        for n, key in enumerate([f"f:{k}" for k, _, _ in FRAMES] + ["s:", "o:"]):
             out[key] = QRectF(box.left() + self.PAD, box.top() + self.HEAD + n * self.ROW + (13 if key == "o:" else 0), box.width() - 2 * self.PAD, self.ROW - 4)
         return out
 
@@ -228,6 +228,12 @@ class Start(QWidget):
             key, cross = found
             if key == "o:":
                 return self.asked.emit()
+            if key == "s:":
+                made = ask_size(self, self.page.box.host.settings.get("cut_custom"))
+                if made:
+                    self.page.box.host.set_option("cut_custom", made)
+                    self.born.emit(made)
+                return
             (self.dropped if cross else self.opened if key[0] == "p" else self.born).emit(key[2:])
 
     def line(self, p, box, key, icon, name, hint, tail, v):
@@ -269,11 +275,13 @@ class Start(QWidget):
         for n, (key, name, hint) in enumerate(FRAMES):
             w, h = FORMATS[key]
             self.line(p, rows["f:" + key], "f:" + key, "", name, hint, f"{w}×{h}", max(0.0, min(1.0, self.t * 1.8 - n * .16)))
+        kept = own_size(self.page.box.host.settings.get("cut_custom"))
+        self.line(p, rows["s:"], "s:", "edit", "Свой размер", "Любые ширина и высота", "{}×{}".format(*kept) if kept else "", max(0.0, min(1.0, self.t * 1.8 - .64)))
         last = rows["o:"]
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["line"]))
         p.drawRect(QRectF(last.left() + 12, last.top() - 9, last.width() - 24, 1))
-        self.line(p, last, "o:", "dir", "Открыть видео или фото", "Или брось сюда. Формат возьму из файла", "", max(0.0, min(1.0, self.t * 1.8 - .64)))
+        self.line(p, last, "o:", "dir", "Открыть видео или фото", "Или брось сюда. Формат возьму из файла", "", max(0.0, min(1.0, self.t * 1.8 - .8)))
         cards = self.cards()
         if cards:
             text(p, QRectF(next(iter(cards.values())).left() + 2, 6, 300, 28), "Недавние", 18, T["fg"], 800, True, LEFT)
@@ -302,6 +310,42 @@ class Start(QWidget):
                 p.setBrush(QColor(20, 18, 17, 235 if hot[1] else 160))
                 p.drawEllipse(spot)
                 art.sign(p, "bin", spot.adjusted(6.5, 6.5, -6.5, -6.5), "#FFFFFF")
+
+
+def ask_size(parent, last=None):
+    """Плашка «Свой размер»: ширина и высота рядом. → ключ «1920x540» или None."""
+    from ..viewers import sheet
+    wide, high = own_size(last) or (1920, 1080)
+    row = QWidget()
+    across = QHBoxLayout(row)
+    across.setContentsMargins(0, 4, 0, 4)
+    across.setSpacing(10)
+    fields = []
+    for words, value in (("Ширина", wide), ("Высота", high)):
+        if fields:
+            times = QLabel("×")
+            times.setStyleSheet(f"color: {T['mu']}; font-size: 20px; padding-top: 18px;")
+            across.addWidget(times)
+        column = QVBoxLayout()
+        column.setSpacing(4)
+        name = QLabel(words)
+        name.setStyleSheet(f"color: {T['fg']}; font-size: 14px; font-weight: 600;")
+        field = QLineEdit(str(value))
+        field.setValidator(QIntValidator(1, 99999, field))
+        field.setAlignment(Qt.AlignCenter)
+        field.setAccessibleName(words)
+        field.setStyleSheet("font-size: 20px; font-weight: 700; min-height: 36px;")
+        column.addWidget(name)
+        column.addWidget(field)
+        across.addLayout(column, 1)
+        fields.append(field)
+    QTimer.singleShot(0, lambda: (fields[0].setFocus(), fields[0].selectAll()))
+    if not sheet._run(parent, "Свой размер", f"В пикселях, от {SIDE_MIN} до {SIDE_MAX}. Нечётное округлю до чётного", row, "Создать", "Отмена", art="ask"):
+        return None
+    try:
+        return own_key(*(f.text() for f in fields))
+    except ValueError:          # поле оставили пустым
+        return None
 
 
 def ago(when):
@@ -1400,6 +1444,8 @@ class CutPage(FullPage):
     def format_menu(self, at):
         sign = lambda name: lambda p, box, ink: art.sign(p, name, box, ink)
         rows = [(f"{name}, {FORMATS[key][0]}×{FORMATS[key][1]}", lambda key=key: self.set_format(key), sign("ok" if key == self.project.fmt else "crop")) for key, name, _ in FRAMES]
+        mine = own_size(self.project.fmt)
+        rows.append(("Свой размер" + (", {}×{}".format(*mine) if mine else "…"), self.own_format, sign("ok" if mine else "edit")))
         rows.append(("Переименовать", self.rename, sign("edit")))
         self.menu = menu(self, rows)
         self.menu.popup(at)
@@ -1411,6 +1457,12 @@ class CutPage(FullPage):
             self.one["name"] = words.strip()[:60]
             self.saver.start()
             self.update()
+
+    def own_format(self):
+        made = ask_size(self, self.project.fmt if own_size(self.project.fmt) else self.box.host.settings.get("cut_custom"))
+        if made:
+            self.box.host.set_option("cut_custom", made)
+            self.set_format(made)
 
     def set_format(self, key):
         if key != self.project.fmt:

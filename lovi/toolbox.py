@@ -39,7 +39,7 @@ from .toolparts import (field_rect, draw_name, blend, Compare, Dial, DropZone, G
                         heading, image_from_png, painter, pixmap_in, read_stamp, stamp)
 from .depth import IconButton
 from .voiceparts import Empty, Icons, Segments, Track, capsule
-from .cutoutparts import (BACK_NAMES, Backs, Choice, Drop, Film, Glass, Go, Layer, Menu, Note, Onward as GlassOnward,
+from .cutoutparts import (BACK_NAMES, Backs, Choice, Drop, Film, Glass, Go, Hero, Layer, Menu, Note, Onward as GlassOnward,
                           Option, Slide, Soft, Stage, Tools, Where)
 from .widgets import T, WINDOW, Segmented, animate, button, restyle, window_shape
 
@@ -1245,6 +1245,9 @@ class Cutout(Studio):
         self.menu = Menu(self.ONWARD, self.view)
         self.menu.picked.connect(self.onward)
         # слои
+        self.hero = Hero(self)
+        self.hero.lower()
+        self.hero.hide()
         self.obj = Layer("Объект", self)
         self.obj.thumb = self.paint_object
         self.obj.opened.connect(lambda: self.open_layer(self.obj))
@@ -1572,6 +1575,8 @@ class Cutout(Studio):
 
     def panel(self):
         """Светлая подложка под слоями — как у складок в редакторе."""
+        if self.invites():
+            return self.column()
         return self.column().adjusted(0, 0, 0, -photoframe.GO - 10)
 
     def photo_area(self):
@@ -1590,6 +1595,9 @@ class Cutout(Studio):
         place_header(self, TOP, SIDE)
         self.another.move(w - photoframe.RIGHT - self.another.width() + 8, TOP + 20 - self.another.height() // 2)
         side, area = self.column(), self.photo_area()
+        hero = self.invites()
+        self.hero.setVisible(hero)
+        self.obj.setVisible(not hero)
         self.view.setGeometry(area)
         self.zone.setGeometry(field_rect(w, self.height()))
         self.canvas.setGeometry(area.adjusted(14, 14, -14, -14))
@@ -1601,11 +1609,21 @@ class Cutout(Studio):
         self.go_btn.setGeometry(side.x() + 76 + 8, low, self.WIDE - 76 - 8, 52)
         if self.fronted():
             self.front(area)
+        elif hero:                                  # главная кнопка переезжает в карточку
+            self.hero.setGeometry(side.x() + 6, side.y() + 6, self.WIDE - 12, Hero.HIGH)
+            x, y, wide = self.hero.x() + 12, self.hero.y() + Hero.HIGH - Hero.FOOT + 4, self.hero.width() - 24
+            self.where.setGeometry(x, y, 62, 52)
+            self.go_btn.setGeometry(x + 68, y, wide - 68, 52)
         self.fill_layers()
         self.place_layers()
         self.place_glass()
         self.handle.place(TOP)
         self.handle.setVisible(self.loaded())
+
+    def invites(self):
+        """Фон у этого фото ещё на месте: вверху колонки главная карточка с кнопкой."""
+        return (self.loaded() and not self.brushing and not self.outputs and not self.ready_here()
+                and not photoframe.folded(self))
 
     def fronted(self):
         """Настройки спрятаны, а фон ещё не убран: главная кнопка выходит на само фото."""
@@ -1656,7 +1674,9 @@ class Cutout(Studio):
     def place_layers(self):
         side = self.column()
         y = side.y() + 6 - Layer.RING
-        for layer in (self.obj, self.bg):
+        if self.invites():
+            y += Hero.HIGH + 10
+        for layer in (self.bg,) if self.invites() else (self.obj, self.bg):
             layer.setGeometry(side.x() + 6 - Layer.RING, y, self.WIDE - 12 + 2 * Layer.RING, layer.outer())
             y += layer.outer() - 2 * Layer.RING + 10
         self.backs.setVisible(self.bg.turn > .02)   # закрытая карточка «Фон» не должна выглядывать плитками
@@ -1949,7 +1969,7 @@ class Cutout(Studio):
         return name + count
 
     def action(self):
-        many = f" · {len(self.paths)} фото"
+        many = f" · {len(self.paths)} фото" if len(self.paths) > 1 else ""      # «· 1 фото» только обрезало надпись
         if all(p in self.masks for p in self.paths):
             return "Сохранить" + many, True
         return "Убрать фон" + many, True

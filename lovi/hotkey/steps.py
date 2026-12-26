@@ -725,5 +725,7 @@ def check(steps):
         if isinstance(one, dict) and one.get("do") in STEPS:
             start = STEPS[one["do"]].start()
             sid = {"sid": one["sid"][:12]} if isinstance(one.get("sid"), str) else {}       # постоянное имя шага, когда сценарий общий для компьютеров
-            made.append({**sid, **{k: one.get(k, v) if isinstance(one.get(k, v), type(v)) or isinstance(v, (int, float)) and isinstance(one.get(k), (int, float)) else v for k, v in start.items()}})
+            at = one.get("at")                                                              # где плашку положили на полотне
+            spot = {"at": [int(v) for v in at]} if isinstance(at, list) and len(at) == 2 and all(isinstance(v, (int, float)) and abs(v) < 1e5 for v in at) else {}
+            made.append({**sid, **spot, **{k: one.get(k, v) if isinstance(one.get(k, v), type(v)) or isinstance(v, (int, float)) and isinstance(one.get(k), (int, float)) else v for k, v in start.items()}})
     return made[:20]

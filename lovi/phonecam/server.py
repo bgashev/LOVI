@@ -266,6 +266,9 @@ class Hub:
             if isinstance(rtt, (int, float)) and 0 <= rtt < 10000:
                 self.rtt = int(rtt)
             client.send({"t": "pong"})
+        elif kind == "bye":          # телефон сам сказал, что уходит: не ждём тишины
+            self.gone(client)
+            client.drop()
         elif client is not self.active:
             return
         elif kind == "rate":

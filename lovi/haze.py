@@ -34,6 +34,8 @@ def field(x, y, seed=0):
 class Cloud:
     """Точки одного снимка. frame(секунда) → QImage с полями вокруг или None, когда всё растаяло."""
 
+    hollow = False                # нетронутый верх рисует сам хозяин (из чёткой картинки): в кадр его не кладём
+
     def __init__(self, shot, ratio, area=AREA):
         extra = (shot.width() * shot.height() / area) ** .5
         if extra > 1:                                              # огромный виджет: снимок чуть мельче, зато кадры не теряются
@@ -76,8 +78,8 @@ class Cloud:
         out = np.zeros((self.h * self.w, 4), np.uint8)
         begun = int(np.searchsorted(self.wait, t))                 # дальше ещё никто не тронулся
         rows = int(np.searchsorted(-self.calm, -t, "right"))                 # столько рядов сверху ещё целы
-        deep = rows * self.cell
-        if deep:
+        deep = self.deep = rows * self.cell
+        if deep and not self.hollow:
             out.reshape(self.h, self.w, 4)[self.top:self.top + deep, self.left:self.left + self.source.shape[1]] = self.source[:deep]
         rest = begun + np.flatnonzero(self.y[begun:] >= self.top + deep) if deep else slice(begun, None)
         still = self.y[rest] * self.w + self.x[rest]

@@ -18,6 +18,7 @@ from .widgets import reduced_motion
 
 ROUND = 16
 OPEN, CLOSE = .7, .42           # сияние разгорается и уходит вспышкой
+DUST = 450_000                  # пикселей в расчёте частиц: при 1,4 млн кадр стоил ~25 мс и разлёт шёл рывками
 STEP, MARGIN = 9, 72            # точек экрана в одной точке сияния; на сколько оно выходит за фото
 TONES = ("#5AC8FA", "#6E7BFF", "#B06CFF", "#FF5FA8", "#FF8A5C", "#FFC46B", "#FF6FB5", "#8C7BFF", "#5AC8FA")
 
@@ -99,17 +100,21 @@ class Scan(QWidget):
         if self.state != "run" or self.leaving:
             return False
         self.leaving, self.goal = True, 0.0
-        self.front, self.floor = self.fit(front), QPixmap.fromImage(floor)
+        self.front, self.floor = self.fit(front), self.fit(floor)    # fit: подложка того же размера, что фото, и на масштабе 150% тоже
         shot = self.photo.toImage().convertToFormat(QImage.Format_ARGB32_Premultiplied)
         p = QPainter(shot)
         p.setCompositionMode(QPainter.CompositionMode_DestinationOut)      # от фото остаётся один фон
         p.drawPixmap(0, 0, self.front)
         p.end()
+        self.ground = QPixmap.fromImage(shot)
+        self.ground.setDevicePixelRatio(self.photo.devicePixelRatio())
         token, ratio = self.run_, self.photo.devicePixelRatio()
 
         def work():
             try:
-                self.made.emit(token, ("cloud", Cloud(shot, ratio, 1_400_000)))
+                cloud = Cloud(shot, ratio, DUST)
+                cloud.hollow = True
+                self.made.emit(token, ("cloud", cloud))
             except Exception:
                 self.made.emit(token, ("cloud", None))
         threading.Thread(target=work, daemon=True).start()
@@ -188,6 +193,11 @@ class Scan(QWidget):
             p.drawPixmap(spot, self.floor)
             ratio, cloud = self.cloud.ratio, self.cloud
             if self.dust is not None:
+                top = cloud.deep / ratio                        # куда волна не дошла, фон лежит чётким
+                if top:
+                    whole = self.ground.devicePixelRatio()
+                    p.drawPixmap(QRectF(spot.x(), spot.y(), self.flat.width(), top), self.ground,
+                                 QRectF(0, 0, self.ground.width(), top * whole))
                 p.drawImage(QRectF(spot.x() - SIDE, spot.y() - UP, cloud.w / ratio, cloud.h / ratio), self.dust)
             p.drawPixmap(spot, self.front)                      # предмет стоит впереди дыма
             return p.end()

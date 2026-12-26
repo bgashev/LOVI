@@ -67,7 +67,8 @@ class HotKeyPage(FullPage):
         self.shelf.flipped.connect(self.flip)
         self.shelf.dropped.connect(self.drop_one)
         self.board.chosen.connect(self.pick)
-        self.board.moved.connect(self.move_step)
+        self.board.moved.connect(self.swap_steps)
+        self.board.placed.connect(self.keep)
         self.board.remove.connect(self.remove)
         self.board.add.connect(self.open_store)
         self.store.chosen.connect(self.append)
@@ -281,6 +282,14 @@ class HotKeyPage(FullPage):
         steps.insert(to, steps.pop(was))
         self.board.pick = to
         self.panel.show_what(self.now, to)
+        self.panel.later.start()
+
+    def swap_steps(self, one, two):
+        """Плашку бросили на другую: шаги меняются местами."""
+        steps = self.now["steps"]
+        steps[one], steps[two] = steps[two], steps[one]
+        self.board.pick = two
+        self.panel.show_what(self.now, two)
         self.panel.later.start()
 
     def remove(self, number):

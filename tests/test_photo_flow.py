@@ -230,7 +230,8 @@ class Flow(unittest.TestCase):
         self.assertEqual(page.folds.now, "filters")
 
     def test_one_frame_for_all_modes(self):
-        """Снимок, колонка и главная кнопка стоят на тех же местах во всех режимах, и ничего не налезает."""
+        """Снимок и колонка стоят на тех же местах во всех режимах, и ничего не налезает. Главная кнопка — тоже,
+        кроме «Убрать фон»: пока фон на месте, она в главной карточке вверху колонки."""
         hub = self.hub
         for size in ((1280, 860), (1000, 700)):
             hub.setGeometry(0, 0, *size)
@@ -246,8 +247,10 @@ class Flow(unittest.TestCase):
                 self.assertFalse(hub.seg.geometry().intersects(side))
                 self.assertFalse(page.view.geometry().intersects(side))
                 self.assertLessEqual(go.geometry().bottom(), size[1])
+                if mode == "cutout" and page.invites():
+                    self.assertTrue(page.hero.geometry().contains(go.geometry()))
             self.assertEqual(places[0], places[1])
-            self.assertEqual(places[1], places[2])
+            self.assertEqual(places[1][0], places[2][0])
         hub.open_mode("photo")
         page, wide = self.page, self.page.view.width()
         page.handle.flip()

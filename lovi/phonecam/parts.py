@@ -189,7 +189,9 @@ class Waiting(QWidget):
         self.yes = pill("Разрешить", lambda: answer(True), "go")
         self.on = pill("Включить", power, "go")
         self.help = pill("Телефон ругается на сайт?", guide)
-        for item in (self.no, self.yes, self.on, self.help):
+        self.again = pill("Показать QR-код", lambda: self.reconnect(), "go")
+        self.reconnect = lambda: None
+        for item in (self.no, self.yes, self.on, self.again, self.help):
             buttons.addWidget(item)
         buttons.addStretch()
         column.addLayout(buttons)
@@ -205,6 +207,7 @@ class Waiting(QWidget):
         self.no.setVisible(mode == "ask")
         self.yes.setVisible(mode == "ask")
         self.on.setVisible(mode == "off")
+        self.again.setVisible(mode == "lost")
         self.help.setVisible(mode == "wait" and self.plain)
         self.fit_height()
 

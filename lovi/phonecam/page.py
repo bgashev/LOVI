@@ -55,6 +55,9 @@ def turned(image, mirror, turn):
     return image
 
 
+QUIET = 2.0      # телефон пингует каждые 0,7 с: дольше молчит — картинка замерла, пора сказать
+
+
 class CameraWindow(QWidget):
     """Чистое окно только с картинкой: его захватывает OBS или демонстрация экрана."""
 
@@ -109,6 +112,8 @@ class PhoneCamPage(FullPage):
         self.view.zoom.zoomed.connect(lambda v: self.set("zoom", v))
         self.view.zoom.torched.connect(lambda v: self.set("torch", v))
         self.code = self.view.waiting.code
+        self.on_air, self.lost = None, False
+        self.view.waiting.reconnect = self.reconnect
 
         self.gear = Key("gear", "Настройки", self.toggle_drawer, wide=36, tall=32)
         self.help_key = Key("help", "Телефон ругается на сайт?", self.open_guide, wide=36, tall=32)
@@ -239,6 +244,7 @@ class PhoneCamPage(FullPage):
             self.hub.stop()
             self.hub = None
         self.asked = None
+        self.on_air, self.lost = None, False
         self.latest = self.shown_frame = self.latest_jpeg = None
         self.view.image = None
         self.speaker.restart.emit()
@@ -250,8 +256,9 @@ class PhoneCamPage(FullPage):
         if not self.hub:
             return
         state = self.road.state if self.road else "off"
-        self.code.matrix = None
-        if state != "wait":
+        if state == "wait":
+            self.code.matrix = None
+        else:
             import segno
             made = segno.make(self.hub.url if state == "off" else self.road.url, error="m", micro=False)
             self.code.matrix = [[bool(v) for v in row] for row in made.matrix]
@@ -304,6 +311,9 @@ class PhoneCamPage(FullPage):
         elif asking:
             waiting.show_mode("ask", f"{asking.name} хочет стать камерой",
                               "Разрешай, только если это твой телефон")
+        elif self.lost and not active:
+            waiting.show_mode("lost", "Камера отключена",
+                              "Трансляция на телефоне остановлена. Открой на нём страницу снова, и картинка вернётся")
         else:
             waiting.show_mode("wait", "Наведи камеру телефона")
         waiting.setVisible(not active)
@@ -350,6 +360,17 @@ class PhoneCamPage(FullPage):
         if not hub:
             return
         hub.expire()
+        was, self.on_air = self.on_air, hub.active
+        if was and not hub.active:          # эфир был и пропал: сами не выключали (kick забывает его заранее)
+            self.lost = True
+            self.latest = self.shown_frame = self.latest_jpeg = None
+            self.view.image = None
+            self.view.chip = ""
+        elif hub.active:
+            self.lost = False
+            if time.monotonic() - hub.active.seen > QUIET:
+                self.view.chip = "Нет сигнала с телефона…"
+                self.stat = (time.monotonic() + 1, hub.frames, hub.bytes)   # не затирать эти слова скоростью
         asking = hub.asking
         if asking and asking is not self.asked:
             window = self.window()
@@ -369,7 +390,7 @@ class PhoneCamPage(FullPage):
         then, frames, size = self.stat
         now = time.monotonic()
         if now - then >= 1:
-            if hub.active:
+            if hub.active and now - hub.active.seen <= QUIET:
                 rate = (hub.frames - frames) / (now - then)
                 image = self.view.image
                 parts = [f"{image.width()}×{image.height()}", f"{rate:.0f} к/с"] if image else []
@@ -431,9 +452,14 @@ class PhoneCamPage(FullPage):
             self.hub.answer(yes)
             self.sync()
 
+    def reconnect(self):
+        self.lost = False
+        self.sync()
+
     def kick(self):
         if self.hub:
             self.hub.kick()
+            self.on_air, self.lost = None, False
             self.latest = self.shown_frame = self.latest_jpeg = None
             self.view.image = None
             self.sync()

@@ -581,13 +581,17 @@ extern "C" __declspec(dllexport) int __stdcall HalfShow(const wchar_t* setup, co
         if (w) {
             typedef UINT(WINAPI * Dpi)(HWND); Dpi dpi = (Dpi)(void*)GetProcAddress(GetModuleHandleW(L"user32"), "GetDpiForWindow"); F zoom = (dpi ? dpi(w) : 96) / 96.f; F ww = (F)(mi.rcWork.right - mi.rcWork.left), wh = (F)(mi.rcWork.bottom - mi.rcWork.top);
             zoom = std::min(zoom, std::min(ww / W, wh / H)); app.wnd = w; surface(zoom); SetWindowPos(w, 0, mi.rcWork.left + (int)(ww - app.w) / 2, mi.rcWork.top + (int)(wh - app.h) / 2, app.w, app.h, SWP_NOZORDER);
-            app.sphere(); app.k = 1; app.from = app.to; frame(.016f); ShowWindow(w, SW_SHOW); SetForegroundWindow(w); timeBeginPeriod(1);
+            app.sphere(); app.k = 1; app.from = app.to;
+            // обновление: экран выбора не показываем вовсе, окно открывается сразу на ходе работы, уже проявленным
+            if (update) { app.go(WORK); app.born = -1; app.idx = 0; app.shape(0); }
+            frame(.016f); ShowWindow(w, SW_SHOW); SetForegroundWindow(w); timeBeginPeriod(1);
             LARGE_INTEGER rate, last, now; QueryPerformanceFrequency(&rate); QueryPerformanceCounter(&last); out = 0; int shots = 0; F shown = 0; bool went = false, asked = false; F ready = 0, leaving = 0;
             while (!app.quit || app.child) {
                 MSG m; while (PeekMessageW(&m, 0, 0, 0, PM_REMOVE)) { if (m.message == WM_QUIT) app.quit = true; TranslateMessage(&m); DispatchMessageW(&m); }
                 QueryPerformanceCounter(&now); F d = (F)((now.QuadPart - last.QuadPart) / (double)rate.QuadPart); last = now; if (test) d = 1 / 60.f; d = std::min(d, .04f); g_clock += d; think(d); if (!IsIconic(w)) frame(d);
                 if (update) {                                       // всё само: пошло, закончилось, открыло программу
-                    shown += d; if (!went && shown > .5f) { went = true; press(ID_GO); }
+                    shown += d;
+                    if (!went) { went = true; app.began = g_clock; if (!start()) app.go(SORRY); }      // окно уже на экране: теперь запуск
                     auto keep = [&](const wchar_t* name) { CLSID png = {0x557cf406, 0x1a04, 0x11d3, {0x9a, 0x73, 0, 0, 0xf8, 0x1e, 0xf3, 0x2e}}; app.canvas->Save((app.data + name).c_str(), &png, 0); };
                     if (snap && !shots && app.state == WORK && app.goal > .3f) { shots = 1; keep(L"\\half-update.png"); }
                     if (app.state == READY && !app.child && !app.late) {        // открыли, дождались её окна, растаяли

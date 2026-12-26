@@ -426,6 +426,8 @@ class Desk(QWidget):
         """Светлая плашка с кодом."""
         plate, pad = self.plate(box)
         p.drawPixmap(QPointF(box.left() - pad, box.top() - pad), plate)
+        if not self.code:                       # тень в картинке, а ожидание поверх неё живое
+            softcode.waiting(p, box, now, 24)
 
     def plate(self, box):
         ratio, pad = self.devicePixelRatioF(), 30
@@ -444,10 +446,6 @@ class Desk(QWidget):
                 p.drawRoundedRect(own.adjusted(-grow, -grow + 8, grow, grow + 8), 24 + grow, 24 + grow)
             if self.code:
                 softcode.plate(p, own, self.code, 24)
-            else:
-                p.setBrush(QColor(softcode.PAPER))
-                p.drawRoundedRect(own, 24, 24)
-                art.sign(p, "wifi", QRectF(own.center().x() - 26, own.center().y() - 26, 52, 52), QColor("#C9C2B8"))
             p.end()
             self.plate_, self.plate_for = made, key
         return self.plate_, pad
