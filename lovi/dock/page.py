@@ -23,6 +23,7 @@ from ..viewers.stage import Fader
 from ..voiceparts import cool, header, place_header
 from ..widget.shop import scene
 from ..widgets import T, animate, reduced_motion
+from ..showcase import glass_lens
 from . import faces, looks, redraw, service, shelf, signs, wild, win
 from .bar import echoes
 from .row import Row, drop, hop
@@ -393,6 +394,42 @@ class Choice(QWidget):
                 return
             wide = {"dot": 4, "bar": 11, "glow": 13}[key]
             p.drawRoundedRect(QRectF(c.x() - wide / 2, y, wide, 4 if key == "dot" else 2.6), 2, 2)
+
+
+class Strip(Fader):
+    """Ползунок Dock: строка того же роста, что и строки с тумблерами. Значок, название со значением под ним и дорожка на всё остальное."""
+    WORDS = 196
+
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.setFixedHeight(58)
+
+    def groove(self):
+        left = min(self.WORDS, self.width() * .45)
+        return QRectF(left, 16, self.width() - left, 26)
+
+    def paintEvent(self, _):
+        p, lane = painter(self), self.groove()
+        plate = QRectF(0, 12, 34, 34)
+        p.setPen(Qt.NoPen)
+        p.setBrush(blend(cool(), T["ac"], .18 if self.held or self.underMouse() else 0))
+        p.drawRoundedRect(plate, 11, 11)
+        art.sign(p, self.mark, QRectF(8.5, 20.5, 17, 17), T["ac" if self.held or self.underMouse() else "mu"], 2)
+        room = lane.left() - 46 - 10
+        text(p, QRectF(46, 9, room, 21), self.title, 14, T["fg"], 600, align=LEFT, elide=True)
+        text(p, QRectF(46, 30, room, 18), self.show_(self.now), 12, T["ac"], 700, align=LEFT, elide=True)
+        x = lane.left() + 22 + (lane.width() - 44) * (self.now - self.low) / max(1, self.high - self.low)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["soft"]))
+        p.drawRoundedRect(lane, 13, 13)
+        p.setBrush(QColor(T["ac"]))
+        if self.now > self.low:
+            p.drawRoundedRect(QRectF(lane.left() + 13, lane.top() + 11, x - lane.left() - 13, 4), 2, 2)
+        glass_lens(p, QRectF(x - 19, lane.top() + 3, 38, 20), 10)
+
+    def mouseReleaseEvent(self, _):
+        self.held = False
+        self.update()
 
 
 class Line(clip.Toggle):
@@ -798,7 +835,7 @@ class DockPage(FullPage):
 
     def slider(self, key, name, unit=""):
         low, high, _ = shelf.RANGE[key]
-        line = Fader(name, low, high, self.dock.state[key], lambda v: f"{v}{unit}", lambda v, key=key: self.slide(key, v))
+        line = Strip(name, low, high, self.dock.state[key], lambda v: f"{v}{unit}", lambda v, key=key: self.slide(key, v))
         line.key, line.mark = key, {"size": "d:icon", "gap": "d:gap", "power": "d:force", "rise": {"b": "d:rise", "t": "d:drop"}.get(self.dock.state["pos"], "d:inset"), "round": "d:round", "clear": "d:clear", "edge": "d:edge", "shade": "d:shade", "pad": "d:pad"}[key]
         return line
 
@@ -818,7 +855,7 @@ class DockPage(FullPage):
 
     def where_along(self):
         low, high, _ = shelf.RANGE["along"]
-        line = Fader(self.along_words()[1], low, high, self.dock.state["along"], lambda v: "По центру" if v == 50 else f"{v}%", lambda v: self.slide("along", v))
+        line = Strip(self.along_words()[1], low, high, self.dock.state["along"], lambda v: "По центру" if v == 50 else f"{v}%", lambda v: self.slide("along", v))
         line.home, line.key, line.mark = 50, "along", "d:tall" if self.dock.state["pos"] in ("l", "r") else "d:side"
         return line
 
@@ -899,7 +936,7 @@ class DockPage(FullPage):
             cards[0].rows.insertWidget(0, back)
             return [cards[0], Card("Цвет лавы", "d:style", self.tones("lava", looks.LAVAS, True)), cards[1]]
         if self.where == "move":
-            return [Card("Под мышью", "d:mouse", self.choice("hover"), self.slider("power", "Сила", "%")), Card("Запуск программы", "d:go", self.choice("launch")), Card("Что открыто", "d:open", self.choice("mark"))]
+            return [Card("Под мышью", "d:mouse", self.choice("hover"), self.slider("power", "Сила эффекта", "%")), Card("Запуск программы", "d:go", self.choice("launch")), Card("Что открыто", "d:open", self.choice("mark"))]
         if self.where == "act":
             screen = [s("hide", "d:hide", "Прятать, пока не нужен", "Подведи мышь к краю, и он выедет"), s("room", "d:room", "Не пускать окна под док", "Развёрнутые окна встают у его края. Нужно, чтобы док был виден всегда"),
                       s("bar", "d:b", "Убрать панель задач Windows", "Вернётся, как только выключишь это или закроешь LOVI")]
