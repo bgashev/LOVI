@@ -449,6 +449,17 @@ class OnDesk(unittest.TestCase):
         self.run_for(.2)
         self.assertEqual(pet.size(), usual)
         from PySide6.QtCore import QPoint
+        pet.mind.scene, pet.mind.on, pet.mind.y = None, pet.mind.floor, pet.mind.floor.y        # подрос на том же месте и снова стал обычным
+        pet.mind.go("idle", 5)
+        place, k = pet.mind.x * pet.k, pet.k
+        d.pet_set(size="huge")
+        self.assertAlmostEqual(pet.k, k * 1.3)
+        self.assertAlmostEqual(pet.mind.x * pet.k, place, delta=1)
+        self.assertEqual(pet.mind.y, pet.mind.floor.y)
+        self.assertGreater(pet.width(), usual.width())
+        d.pet_set(size="usual")
+        self.run_for(.1)
+        self.assertEqual(pet.size(), usual)
         at = [QPoint(320, 220)]
         with mock.patch.object(things, "pressed", lambda: at[0] is not None and len(at) > 1), mock.patch("lovi.pet.roam.QCursor.pos", lambda: at[0]), mock.patch.object(things, "hidden", lambda *a: False):
             pet.covered = False                                          # на сервере стол закрыт чужим окном
@@ -468,7 +479,7 @@ class OnDesk(unittest.TestCase):
         for words in ('{"pet": 5}', '{"pet": {"who": "дракон", "look": 7, "mood": null, "on": 1}}'):
             path.write_text(words, encoding="utf-8")
             kept = self.shelf.load()["pet"]
-            self.assertEqual((kept["who"], kept["look"], kept["mood"]), ("cat", "pixel", "usual"))
+            self.assertEqual((kept["who"], kept["look"], kept["mood"], kept["size"]), ("cat", "pixel", "usual", "usual"))
 
     def test_icons_of_finder(self):
         from lovi.pet import things

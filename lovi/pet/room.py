@@ -18,6 +18,7 @@ from ..widget.steps import invite
 from . import body, looks, own, roam, signs  # noqa: F401  signs раздаёт значки
 
 LEFT = Qt.AlignLeft | Qt.AlignVCenter
+SIZES = (("usual", "Обычный"), ("big", "Побольше"), ("huge", "Крупный"))
 MOODS = (("lazy", "Ленивый"), ("usual", "Обычный"), ("quick", "Шустрый"))
 GAP, TOP = 10, 52
 SHOW = ("walk", "sit", "own0", "dance", "own1", "ball", "own2", "own3", "sleep", "own4")       # чем занят крупный, пока ничего не выбрали
@@ -159,15 +160,17 @@ class Room(QWidget):
     def __init__(self, page):
         super().__init__(page)
         self.page, self.desk = page, page.desk
-        self.hot, self.act, self.clock, self.boxes, self.forge = "", -1, 0.0, {}, None
+        self.hot, self.act, self.clock, self.boxes, self.forge, self.named = "", -1, 0.0, {}, None, True
         # значками, со словом рядом: вкладки, стиль и активность стоят на одной строке
-        self.styles = voiceparts.Marked([(k, "", "look:" + k) for k, _ in looks.LOOKS], self.kept["look"], 42)
+        self.styles = voiceparts.Marked([(k, "", "look:" + k) for k, _ in looks.LOOKS], self.kept["look"], 36)
         self.moods = voiceparts.Marked([(k, "", "mood:" + k) for k, _ in MOODS], self.kept["mood"], 42)
-        for item, names in ((self.styles, looks.LOOKS), (self.moods, MOODS)):
+        self.sizes = voiceparts.Marked([(k, "", "size:" + k) for k, _ in SIZES], self.kept["size"], 34)
+        self.bars = (self.styles, "look"), (self.sizes, "size"), (self.moods, "mood")
+        for item, names in ((self.styles, looks.LOOKS), (self.sizes, SIZES), (self.moods, MOODS)):
             for part, (_, words) in zip(item.buttons, names):
                 part.setToolTip(words)
                 part.setAccessibleName(words)
-        for item, name in ((self.styles, "look"), (self.moods, "mood")):
+        for item, name in self.bars:
             item.setParent(self)
             item.changed.connect(lambda key, name=name: self.desk.pet_set(**{name: key}))
         self.cast = Cast(self)
@@ -189,7 +192,9 @@ class Room(QWidget):
 
     # --- разметка ---
     def resizeEvent(self, _):
-        self.styles.move(round(QFontMetricsF(face(13, 600)).horizontalAdvance("Отрисовка")) + 14, 0)
+        word = round(QFontMetricsF(face(13, 600)).horizontalAdvance("Отрисовка")) + 14
+        self.named = self.width() / 2 - 135 > word + self.styles.width()       # посередине вкладки: в узком окне остаются одни значки
+        self.styles.move(word if self.named else 0, 0)
         self.moods.move(self.width() - self.moods.width(), 0)
         self.measure()
 
@@ -201,7 +206,9 @@ class Room(QWidget):
         rows = self.chips(wide - 20)
         low = len(rows) * 36 + 74
         self.boxes = {"hero": hero, "stage": QRectF(8, TOP + 8, wide - 16, max(120, hero.height() - 16 - low))}
-        y = self.boxes["stage"].bottom() + 70
+        stage = self.boxes["stage"]
+        self.sizes.move(round(stage.center().x() - self.sizes.width() / 2), round(stage.bottom()) - 48)        # прямо под тем, кто растёт
+        y = stage.bottom() + 70
         for row in rows:
             x = 10.0
             for n, wide_ in row:
@@ -229,7 +236,7 @@ class Room(QWidget):
     def swap(self, on):
         """Мастерская вместо списка и обратно: снимок старого тает поверх нового."""
         voiceparts.melt(self, 0)
-        for item in (self.styles, self.moods, self.area):
+        for item in (self.styles, self.sizes, self.moods, self.area):
             item.setVisible(not on)
         self.forge.setVisible(on)
         self.page.tabs.raise_()
@@ -295,7 +302,7 @@ class Room(QWidget):
         self.timer.stop()
 
     def sync(self):
-        for item, name in ((self.styles, "look"), (self.moods, "mood")):
+        for item, name in self.bars:
             if item.key() != self.kept[name]:                        # select сам шлёт changed
                 item.select(self.kept[name])
         self.measure()
@@ -337,7 +344,7 @@ class Room(QWidget):
         if self.forge is not None and self.forge.isVisible():
             return
         p, seen = painter(self), QRectF(event.rect())
-        if seen.top() < TOP:
+        if seen.top() < TOP and self.named:
             text(p, QRectF(2, 0, 120, 38), "Отрисовка", 13, T["mu"], 600, align=LEFT)
             text(p, QRectF(self.moods.x() - 132, 0, 120, 38), "Активность", 13, T["mu"], 600, align=Qt.AlignRight | Qt.AlignVCenter)
         hero, stage, now = self.boxes["hero"], self.boxes["stage"], body.HEROES[self.who]
@@ -347,7 +354,7 @@ class Room(QWidget):
         p.drawRoundedRect(hero, 26, 26)
         scene(p, stage, paper)
         st = f"own{self.act}" if self.act >= 0 else SHOW[int(self.clock / 3) % len(SHOW)]
-        someone(p, stage, self.who, st, self.clock, min(2.5, stage.height() / 112, stage.width() / 118), self.kept["look"], self.devicePixelRatioF())
+        someone(p, stage, self.who, st, self.clock, min(2.5, stage.height() / 124, stage.width() / 118) * (.68 + .32 * (looks.SIZES[self.kept["size"]] - 1) / .3), self.kept["look"], self.devicePixelRatioF())
         if not stage.contains(seen):
             text(p, QRectF(20, stage.bottom() + 12, hero.width() - 40, 28), now.name, 21, T["fg"], 800, True, LEFT)
             text(p, QRectF(20, stage.bottom() + 39, hero.width() - 40, 20), now.note, 13, T["mu"], 500, align=LEFT)

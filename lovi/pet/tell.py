@@ -66,7 +66,7 @@ DRAWING
 - Style: flat, rounded, soft vector shapes, 2 to 4 main colours plus one accent, one darker tone of the main colour for depth. No outlines around the whole figure, no gradients, no text.
 - It must read on both a light and a dark wallpaper: no body that is almost white or almost black without a contrasting part.
 - 6 to 16 parts. Build shapes from curves (C, Q, A), not from polygons with sharp accidental corners.
-- The app has three looks (flat, comic, pixel) and shades the parts itself, so do not draw light and shadow.
+- The app has six looks (flat, comic, pixel, knitted, paper, pencil) and shades the parts itself, so do not draw light and shadow.
 
 JSON FORMAT
 {{

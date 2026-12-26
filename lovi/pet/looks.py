@@ -1,14 +1,15 @@
-"""Три стиля одного и того же персонажа: плоский, комикс, пиксель."""
+"""Шесть стилей одного и того же персонажа. Плоский, комикс и пиксель здесь, рукодельные — в hands."""
 import math
 
 import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPicture, QRadialGradient
 
-from . import body
+from . import body, hands
 from .ink import Ink
 
-LOOKS = (("flat", "Плоский"), ("comic", "Комикс"), ("pixel", "Пиксель"))
+LOOKS = (("flat", "Плоский"), ("comic", "Комикс"), ("pixel", "Пиксель"), ("knit", "Вязаный"), ("paper", "Бумага"), ("pencil", "Карандаш"))
+SIZES = {"usual": 1.0, "big": 1.15, "huge": 1.3}             # во сколько раз крупнее; ещё крупнее он уже не помещается на значок
 WIDE, HIGH, FOOT_X, FOOT_Y = 164, 146, 82, 124         # лист, на котором помещается всё, даже парашют
 GRAIN = 1.65                                            # одна «точка» пиксельного стиля
 RINGS = [(math.cos(q * math.pi / 4), math.sin(q * math.pi / 4)) for q in range(8)]
@@ -138,7 +139,8 @@ def draw(p, i, o, t, look, k):
     glow(p, i, o, t)
     if look == "flat":
         return body.pet(Ink(p), i, o, t, lambda x: None)
-    spot = QRectF(-FOOT_X, -FOOT_Y, WIDE, HIGH)
+    if look in hands.STYLES:
+        return p.drawImage(QRectF(-FOOT_X, -FOOT_Y, WIDE, HIGH), hands.still(look, i, o, t, k))
     if look == "pixel":
         was, o.ph = o.ph, math.floor(o.ph * 1.3) / 1.3
         small = grains(pose(i, o, math.floor(t * 12) / 12, 1 / GRAIN, look))
