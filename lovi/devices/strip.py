@@ -1,7 +1,7 @@
 """Полоска в шапке: все мои компьютеры значками, открытый раскрыт в капсулу с именем."""
-from PySide6.QtCore import QEvent, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPen
-from PySide6.QtWidgets import QToolTip, QWidget
+from PySide6.QtWidgets import QWidget
 
 from ..hotkey import art
 from ..studio import face, text
@@ -129,13 +129,9 @@ class Strip(QWidget):
             mine = next((x.id for x in self.items() if x.me), d.id)      # тесно: сначала список всех
             self.picked.emit("" if d.id == self.current else mine if self.tight() > .6 else d.id)
 
-    def event(self, event):
-        if event.type() == QEvent.ToolTip:
-            d = self.at(event.pos().toPointF())
-            if d and d.id != self.current:
-                QToolTip.showText(event.globalPos(), d.name + (": этот компьютер" if d.me else ": на связи" if d.on else ""), self)
-            return True
-        return super().event(event)
+    def tip_at(self, point):
+        d = self.at(point.toPointF())
+        return d.name + (": этот компьютер" if d.me else ": на связи" if d.on else "") if d and d.id != self.current else "", None
 
     def paintEvent(self, _):
         p = QPainter(self)

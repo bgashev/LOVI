@@ -1,13 +1,14 @@
 """Рояль редактора: играет с любого места сразу, ноты готовятся чуть впереди игры."""
 import threading
 from bisect import bisect_left, bisect_right
+from dataclasses import replace
 
 import numpy as np
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtMultimedia import QAudioFormat, QAudioSink, QMediaDevices
 
 from ..analysis.score import bows, piano
-from .model import Q, STRINGS, at_place
+from .model import LEFT, Q, STRINGS, at_place
 from . import voices
 
 RATE = piano.RATE
@@ -272,13 +273,47 @@ def _sounds(score, e, line, loud, begin, seconds, after=None):
     return out
 
 
+def feet(score):
+    """Где держать педаль. К знакам в нотах добавляем пропуски: если левая рука играет ровно ту же фигуру, что рядом под педалью,
+    пианист нажмёт её и здесь. В сами ноты ничего не дописываем."""
+    spans = sorted((s for s in score.spans if s.kind == "pedal"), key=lambda s: s.t)
+    if not spans:
+        return spans
+    low = sorted((e for e in score.sounding() if e.staff == LEFT), key=lambda e: e.t)
+    times = [e.t for e in low]
+
+    def figure(a, b):
+        """Рисунок куска: когда вступает каждая нота и куда идёт мелодия. Короткие и колкие фигуры не в счёт."""
+        some = low[bisect_left(times, a):bisect_left(times, b)]
+        if len(some) < 3 or any(e.end > b or {"stacc", "marc"} & set(e.arts) for e in some):
+            return None
+        tops = [max(p.midi for p in e.pitches) for e in some]
+        return tuple((e.t - a, e.d) for e in some), tuple((y > x) - (y < x) for x, y in zip(tops, tops[1:]))
+    out, edge = list(spans), 0
+    for n, s in enumerate(spans):
+        long, a, b = s.end - s.t, edge, s.t
+        edge = max(edge, s.end)
+        want = figure(s.t, s.end) if long > 0 and b - a >= long else None
+        while want and b - long >= a and figure(b - long, b) == want:            # назад от знака, пока фигура та же
+            b -= long
+            out.append(replace(s, t=b, end=b + long))
+        if n and want is None and a < b:                                         # и вперёд от прошлого знака
+            was = spans[n - 1]
+            long = was.end - was.t
+            want, a = figure(was.t, was.end) if b - a >= long > 0 else None, was.end
+            while want and a + long <= b and figure(a, a + long) == want:
+                out.append(replace(was, t=a, end=a + long))
+                a += long
+    return sorted(out, key=lambda s: s.t)
+
+
 def notes(score, clock=None):
     """[(секунда, длительность, midi, сила)] всей пьесы по времени, с повторами."""
     clock = clock or Clock(score)
     levels = loudness(score)
     marks = [t for t, _ in levels]
     sudden = {m.t: m.text for m in score.marks if m.kind == "dynam" and m.text in ("sfz", "fp")}
-    pedals = sorted((s for s in score.spans if s.kind == "pedal"), key=lambda s: s.t)
+    pedals = feet(score)
     events = sorted((e for e in score.sounding() if e.staff < 2), key=lambda e: e.t)      # струнные — в bowed()
     times = [e.t for e in events]
     after = _after(score) if any("gliss" in e.arts for e in events) else {}
@@ -358,7 +393,7 @@ def tone_key(part, midi, seconds, loud, pluck=False, tied=False):
 
 def pedal_moves(score, clock):
     """[(секунда, отпускают ли)] — когда нога работает педалью."""
-    spans = sorted((s for s in score.spans if s.kind == "pedal"), key=lambda s: s.t)
+    spans = feet(score)
     out = []
     for n, (at, a, b, rate) in enumerate(clock.pieces):
         for s in spans:

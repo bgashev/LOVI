@@ -6,9 +6,9 @@ from PySide6.QtCore import (QEasingCurve, QPointF, QRectF, QSize, Qt, QTimer,
                             QVariantAnimation)
 from PySide6.QtGui import QColor, QCursor, QFontMetricsF, QPainter, QPen
 from PySide6.QtWidgets import (QAbstractButton, QFrame, QHBoxLayout, QLabel,
-                               QToolTip, QVBoxLayout, QWidget)
+                               QVBoxLayout, QWidget)
 
-from .. import bridge, stats, store
+from .. import bridge, stats, store, tips
 from ..cutoutparts import Go
 from ..glide import Glide
 from ..shutterpage import Dock
@@ -341,7 +341,7 @@ class TouchPadPage(FullPage):
         self.power.setToolTip(system_note.text())
         self.dock = Dock(self, ("t_wifi", "Адрес в сети", self.pick_address),
                          ("t_phone", "Как без Wi-Fi: по Bluetooth",
-                          lambda: QToolTip.showText(QCursor.pos(), BLUETOOTH, self)))
+                          lambda: tips.show(self, BLUETOOTH, QCursor.pos())))
         self.firewall_btn = button("Открыть доступ в брандмауэре", "chip", self.firewall)
         self.firewall_btn.hide()
         base = QHBoxLayout()

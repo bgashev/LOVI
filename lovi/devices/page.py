@@ -4,10 +4,11 @@ import time
 
 from PySide6.QtCore import QPointF, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetricsF, QGuiApplication, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QFileDialog, QLineEdit, QToolTip, QWidget
+from PySide6.QtWidgets import QFileDialog, QLineEdit, QWidget
 from shiboken6 import isValid
 
 from .. import pace
+from .. import tips as captions
 from .. import widgets
 from ..hotkey import art
 from ..prefs.kit import glass_switch
@@ -735,7 +736,7 @@ class DevicesPage(QWidget):
             if over:
                 self.warm.setdefault(over, 0.0)
             self.setCursor(Qt.PointingHandCursor if found else Qt.ArrowCursor)
-            QToolTip.showText(event.globalPosition().toPoint(), found[2], self) if found and found[2] else QToolTip.hideText()
+            captions.show(self, found[2], event.globalPosition().toPoint()) if found and found[2] else captions.hide()
 
     def leaveEvent(self, _):
         self.over = None

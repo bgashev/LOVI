@@ -20,7 +20,7 @@ from ..toolparts import painter
 from ..voiceparts import cool
 from ..widgets import T, reduced_motion
 from . import ink, sheetart
-from .session import HIGH, LOW, Session
+from .session import HIGH, Session
 
 GAP, PANEL = base.GAP, 268
 FORMATS = (("pdf", "PDF"), ("jpg", "JPG"), ("png", "PNG"))
@@ -1022,8 +1022,4 @@ class Desk(base.Desk):
         else:
             super().keyPressEvent(event)
 
-    def event(self, event):
-        if event.type() == event.Type.ToolTip:
-            self.setToolTip(TIPS.get(self.over, ""))
-            return super(base.Desk, self).event(event)
-        return super().event(event)
+    TIPS = TIPS

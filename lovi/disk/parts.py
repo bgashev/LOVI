@@ -4,10 +4,10 @@ import os
 from PySide6.QtCore import QRectF, Qt, Signal
 from PySide6.QtGui import (QColor, QFontMetricsF, QIcon, QLinearGradient, QPainter, QPainterPath,
                            QPen, QPixmap)
-from PySide6.QtWidgets import (QAbstractButton, QFrame, QScrollArea, QToolTip, QTreeWidget,
+from PySide6.QtWidgets import (QAbstractButton, QFrame, QScrollArea, QTreeWidget,
                                QVBoxLayout, QWidget)
 
-from .. import cutoutparts, voiceparts
+from .. import cutoutparts, tips, voiceparts
 from ..cutoutparts import face, icon
 from ..toolparts import painter
 from ..voiceparts import badge, fill, flat
@@ -137,8 +137,9 @@ class Treemap(QWidget):
             self.setCursor(Qt.PointingHandCursor if node else Qt.ArrowCursor)
         if node:
             share = node.size / (self.node.size or 1) * 100
-            QToolTip.showText(event.globalPosition().toPoint(),
-                              f"{node.name}\n{scan.human(node.size)} · {share:.1f}%", self)
+            tips.show(self, f"{node.name}\n{scan.human(node.size)} · {share:.1f}%", event.globalPosition().toPoint())
+        else:
+            tips.hide()
 
     def leaveEvent(self, _):
         self.hover = None

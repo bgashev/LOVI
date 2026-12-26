@@ -431,16 +431,15 @@ class NotesPage(FullPage):
         self.setFocus()
 
     def scanned(self, score, places):
-        from ..omr import reading
         self.guard(lambda: self.open_score(score))
         self.pen = False
         self.leave_desk()
         self.paint_state()
         self.arrange()
-        self.check.begin(places, reading.DOUBT)
+        self.check.begin(places)
         self.arrange()
         if self.check.isHidden():
-            self.say(f"Готово: {score.bars} тактов, сомнительных нет")
+            self.say(f"Готово: {score.bars} тактов, проверять нечего")
         if getattr(score, "paceless", False):
             self.ask_tempo()
 
@@ -1795,7 +1794,7 @@ class NotesPage(FullPage):
         self.caps = []
         x = self.width() - 22
         head = [i for i in self.head if not i.isHidden()]
-        wides = [i.sizeHint().width() - 6 for i in head]
+        wides = [i.sizeHint().width() + (2 if i.text() else -6) for i in head]
         x -= sum(wides) + 10
         self.caps.append(QRectF(x, TOP + 4, sum(wides) + 10, 44))
         self.head_edge = x - 8

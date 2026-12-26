@@ -4,7 +4,7 @@
 import math
 import time
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetricsF, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QRadialGradient
 from PySide6.QtWidgets import QFileDialog, QWidget
 
@@ -906,19 +906,18 @@ class Desk(QWidget):
             done.setColorAt(1, QColor(T["ac"]))
             p.fillRect(QRectF(box.left(), y - 1, at - box.left(), 2), done)
         p.setPen(Qt.NoPen)
-        p.save()
-        p.setClipRect(QRectF(box.left(), y - 14, box.width(), 28), Qt.IntersectClip)
+        # свет не режем рамкой: у края нити он сам становится уже
+        near = min(at - box.left(), box.right() - at)
         for wide, high, alpha in ((74, 8, .38), (22, 3, 1)):
             glow = QRadialGradient(QPointF(0, 0), 1)
             glow.setColorAt(0, tinted(T["ac"], alpha))
             glow.setColorAt(1, tinted(T["ac"], 0))
             p.save()
             p.translate(at, y)
-            p.scale(wide * (1 + .25 * lit), high)
+            p.scale(min(wide * (1 + .25 * lit), max(16.0, near + 14)), high)
             p.setBrush(glow)
             p.drawEllipse(QPointF(0, 0), 1, 1)
             p.restore()
-        p.restore()
         p.restore()
 
     def paint_fly(self, p, now):
@@ -970,6 +969,8 @@ class Desk(QWidget):
         p.restore()
 
     # --- мышь и клавиши -------------------------------------------------------------------------
+    TIPS = {"do.turn": "Повернуть", "do.again": "Прочитать заново", "do.bin": "Убрать страницу", "back": "Назад к нотам"}
+
     def key_at(self, point):
         return next((key for box, key in reversed(self.hot) if box.contains(point)), None)
 
@@ -1092,11 +1093,11 @@ class Desk(QWidget):
         elif event.key() == Qt.Key_Delete and self.picked is not None:
             self.session.drop(self.picked)
 
-    def event(self, event):
-        if event.type() == QEvent.ToolTip:
-            tips = {"do.turn": "Повернуть", "do.again": "Прочитать заново", "do.bin": "Убрать страницу", "back": "Назад к нотам"}
-            self.setToolTip(tips.get(self.over, ""))
-        return super().event(event)
+    def tip_at(self, point):
+        """Подсказка под той кнопкой, над которой мышь."""
+        box, key = next(((box, key) for box, key in reversed(self.hot) if box.contains(point)), (None, None))
+        words = self.TIPS.get(key, "")
+        return words, box if words else None
 
     # --- файлы -------------------------------------------------------------------------------------
     def browse(self):

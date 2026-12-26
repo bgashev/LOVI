@@ -235,7 +235,14 @@ def page(image, progress=lambda *_: None, cancelled=lambda: False):
     from ..analysis import apart
     grey = image.convert("L")
     alphabet()
+    ask = lambda: apart.run("score", {}, None, progress, cancelled, stay=True, arrays={"in": np.asarray(grey)})[0]
     try:
-        return apart.run("score", {}, None, progress, cancelled, stay=True, arrays={"in": np.asarray(grey)})[0]
+        try:
+            return ask()
+        except apart.Crashed:                   # чаще всего падает видеодрайвер: тот же лист ещё раз, уже на процессоре
+            from .. import store
+            from ..neural import device
+            device.verdicts.update({str(store.data_dir() / "models" / name): "cpu" for name, *_ in FILES})
+            return ask()
     except apart.Unavailable:
         return recognise(grey, progress, cancelled)
