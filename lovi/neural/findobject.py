@@ -94,7 +94,7 @@ def _small(url, name, size, cancelled, opener):
         raise toolwork.Cancelled()
     if len(data) != size:
         raise toolwork.Failed("словарь нейросети в хранилище изменился, обнови программу")
-    target = toolwork.store.data_dir() / "models" / name
+    target = toolwork.store.models_dir() / name
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(data)
 
@@ -134,7 +134,7 @@ class Bpe:
 def run_net(pixels, ids):
     global _net, _bpe
     if _net is None:
-        folder = toolwork.store.data_dir() / "models"
+        folder = toolwork.store.models_dir()
         _bpe = Bpe(json.loads((folder / WORDS[0][0]).read_text(encoding="utf-8")),
                    (folder / WORDS[1][0]).read_text(encoding="utf-8"))
         _net = toolwork.open_net(NAME)

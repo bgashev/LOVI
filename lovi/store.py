@@ -23,6 +23,17 @@ def data_dir() -> Path:
     return path
 
 
+def models_dir() -> Path:
+    """Нейросети инструментов. Обычно рядом с настройками, но человек может увезти их на другой диск:
+    адрес лежит в models.where. Диск отключили — работаем с обычной папкой, а не падаем."""
+    home = data_dir() / "models"
+    try:
+        there = Path((data_dir() / "models.where").read_text(encoding="utf-8").strip() or home)
+        return there if there.is_absolute() and there.is_dir() else home
+    except (OSError, ValueError):
+        return home
+
+
 def libs_dir() -> Path:
     """Сюда кнопка «Обновить» складывает свежие загрузчики."""
     return data_dir() / "libs"

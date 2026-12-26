@@ -1,8 +1,10 @@
 """Эквалайзер плеера: семь ручек, соединённых живой линией, и вывод звука через фильтр."""
+import threading
+
 import numpy as np
-from PySide6.QtCore import QObject, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QCoreApplication, QMetaObject, QObject, QPointF, QRectF, Qt, QThread, QTimer, Signal, Slot
 from PySide6.QtGui import QColor, QCursor
-from PySide6.QtMultimedia import QAudioBufferOutput, QAudioFormat, QAudioSink, QMediaDevices
+from PySide6.QtMultimedia import QAudioBuffer, QAudioBufferOutput, QAudioFormat, QAudioSink, QMediaDevices, QMediaPlayer, QtAudio
 from PySide6.QtWidgets import QMenu, QWidget
 
 from ..parts import font
@@ -10,33 +12,129 @@ from ..showcase import glass_lens
 from ..toolparts import painter
 from ..widgets import T, button, round_menu
 from .eqdsp import BANDS, LIMIT, NAMES, PRESETS, Equalizer
+from .mixer import LEAD, Mixer
 from .tonedsp import Shifter
 
 RATE = 48000
 
 
+class Pump(QObject):
+    """Живёт в своём потоке: рисование окна больше не может задержать звук."""
+    broken = Signal()
+    AHEAD, IDLE = .08, 3.0          # столько отдаём карте вперёд; столько ждём на паузе, прежде чем её отпустить
+
+    def __init__(self, card, form, mixer, make):
+        super().__init__()
+        self.card, self.form, self.mixer, self.make = card, form, mixer, make
+        self.sink = self.device = self.timer = None
+        self.still, self.ready = 0.0, threading.Event()
+
+    @Slot()
+    def open(self):
+        self.timer = QTimer(self)
+        self.timer.setTimerType(Qt.PreciseTimer)
+        self.timer.setInterval(10)
+        self.timer.timeout.connect(self.tick)
+        self.sink = QAudioSink(self.card, self.form, self)
+        self.sink.setBufferSize(int(self.mixer.rate * .12) * 8)
+        self.wake()
+        self.ready.set()
+
+    @Slot()
+    def wake(self):
+        if self.sink is None:
+            return
+        self.still = 0.0
+        if self.device is None:
+            self.device = self.sink.start()
+            if self.device is None:
+                return self.broken.emit()
+        if not self.timer.isActive():
+            self.timer.start()
+        self.tick()
+
+    @Slot()
+    def close(self):
+        if self.timer:
+            self.timer.stop()
+        if self.sink:
+            if self.device is not None and not self.mixer.quiet:        # закрыли посреди песни: тоже без щелчка
+                self.mixer.hold(False)
+                self.device.write(self.mixer.pull(self.mixer.edge).tobytes())
+                QThread.msleep(round(self.AHEAD * 1000) + 20)
+            self.sink.stop()
+            self.sink.deleteLater()
+        self.sink = self.device = None
+
+    @Slot(QAudioBuffer)
+    def take(self, buffer):
+        if not buffer.isValid() or buffer.format().sampleFormat() != QAudioFormat.Float or buffer.format().channelCount() != 2:
+            return
+        data = np.frombuffer(bytes(buffer.constData()), np.float32)
+        if len(data) and len(data) % 2 == 0:
+            self.mixer.feed(self.make(data.reshape(-1, 2)))
+
+    @Slot()
+    def tick(self):
+        if self.device is None:
+            return
+        if self.sink.state() == QtAudio.State.StoppedState:         # карту выдернули или заняли
+            self.timer.stop()
+            self.device = None
+            return self.broken.emit()
+        free = self.sink.bytesFree() // 8
+        n = min(free, int(self.mixer.rate * self.AHEAD) - (self.sink.bufferSize() // 8 - free))
+        if n > 0:
+            self.device.write(self.mixer.pull(n).tobytes())
+        if self.mixer.quiet:
+            self.still += .01
+            if self.still > self.IDLE:
+                self.timer.stop()
+                self.sink.stop()
+                self.device = None
+        else:
+            self.still = 0.0
+
+
 class Pipe(QObject):
-    """Пока эквалайзер включён, звук идёт: плеер → фильтр → звуковая карта."""
+    """Музыка всегда, а фильм при эквалайзере идут так: плеер → фильтр → запас → звуковая карта."""
+    woken = Signal()
 
     def __init__(self, player, output):
         super().__init__(player)
         self.player, self.output = player, output
         self.eq = Equalizer(RATE)
         self.shift = Shifter()  # тон и темп
-        self.on = False
+        self.on, self.guard = False, threading.Lock()
         self.format = QAudioFormat()
         self.format.setSampleRate(RATE)
         self.format.setChannelCount(2)
         self.format.setSampleFormat(QAudioFormat.Float)
         self.tap = QAudioBufferOutput(self.format, self)
-        self.tap.audioBufferReceived.connect(self.take)
         # Отвод подключён всегда, с самого начала: если подключать его посреди песни,
         # плеер FFmpeg перестаёт давать звук до следующей перемотки или файла.
         player.setAudioBufferOutput(self.tap)
-        self.sink, self.device, self.pending = None, None, bytearray()
-        self.timer = QTimer(self)
-        self.timer.setInterval(15)
-        self.timer.timeout.connect(self.flush)
+        self.mixer, self.pump, self.thread_ = Mixer(RATE), None, None
+        self.cards, self.card = QMediaDevices(self), None
+        self.cards.audioOutputsChanged.connect(self.moved)
+        app = QCoreApplication.instance()
+        if app:
+            app.aboutToQuit.connect(self.close)
+
+    @property
+    def lag(self):
+        """На сколько мс слышимое позади часов плеера."""
+        return round((LEAD + Pump.AHEAD) * 1000) if self.on else 0
+
+    def tune(self, gains, semitones, rate):
+        with self.guard:
+            self.eq.set(gains)
+            self.shift.set(semitones, rate)
+
+    def make(self, data):
+        with self.guard:
+            data = self.shift.process(data)
+            return data if self.eq.flat else self.eq.process(data)
 
     def start(self):
         """False, если звуковая карта не берёт такой поток."""
@@ -45,66 +143,72 @@ class Pipe(QObject):
         card = QMediaDevices.defaultAudioOutput()
         if card.isNull() or not card.isFormatSupported(self.format):
             return False
-        self.sink = QAudioSink(card, self.format, self)
-        self.sink.setBufferSize(RATE * 8 // 8)  # примерно 120 мс
-        self.device = self.sink.start()
-        if self.device is None:
-            return False
-        self.on = True
+        self.mixer = Mixer(RATE)
         self.volume()
-        self.eq.reset()
-        self.shift.reset()
+        self.mixer.volume = self.mixer.goal
+        with self.guard:
+            self.eq.reset()
+            self.shift.reset()
+        self.card, self.thread_ = card, QThread()
+        self.pump = Pump(card, self.format, self.mixer, self.make)
+        self.pump.moveToThread(self.thread_)
+        self.thread_.started.connect(self.pump.open)
+        self.woken.connect(self.pump.wake)
+        self.pump.broken.connect(self.lost)
+        self.tap.audioBufferReceived.connect(self.pump.take)
+        self.on = True
         self.player.setAudioOutput(None)
-        self.timer.start()
+        self.play(self.player.playbackState() == QMediaPlayer.PlayingState)
+        self.thread_.start(QThread.TimeCriticalPriority)
+        self.pump.ready.wait(.35)       # карта просыпается первой, иначе начало песни пришлось бы догонять
         return True
 
-    def stop(self):
+    def close(self):
+        """Поток и карта; сам плеер не трогаем."""
         if not self.on:
             return
         self.on = False
-        self.timer.stop()
-        self.player.setAudioOutput(self.output)
-        self.sink.stop()
-        self.sink.deleteLater()
-        self.sink, self.device = None, None
-        self.pending.clear()
+        self.tap.audioBufferReceived.disconnect(self.pump.take)
+        self.woken.disconnect(self.pump.wake)
+        QMetaObject.invokeMethod(self.pump, "close", Qt.BlockingQueuedConnection)
+        self.thread_.quit()
+        self.thread_.wait(2000)
+        self.pump = self.thread_ = None
+
+    def stop(self):
+        if self.on:
+            self.close()
+            self.player.setAudioOutput(self.output)
+
+    def lost(self):
+        """Карта пропала: пробуем новую по умолчанию, иначе обычным путём."""
+        if self.on:
+            playing = self.mixer.playing
+            self.close()
+            if self.start():
+                self.play(playing)
+            else:
+                self.player.setAudioOutput(self.output)
+
+    def moved(self):
+        """Подключили наушники: звук уходит туда же, куда у всей системы."""
+        if self.on and self.card is not None and QMediaDevices.defaultAudioOutput().id() != self.card.id():
+            self.lost()
+
+    def play(self, on, ending=False):
+        self.mixer.hold(on, ending)
+        if on or ending:
+            self.woken.emit()
 
     def volume(self):
-        if self.sink:
-            self.sink.setVolume(0.0 if self.output.isMuted() else self.output.volume())
+        self.mixer.goal = 0.0 if self.output.isMuted() else float(self.output.volume())
 
     def clear(self):
-        """Перемотка и пауза: старое не доигрываем."""
-        self.pending.clear()
-        self.eq.reset()
-        self.shift.reset()
-
-    def take(self, buffer):
-        if not self.on or not buffer.isValid() or buffer.format().sampleFormat() != \
-                QAudioFormat.Float:
-            return
-        data = np.frombuffer(bytes(buffer.constData()), np.float32)
-        channels = buffer.format().channelCount()
-        if channels != 2 or len(data) % 2:
-            return
-        # плеер отдаёт звук файла как есть, на скорости темпа: растягиваем сами
-        self.shift.set(self.shift.semitones, self.player.playbackRate())
-        data = self.shift.process(data.reshape(-1, 2))
-        if not self.eq.flat:
-            data = self.eq.process(data)
-        self.pending += data.astype(np.float32).tobytes()
-        del self.pending[:-RATE * 8]  # не копим больше секунды
-        self.flush()
-
-    def flush(self):
-        if not self.device or not self.pending:
-            return
-        room = min(self.sink.bytesFree(), len(self.pending))
-        room -= room % 8
-        if room > 0:
-            written = self.device.write(bytes(self.pending[:room]))
-            if written > 0:
-                del self.pending[:written]
+        """Перемотка и новый файл: старое не доигрываем."""
+        self.mixer.clear()
+        with self.guard:
+            self.eq.reset()
+            self.shift.reset()
 
 
 class EqPanel(QWidget):

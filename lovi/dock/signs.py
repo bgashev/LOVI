@@ -21,7 +21,7 @@ LOOKS = ("line", "duo", "own", "tile")
 VARIANTS = ("", "letter", "same")                       # сам знак, буква, свой значок серым
 # что это за программа: по имени ярлыка и файла. Готовые знаки брендов идут раньше общих слов
 HAND = tuple((re.compile(rule), key) for rule, key in (
-    (r"photoshop", "t:brand-adobe-photoshop"), (r"illustrator", "t:brand-adobe-illustrator"), (r"premiere", "t:brand-adobe-premiere"), (r"after ?effects|afterfx", "t:brand-adobe-after-effects"), (r"indesign", "t:brand-adobe-indesign"),
+    (r"chatgpt|openai|codex", "t:brand-openai"), (r"photoshop", "t:brand-adobe-photoshop"), (r"illustrator", "t:brand-adobe-illustrator"), (r"premiere", "t:brand-adobe-premiere"), (r"after ?effects|afterfx", "t:brand-adobe-after-effects"), (r"indesign", "t:brand-adobe-indesign"),
     (r"corel", "s:coreldraw"), (r"epic ?games", "s:epicgames"), (r"\bea (app|desktop)|eadesktop|ealauncher", "s:ea"), (r"battle\.?net", "s:battledotnet"),
     (r"\bchrome\b", "t:brand-chrome"), (r"msedge|microsoft edge", "t:brand-edge"), (r"firefox", "t:brand-firefox"), (r"internet explorer|iexplore", "t:world"), (r"telegram|ayugram", "t:brand-telegram"), (r"discord", "t:brand-discord"),
     (r"\bsteam\b", "t:brand-steam"), (r"whatsapp", "t:brand-whatsapp"), (r"figma", "t:brand-figma"), (r"\bvlc\b", "t:brand-vlc"), (r"spotify", "t:brand-spotify"), (r"yandex|яндекс", "t:brand-yandex"), (r"\bzoom\b", "t:brand-zoom"),

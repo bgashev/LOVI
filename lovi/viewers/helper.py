@@ -20,9 +20,9 @@ from ..toolbox import Work
 from ..toolparts import painter
 from ..typeface import DISPLAY
 from ..widgets import T, reduced_motion
-from . import listen
+from . import blank, listen
 from .capsule import plate
-from .stage import Fader, alpha, link, pill_button
+from .stage import Fader, alpha, link
 
 FADE_OUT = 20.0         # столько секунд таймер сна плавно убирает звук
 FOLLOW = 4.0            # крутил слова сам — столько секунд не возвращаем к поющейся строке
@@ -44,7 +44,10 @@ class Words(QWidget):
         self.lines, self.now, self.hot, self.speech = None, -1, -1, False
         self.ms, self.scroll, self.goal, self.touched, self.stamp = 0, 0.0, 0.0, -10.0, 0.0
         self.laid, self.wide, self.glow = [], 0, {}
-        self.caption, self.share = "", None         # что написать, пока слов нет, и ход работы
+        self.caption, self.share, self.bad = "", None, False      # что написать, пока слов нет; ход работы; не вышло
+        self.alive = QTimer(self)                   # сценка живая, только пока её видно
+        self.alive.setInterval(33)
+        self.alive.timeout.connect(self.breathe)
         self.setMouseTracking(True)
         self.setAccessibleName("Слова")
         self.motion = QTimer(self)
@@ -53,11 +56,23 @@ class Words(QWidget):
         self.motion.timeout.connect(self.step)
 
     def show_lines(self, lines, caption=""):
-        self.lines, self.caption, self.share = lines, caption, None
+        self.lines, self.caption, self.share, self.bad = lines, caption, None, bool(caption)
+        if not lines and self.isVisible():
+            self.alive.start()
         self.now, self.scroll, self.goal, self.wide, self.glow = -1, 0.0, 0.0, 0, {}
         self.update()
 
+    def breathe(self):
+        if self.lines or not self.isVisible() or reduced_motion():
+            return self.alive.stop()
+        self.update()
+
+    def showEvent(self, _):
+        if not self.lines:
+            self.alive.start()
+
     def tell(self, share, caption):
+        self.bad = False
         self.share, self.caption = share, caption
         self.update()
 
@@ -171,17 +186,15 @@ class Words(QWidget):
     def paintEvent(self, _):
         p = painter(self)
         if not self.lines:
-            p.setFont(font(13, False))
-            p.setPen(QColor(T["mu"]))
-            p.drawText(QRectF(self.rect()).adjusted(0, 4, 0, 0), Qt.AlignLeft | Qt.AlignTop | Qt.TextWordWrap, self.caption)
+            box = QRectF(self.rect())
             if self.share is not None:
-                box = QRectF(0, 52, self.width(), 6)
-                p.setPen(Qt.NoPen)
-                p.setBrush(QColor(T["soft"]))
-                p.drawRoundedRect(box, 3, 3)
-                p.setBrush(QColor(T["ac"]))
-                p.drawRoundedRect(QRectF(0, 52, max(6.0, box.width() * self.share), 6), 3, 3)
-            return
+                return blank.draw(p, box, "words", f"{self.caption} · {round(self.share * 100)}%",
+                                  "Можно слушать дальше: слова появятся здесь сами", (), self.share)
+            title = self.caption if self.bad else "Речь станет субтитрами" if self.speech else "Слов пока нет"
+            return blank.draw(p, box, "words", title, "Попробуй ещё раз" if self.bad else "Послушаю и запишу, что говорят" if self.speech
+                              else "Рядом с песней их не нашлось. Послушаю её сам и запишу",
+                              (("text", "Строки загораются вместе с голосом"), ("press", "Нажал на строку, и песня там"),
+                               ("lock", "Всё на этом компьютере")))
         self.lay()
         p.setFont(self.face_)
         ground = p.fontMetrics().ascent() + (self.high - p.fontMetrics().height()) / 2
@@ -213,9 +226,23 @@ class Places(QWidget):
         self.rows, self.now, self.hot, self.bin, self.scroll = [], -1, -1, False, 0.0
         self.setMouseTracking(True)
         self.setAccessibleName("Главы и отметки")
+        self.alive = QTimer(self)
+        self.alive.setInterval(33)
+        self.alive.timeout.connect(self.breathe)
+
+    def breathe(self):
+        if self.rows or not self.isVisible() or reduced_motion():
+            return self.alive.stop()
+        self.update()
+
+    def showEvent(self, _):
+        if not self.rows:
+            self.alive.start()
 
     def fill(self, rows):
         """rows: [(мс, название, отметка ли)]"""
+        if not rows and self.isVisible():
+            self.alive.start()
         self.rows, self.now = sorted(rows), -1
         self.update()
 
@@ -257,10 +284,8 @@ class Places(QWidget):
     def paintEvent(self, _):
         p = painter(self)
         if not self.rows:
-            p.setFont(font(13, False))
-            p.setPen(QColor(T["mu"]))
-            return p.drawText(QRectF(self.rect()).adjusted(0, 4, 0, 0), Qt.AlignLeft | Qt.AlignTop | Qt.TextWordWrap,
-                              "Нажми B в нужном месте, и здесь появится отметка. Она останется и после закрытия файла")
+            return blank.draw(p, QRectF(self.rect()), "marks", "Отметь любимое место", "Нажми B, когда оно звучит. Потом вернёшься сюда одним нажатием",
+                              (("press", "Нажал на отметку, и ты там"), ("save", "Останутся и после закрытия")))
         for n, (ms, name, mine) in enumerate(self.rows):
             box = QRectF(0, n * self.HIGH - self.scroll, self.width(), self.HIGH - 2)
             if box.bottom() < 0 or box.y() > self.height():
@@ -404,7 +429,8 @@ class Helper:
     def helper_pages(self, page):
         self.words = Words()
         self.words.seek.connect(self.go)
-        self.hear_button = pill_button("Расслышать слова", self.hear_words)
+        self.hear_button = blank.Pill("Расслышать слова", "mic", self.hear_words)
+        self.lrc_button = blank.Pill("Есть файл со словами", "file", self.pick_words, main=False)
         self.words_out = link("Сохранить", self.save_words)
         holder = QWidget()
         box = QVBoxLayout(holder)
@@ -412,6 +438,7 @@ class Helper:
         box.setSpacing(12)
         box.addWidget(self.words, 1)
         box.addWidget(self.hear_button)
+        box.addWidget(self.lrc_button)
         self.panel.add("words", "Слова", holder, self.words_out)
 
         self.places = Places()
@@ -508,12 +535,10 @@ class Helper:
     # --- слова ------------------------------------------------------------------------
     def show_words(self, lines, caption=None):
         song = self.sound
-        if caption is None:
-            caption = "Слов рядом с песней и в её тегах нет. Могу расслышать сам: прямо на этом компьютере, без интернета" if song else \
-                "Могу расслышать речь и показать её субтитрами: прямо на этом компьютере, без интернета"
-        self.words.show_lines(lines, caption)
+        self.words.show_lines(lines, caption or "")
+        self.lrc_button.setVisible(not lines and song)
         self.hear_button.setVisible(not lines)
-        self.hear_button.setText("Расслышать слова" if song else "Расслышать речь")
+        self.hear_button.say("Расслышать слова" if song else "Расслышать речь", "mic")
         self.words_out.setVisible(bool(lines and lines.timed))
         self.panel.rename("words", "Слова песни" if song else "Речь")
 
@@ -526,6 +551,21 @@ class Helper:
             self.player.setActiveSubtitleTrack(-1)
             self.surface()
         self.moved()
+
+    def pick_words(self):
+        """Слова из файла .lrc или .txt."""
+        if not self.path:
+            return
+        path, _ = QFileDialog.getOpenFileName(self, "Слова песни", os.path.dirname(self.path), "Слова (*.lrc *.txt)")
+        if not path:
+            return
+        from .subs import decode
+        try:
+            with open(path, "rb") as file:
+                found = listen._words_of(decode(file.read(2_000_000)))
+        except OSError:
+            found = None
+        self.use_words(found) if found else self.say("В этом файле нет слов")
 
     def hear_words(self):
         """Расслышать речь своей моделью. Модель скачивается один раз."""
@@ -545,7 +585,8 @@ class Helper:
             listen.keep(path, found)
             return found, song
         self.hearing_path = path
-        self.hear_button.setText("Остановить")
+        self.hear_button.say("Остановить", "stop")
+        self.lrc_button.hide()
         self.words.tell(0.0, "Слушаю")
         self.work.start(run)
 
@@ -557,7 +598,7 @@ class Helper:
         if self.path != self.hearing_path:
             return
         if stopped or error:
-            return self.show_words(self.lines, None if stopped else f"Не получилось: {error}")
+            return self.show_words(self.lines, None if stopped else "Не получилось расслышать")
         self.use_words(listen.rows(*found))
         self.say("Слова готовы" if self.sound else "Субтитры готовы")
 
@@ -654,7 +695,7 @@ class Helper:
 
     # --- на каждом такте времени ---------------------------------------------------------
     def helper_moved(self, at):
-        self.words.moved(at - (self.shift_ms if self.subs is self.lines else 0))
+        self.words.moved(at - self.pipe.lag - (self.shift_ms if self.subs is self.lines else 0))
         self.places.moved(at)
         if self.player.playbackState() != QMediaPlayer.PlayingState:
             return

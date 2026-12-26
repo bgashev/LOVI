@@ -17,6 +17,26 @@ POLICY = ("<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'n
 HELP = """<script>(()=>{let n=0;const w={},go=(what,data)=>new Promise((ok,no)=>{const id=++n;w[id]=[ok,no];parent.postMessage({ask:what,id,data},"*")});
 addEventListener("message",e=>{const d=e.data;if(e.source!==parent||!d||!d.reply||!w[d.reply])return;const [ok,no]=w[d.reply];delete w[d.reply];d.bad?no(new Error(d.bad)):ok(d.body)});
 window.lovi={get:u=>go("get",String(u)).then(t=>{try{return JSON.parse(t)}catch(e){return t}}),load:()=>go("load"),save:v=>go("save",JSON.parse(JSON.stringify(v===undefined?null:v)))}})()</script>"""
+# помощник раскладки: говорит виджету его размер, ужимает строку, которой чуть не хватило места, а если не помогло,
+# прячет второстепенное (data-drop). Работает и для виджетов, сделанных раньше
+HELP += """<script>(()=>{const de=document.documentElement,was=new Map();let busy=0,late=0;
+const size=()=>{const w=innerWidth,h=innerHeight,s=w<240?"S":h<240?(w<500?"M":"T"):w<500?"L":"X";if(de.dataset.size!==s)de.dataset.size=s};
+size();
+const keep=(e,k,v)=>{if(!was.has(e))was.set(e,{});const o=was.get(e);if(!(k in o))o[k]=e.style.getPropertyValue(k);e.style.setProperty(k,v,"important")};
+const undo=()=>{was.forEach((o,e)=>{for(const k in o){e.style.removeProperty(k);if(o[k])e.style.setProperty(k,o[k])}});was.clear()};
+const texts=()=>{const r=[];for(const e of document.body.querySelectorAll("*")){if(r.length>120)break;if(/SCRIPT|STYLE|SVG|INPUT|TEXTAREA|SELECT/i.test(e.tagName))continue;for(const n of e.childNodes)if(n.nodeType==3&&n.data.trim()){r.push(e);break}}return r};
+const cut=e=>e.clientWidth>0&&e.scrollWidth>e.clientWidth+1&&getComputedStyle(e).overflowX!="visible";
+const press=()=>{let left=0;for(const e of texts()){if(!cut(e))continue;const z=parseFloat(getComputedStyle(e).fontSize)||14;keep(e,"letter-spacing","0");
+for(const k of [1,.94,.88,.82,.76]){if(!cut(e))break;if(z*k<11)break;keep(e,"font-size",z*k+"px")}if(cut(e))left++}return left};
+const over=()=>de.scrollHeight>innerHeight+2||de.scrollWidth>innerWidth+2;
+const care=()=>{if(busy||!document.body)return;busy=1;watch.disconnect();try{undo();size();
+let left=press(),drop=[...document.querySelectorAll("[data-drop]")].filter(e=>e.getClientRects().length).sort((a,b)=>b.dataset.drop-a.dataset.drop);
+while((left||over())&&drop.length){const e=drop.shift();keep(e,"display","none");left=press()}
+if(left)for(const e of texts()){if(!cut(e))continue;const p=e.parentElement;keep(e,"text-transform","none");if(p&&getComputedStyle(p).display.includes("flex")&&getComputedStyle(p).flexDirection.startsWith("row")&&p.children.length>1){
+const old=p.style.flexWrap,gap=p.style.rowGap;p.style.flexWrap="wrap";p.style.rowGap="0";if(over()||p.scrollHeight>p.clientHeight+2){p.style.flexWrap=old;p.style.rowGap=gap}else{p.style.flexWrap=old;p.style.rowGap=gap;keep(p,"flex-wrap","wrap");keep(p,"row-gap","0px")}}}
+if(left)press()}catch(e){}busy=0;look()};
+const soon=()=>{clearTimeout(late);late=setTimeout(care,90)},watch=new MutationObserver(soon),look=()=>watch.observe(document.body,{childList:true,characterData:true,subtree:true});
+addEventListener("resize",()=>{size();soon()});addEventListener("load",care)})()</script>"""
 # рамка со своим миром: стили и скрипты виджета не достают ни до LOVI, ни до соседей
 FRAME = """<!DOCTYPE html><meta charset="utf-8"><style>html,body{margin:0;overflow:hidden;background:transparent}
 #w{position:fixed;inset:0;border-radius:%dpx;overflow:hidden}iframe{border:0;position:absolute;transform-origin:0 0;background:transparent;color-scheme:normal}
@@ -35,14 +55,14 @@ window.veil=()=>{w.className="veil";o.className=""};window.bare=()=>{w.className
 window.born=(c,n=0)=>{if(!f.dataset.up&&n<30)return setTimeout(()=>born(c,n+1),40);o.style.setProperty("--c",c);w.className="born";o.className="go";setTimeout(bare,1000)};</script>"""
 # линейка: размер страницы, самый мелкий и самый крупный текст, а ещё сколько строк и сколько «бед»:
 # обрезанный текст, вылезшие за край и наехавшие друг на друга кусочки
-RULER = """<script>addEventListener("load",()=>setTimeout(()=>{const d=document.documentElement,b=document.body,r=b.getBoundingClientRect(),W=innerWidth,H=innerHeight;let m=99,M=0,n=0,bad=0;const L=[];
+RULER = """<script>addEventListener("load",()=>setTimeout(()=>{const d=document.documentElement,b=document.body,r=b.getBoundingClientRect(),W=innerWidth,H=innerHeight;let m=99,M=0,n=0,bad=0;const L=[],cut=[];
 const t=document.createTreeWalker(b,4);while(t.nextNode()&&L.length<160){const p=t.currentNode.parentElement;if(!t.currentNode.data.trim()||!p||/SCRIPT|STYLE/.test(p.tagName))continue;const c=getComputedStyle(p);
 if(c.visibility=="hidden"||c.display=="none"||+c.opacity==0)continue;const g=document.createRange();g.selectNodeContents(t.currentNode);const q=g.getBoundingClientRect(),z=parseFloat(c.fontSize)||99;if(!q.width||!q.height)continue;
-m=Math.min(m,z);M=Math.max(M,z);n+=Math.max(1,Math.round(q.height/(z*1.25)));L.push([q,p]);if(p.scrollWidth>p.clientWidth+1&&p.clientWidth&&c.overflowX!="visible")bad++}
+m=Math.min(m,z);M=Math.max(M,z);n+=Math.max(1,Math.round(q.height/(z*1.25)));L.push([q,p]);if(p.scrollWidth>p.clientWidth+1&&p.clientWidth&&c.overflowX!="visible"){bad++;if(cut.length<4)cut.push(t.currentNode.data.trim().slice(0,60))}}
 b.querySelectorAll("button,input,select,textarea,svg,canvas,img").forEach(e=>{const q=e.getBoundingClientRect();if(q.width&&q.height&&L.length<240&&getComputedStyle(e).visibility!="hidden")L.push([q,e])});
 for(const [q] of L)if(q.left<-1||q.top<-1||q.right>W+1||q.bottom>H+1)bad++;
 for(let i=0;i<L.length;i++)for(let j=i+1;j<L.length;j++){const [a,x]=L[i],[c,y]=L[j];if(x===y||x.contains(y)||y.contains(x))continue;const w=Math.min(a.right,c.right)-Math.max(a.left,c.left),h=Math.min(a.bottom,c.bottom)-Math.max(a.top,c.top);if(w>2&&h>3)bad++}
-parent.postMessage({lovi:1,w:Math.max(d.scrollWidth,b.scrollWidth),h:Math.max(d.scrollHeight,b.scrollHeight),bw:r.width,bh:r.height,iw:W,ih:H,m,M,n,bad},"*")},150))</script>"""
+parent.postMessage({lovi:1,w:Math.max(d.scrollWidth,b.scrollWidth),h:Math.max(d.scrollHeight,b.scrollHeight),bw:r.width,bh:r.height,iw:W,ih:H,m,M,n,bad,cut},"*")},150))</script>"""
 GROW = {"S": (.7, .85), "M": (), "L": (1.15, 1.3, 1.45, 1.6, 1.8), "T": (1.12, 1.25, 1.4), "X": (1.3, 1.5, 1.7, 1.85, 2.0)}      # какие увеличения пробуем
 # измеряем сразу в нескольких рамках: где код поместился сам, а где вылез
 STAND = """<!DOCTYPE html><meta charset="utf-8"><body><script>let list=[];window.res=null;
@@ -277,6 +297,7 @@ class Measure(QObject):
             if fits:
                 self.kept = {"w": SIZES[fits[0]][0], "h": SIZES[fits[0]][1], "m": small, "ad": fits, "zoom": {}}
                 by = dict(zip(SIZES, got))
+                self.kept["cut"] = {name: [str(w)[:60] for w in by[name].get("cut", [])][:4] for name in fits if by[name].get("cut")}
                 self.home = by.get("M") if "M" in fits else by[fits[0]]
                 if by["X"]["M"] > self.home["M"] * 1.25 or by["L"]["M"] > self.home["M"] * 1.25:
                     return self.finish(self.kept)            # автор сам продумал большие размеры: не вмешиваемся

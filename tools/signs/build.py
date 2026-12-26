@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).parents[2]))
 from lovi.dock import signs  # noqa: E402
 
 line, solid = map(Path, sys.argv[1:3])
-want = {k[2:] for _, k in signs.HAND if k[0] == "t"} | {k[2:] for k in signs.FILES if k[0] == "t"} | set(signs.TOOLS.values()) | {"folder", "file", "world"}
+want = {k[2:] for _, k in signs.HAND if k[0] == "t"} | {k[2:] for k in signs.FILES if k[0] == "t"} | set(signs.TOOLS.values()) | {"folder", "file", "world", "brand-openai"}
 paths = lambda file: [d for d in re.findall(r'<path[^>]*?\sd="([^"]+)"', file.read_text("utf-8")) if d != "M0 0h24v24H0z"]
 made = {}
 for name in sorted(want):
