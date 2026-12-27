@@ -19,7 +19,7 @@ from PySide6.QtWidgets import QApplication
 app = QApplication.instance() or QApplication([])
 from lovi import mirror
 from lovi.widget import steps
-from lovi.pet import dream, figure, body, five, kin, looks, own, roam, tell
+from lovi.pet import builds, dream, figure, body, five, kin, looks, own, roam, tell
 
 
 def sample():
@@ -273,6 +273,20 @@ class Workshop(unittest.TestCase):
     def shot(self, name):
         if os.environ.get("SHOT"):
             self.page.grab().save(os.environ["SHOT"] + name + ".png")
+
+    def test_free_art_keeps_the_drawing(self):
+        """«Полная свобода ИИ»: задание без стиля LOVI, а стиль, лицо и сложение на такого не действуют."""
+        free = tell.rules("моя кружка", True)
+        self.assertNotIn("READY FIGURE", free)
+        self.assertNotIn("CUTENESS", free)
+        self.assertIn('"free": true', free)
+        self.assertIn("READY FIGURE", tell.rules("кот"))
+        data = own.read(json.dumps(dict(sample(), free=True), ensure_ascii=False))
+        self.assertTrue(data["free"])
+        builds.use("athlete")
+        self.addCleanup(builds.use, "puffy")
+        self.assertIs(builds.of(data), data)
+        self.assertNotIn("READY FIGURE", tell.tweak(data, "крупнее"))
 
     def test_whole_way(self):
         from test_widget import Host

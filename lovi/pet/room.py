@@ -166,6 +166,7 @@ class Room(QWidget):
         super().__init__(page)
         self.page, self.desk = page, page.desk
         self.hot, self.act, self.clock, self.boxes, self.forge, self.named = "", -1, 0.0, {}, None, True
+        self.free = False
         # значками, со словом рядом: вкладки, стиль и активность стоят на одной строке
         self.styles = voiceparts.Marked([(k, "", "look:" + k) for k, _ in looks.LOOKS], self.kept["look"], 36)
         self.moods = voiceparts.Marked([(k, "", "mood:" + k) for k, _ in MOODS], self.kept["mood"], 42)
@@ -215,8 +216,12 @@ class Room(QWidget):
         self.boxes = {"hero": hero, "stage": QRectF(8, TOP + 8, wide - 16, max(120, hero.height() - 16 - low))}
         stage = self.boxes["stage"]
         self.sizes.move(round(stage.center().x() - self.sizes.width() / 2), round(stage.bottom()) - 48)        # прямо под тем, кто растёт
-        shaped, top = bool(body.HEROES[self.who].data), round(stage.top()) + 12        # над головой — лицо и телосложение
-        self.builds.setVisible(shaped and not (self.forge is not None and self.forge.isVisible()))           # первые десять — один комок
+        data, away = body.HEROES[self.who].data, self.forge is not None and self.forge.isVisible()
+        self.free = bool((data or {}).get("free"))                  # нарисован ИИ как есть: менять стиль и лицо нечего
+        shaped, top = bool(data) and not self.free, round(stage.top()) + 12        # над головой — лицо и телосложение
+        self.styles.setVisible(not (self.free or away))
+        self.faces.setVisible(not (self.free or away))
+        self.builds.setVisible(shaped and not away)           # первые десять — один комок
         pair = self.faces.width() + 8 + self.builds.width()
         if shaped and pair <= stage.width() - 8:
             left = round(stage.center().x() - pair / 2)
@@ -361,7 +366,7 @@ class Room(QWidget):
         if self.forge is not None and self.forge.isVisible():
             return
         p, seen = painter(self), QRectF(event.rect())
-        if seen.top() < TOP and self.named:
+        if seen.top() < TOP and self.named and not self.free:
             text(p, QRectF(2, 0, 120, 38), "Отрисовка", 13, T["mu"], 600, align=LEFT)
             text(p, QRectF(self.moods.x() - 132, 0, 120, 38), "Активность", 13, T["mu"], 600, align=Qt.AlignRight | Qt.AlignVCenter)
         hero, stage, now = self.boxes["hero"], self.boxes["stage"], body.HEROES[self.who]

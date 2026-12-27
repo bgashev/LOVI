@@ -729,6 +729,18 @@ class Shop(Steps, QWidget):
         self.make.allow(good)
         self.make.setToolTip("" if good else "Сначала опиши виджет, хватит двух-трёх слов")
 
+    def have_code(self):
+        """Код сделан заранее: берём из буфера, а если там другое — открываем пустое поле."""
+        self.edits, self.asked, words = None, "", QGuiApplication.clipboard().text()
+        self.open_step(1)
+        if words.strip() and not ask.ours(words) and "</" in words:
+            self.raw = False
+            return self.code.setPlainText(words)
+        if not self.raw:
+            self.flip_raw()
+        self.code.clear()
+        self.code.setFocus()
+
     def copy_task(self):
         if not self.make.isEnabled():
             return self.idea.setFocus()

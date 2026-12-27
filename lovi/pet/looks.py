@@ -137,6 +137,8 @@ def draw(p, i, o, t, look, k):
     """Нарисовать так, чтобы ноги стояли в (0, 0). k — сколько точек экрана в единице рисунка."""
     p.setRenderHints(SMOOTH)
     glow(p, i, o, t)
+    if (body.HEROES[i].data or {}).get("free"):          # нарисован ИИ как есть: свои стили не накладываем
+        look = "flat"
     if look == "flat":
         return body.pet(Ink(p), i, o, t, lambda x: None)
     if look in hands.STYLES:

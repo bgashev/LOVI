@@ -64,6 +64,8 @@ class Steps:
     def start_steps(self):
         self.step, self.flow, self.flow_anim, self.shown, self.born = 0, None, None, None, time.monotonic()      # открытый шаг; где сейчас плашки
         self.asked, self.waiting = "", False        # какой чат открыли; ждём ли исправленный ответ
+        self.ready = Flat("Уже есть код? Вставить", "code", slot=self.have_code, high=34)
+        self.ready.setParent(self)
         self.drawn, self.clockwork = 0.0, QTimer(self)
         self.clockwork.setInterval(33)
         self.clockwork.timeout.connect(self.tock)
@@ -93,7 +95,7 @@ class Steps:
         return [QRectF(0, y, self.left, high) for y, high in self.plan()]
 
     # --- первый шаг: заголовок, поле, чаты, одна кнопка ---
-    lines = 0
+    lines, extra = 0, 0                              # extra — место под переключатель между чатами и кнопкой
 
     def field_tall(self, room):
         """Поле растёт за текстом: от прежней высоты до семи строк, дальше крутится внутри."""
@@ -112,10 +114,12 @@ class Steps:
         """Всё первого шага одной стопкой посередине колонки; кость — в углу поля."""
         high, wide = self.height() - self.head, self.left - 36
         self.idea.setViewportMargins(0, 0, 52, 0)
-        tall = self.field_tall(high - 50 - 12 - 44 - 12 - 46 - 20)
-        top = self.head + max(8, (high - (50 + tall + 114)) // 2)
+        tall = self.field_tall(high - 50 - 12 - 44 - 12 - 46 - 20 - self.extra - 42)
+        top = self.head + max(8, (high - (50 + tall + 156 + self.extra)) // 2)
         self.idea.setGeometry(18, round(top) + 50, wide, tall)
-        self.make.setGeometry(18, round(top) + 50 + tall + 68, wide, 46)
+        self.make.setGeometry(18, round(top) + 50 + tall + 68 + self.extra, wide, 46)
+        self.ready.move(18 + (wide - self.ready.width()) // 2, self.make.geometry().bottom() + 9)
+        self.ready.setVisible(self.step == 0)
         self.muse.setText("")
         self.muse.setFixedSize(40, 40)          # свой размер: с высотой кнопки по умолчанию кость накрывала рамку поля
         self.muse.move(18 + wide - 47, round(top) + 50 + tall - 47)

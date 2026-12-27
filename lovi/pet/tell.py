@@ -38,11 +38,31 @@ ACT = {"name": "Жарит зефир", "icon": "M4 20L15 9M14 6h5v5h-5z", "loop
                  {"at": [40, 0], "loop": 0.5, "tall": [[0, 1], [0.5, 1.25], [1, 1]], "draw": [{"path": "M33 0C30-8 37-10 38-18C44-13 48-7 45 0Z", "fill": "accent"}]}]}
 
 
-def rules(idea):
+FREE = """FREE ART (the user switched off the app's own drawing style: likeness is everything)
+- The user wants their exact object or character: the same silhouette, proportions, colours, details and drawing style as described or shown in the attached picture. Do not make it cuter, rounder, chubbier or simpler, do not give it a big head it does not have.
+- Draw everything yourself in "parts". Never send "figure". The app adds no style, face or body shape of its own.
+- Use "eyes", "mouth", "cheeks" only if the app's simple ones match the original exactly (the app then blinks and changes mood). Otherwise leave them out and draw them as parts with "clean": true. A thing without a face gets no face.
+- Add "free": true at the top level of the JSON.
+
+"""
+
+
+def adapt(text):
+    """Те же технические правила без стиля LOVI: ни готовой фигуры, ни милых пропорций."""
+    head, rest = text.split("READY FIGURE (", 1)
+    rest = "DRAWING\n" + rest.split("\nDRAWING\n", 1)[1]
+    keep = [line for line in (head + FREE + rest).split("\n")
+            if not line.startswith(("- Style: flat, rounded", "- The app has six looks", "- If it is an animal, did you use", "- Eyes, mouth and cheeks are still drawn",
+                                    "- Do not use the ready figure", "- Standing height 38"))]
+    text = "\n".join(keep)
+    return text.replace("DRAWING\n", "DRAWING\n- Standing height 38 to 50 units, centred on x = 0, the lowest point at y = 0. Keep the real proportions of the original. Outlines, shading and highlights are welcome when the original has them.\n", 1)
+
+
+def rules(idea, free=False):
     act = json.dumps(ACT, ensure_ascii=False, separators=(",", ":"))
     figure = json.dumps(FIGURE, ensure_ascii=False, separators=(",", ":"))
     sample = json.dumps(SAMPLE, ensure_ascii=False, separators=(",", ":"))
-    return f"""{START}. Invent one small character that lives on the user's desktop: it walks along the taskbar and icons, sits, sleeps, dances, plays with a ball, jumps down with a parachute and has five activities of its own. You answer with data (JSON), not code. The app draws and animates it.
+    text = f"""{START}. Invent one small character that lives on the user's desktop: it walks along the taskbar and icons, sits, sleeps, dances, plays with a ball, jumps down with a parachute and has five activities of its own. You answer with data (JSON), not code. The app draws and animates it.
 
 OUTPUT CONTRACT (read first: a program reads your answer, not a person)
 Your whole reply is ONE code block holding ONE complete JSON object, from {{ to }}.
@@ -138,6 +158,7 @@ ANSWER
 Exactly one code block that starts with ```json and holds the whole object from {{ to }}. No images, no second block, no words around it. If it would be too long, make the activities and props simpler first, keep the look of the character, and never cut the JSON.
 If I later send a picture titled "HOW IT LOOKS IN THE APP", it is a screenshot of your work: look at it carefully, fix what is weak and send the whole JSON again.
 When I ask for changes later, send the whole JSON again, not a fragment."""
+    return adapt(text) if free else text
 
 
 def pack(data):
@@ -151,13 +172,13 @@ def pack(data):
 
 def tweak(data, wish):
     return (f"{TWEAK}. What to change, in the user's words:\n<<<\n{wish.strip()}\n>>>\nKeep everything else, including its idea and temper.\n\n"
-            + rules("The same character as in the JSON at the end, with the change above.") + "\n\nCURRENT JSON\n" + pack(data))
+            + rules("The same character as in the JSON at the end, with the change above.", bool(data.get("free"))) + "\n\nCURRENT JSON\n" + pack(data))
 
 
-def mend(words, faults):
+def mend(words, faults, free=False):
     """Ответ не читается или некрасив: отдаём назад вместе с тем, что не так."""
     return (f"{MEND}. The app checked it and found: {faults}.\nFix exactly that and keep the rest.\n\n"
-            + rules("The same character as in the JSON at the end, repaired.") + "\n\nCURRENT JSON\n" + words[:200_000])
+            + rules("The same character as in the JSON at the end, repaired.", free) + "\n\nCURRENT JSON\n" + words[:200_000])
 
 
 def ours(words):

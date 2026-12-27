@@ -292,11 +292,16 @@ def check(raw):
             raw[name] = next((raw[k] for k in others if raw.get(k)), raw.get(name))
     if isinstance(raw.get("parts"), dict):
         raw["parts"] = listed(raw["parts"])
+    free = raw.get("free") is True                      # «полная свобода ИИ»: без стиля, лица и сложения программы
+    if free:
+        raw.pop("figure", None)
     raw = figure.build(raw)
     out = {"name": soft(words, "Без имени", raw.get("name"), 18, "Имя"), "note": soft(words, "придуман с ИИ", raw.get("note"), 34, "Характер"),
            "gait": str(raw.get("gait")).lower() if str(raw.get("gait")).lower() in GAITS else "step"}
     if raw.get("figure"):
         out["figure"] = raw["figure"]
+    if free:
+        out["free"] = True
     if raw.get("story"):                                # занятия — маленькие истории: с начала и до конца
         out["story"] = True
     if raw.get("sway"):
@@ -840,7 +845,7 @@ def covers(one, eyes):
 def styled_face(d, o, t, act):
     """Всё для «Объёма» и «Искр». None — рисуем обычное лицо."""
     eyes, born = d.get("eyes"), getattr(o, "born", 1.0)
-    if faces.chosen == "usual" or not eyes or born < .72 or (eyes["box"] and faces.chosen == "volume"):   # квадратным глазам робота сферы не идут
+    if d.get("free") or faces.chosen == "usual" or not eyes or born < .72 or (eyes["box"] and faces.chosen == "volume"):   # квадратным глазам робота сферы не идут
         return None
     mood, dx, dy = expression(eyes, o, act)
     head = head_of(d)
