@@ -5,7 +5,7 @@ from PySide6.QtCore import QPoint, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QCursor, QPen
 from PySide6.QtWidgets import QLineEdit
 
-from .. import haze, voiceparts
+from .. import alone, haze, voiceparts
 from ..llm.edges import Edges
 from ..sidegrip import SideGrip
 from ..studio import TOP, FullPage, menu, text
@@ -50,6 +50,7 @@ class HotKeyPage(FullPage):
         self.tabs = voiceparts.Marked((("threads", "Нити", "threads"), ("keyboard", "Мои клавиши", "key"), ("shorts", "Сокращения", "short")), "threads", 124)
         self.tabs.setParent(self)
         self.tabs.changed.connect(self.turn)
+        self.alone = alone.Chip(self, "hotkey")
         self.new = Fresh("Новый сценарий", "plus", self.fresh, 42)
         self.try_ = Flat("Проба", "play", True, self.trial, 42)
         self.undo_ = Flat("Вернуть", "undo", slot=self.take_back, high=42)
@@ -91,6 +92,7 @@ class HotKeyPage(FullPage):
         if not hasattr(self, "send"):
             return
         place_header(self, TOP, SIDE)
+        alone.place(self)
         w, h = self.width(), self.height()
         top, low = TOP + 58, h - 84
         self.tabs.move((w - self.tabs.width()) // 2, TOP + 1)

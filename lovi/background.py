@@ -454,11 +454,46 @@ class Life(QObject):
         menu = QMenu()
         menu.addAction("Открыть LOVI", self.host.wake)
         menu.addSeparator()
+        for part, name in zip(PARTS, ("Dock", "Виджеты", "Персонаж", "HotKey")):
+            one = menu.addAction(name)
+            one.setCheckable(True)
+            one.setChecked(part in picked(self.host.settings))
+            one.toggled.connect(lambda on, part=part: self.keep_part(part, on))
+        menu.addSeparator()
         menu.addAction("Закрыть всё", lambda: self.leave(handover=False))
         self.host.menu = menu
         tray.setContextMenu(menu)
         tray.activated.connect(lambda why: why == QSystemTrayIcon.Trigger and self.host.wake())
         tray.show()
+
+    def keep_part(self, part, on):
+        """Из меню у часов: оставить или убрать одно из четырёх прямо сейчас."""
+        host = self.host
+        now = [p for p in picked(host.settings) if p != part] + ([part] if on else [])
+        host.set_option(KEY, [p for p in PARTS if p in now])
+        host.parts = set(now)
+        if part == "dock":
+            if on:
+                from .dock import service as dock
+                dock.wake(host)
+            elif host.dock is not None:
+                host.dock.shutdown()
+                host.dock = None
+        elif part == "hotkey":
+            if on:
+                from .hotkey import service as hotkey
+                hotkey.wake(host)
+            elif host.hotkey is not None:
+                host.hotkey.shutdown()
+                host.hotkey = None
+        else:                               # виджеты и персонаж живут на одном столе
+            if host.desk is not None:
+                host.desk.shutdown()
+                host.desk = None
+            if host.parts & {"widgets", "pet"}:
+                from .widget import desk
+                desk.wake(host)
+        self.check()
 
     def check(self):
         """Человек убрал док, спрятал персонажа — держать процесс больше незачем."""
@@ -538,7 +573,7 @@ def main(argv=None):
             spawn(False, "--tray")
         return 0
     lock = lock_for(light_name())
-    if not lock.tryLock(0):
+    if not lock.tryLock(2000):        # не 0: сторож и главная на миг берут замок, проверяя, жив ли кто
         return 0
     from PySide6.QtCore import QCoreApplication, Qt
     from PySide6.QtGui import QFont

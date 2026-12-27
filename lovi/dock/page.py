@@ -9,7 +9,7 @@ from PySide6.QtCore import QEasingCurve, QPoint, QRect, QRectF, QSize, Qt, QTime
 from PySide6.QtGui import QColor, QGuiApplication, QLinearGradient, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QFileDialog, QVBoxLayout, QWidget
 
-from .. import clip, pageturn, voiceparts
+from .. import alone, clip, pageturn, voiceparts
 from ..hotkey import art, system
 from ..hotkey.board import blend
 from ..hotkey.panel import LEFT, Flat, scroller
@@ -787,6 +787,7 @@ class DockPage(FullPage):
         super().__init__(box)
         self.consent.hide()
         self.dock = service.shared(box.host)
+        self.alone = alone.Chip(self, "dock")
         self.album = self.dock.bar.album if self.dock.bar else faces.Album()
         self.turner = redraw.Turner()
         self.note, self.where, self.wall, self.looks_last = "", "look", None, "look"
@@ -1099,6 +1100,7 @@ class DockPage(FullPage):
         if getattr(self, "area", None) is None:
             return
         place_header(self, TOP, SIDE)
+        alone.place(self)
         w, h, line = self.width(), self.height(), TOP + 56
         left = min(380, round((w - 2 * SIDE) * .36))
         top = line
@@ -1141,7 +1143,7 @@ class DockPage(FullPage):
 
     def paintEvent(self, _):
         p = painter(self)
-        header(p, self.title, self.status(), TOP, SIDE, self.width() - 2 * SIDE - 70)
+        header(p, self.title, self.status(), TOP, SIDE, alone.room(self, self.width() - 2 * SIDE - 70))
         if not hasattr(self, "card_"):
             return
         p.setPen(Qt.NoPen)
