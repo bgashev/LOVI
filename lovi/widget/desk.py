@@ -11,7 +11,7 @@ from ..pace import tune
 from ..smart import halt
 from ..studio import menu, text
 from ..toolparts import painter
-from .. import accent
+from .. import accent, background
 from ..widgets import T, THEMES, animate, reduced_motion
 from . import shelf
 from .kinds import KINDS, Look
@@ -648,6 +648,7 @@ class Desk(QObject):
     def __init__(self, host):
         super().__init__(host)
         self.host, self.state, self.tiles, self.paper, self.pet = host, shelf.load(), {}, PAPER, None
+        self.parts = getattr(host, "parts", None)       # без LOVI: что из стола человек оставил
         self.wanted = None                 # какой свой виджет просят изменить
         self.field = None                  # сетка появляется с первым переносом
         self.pulling = self.effect = None  # что тянут за край: (виджет, края, где взялись, каким был); окно, которое это рисует
@@ -700,19 +701,23 @@ class Desk(QObject):
         if self.state["tone"] == "system":
             self.restyle()
 
+    def wants(self, part):
+        return self.parts is None or part in self.parts
+
     # --- персонаж ---
     def pet_sync(self):
         """Выпустить на стол или убрать."""
         from ..pet import builds, faces
         faces.use(self.state["pet"]["face"])                  # лицо и сложение одни и на столе, и в карточках
         builds.use(self.state["pet"]["build"])
-        if self.state["pet"]["on"] and self.pet is None:
+        on = self.state["pet"]["on"] and self.wants("pet")
+        if on and self.pet is None:
             from ..pet.roam import Roam
             self.pet = Roam(self)
             self.pet.show()
             desktop_level(self.pet)
         elif self.pet is not None:
-            if self.state["pet"]["on"]:
+            if on:
                 return self.pet.refresh()
             self.pet.farewell()
             self.pet = None
@@ -724,6 +729,9 @@ class Desk(QObject):
         self.changed.emit()
 
     def pet_open(self, edit=""):
+        hand = getattr(self.host, "hand_pet", None)
+        if hand is not None:
+            return hand(edit)
         self.open_tool()
         page = self.host.tools.page
         if page is not None and page.key == "widget":
@@ -762,7 +770,7 @@ class Desk(QObject):
 
     # --- показать и спрятать ---
     def show_all(self):
-        if not self.state["on"]:
+        if not self.state["on"] or not self.wants("widgets"):
             return
         for one in list(self.state["all"]):
             if one["id"] not in self.tiles and (one["k"] in KINDS or one["k"] == "html" and one["data"].get("code") and one["data"].get("fit")):
@@ -1067,6 +1075,9 @@ class Desk(QObject):
 
     def edit(self, tile):
         """Открыть свой виджет в мастерской: поправленный встанет на то же место."""
+        hand = getattr(self.host, "hand_widget", None)
+        if hand is not None:
+            return hand(tile.one["id"])
         self.wanted = tile.one
         self.open_tool()
         self.changed.emit()
@@ -1105,6 +1116,7 @@ class Desk(QObject):
 
 def shared(host):
     if getattr(host, "desk", None) is None:
+        background.takeover(host)
         host.desk = Desk(host)
     return host.desk
 

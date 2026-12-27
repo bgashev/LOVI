@@ -6,7 +6,6 @@ from PySide6.QtGui import QColor, QFontMetricsF, QKeySequence, QLinearGradient, 
 from PySide6.QtWidgets import QAbstractButton, QFileDialog, QFrame, QLabel, QLineEdit, QPlainTextEdit, QScrollArea, QVBoxLayout, QWidget
 
 from ..dictate import keys
-from ..prefs.kit import glass_switch
 from ..smart import halt
 from ..studio import drop_menu, face, text
 from ..voiceparts import Marked, cool
@@ -16,6 +15,11 @@ from .board import blend
 from .hud import tinted
 
 LEFT = Qt.AlignLeft | Qt.AlignVCenter
+
+def glass_switch(*args, **kwargs):
+    """Переключатель из настроек. Берём, только когда рисуем: настройки тянут за собой пол-программы, а доку без LOVI нужна отсюда лишь мерка."""
+    from ..prefs.kit import glass_switch as draw
+    draw(*args, **kwargs)
 
 
 def scroller(inner, parent):

@@ -14,6 +14,7 @@ ROLES = {           # роль: файл, имя в диспетчере зад�
     "images": ("LOVI-Images.exe", "LOVI Photo: нейросеть"),
     "scan": ("LOVI-Scan.exe", "LOVI Сканер"),
     "speech": ("LOVI-Speech.exe", "LOVI Диктовка: речь в текст"),
+    "light": ("LOVI-Background.exe", "LOVI в фоне: Dock и виджеты"),
 }
 ENGINE = "LOVI AI: нейросеть"       # llama-server.exe: его подписывает сборка
 

@@ -10,7 +10,7 @@ from datetime import datetime
 from PySide6.QtCore import QMimeData, QObject, QStandardPaths, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QGuiApplication
 
-from .. import store, toolwork
+from .. import background, store, toolwork
 from ..dictate import keys, typer
 from . import ready, short, steps as nodes, system, undo
 from .system import Trouble
@@ -752,6 +752,16 @@ class Service(QObject):
             self.listen()
             self.sync_layout()
 
+    def hand_over(self):
+        """Клавиши и раскладку отдаём другой копии LOVI. Начатые сценарии не обрываем."""
+        self.clock.stop()
+        self.quiet = True                   # папки и программы больше не запускают новое
+        if self.layout is not None:
+            self.layout.stop()
+        if self.ears:
+            self.ears.quit()
+            self.ears = None
+
     def shutdown(self):
         self.over.set()
         if self.layout is not None:
@@ -764,15 +774,20 @@ class Service(QObject):
 
 def shared(host):
     if getattr(host, "hotkey", None) is None:
+        background.takeover(host)
         host.hotkey = Service(host)
         from . import share
         share.wake(host.hotkey)
     return host.hotkey
 
 
+def needed(settings):
+    return bool(settings.get("hotkey_layout") or settings.get("hotkey_share") or any(one["on"] for one in (*ready.load(), *short.load())))
+
+
 def wake(host):
     """При запуске программы: службу поднимаем, только если ей есть что делать."""
-    if host.settings.get("hotkey_layout") or host.settings.get("hotkey_share") or any(one["on"] for one in (*ready.load(), *short.load())):
+    if needed(host.settings):
         mine = shared(host)
         mine.listen()
         mine.sync_layout()
