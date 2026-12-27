@@ -34,7 +34,8 @@ class Shelf(unittest.TestCase):
         self.assertEqual([m["key"] for m in data["add"]], ["new-9b"])
         self.assertEqual(data["moved"], {})
         catalog.overlay(data)
-        self.assertEqual(catalog.find("new-9b")["name"], "Новая")
+        self.assertIsNone(catalog.find("new-9b"))      # моделей всегда три: список с сервера их не добавляет
+        self.assertEqual(len(catalog.models()), 3)
 
     def test_marks(self):
         self.install()

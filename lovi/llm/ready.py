@@ -98,8 +98,7 @@ class Keeper(QObject):
             path = models.path(model["key"])
             if path:
                 return path
-        own = [p for p in settings.get("llm_own", []) if os.path.isfile(p)]
-        return own[0] if own else None
+        return None
 
     def busy(self):
         page = self.page()

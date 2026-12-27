@@ -94,7 +94,8 @@ def local_models(folder):
               for m in items]
     found.append((hear.KEY, "Распознавание речи", "Микрофон и диктовка"))
     return [(key, name, role, folder_size(kept.place(key)))
-            for key, name, role in found if kept.path(key)]
+            for key, name, role in found if kept.path(key)] + \
+        [(key, name, "Прошлая версия: LOVI ею не пользуется", size) for key, name, size in kept.legacy()]
 
 
 SIGNS = {"bg": "person", "vox": "mic", "lama": "broom", "erase": "bin", "find": "find", "click": "press", "up": "wand",

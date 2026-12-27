@@ -179,8 +179,8 @@ class Store:
         return found
 
     def look(self, key):
-        if key.startswith("file:"):
-            return key[5:] if os.path.isfile(key[5:]) else None
+        if key in catalog.LEGACY or key.startswith("file:"):    # прошлые версии и «своя .gguf» не работают
+            return None
         meta = self._meta(key)
         if not meta:
             return None
@@ -200,6 +200,21 @@ class Store:
         return sum(fetch.kept(f) if f.suffix == ".part" else f.stat().st_size
                    for f in place.iterdir()
                    if f.suffix in (".part", ".gguf", ".safetensors"))
+
+    def legacy(self):
+        """Модели прошлых версий, что ещё лежат на диске: [(ключ, название, байт)]."""
+        found = []
+        for key, name in catalog.LEGACY.items():
+            place = self.place(key)
+            try:
+                if not place.is_dir():
+                    continue
+                files = [f for f in place.rglob("*") if f.is_file()]
+                if any(f.name == "model.json" or f.suffix in (".gguf", ".safetensors", ".part") for f in files):
+                    found.append((key, name, sum(f.stat().st_size for f in files)))
+            except OSError:
+                continue
+        return found
 
     def size(self, key) -> int:
         place = self.place(key)
