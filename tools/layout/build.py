@@ -1,7 +1,8 @@
 """Собирает lovi/hotkey/spell.bin: какие слова и тройки букв бывают в русском, английском и казахском.
 
-Русский и английский: частоты wordfreq (pip install wordfreq). Все формы русских слов: pymorphy3-dicts-ru. Английские формы: словари
-hunspell из npm dictionary-en и dictionary-en-gb. Казахский: hunspell-kk и список FrequencyWords. Всё лежит в одной папке, она первым словом.
+Русский и английский: частоты wordfreq (pip install wordfreq). Все формы русских слов: pymorphy3-dicts-ru. Английские слова и имена:
+списки SCOWL (пакет scowl в Debian, папка /usr/share/dict/scowl, скопировать как scowl). Казахский: hunspell-kk и список FrequencyWords.
+Всё лежит в одной папке, она первым словом.
     python tools/layout/build.py /путь/к/папке
 
 Два слоя. «Частые» слова хранятся целиком, с частотой. «Известные», то есть все остальные настоящие формы, только отпечатком: узнать
@@ -77,10 +78,23 @@ def hunspell(dic, aff, shape):
     return found
 
 
+def scowl(folder):
+    """Английские слова SCOWL: обычные до размера 70 и имена собственные. Выше 70 идут кроссвордные редкости, они только мешают."""
+    most = {"words": 70, "upper": 70, "contractions": 70, "proper-names": 95}
+    found = set()
+    for name in os.listdir(folder):
+        head, _, size = name.rpartition(".")
+        kind = head.partition("-")[2]
+        if head.startswith("english-") and int(size) <= most.get(kind, 0):
+            with open(os.path.join(folder, name), encoding="latin-1") as file:
+                found.update(w for w in (line.strip().lower() for line in file) if re.fullmatch(EN, w))
+    return found
+
+
 def common(lang, shape, most, least, real, sure):
     """real — слова, которые точно есть; прочим нужна частота не ниже sure: в сети хватает мусора."""
     found = {}
-    for word in wordfreq.top_n_list(lang, 10 ** 7):
+    for word in wordfreq.top_n_list(lang, 10 ** 7, wordlist="large"):
         z = wordfreq.zipf_frequency(word, lang)
         if z < least or len(found) >= most:
             break
@@ -104,9 +118,9 @@ at = lambda *names: os.path.join(HERE, *names)
 fits = lambda w: 4 <= len(w) <= 26
 ru_all = {w for w, *_ in pymorphy3.MorphAnalyzer().dictionary.iter_known_words() if re.fullmatch(RU, w)}
 ru_all |= {w.replace("ё", "е") for w in ru_all if "ё" in w}              # «ещё» почти всегда пишут без точек
-en_all = set().union(*(hunspell(at(d, "package", "index.dic"), at(d, "package", "index.aff"), EN) for d in ("dictionary-en-4.0.0", "dictionary-en-gb-3.0.0")))
+en_all = scowl(at("scowl"))
 kk_all = hunspell(at("kk_KZ.dic"), at("kk_KZ.aff"), KK)
-ru, en = common("ru", RU, 260_000, 1.2, ru_all, 1.7), common("en", EN, 140_000, 1.5, en_all, 2.0)
+ru, en = common("ru", RU, 300_000, 1.2, ru_all, 1.7), common("en", EN, 200_000, 1.5, en_all, 2.0)
 kk = {}
 for line in open(at("kk_KZ.dic"), encoding="utf-8-sig").read().splitlines()[1:]:
     word = line.split("/")[0].strip().lower()

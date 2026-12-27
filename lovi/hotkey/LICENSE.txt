@@ -5,9 +5,16 @@ spell.bin, словари для починки раскладки и опеча
 
 Русские формы слов: словарь OpenCorpora (opencorpora.org) в сборке pymorphy3-dicts-ru, лицензия CC BY-SA 3.0. Взят только список форм.
 
-Английские слова: словари SCOWL (Kevin Atkinson, wordlist.aspell.net) в сборках dictionary-en и dictionary-en-gb (Titus Wormer, github.com/wooorm/dictionaries),
-лицензии MIT и BSD. Copyright 2000-2020 by Kevin Atkinson. Permission to use, copy, modify, distribute and sell these word lists for any purpose is hereby granted
-without fee, provided that the above copyright notice appears in all copies.
+Английские слова и имена: SCOWL (Kevin Atkinson, wordlist.aspell.net), версия 2020.12.07 из пакета scowl в Debian; слова до размера 70 и имена собственные.
+Copyright 2000-2011 by Kevin Atkinson. Permission to use, copy, modify, distribute and sell these word lists, the associated scripts, the output created
+from the scripts, and its documentation for any purpose is hereby granted without fee, provided that the above copyright notice appears in all copies and
+that both that copyright notice and this permission notice appear in supporting documentation. Kevin Atkinson makes no representations about the
+suitability of this array for any purpose. It is provided "as is" without express or implied warranty.
+В SCOWL входят списки из общественного достояния (Moby Words, 12Dicts, ENABLE, перепись США) и словоформы, построенные с помощью
+WordNet 1.6 Copyright 1997 by Princeton University. All rights reserved. Permission to use, copy, modify and distribute this software and database
+and its documentation for any purpose and without fee or royalty is hereby granted. Provided "as is", without warranties of any kind.
+
+Свой словарь городов, имён, брендов и терминов (lexicon.py, slang.py) составлен для LOVI.
 
 Казахский: hunspell-kk (Alexey Lipchansky, Akmaral Mussayeva, László Németh, Rail Aliev, github.com/taem/hunspell-kk),
 лицензия на выбор GPL 2.0+, LGPL 2.1+ или MPL 1.1+; здесь использован по MPL 1.1 (https://www.mozilla.org/MPL/1.1/). Взяты слова и их формы, построенные по правилам словаря.

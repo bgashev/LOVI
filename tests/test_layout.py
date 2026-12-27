@@ -28,6 +28,24 @@ class Words(unittest.TestCase):
             self.assertIsNone(spell.judge(word), word)
         self.assertIsNone(spell.judge("шт", before="5"))
 
+    def test_dictionary(self):
+        """Свой словарь: города, имена, бренды, термины узнаются в чужой раскладке и не правятся в своей."""
+        for want in "Павлодар Экибастузе промпт макетик фотошоп".split():
+            self.assertEqual(spell.judge(want.translate(RU_TO_EN)), want, want)
+        for want in "YouTube iPhone Supabase Pavlodar".split():
+            self.assertEqual(spell.judge(want.translate(EN_TO_RU)), want, want)
+        for word in "Аксу Бгашев плоттерка флаерок баннерок щас кэшбэк Vercel phonk flanger OpenAI #fff мРНК".split():
+            self.assertIsNone(spell.correct(word), word)
+            self.assertIsNone(spell.typo(word), word)
+        for was, want in {"павлодра": "павлодар", "supabsae": "supabase", "instagarm": "instagram"}.items():
+            self.assertEqual(spell.typo(was), want, was)
+
+    def test_typo_is_not_layout(self):
+        """Почти настоящее слово — это опечатка, а не забытый переключатель раскладки."""
+        for was, want in {"htat": "that", "aftre": "after", "wrok": "work", "nect": "next"}.items():
+            self.assertIsNone(spell.judge(was), was)
+            self.assertEqual(spell.typo(was), want, was)
+
     def test_caps(self):
         self.assertEqual(spell.correct("пРИВЕТ"), ("Привет", True))
         self.assertEqual(spell.correct("gHBDTN"), ("Привет", True))
