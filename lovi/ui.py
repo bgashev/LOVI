@@ -3952,6 +3952,8 @@ class Window(QWidget):
             self.update()
         if event.type() in (event.Type.ActivationChange, event.Type.WindowStateChange) and getattr(self, "comeback", None):
             self.comeback.aside = self.isMinimized() or not self.isActiveWindow()
+        if event.type() == event.Type.WindowStateChange and self.isMinimized() and getattr(self, "ai_keeper", None):
+            self.ai_keeper.away()
         if event.type() == event.Type.ActivationChange and self.isActiveWindow() and getattr(self, "devices", None):
             self.devices.focus()
         super().changeEvent(event)
@@ -4150,7 +4152,7 @@ class Window(QWidget):
                           prefs.kit.TONES["box"])
         self.ready_switch = prefs.SwitchRow(
             "clock", "Держать LOVI AI готовым", llm_ready.note(self.ai_keeper.ram),
-            bool(self.settings.get(llm_ready.KEY, True)), top=False)
+            bool(self.settings.get(llm_ready.KEY, False)), top=False)
         self.ready_switch.toggled.connect(self.set_ai_ready)
         card.add(self.ready_switch)
         card.gap(6)
@@ -4927,6 +4929,7 @@ class Window(QWidget):
             event.ignore()  # прячемся в трей: загрузки и конвертер продолжают работать
             self.hide()
             self.tray.hint()
+            self.ai_keeper.away()
             return
         if not self.quitting and not app.isSavingSession() and taskdock.collect(self):
             event.ignore()

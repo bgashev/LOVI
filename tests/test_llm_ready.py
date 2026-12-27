@@ -135,6 +135,7 @@ class Keep(unittest.TestCase):
         self.addCleanup(patch.stop)
 
     def keeper(self, ram, settings=None):
+        settings = {ready.KEY: True} if settings is None else settings     # «держать готовым» включено
         with mock.patch.object(ready.store, "memory_gb", return_value=ram):
             made = ready.Keeper(Host(settings))
         from PySide6.QtGui import QCursor
@@ -201,6 +202,49 @@ class Keep(unittest.TestCase):
             self.assertEqual(engine.prefetch(out.name, lambda: True), 0)
         finally:
             os.unlink(out.name)
+
+    def test_off_by_default_nothing_is_loaded_in_background(self):
+        keeper = self.keeper(32, {})
+        self.assertFalse(keeper.on())
+        with mock.patch.object(keeper, "model", return_value="m.gguf"), \
+                mock.patch.object(self.server, "warm") as warm, mock.patch.object(keeper, "read_ahead") as read:
+            keeper.prepare()
+        warm.assert_not_called()
+        read.assert_not_called()
+
+    def test_two_minutes_after_any_tool_used_the_model(self):
+        """HotKey, «Текст с экрана» и офис берут тот же движок мимо окна чата."""
+        keeper = self.keeper(32, {})
+        with mock.patch.object(type(self.server), "alive", new_callable=mock.PropertyMock, return_value=True):
+            worker = threading.Thread(target=self.server.used)
+            worker.start()
+            worker.join()
+            end = time.monotonic() + 3
+            while not keeper.sleep.isActive() and time.monotonic() < end:
+                APP.processEvents()
+        self.assertTrue(keeper.sleep.isActive())
+        self.assertEqual(keeper.sleep.interval(), 120_000)
+
+    def test_hidden_window_lets_the_model_go_at_once(self):
+        keeper = self.keeper(32, {})
+        with mock.patch.object(type(self.server), "alive", new_callable=mock.PropertyMock, return_value=True), \
+                mock.patch.object(self.server, "stop") as stop:
+            keeper.away()
+            end = time.monotonic() + 3
+            while not stop.called and time.monotonic() < end:
+                time.sleep(.01)
+        stop.assert_called_once()
+
+    def test_hidden_window_waits_for_the_answer(self):
+        keeper = self.keeper(32, {})
+        self.server.wire = object()           # модель сейчас отвечает
+        with mock.patch.object(type(self.server), "alive", new_callable=mock.PropertyMock, return_value=True), \
+                mock.patch.object(self.server, "stop") as stop:
+            keeper.away()
+            time.sleep(.2)
+        stop.assert_not_called()
+        self.assertTrue(keeper.sleep.isActive())
+        self.server.wire = None
 
     def test_half_hour_without_chat(self):
         keeper = self.keeper(32)

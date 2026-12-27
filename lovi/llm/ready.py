@@ -1,23 +1,25 @@
-"""LOVI AI наготове: модель чата заранее в памяти, чтобы первый вопрос не ждал загрузки.
+"""LOVI AI и память: в фоне ничего не висит.
 
-Памяти 16 ГБ и больше: через полторы минуты после запуска (и при каждом открытии LOVI AI)
-модель тихо грузится в фоне и держится в памяти; полчаса без LOVI AI — выгружается.
-Памяти меньше: модель в памяти не держим, только заранее читаем её файл, чтобы система
-положила его в кэш, — тогда загрузка при первом вопросе идёт за секунду-две, а не дольше."""
+По умолчанию модель грузится только по делу (человек пишет вопрос, инструмент зовёт LOVI AI),
+через две минуты без дела выгружается, а свернули или спрятали окно в трей — сразу.
+
+Настройка «Держать LOVI AI готовым» (выключена): память 16 ГБ и больше — модель тихо грузится
+заранее и держится полчаса; меньше — только заранее читаем её файл в кэш системы."""
 import os
 import threading
 import time
 
-from PySide6.QtCore import QObject, QTimer
+from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtGui import QCursor
 
 from . import catalog, engine, store
 
-KEY = "llm_ready"      # настройка «Держать LOVI AI готовым», по умолчанию включена
+KEY = "llm_ready"      # настройка «Держать LOVI AI готовым», по умолчанию выключена
 BOOT = 90              # секунд после запуска: окно и автозапуск уже успокоились
 SETTLE = 15            # секунд после запуска программа принадлежит человеку: модель не грузим
 CALM = 1.2             # и дальше начинаем, только когда мышь на миг затихла
-SLEEP = 30 * 60        # секунд без LOVI AI — модель уходит из памяти
+SLEEP = 30 * 60        # секунд без LOVI AI — модель уходит из памяти, если держать готовой
+IDLE = engine.IDLE     # и без этой настройки
 STRONG = 14.4          # ГБ: компьютер «на 16 ГБ» система показывает меньше, часть забирает встроенная видеокарта
 REREAD = 20 * 60       # файл, прочитанный недавно, ещё лежит в кэше
 
@@ -48,6 +50,8 @@ def file_gb(path):
 class Keeper(QObject):
     """Живёт в главном окне с самого запуска, даже если LOVI AI ещё ни разу не открывали."""
 
+    used = Signal()         # к модели обратились (из любого потока и любого инструмента)
+
     def __init__(self, host):
         super().__init__(host)
         self.host, self.born = host, time.monotonic()
@@ -64,13 +68,16 @@ class Keeper(QObject):
         self.sleep = QTimer(self)
         self.sleep.setSingleShot(True)
         self.sleep.timeout.connect(self.doze)
+        self.used.connect(self.touch)
+        self.server.touched = self.used.emit
+        threading.Thread(target=self.server.tidy, daemon=True).start()
         self.reading = None     # (путь, отмена) идущего чтения файла
         self.read_at = {}       # путь -> когда файл прочитан целиком
         QTimer.singleShot(BOOT * 1000, self, lambda: self.prepare())
 
     # --- что и где ---
     def on(self):
-        return bool(self.host.settings.get(KEY, True))
+        return bool(self.host.settings.get(KEY, False))
 
     def page(self):
         find = getattr(self.host, "llm_page", None)
@@ -105,7 +112,7 @@ class Keeper(QObject):
     def idle_seconds(self, path=None):
         """Сколько модель лежит в памяти без дела, прежде чем уйти."""
         path = path or self.server.model
-        return SLEEP if self.on() and path and self.strong(path) else 10 * 60
+        return SLEEP if self.on() and path and self.strong(path) else IDLE
 
     # --- подготовка ---
     def patience(self):
@@ -161,14 +168,14 @@ class Keeper(QObject):
         if reading:
             reading[1].set()
 
-    # --- полчаса без дела ---
+    # --- выгрузка ---
     def touch(self):
         """LOVI AI пользовались: отсчёт до выгрузки начинается заново."""
         if self.server.alive or self.server.warming():
             self.sleep.start(self.idle_seconds() * 1000)
 
     def doze(self):
-        if self.busy():
+        if self.busy() or self.server.busy():
             return self.touch()
         page = self.page()
         if page is not None:
@@ -178,9 +185,26 @@ class Keeper(QObject):
         def job():
             server.cool()
             with server.lock:
-                server.stop()
+                if server.wire is None:
+                    server.stop()
 
         threading.Thread(target=job, daemon=True).start()
+
+    def away(self):
+        """Окно свернули или спрятали в трей: модели в памяти делать нечего."""
+        if self.on():
+            return
+        self.soon.stop()
+        self.stop_reading()
+        page = self.page()
+        call = getattr(page, "call", None)
+        if call is not None and call.clock.isActive():   # созвон с LOVI AI идёт и при свёрнутом окне
+            return
+        ears = getattr(page, "ears", None)
+        if ears is not None and not self.host.settings.get("dictate_on"):   # и модели речи тоже
+            ears.forget()
+        if self.server.alive or self.server.warming():
+            self.doze()
 
     def switched(self, on):
         """Переключатель в настройках: включили — готовим сразу, выключили — не держим."""
@@ -189,11 +213,11 @@ class Keeper(QObject):
         else:
             self.stop_reading()
             if self.server.alive and not self.busy():
-                self.sleep.start(10 * 60 * 1000)
+                self.sleep.start(IDLE * 1000)
 
 
 def note(ram):
     """Подпись под переключателем: что именно он делает на этом компьютере."""
     if ram and ram < STRONG:
         return "Памяти меньше 16 ГБ: заранее читаю модель с диска, ждать 1–2 с"
-    return "Модель заранее в памяти; полчаса без чата — выгружаю"
+    return "Включено: модель ждёт в памяти полчаса. Выключено: 2 минуты после ответа"

@@ -45,10 +45,9 @@ class Pop(unittest.TestCase):
         for _ in range(60):
             app.processEvents()
             __import__("time").sleep(.008)
-        self.assertGreater(len(pop.rows), 10)
+        self.assertEqual({r.row["key"] for r in pop.rows}, {"qwen35-08b", "qwen35-2b", "qwen35-4b"})
         self.assertGreater(pop.body.height(), low)
         self.assertTrue(pop.balance.isVisible() and w.settings["llm_models_full"])
-        self.assertFalse({"phi4-mini", "r1-8b"} & {r.row["key"] for r in pop.rows})   # старых не предлагаем
         pop.grab().save(os.environ["SHOT"] + "full.png") if os.environ.get("SHOT") else None
         places = pop.columns(pop.holder.width())
         order = sorted(places, key=lambda k: places[k][0])
