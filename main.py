@@ -85,6 +85,10 @@ if __name__ == "__main__":
         from lovi import background
         background.retire(b"stop")
         sys.exit(0)
+    if len(sys.argv) > 1 and sys.argv[1] == "--relight":         # после тихого обновления: вернуть фоновый процесс
+        from lovi import background
+        background.spawn(True)
+        sys.exit(0)
     scale.early(store.load_settings())
     if len(sys.argv) > 1 and sys.argv[1] == "--light":             # LOVI закрыта, остались Dock, виджеты, персонаж
         attach_streams()

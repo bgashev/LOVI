@@ -10,7 +10,7 @@ MOVE_FIRST = "Перетащи LOVI в папку «Программы», отк
 
 # ждёт выхода программы, меняет старую на новую; не вышло: возвращает старую и открывает образ
 SWAP = r"""
-pid="$1"; app="$2"; new="$3"; image="$4"; old="$app.old"
+pid="$1"; app="$2"; new="$3"; image="$4"; how="$5"; old="$app.old"
 tries=0
 while kill -0 "$pid" 2>/dev/null; do
   tries=$((tries+1))
@@ -23,9 +23,12 @@ if mv "$app" "$old" && mv "$new" "$app"; then
 else
   if [ ! -d "$app" ]; then mv "$old" "$app"; fi
   rm -rf "$new"
-  open "$image"
+  if [ "$how" = window ]; then open "$image"; fi
 fi
-open -n "$app"
+case "$how" in
+  tray) open -g -n "$app" --args --tray ;;
+  window) open -n "$app" ;;
+esac
 """
 
 
@@ -51,7 +54,7 @@ def _run(*command):
         raise RuntimeError(f"{command[0]}: {result.stderr.strip()[-120:]}")
 
 
-def install(image) -> None:
+def install(image, relaunch=None) -> None:
     app = bundle()
     if not movable(app):
         raise RuntimeError(MOVE_FIRST)
@@ -69,7 +72,7 @@ def install(image) -> None:
     finally:
         subprocess.run(["hdiutil", "detach", mount, "-force"], capture_output=True)
     subprocess.Popen(["/bin/sh", "-c", SWAP, "lovi-update", str(os.getpid()), str(app),
-                      str(fresh), str(image)],
+                      str(fresh), str(image), "window" if relaunch is None else relaunch],
                      start_new_session=True, stdin=subprocess.DEVNULL,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                      env=dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1"))
