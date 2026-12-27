@@ -81,6 +81,14 @@ if __name__ == "__main__":
         from lovi.selftest import run_selftest
         sys.exit(run_selftest(sys.argv[2]))
     from lovi import scale, store
+    if len(sys.argv) > 1 and sys.argv[1] == "--alone-stop":        # удаление программы: убрать то, что живёт без неё
+        from lovi import background
+        background.retire(b"stop")
+        sys.exit(0)
     scale.early(store.load_settings())
+    if len(sys.argv) > 1 and sys.argv[1] == "--light":             # LOVI закрыта, остались Dock, виджеты, персонаж
+        attach_streams()
+        from lovi import background
+        sys.exit(background.main())
     from lovi.ui import run
     sys.exit(run())

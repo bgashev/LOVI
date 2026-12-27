@@ -919,6 +919,10 @@ Root: HKCU; Subkey: "Software\Classes\Applications\LOVI-Torrent.exe"; ValueType:
 Root: HKCU; Subkey: "Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\MuiCache"; ValueType: none; ValueName: "{app}\LOVI.exe.FriendlyAppName"; Flags: deletevalue
 Root: HKCU; Subkey: "Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\MuiCache"; ValueType: none; ValueName: "{app}\LOVI.exe.ApplicationCompany"; Flags: deletevalue
 
+[UninstallRun]
+; то, что работает без окна LOVI (Dock, виджеты), закрываем и возвращаем панель задач
+Filename: "{app}\LOVI.exe"; Parameters: "--alone-stop"; Flags: runhidden waituntilterminated; RunOnceId: "alone"
+
 [Run]
 ; обычная установка: галочка «Запустить»
 Filename: "{app}\LOVI.exe"; Description: "{cm:LaunchProgram,LOVI}"; Flags: nowait postinstall skipifsilent

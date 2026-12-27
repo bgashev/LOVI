@@ -3,6 +3,7 @@ import ctypes
 import os
 import subprocess
 import sys
+import time
 
 WINDOWS = sys.platform == "win32"
 HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -68,6 +69,36 @@ def post(was):
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
 
 
+def mark():
+    from .. import store
+    return store.data_dir() / "dock.handover"
+
+
+def hand(pid):
+    """Программа pid уходит и отдаёт док другой копии: её сторожу пока ничего не возвращать."""
+    try:
+        mark().write_text(str(pid), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def passed(pid, patience=15.0):
+    """Был ли это переезд, и жив ли преемник."""
+    try:
+        if mark().read_text(encoding="utf-8").strip() != str(pid):
+            return False
+        mark().unlink()
+    except OSError:
+        return False
+    from .. import background
+    until = time.monotonic() + patience
+    while not background.anyone():
+        if time.monotonic() > until:
+            return False
+        time.sleep(.2)
+    return True
+
+
 def watch(pid, was):
     """Ждать конца программы и вернуть панель. Выполняется в отдельном процессе."""
     if not WINDOWS:
@@ -79,6 +110,8 @@ def watch(pid, was):
     handle = kernel.OpenProcess(0x00100000, False, pid)
     if handle:
         kernel.WaitForSingleObject(handle, 0xFFFFFFFF)
+    if passed(pid):
+        return 0
     if not seen() or state() != was:            # Проводник мог показать её сам, но «прятать автоматически» осталось бы
         show(True, was)
     return 0

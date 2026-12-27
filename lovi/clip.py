@@ -376,7 +376,7 @@ def mac_agent():
     return Path.home() / "Library" / "LaunchAgents" / "kz.voob.lovi.plist"
 
 
-def set_autostart(on):
+def set_autostart(on, args=("--tray",)):
     if not can_autostart():
         return
     if MAC:
@@ -384,7 +384,7 @@ def set_autostart(on):
         if on:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(plistlib.dumps({
-                "Label": "kz.voob.lovi", "ProgramArguments": [sys.executable, "--tray"],
+                "Label": "kz.voob.lovi", "ProgramArguments": [sys.executable, *args],
                 "RunAtLoad": True}))
         else:
             path.unlink(missing_ok=True)
@@ -393,7 +393,7 @@ def set_autostart(on):
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER,
                           r"Software\Microsoft\Windows\CurrentVersion\Run") as key:
         if on:
-            winreg.SetValueEx(key, "LOVI", 0, winreg.REG_SZ, f'"{sys.executable}" --tray')
+            winreg.SetValueEx(key, "LOVI", 0, winreg.REG_SZ, f'"{sys.executable}" {" ".join(args)}')
         else:
             try:
                 winreg.DeleteValue(key, "LOVI")
