@@ -511,6 +511,8 @@ class Own(unittest.TestCase):
         for words in (code, f"Вот виджет:\n```html\n{code}\n```\nГотово!", f"```\n{code}\n```", f"Держи {code} и пояснение"):
             self.assertEqual(page.Shop.tidy(words), code)
         self.assertEqual(page.Shop.tidy("<style>b{}</style><b>7</b>"), "<style>b{}</style><b>7</b>")
+        self.assertEqual(page.Shop.tidy("Вот виджет:\n\n<div>7</div>"), "<div>7</div>")            # без обёртки и <!DOCTYPE>
+        self.assertEqual(page.Shop.tidy("<div class=“a”>Пьёт “чай”</div>"), '<div class="a">Пьёт “чай”</div>')
 
     def test_task(self):
         words = ask.words("погода", "T", "black", False)

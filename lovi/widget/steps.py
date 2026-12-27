@@ -21,6 +21,7 @@ SHUT = 62                                        # высота свёрнуто
 class Steps:
     """Нужны поля: idea, paste, again, raw, glow, hot, left, mend; методы: sync(), scene_now(), has_answer(), copy_again(), send(слова)."""
     STEPS, head = (), 0                             # head — отступ сверху под кнопку «Назад»
+    EXTRA = ()                                      # свои строчки-подсказки после «вставь»
 
     def start_steps(self):
         self.step, self.flow, self.flow_anim, self.shown, self.born = 0, None, None, None, time.monotonic()      # открытый шаг; где сейчас плашки
@@ -138,6 +139,7 @@ class Steps:
         top, low = max(b.bottom() for b in chips.values()) + 16, self.again.y() - 8
         now = -1 if self.has_answer() else self.scene_now()[0]
         rows = (("paste", "Щёлкни в поле чата и нажми Ctrl+V", 1), ("up", "Отправь и дождись ответа", 1), ("copy", "Нажми «Копировать» у ответа", 2))
+        rows = (rows[0], *self.EXTRA, *rows[1:])
         for k, (sign, words, scene_) in enumerate(rows):
             y = top + k * 36
             if y + 30 > low:

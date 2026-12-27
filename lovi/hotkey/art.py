@@ -61,8 +61,8 @@ def shape(name):
 def trace(words):
     """Путь SVG → путь Qt."""
     path, x, y, sx, sy, word = QPainterPath(), 0.0, 0.0, 0.0, 0.0, ""
-    bits = re.findall(r"[MmLlHhVvCcSsQqAaZz]|-?\d*\.?\d+", words)
-    n, last = 0, None
+    bits = re.findall(r"[MmLlHhVvCcSsQqTtAaZz]|-?\d*\.?\d+", words)
+    n, last, bend = 0, None, None
     take = lambda: float(bits[n])
     while n < len(bits):
         if bits[n].isalpha():
@@ -72,9 +72,9 @@ def trace(words):
         ox, oy = (x, y) if k else (0.0, 0.0)
         if own == "z":
             path.closeSubpath()
-            x, y = sx, sy
+            x, y, word = sx, sy, ""                       # числа после z без буквы — ошибка, а не вечный круг
             continue
-        size = {"m": 2, "l": 2, "h": 1, "v": 1, "c": 6, "s": 4, "q": 4, "a": 7}[own]
+        size = {"m": 2, "l": 2, "h": 1, "v": 1, "c": 6, "s": 4, "q": 4, "t": 2, "a": 7}[own]
         v = [float(b) for b in bits[n:n + size]]
         n += size
         if own == "m":
@@ -97,9 +97,10 @@ def trace(words):
             to = ox + v[2], oy + v[3]
             path.cubicTo(*first, *last, *to)
             x, y = to
-        elif own == "q":
-            to = ox + v[2], oy + v[3]
-            path.quadTo(ox + v[0], oy + v[1], *to)
+        elif own in "qt":
+            to = ox + v[-2], oy + v[-1]
+            bend = (ox + v[0], oy + v[1]) if own == "q" else (2 * x - bend[0], 2 * y - bend[1]) if bend else (x, y)
+            path.quadTo(*bend, *to)
             x, y = to
         else:
             x = ox + v[0] if own in "lh" else x
@@ -107,6 +108,8 @@ def trace(words):
             path.lineTo(x, y)
         if own not in "cs":
             last = None
+        if own not in "qt":
+            bend = None
     return path
 
 

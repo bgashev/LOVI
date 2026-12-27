@@ -495,7 +495,7 @@ def lasso_for(m):
 
 
 def strong_for(m):
-    found = [s for s in m.icons if s.w >= 20 and s.y - m.tall - s.h > m.top + 6]
+    found = [s for s in m.icons if s.w >= 20 and not m.lofty(s) and s.y - m.tall - s.h > m.top + 6]
     return m.rnd.choice(found) if found else None
 
 

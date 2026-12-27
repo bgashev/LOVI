@@ -853,9 +853,15 @@ class Shop(Steps, QWidget):
             code = assemble(blocks) or code
         low = code.lower()
         start, end = low.find("<!doctype"), low.rfind("</html>")
+        if start < 0:                               # без <!DOCTYPE>: слова перед кодом всё равно не код
+            found = re.search(r"^[ \t]*<(html|head|body|style|script|meta|div|main|svg|canvas)\b", code, re.I | re.M)
+            start = found.start() if found else -1
         if start > 0:
             code, end = code[start:], end - start if end >= 0 else end
-        return (code[:end + 7] if end > 0 else code).strip()
+        code = code[:end + 7] if end > 0 else code
+        if not re.search(r'=\s*"', code):           # все кавычки атрибутов «умные»: чат заменил их при копировании
+            code = re.sub(r'=\s*[“”„]([^“”„"<>\n]*)[“”]', r'="\1"', code)
+        return code.strip()
 
     def measure(self):
         code = self.tidy(self.code.toPlainText())

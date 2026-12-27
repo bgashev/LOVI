@@ -54,9 +54,17 @@ THE USER'S REQUEST (their own words, any language)
 {idea.strip() or "[describe the character here: who it is and what it is like]"}
 >>>
 
+LIKENESS (the most important rule when the request describes a particular character, or a picture of it is attached to this message)
+The user wants exactly THEIR character, not something roughly like it.
+- First list (silently) every trait they gave or the picture shows: proportions, silhouette, hair, colours, clothes, accessories, marks, what it holds, what is different on the left and on the right. Every one of them must be visible in your drawing, in the same place.
+- With a picture of their own character or drawing: follow it closely, with the same head-to-body proportions and silhouette and the colours picked from it as hex. The picture wins over the cuteness and simplicity rules below.
+- Use as many shapes as likeness needs: up to 40 parts, up to 24 colours, about 150 shapes is fine. Never drop a trait to make the drawing simpler. No shape smaller than 1.5 units.
+- Eyes, mouth and cheeks are still drawn by the app: match their place, size and colour, and add what is special around them (a scar, a mask, a ring, brows) as parts with "clean": true.
+- Do not use the ready figure below if it cannot carry the described look: draw freely.
+
 CONCEPT FIRST (think silently, do not print it)
 1. Who is this, in one sentence? Give it a clear temper: that temper decides the pose, the face and every activity.
-2. Find a silhouette that is recognisable when filled with one flat colour. One bold feature (horns, a huge hat, a long neck, a missing side) beats ten small details.
+2. Find a silhouette that is recognisable when filled with one flat colour. One bold feature (horns, a huge hat, a long neck, a missing side) beats ten small details when you invent the character yourself; for a described one LIKENESS wins.
 3. The five activities must belong to this character only. Swap test: if another character could do the same thing and nothing would look wrong, invent another one. Each is a tiny story with a beginning, an action and a result, not just wobbling. At least four of the five use props, and at least one is funny or unexpected.
 4. The user may ask for something abstract (a shape, a planet, a blot). Then skip eyes, mouth and legs and let movement carry the character.
 
@@ -83,7 +91,7 @@ DRAWING
 - It is shown 60 to 110 pixels tall. No detail smaller than 1.5 units, no lines thinner than 1.2.
 - Style: flat, rounded, soft vector shapes, 2 to 4 main colours plus one accent, one darker tone of the main colour for depth. No outlines around the whole figure, no gradients, no text.
 - It must read on both a light and a dark wallpaper: no body that is almost white or almost black without a contrasting part.
-- 6 to 16 parts. Build shapes from curves (C, Q, A), not from polygons with sharp accidental corners.
+- 6 to 16 parts for a simple character, up to 40 when likeness needs it. Build shapes from curves (C, Q, A), not from polygons with sharp accidental corners.
 - The app has six looks (flat, comic, pixel, knitted, paper, pencil) and shades the parts itself, so do not draw light and shadow.
 
 JSON FORMAT
@@ -114,18 +122,20 @@ EXAMPLE of the format only (one act instead of five; do not copy the character o
 BEFORE YOU ANSWER
 Silently (print nothing of this) draw it in your mind and check as a strict art director, twice:
 - Is the silhouette clear and charming? Would someone show it to a friend?
+- If a particular character was described or shown: go through the list of traits one by one. Is each of them really drawn, in the right colour and place?
 - If it is an animal, did you use "figure" with the ears, tail and face of exactly that animal? Would a child name it correctly in one second? Do your own things sit exactly on its reference points?
 - Do all parts touch each other, is nothing floating, are the eyes inside the face?
 - Does every hand reach the prop it uses? Do props sit on the ground instead of hanging in the air?
 - Go through each act frame by frame at 0, 0.25, 0.5, 0.75 of the loop: where exactly is the hand after its turn, and is the prop there? Movements are large enough to notice at 80 pixels: at least 25 degrees or 5 units.
 - Are there exactly five acts, each moving, each with its own idea and its own icon?
-- Is it valid JSON: double quotes, no comments, no trailing commas, every "in" and every act part refers to an existing id?
+- Is it valid JSON: double quotes, no comments, no trailing commas?
+- Is every "in" and every key in an act's "parts" the exact "id" of a part that exists (or "hero")? "role" is not an id: if a part has "id": "face" and "role": "head", write "face". Simplest: give the head "id": "head".
 
 NAME AND TEXT: "name", "note" and act names are in the language of the user's request, short, without emoji.
 Do not draw existing characters from films, games, cartoons or brands: make an original one with the same mood.
 
 ANSWER
-Exactly one code block that starts with ```json and holds the whole object from {{ to }}. No images, no second block, no words around it. If it would be too long, simplify the shapes, never cut it.
+Exactly one code block that starts with ```json and holds the whole object from {{ to }}. No images, no second block, no words around it. If it would be too long, make the activities and props simpler first, keep the look of the character, and never cut the JSON.
 If I later send a picture titled "HOW IT LOOKS IN THE APP", it is a screenshot of your work: look at it carefully, fix what is weak and send the whole JSON again.
 When I ask for changes later, send the whole JSON again, not a fragment."""
 

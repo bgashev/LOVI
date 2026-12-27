@@ -12,6 +12,7 @@ SPEED = {"lazy": (52, .6), "usual": (92, 1.0), "quick": (165, 1.7)}
 HIGH_DROP = 170                 # с такой высоты уже нужен парашют
 SOFT = 92                       # скорость под куполом
 STROLL = {"lazy": .3, "usual": .5, "quick": .6}        # как часто после занятия на месте идёт размяться
+SKY = .25                       # верхняя доля экрана, куда сам не лезет: там его теряют из виду
 AWAY = ("squish", "poof", "pop", "held")
 
 
@@ -72,8 +73,13 @@ class Mind:
         """Та же опора после перемен на столе."""
         return self.floor if was.kind == "floor" else next((s for s in self.stands() if s.key == was.key), None)
 
+    def lofty(self, s):
+        """Опора у самого верха экрана: на неё не прыгаем и не садимся."""
+        return s.kind != "floor" and s.y < self.top + (self.floor.y - self.top) * SKY
+
     def stands(self):
-        return [*self.icons, *self.walls]
+        """Куда можно встать. Высокие виджеты остаются преградой, но залезть на них нельзя."""
+        return [s for s in (*self.icons, *self.walls) if not self.lofty(s)]
 
     def under(self):
         """Ближайшая опора под ногами."""
@@ -125,6 +131,10 @@ class Mind:
     # --- что делать дальше ---
     def think(self):
         quick, r, here = SPEED[self.mood][1], self.rnd.random(), self.on
+        if self.lofty(here):                            # опору унесли наверх вместе с ним: спуститься
+            self.fall()
+            self.may = True
+            return
         others = [s for s in self.stands() if s is not here]
         if self.errand and self.run() or self.fun <= 0 and self.errand is None and self.rnd.random() < .4 and self.trick():
             return
@@ -178,7 +188,9 @@ class Mind:
         return False
 
     def notice(self, new):
-        """На столе появился файл."""
+        """На столе появился файл. Под самый верх за ним не лезем."""
+        if self.lofty(new):
+            return
         if self.on is None or self.scene is not None:
             self.errand = ["new", new, 10]
         else:
@@ -440,7 +452,7 @@ class Mind:
         elif self.st == "gaze":
             if self.t < 0:
                 w, self.wall, self.look = self.wall, None, None
-                found = w and self.plan(w, w.x + 22 if self.dir > 0 else w.x + w.w - 22)
+                found = w and not self.lofty(w) and self.plan(w, w.x + 22 if self.dir > 0 else w.x + w.w - 22)
                 if found:
                     return self.leap(found)
                 self.dir *= -1                          # высоко: передумал и пошёл обратно
