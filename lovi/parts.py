@@ -15,6 +15,7 @@ from .widgets import FAMILIES, T, animate
 def font(size, bold=True):
     item = QFont()
     item.setFamilies(FAMILIES)
+    item.setHintingPreference(QFont.PreferNoHinting)      # подгонка под пиксели на Windows превращала «а» в «ә»
     item.setPixelSize(size)
     item.setWeight(QFont.Bold if bold else QFont.Normal)
     return item

@@ -28,6 +28,7 @@ def _large(family, size, weight):
     load()
     font = QFont()
     font.setFamilies([family, TEXT])
+    font.setHintingPreference(QFont.PreferNoHinting)
     font.setPixelSize(size)
     font.setWeight(weight)
     return font

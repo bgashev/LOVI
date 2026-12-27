@@ -27,7 +27,7 @@ from ..studio import TOP, SIDE, FullPage
 from ..toolbox import Work, suits
 from ..toolwork import Cancelled, Failed
 from ..widgets import T, button, reduced_motion
-from . import beforeafter, chain, chips, catalog, listen, engine, guides, lens, media, parts, plaque, skills, store
+from . import retire, beforeafter, chain, chips, catalog, listen, engine, guides, lens, media, parts, plaque, skills, store
 from . import ears, glasscard, hear, memos, metrocard, modelpop, nocode, persona, squeeze, sure, tunercard, speechask
 from .ask import Card
 from .. import photo
@@ -1887,17 +1887,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         old = self.models.legacy()
         if not old:
             return
-        total = sum(size for _, _, size in old)
-        lines = [trouble] if trouble else []
-        lines += [f"{name} · {heaviness(size)}" for _, name, size in old[:4]]
-        if len(old) > 4:
-            lines.append(f"И ещё {len(old) - 4} · {heaviness(sum(size for _, _, size in old[4:]))}")
-        lines.append(f"Освободится {heaviness(total)} на диске")
-        if not self.ready_models() and not self.quiet:
-            lines.append(f"Потом LOVI скачает {self.starter_name()} · {self.starter_size()}")
+        after = f"{self.starter_name()} · {self.starter_size()}" if not self.ready_models() and not self.quiet else ""
         self.panel.hide()
-        self.asking = sure.Ask(self, "Удали старые модели" if len(old) > 1 else "Удали старую модель", lines,
-                               yes="Удалить", no="Выйти", on_yes=self.drop_legacy, on_no=self.box.back)
+        self.asking = retire.Retire(self, old, heaviness, after, trouble, on_yes=self.drop_legacy, on_no=self.box.back)
 
     def drop_legacy(self):
         for key, _, _ in self.models.legacy():
