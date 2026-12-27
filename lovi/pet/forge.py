@@ -212,6 +212,7 @@ class Forge(Steps, QWidget):
     done = Signal(str)
     left_ = Signal()
     STEPS, head = STEPS, 52
+    EXTRA = (("image", "Есть свой рисунок? Приложи туда же", 1),)
 
     def __init__(self, room):
         super().__init__(room)
