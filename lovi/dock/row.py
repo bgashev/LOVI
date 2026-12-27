@@ -8,6 +8,14 @@ def ease(dt, speed):
     return 1 - math.exp(-dt * speed)
 
 
+def slide(at, speed, goal, dt, pull):
+    """Доехать до goal без рывка: (место, скорость). Скорость не обрывается, поэтому на полпути можно развернуться."""
+    off = at - goal
+    push, fade = speed + pull * off, math.exp(-pull * dt)
+    at, speed = goal + (off + push * dt) * fade, (speed - pull * push * dt) * fade
+    return (goal, 0.0) if abs(at - goal) < .0015 and abs(speed) < .03 else (at, speed)
+
+
 class Cell:
     """Один значок в движении."""
 
@@ -24,6 +32,7 @@ class Row:
     def __init__(self):
         self.cells, self.keys = {}, []
         self.size, self.gap, self.shown, self.hot = 52.0, 9.0, 1.0, 0.0
+        self.speed = 0.0                             # с какой скоростью док выезжает или прячется
         self.hole, self.hole_size = None, 0.0        # щель под то, что несут
         self.start = self.end = self.whole = 0.0
         self.last = None                             # где мышь была только что: уходя, ряд не прыгает к середине
@@ -36,10 +45,10 @@ class Row:
         for key in [k for k in self.cells if k not in keys]:
             del self.cells[key]
 
-    def settle(self, state, length):
+    def settle(self, state, length, shown=True):
         """Сразу поставить всё на места, без движения."""
         for _ in range(400):
-            self.step(1 / 30, state, length, None, True)
+            self.step(1 / 30, state, length, None, shown)
 
     def step(self, dt, state, length, mouse, shown):
         """mouse — место вдоль края или None. Отдаёт True, пока что-то ещё движется."""
@@ -49,11 +58,16 @@ class Row:
         zoom = state["hover"] == "zoom"
         need = icons * state["size"] + gaps * THIN + max(0, len(keys) - 1) * state["gap"] + (state["size"] + state["gap"] if self.hole is not None else 0)
         fit = min(1.0, (length - (110 if zoom else 60)) / need) if need else 1.0
-        before = (self.size, self.gap, self.shown, self.hot, self.hole_size, self.start, self.end)
+        before = (self.size, self.gap, self.hole_size, self.start, self.end)
+        goal, warm = 1.0 if shown else 0.0, 1.0 if mouse is not None else 0.0
+        going = self.shown != goal or self.speed != 0 or self.hot != warm        # до самого конца: иначе последняя четверть пути шла ступеньками
         self.size += (state["size"] * fit - self.size) * ease(dt, 14)
         self.gap += (state["gap"] * fit - self.gap) * ease(dt, 14)
-        self.shown += ((1.0 if shown else 0.0) - self.shown) * ease(dt, 13 if shown else 9)
-        self.hot += ((1.0 if mouse is not None else 0.0) - self.hot) * ease(dt, 16 if mouse is not None else 9)
+        self.shown, self.speed = slide(self.shown, self.speed, goal, dt, 22 if shown else 16)
+        self.shown = max(0.0, min(1.0, self.shown))
+        self.hot += (warm - self.hot) * ease(dt, 16 if warm else 9)
+        if abs(self.hot - warm) < .002:
+            self.hot = warm
         self.hole_size += ((self.size + self.gap if self.hole is not None else 0.0) - self.hole_size) * ease(dt, 18)
         power = state["power"] / 100
         most, reach = 1 + power * 1.15, self.size * 2.9
@@ -106,8 +120,8 @@ class Row:
         self.end = self.cells[keys[-1]].at + self.cells[keys[-1]].size if keys else (length + self.hole_size) / 2
         if self.hole is not None:
             self.start, self.end = min(self.start, shift), max(self.end, shift + total)
-        after = (self.size, self.gap, self.shown, self.hot, self.hole_size, self.start, self.end)
-        return moving > .002 or any(abs(a - b) > .02 for a, b in zip(before, after))
+        after = (self.size, self.gap, self.hole_size, self.start, self.end)
+        return going or moving > .002 or any(abs(a - b) > .02 for a, b in zip(before, after))
 
     def under(self, at):
         """Кто под точкой вдоль края."""

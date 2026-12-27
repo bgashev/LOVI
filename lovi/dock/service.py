@@ -27,7 +27,7 @@ class Dock(QObject):
         app.screenRemoved.connect(lambda _: QTimer.singleShot(600, self, self.refresh))
         app.primaryScreenChanged.connect(lambda _: QTimer.singleShot(600, self, self.refresh))
         self.heal()
-        self.refresh()
+        self.refresh(False)
 
     def heal(self):
         """Прошлый раз программа не вернула панель задач: вернуть сейчас."""
@@ -75,11 +75,12 @@ class Dock(QObject):
         self.later.start()
         self.changed.emit()
 
-    def refresh(self):
+    def refresh(self, greet=True):
+        """greet — док включил человек, а не запуск программы: показать его хотя бы на миг."""
         on = self.state["on"]
         if on and self.bar is None:
             from .bar import Bar
-            self.bar = Bar(self)
+            self.bar = Bar(self, greet)
             self.keys(True)
         elif not on and self.bar is not None:
             self.keys(False)
@@ -97,7 +98,7 @@ class Dock(QObject):
             return self.room.give()
         screen = self.bar.screen_()
         area, k = screen.geometry(), screen.devicePixelRatio()
-        self.room.take(self.bar, self.state["pos"], (round(area.left()), round(area.top()), round(area.width() * k), round(area.height() * k)), round((self.bar.thick(self.state["size"]) + self.bar.away() + 10) * k))
+        self.room.take(self.bar, self.state["pos"], (round(area.left()), round(area.top()), round(area.width() * k), round(area.height() * k)), round((self.bar.thick(self.state["size"]) + self.state["rise"] + self.bar.panel + 10) * k))
 
     # --- панель задач ---
     def taskbar(self, show):
