@@ -225,7 +225,7 @@ class Forge(Steps, QWidget):
         self.setMouseTracking(True)
         self.setAccessibleName("Мастерская своего персонажа")
         self.idea = Idea(self)
-        self.idea.setPlaceholderText("Например: сова, которая вечно не выспалась")
+        self.idea.setPlaceholderText("Опишите персонажа, желательно детально")
         self.idea.returnPressed.connect(self.copy_task)
         self.idea.typed.connect(self.weigh)
         self.make = Wide("Создать через ИИ", "ai", True, self.copy_task)
