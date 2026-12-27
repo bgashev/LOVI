@@ -509,7 +509,7 @@ def pet(x, h, o, t, shade):
 
     styled = styled_face(d, o, t, act)
     head = head_of(d) if styled else None
-    under = next((q["id"] for q in d["parts"] if head and on_head(q, head["id"], by) and q["role"] == "extra" and not q["back"] and not q["clean"]), None)
+    under = next((q["id"] for q in d["parts"] if head and on_head(q, head["id"], by) and q["role"] == "extra" and not q["back"] and not q["clean"] and not covers(q, d["eyes"])), None)
 
     def skinned():
         """Тень и румянец нового лица: на голове, но под волосами и шапкой."""
@@ -631,6 +631,11 @@ def on_head(one, head, by):
     return False
 
 
+def covers(one, eyes):
+    """Деталь лежит под обоими глазами: это часть лица (маска, мордочка), а не волосы или шапка."""
+    return any("fill" in f and all(outline(f).contains(QPointF(x, eyes["y"])) for x in eyes["x"]) for f in one["draw"])
+
+
 def styled_face(d, o, t, act):
     """Всё для «Объёма» и «Искр». None — рисуем обычное лицо."""
     eyes, born = d.get("eyes"), getattr(o, "born", 1.0)
@@ -644,7 +649,7 @@ def styled_face(d, o, t, act):
     def under_point(x, y, only_head):
         found = None
         for q in d["parts"]:
-            if q["back"] or q["role"] == "extra" or only_head and not (head and on_head(q, head["id"], by)):
+            if q["back"] or q["clean"] and only_head or q["role"] == "extra" and not covers(q, eyes) or only_head and not (head and on_head(q, head["id"], by)):
                 continue
             for f in q["draw"]:
                 if "fill" in f and outline(f).contains(QPointF(x, y)):
@@ -667,7 +672,7 @@ def styled_face(d, o, t, act):
             for q in d["parts"]:
                 if (0 if q["back"] else 2 if q["clean"] else 1) == kind and any("fill" in f and outline(f).contains(QPointF(*at)) for f in q["draw"]):
                     over = q
-        if over is not None and head and over["id"] == head["id"]:
+        if over is not None and head and (over["id"] == head["id"] or not over["clean"] and covers(over, eyes)):
             nose = at[0] + dx * .9, at[1] + dy * .6
     clip = None
     if head:
@@ -679,7 +684,7 @@ def styled_face(d, o, t, act):
         clip = None if clip.isEmpty() else clip
     blink = 0.0 if (o.blink or 1) < 0 and mood in ("calm", "wow", "angry") else 1.0
     return faces.Face(made, ink, iris, faces.mix(c.get("hair") or c.get("dark") or ink, ink, .25), mood, blink, dx, dy, mouth, nose,
-                      eyes.get("lid", 0.0), clip, any(q["role"] == "extra" and not q["back"] and head and on_head(q, head["id"], by) for q in d["parts"]))
+                      eyes.get("lid", 0.0), clip, any(q["role"] == "extra" and not q["back"] and head and on_head(q, head["id"], by) and not covers(q, eyes) for q in d["parts"]))
 
 
 def face(x, d, o, t, act, into, alpha, styled=None):

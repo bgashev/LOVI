@@ -242,7 +242,14 @@ def _spark_skin(p, f, small):
     k = 1.0 if f.hair else .8
     if f.clip is None:                                         # голову не обвести: мягкая маска вокруг глаз
         half = max(abs(e.x - mid) + e.a * 2.4 for e in f.eyes)
-        return _soft(p, mid, y, half * 1.15, b * 2.4, dark, .95 * k)
+        p.save()
+        p.translate(mid, y)
+        p.scale(half * 1.12, b * 2.2)
+        fade = QRadialGradient(0, 0, 1)
+        for at, part in ((0, .95), (.66, .85), (1, 0.0)):       # плотная середина: мягкое пятно выглядело бы грязью
+            fade.setColorAt(at, tone(dark, part))
+        p.fillRect(QRectF(-1, -1, 2, 2), fade)
+        return p.restore()
     band = QLinearGradient(0, y - b * 3.2, 0, y + b * 1.9)
     for at, alpha in ((0, 0), (.32, .6), (.63, .85), (1, 0)):
         band.setColorAt(at, tone(dark, alpha * k))
