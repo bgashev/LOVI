@@ -31,7 +31,7 @@ ASK = (
     "- If there is no readable text, output nothing.")
 
 SIDE_MIN, SIDE_MAX = 900, 2048   # мелкий кусок крупнее, огромный — меньше: и быстрее, и точнее
-EYES_GB = {"qwen35-9b": 0.9, "qwen35-4b": 0.7}
+EYES_GB = {"qwen35-4b": 0.7}
 
 
 class Busy(Exception):
@@ -53,7 +53,7 @@ def plan(settings, models=None):
     """Чем читать: ("smart", ключ, модель, глаз) или ("fast", причина, ключ, "").
 
     Причины: "engine" — в сборке нет движка, "model" — LOVI AI не скачан, "eyes" — модель
-    есть, а «глаза» нет (докачать ~0,9 ГБ), "blind" — выбрана модель без зрения, "off" — выключено."""
+    есть, а «глаза» нет (докачать ~0,7 ГБ), "blind" — выбрана модель без зрения, "off" — выключено."""
     if not settings.get("screentext_smart", True):
         return "fast", "off", "", ""
     if not llm_engine.server_path():
@@ -77,7 +77,7 @@ def plan(settings, models=None):
 
 def hint(reason, key=""):
     """Строка под текстом в плашке: почему прочитал быстрым движком."""
-    gb = EYES_GB.get(key, 0.9)
+    gb = EYES_GB.get(key, 0.7)
     return {"model": "Умное чтение заработает, когда скачаешь LOVI AI",
             "eyes": f"Для умного чтения LOVI AI нужен «глаз» · {gb:.1f} ГБ".replace(".", ","),
             "busy": "LOVI AI занят ответом в чате, прочитал быстрым способом",

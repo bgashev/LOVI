@@ -41,9 +41,7 @@ def code(current, has, ram):
     mine = catalog.find(current)
     if not mine or mine["gb"] >= 3:
         return None
-    better = [m for m in catalog.models() if m["gb"] >= 3 and m["key"].startswith("qwen")
-              and (m["key"] not in catalog.OLD or has(m["key"]))
-              and (has(m["key"]) or store.fit(m["gb"], ram) == "ok")]
+    better = [m for m in catalog.models() if m["gb"] >= 3 and (has(m["key"]) or store.fit(m["gb"], ram) == "ok")]
     if not better:
         return None
     best = min(better, key=lambda m: (not has(m["key"]), m["gb"]))
