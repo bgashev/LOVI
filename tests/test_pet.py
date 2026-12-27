@@ -260,7 +260,8 @@ class Scenes(unittest.TestCase):
         claimed = 0
         for n in range(9):
             one = self.ready(seed=n)
-            new = one.icons[n]
+            low = [i for i in one.icons if not one.lofty(i)]            # под самый верх за файлом не лезет
+            new = low[n % len(low)]
             one.notice(new)
             self.play(one, scenes.Startle)
             for _ in range(60 * 45):
