@@ -66,16 +66,16 @@ def shapes(names):
     return out
 
 
-PET = {"on": False, "who": "cat", "look": "pixel", "mood": "usual", "size": "usual", "folders": sys.platform != "darwin"}      # на Mac о значках сначала спросит система
+PET = {"on": False, "who": "cat", "look": "pixel", "mood": "usual", "size": "usual", "face": "usual", "build": "puffy", "folders": sys.platform != "darwin"}      # на Mac о значках сначала спросит система
 
 
 def pet(kept):
     """Персонаж: что сохранено, а испорченное — по умолчанию."""
-    from ..pet import body, looks, mind, own  # noqa: F401  own добавляет своих
+    from ..pet import body, builds, faces, looks, mind, own  # noqa: F401  own добавляет своих
     kept = dict(kept) if isinstance(kept, dict) else {}
     if kept.get("look") == "clay":                 # «Пластилина» больше нет
         kept["look"] = "flat"
-    known = {"who": [h.key for h in body.HEROES], "look": [k for k, _ in looks.LOOKS], "mood": list(mind.SPEED), "size": list(looks.SIZES)}
+    known = {"who": [h.key for h in body.HEROES], "look": [k for k, _ in looks.LOOKS], "mood": list(mind.SPEED), "size": list(looks.SIZES), "face": [k for k, _ in faces.KINDS], "build": [k for k, _ in builds.NAMES]}
     return {k: (kept[k] if kept.get(k) in known[k] else usual) if k in known else bool(kept.get(k, usual)) for k, usual in PET.items()}
 
 
