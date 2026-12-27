@@ -5,6 +5,8 @@
 from math import cos, floor, sin, sqrt
 from types import SimpleNamespace as Hero
 
+from . import faces
+
 AC = "#FF6B4A"
 HEROES = [
     Hero(key="ball", name="Комок", note="Главный оптимист", c="#FF6B4A", d="#B23A20", e=(-1, -20, 6.5, 1), eye="", g="step", lid=0,
@@ -484,7 +486,6 @@ def pet(x, i, o, t, shade):
             for q in range(4):
                 v = (t * .9 + q * .27) % 1
                 x.lines(((-12 + q * 8, 2 + v * 14), (-12 + q * 8, 5 + v * 14)), 2.2, f'rgba(120,190,240,{1 - v})')
-    shade(x)
     ex, ey0, dx, sz = h.e
     ey = ey0 + (3 if i == 5 and sl else 0)
     cx = ex + (0 if o.look else 2.5)
@@ -494,6 +495,15 @@ def pet(x, i, o, t, shade):
     joy = joyF or da and sin(t * 1.6) > -.3
     shut_ = sl or closed or joy or o.blink < 0
     pain = sq or ps
+    styled = None                                        # «Объём» и «Искры»: только обычная пара глаз, трюки остаются как есть
+    if faces.chosen != 'usual' and i != 8 and act not in (7, 16) and not (act == 11 and cap > 9) and not (act == 17 and lp(.7) > .55):
+        iris_ = h.eye or faces.mix(h.d if faces.colour(h.d).lightnessF() < .62 else '#6a7fb5', '#2a2350', .15)
+        mood = 'pain' if pain else 'happy' if joy and not sl and not closed else 'shut' if sl or closed else 'wow' if wide > 1 else 'calm'
+        eyes = [faces.Eye(cx + s * dx + g[0] * .8, ey + g[1] * .8, s, 3.1 * sz, 4.3 * sz, C) for s in (-1, 1)]
+        styled = faces.Face(eyes, ink, iris_, ink if h.eye else faces.mix(h.d if faces.colour(h.d).lightnessF() < .62 else C, ink, .5), mood,
+                            0.0 if o.blink < 0 else 1.0, g[0], g[1], lid=0.0 if air or hd else h.lid)
+        faces.skin(x, styled)
+    shade(x)
     if eyA:
         x.alpha = al
     if act == 11 and cap > 9:
@@ -518,6 +528,8 @@ def pet(x, i, o, t, shade):
         x.cap = 'round'
         x.ink = ink
         x.stroke()
+    elif styled:
+        faces.face(x, styled)
     elif i == 8:
         if shut_ or pain:
             x.begin()
