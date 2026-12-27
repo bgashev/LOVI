@@ -359,7 +359,7 @@ class Forge(Steps, QWidget):
             right -= item.width() + 8
             if item.key() != self.room.kept[name]:
                 item.select(self.room.kept[name])
-        self.place_chat((self.scene, self.fond, self.faces, self.builds, self.go, self.fix, self.show_ai))
+        self.keep_time()
         self.update()
         self.scene.update()
 
@@ -577,7 +577,7 @@ class Forge(Steps, QWidget):
             self.raw_open = False
             self.open_step(2)
         except kin.Bad as error:
-            self.bad, self.talk = str(error), False
+            self.bad = str(error)
             self.open_step(1)
         self.sniff()
         self.sync()

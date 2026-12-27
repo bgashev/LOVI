@@ -1,4 +1,4 @@
-"""Три шага к своему виджету или персонажу: на виду только текущий. Здесь общее: шаги, чат в окне и спутник рядом."""
+"""Три шага к своему виджету или персонажу: на виду только текущий. Здесь общее: шаги, выбор чата и спутник."""
 import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, QUrl
@@ -9,7 +9,7 @@ from ..hotkey.panel import LEFT
 from ..studio import face, text
 from ..voiceparts import cool, melt
 from ..widgets import T, reduced_motion
-from . import chat, satellite
+from . import satellite
 
 GAP = 14
 # куда отнести задание: имя, адрес, знак из библиотеки
@@ -20,7 +20,7 @@ class Steps:
     """Нужны поля: idea, paste, again, raw, glow, hot, left, mend; методы: sync(), scene_now(), has_answer(), copy_again(), send(слова)."""
     head = 0                                        # head — отступ сверху под кнопку «Назад»
     TITLE, KIND = ("", ""), "widget"
-    ai, talk, phase, chatbox = "ChatGPT", False, "paste", None
+    ai, phase = "ChatGPT", "paste"
 
     def start_steps(self):
         self.step, self.flow, self.flow_anim, self.shown, self.born = 0, None, None, None, time.monotonic()      # открытый шаг; где сейчас плашки
@@ -35,12 +35,9 @@ class Steps:
         return [(float(self.head), high) if n == step else (self.head + high + 4000.0, 0.0) for n in range(3)]
 
     def open_step(self, step):
-        if step != 1:
-            self.talk = False
         if step == self.step:
             return
-        if not (self.chatbox is not None and self.chatbox.isVisible()):
-            melt(self, 0)                    # снимок веб-страницы выходит чёрным, поэтому из чата без перетекания
+        melt(self, 0)
         self.step, self.shown, self.born = step, None, time.monotonic()
         self.sync()
 
@@ -78,7 +75,7 @@ class Steps:
             item.setVisible(self.step == 0)
         self.muse.raise_()
 
-    # --- выбор чата и чат в окне ---
+    # --- выбор чата ---
     def chat_chips(self):
         """ChatGPT или Claude: под полем описания."""
         if self.step != 0:
@@ -98,51 +95,22 @@ class Steps:
             text(p, spot.adjusted(44, 0, -10, 0), name, 13.5, T["fg"], 700, align=LEFT, elide=True)
 
     def open_chat(self, name):
-        """Выбран чат. На первом шаге только запоминаем, позже открываем его в окне."""
+        """Выбран чат. На первом шаге только запоминаем, позже открываем его в браузере."""
         self.ai = name
         if self.step == 0:
             return self.update()
         self.show_chat(name)
 
     def show_chat(self, name):
-        """Задание уже в буфере: открываем чат справа. Нет встроенного браузера — в обычном."""
+        """Задание уже в буфере: открываем чат в обычном браузере, ответ подхватим из буфера."""
         self.ai = self.asked = name
         self.born, self.phase = time.monotonic(), "paste"
-        if not chat.available():
-            return self.browse(name)
-        if self.chatbox is None:
-            self.chatbox = chat.Chat(self)
-            self.chatbox.hide()
-            self.chatbox.pasted.connect(self.pasted_in_chat)
-            self.chatbox.outside.connect(self.go_outside)
-        self.talk = True
-        self.chatbox.open(next(url for title, url, _ in CHATS if title == name))
+        self.browse(name)
         self.sync()
 
-    def pasted_in_chat(self):
-        self.phase = "wait"
-        self.update()
-
-    def go_outside(self):
-        if self.sent:                        # то же задание или правка; снимок в буфере не затираем
-            self.send(self.sent)
-        self.browse(self.asked)
-
-    @property
-    def talking(self):
-        return self.talk and self.step == 1
-
-    def place_chat(self, hide):
-        """Из sync(): чат поверх правой половины, а всё, что там лежало, прячется."""
-        on = self.talking
-        if self.chatbox is not None:
-            self.chatbox.setGeometry(self.right.toAlignedRect())
-            self.chatbox.setVisible(on)
-            if on:
-                self.chatbox.raise_()
-        if on:
-            for item in hide:
-                item.setVisible(False)
+    def keep_time(self):
+        """Из sync(): набросок и подсказка живут, пока открыт второй шаг."""
+        if self.step == 1:
             if not self.clockwork.isActive():
                 self.clockwork.start()
         else:
@@ -202,7 +170,7 @@ class Steps:
             return
         if n < 2:
             satellite.grid(p, QRectF(0, 0, self.left, self.height()))
-        if n == 1:                                          # рядом чат: только спутник, без карточки
+        if n == 1:                                          # только спутник, без карточки
             return self.companion(p)
         if n == 0:
             first, second = self.TITLE
@@ -232,7 +200,7 @@ class Steps:
         if self.waiting:
             note = "Правка уже в буфере" if self.sent else "Снимок уже в буфере"
         else:
-            note = "Есть свой рисунок? Приложи его" if self.KIND == "pet" else "Задание уже в буфере"
+            note = "Есть свой рисунок? Приложи его" if self.KIND == "pet" else "Потом скопируй ответ, подхвачу"
         satellite.bubble(p, self.bubble_box(), self.phase, note, t)
         text(p, self.back_spot(), "← Назад", 12.5, T["fg" if self.hot[:1] == "g" else "mu"], 700)
 

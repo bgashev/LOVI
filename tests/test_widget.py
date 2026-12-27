@@ -15,7 +15,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 QCoreApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
 from lovi import widgets
 from lovi import mirror
-from lovi.widget import ask, chat, desk, kinds, page, shelf
+from lovi.widget import ask, desk, kinds, page, shelf, steps
 
 widgets._still = False           # на серверах анимации выключены
 
@@ -426,7 +426,7 @@ class Own(unittest.TestCase):
         ruler.deleteLater()
 
     def test_answer_is_seen_in_clipboard(self):
-        chats = mock.patch.object(chat.Chat, "load")                  # настоящий сайт в проверке не открываем
+        chats = mock.patch.object(steps.QDesktopServices, "openUrl")  # настоящий браузер в проверке не открываем
         chats.start()
         self.addCleanup(chats.stop)
         (shelf.store.data_dir() / shelf.FILE).unlink(missing_ok=True)

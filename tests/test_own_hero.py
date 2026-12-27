@@ -18,7 +18,7 @@ from PySide6.QtWidgets import QApplication
 
 app = QApplication.instance() or QApplication([])
 from lovi import mirror
-from lovi.widget import chat, steps
+from lovi.widget import steps
 from lovi.pet import dream, figure, body, five, kin, looks, own, roam, tell
 
 
@@ -289,7 +289,7 @@ class Workshop(unittest.TestCase):
         page.show()
         page.tabs.select("pet")
         page.turn("pet")
-        chats = mock.patch.object(chat.Chat, "load")               # настоящий сайт в проверке не открываем
+        chats = mock.patch.object(steps.QDesktopServices, "openUrl")   # настоящий браузер в проверке не открываем
         loaded = chats.start()
         self.addCleanup(chats.stop)
         self.wait(.5)
@@ -327,20 +327,13 @@ class Workshop(unittest.TestCase):
         self.assertFalse(forge.fresh)
         self.wait(.7)
         self.assertEqual(forge.step, 1)
-        self.assertIn("claude.ai", loaded.call_args[0][0])         # чат открыт в окне, рядом спутник
-        self.assertTrue(forge.chatbox.isVisible() and forge.scene.isHidden() and forge.chat_chips() == {})
-        forge.chatbox.pasted.emit()
-        self.assertEqual(forge.phase, "wait")
+        self.assertIn("claude.ai", loaded.call_args[0][0].toString())   # чат открыт в браузере, рядом спутник
+        self.assertTrue(forge.scene.isVisible() and forge.chat_chips() == {})
         self.shot("forge_where")
-        QGuiApplication.clipboard().setText("другое")
-        with mock.patch.object(steps.QDesktopServices, "openUrl") as opened:
-            forge.chatbox.out.click()                              # «В браузере»: то же задание снова в буфере
-        self.assertIn("claude.ai", opened.call_args[0][0].toString())
-        self.assertTrue(tell.ours(QGuiApplication.clipboard().text()))
         QGuiApplication.clipboard().setText("{ это не персонаж }" * 5)
         forge.paste_code()
         self.wait(.6)
-        self.assertTrue(forge.bad and not forge.fix.isHidden() and forge.go.isHidden() and forge.chatbox.isHidden())
+        self.assertTrue(forge.bad and not forge.fix.isHidden() and forge.go.isHidden())
         self.shot("forge_bad")
         QGuiApplication.clipboard().setText(json.dumps(sample(), ensure_ascii=False))
         forge.sniff()
@@ -376,8 +369,7 @@ class Workshop(unittest.TestCase):
         forge.asked = "Claude"
         loaded.reset_mock()
         forge.copy_wish()                                          # правку несём сразу в тот же чат
-        self.assertIn("claude", loaded.call_args[0][0])
-        self.assertTrue(forge.chatbox.isVisible())
+        self.assertIn("claude", loaded.call_args[0][0].toString())
         self.assertIn("шляпу побольше", QGuiApplication.clipboard().text())
         self.shot("forge_wish")
         again = sample()

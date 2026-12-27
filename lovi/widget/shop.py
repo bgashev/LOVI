@@ -1053,7 +1053,7 @@ class Shop(Steps, QWidget):
         bare = self.step == 0 and not self.found and not self.waits and not self.bad      # показывать нечего: сцена во всю половину
         self.stage.setGeometry(round(self.right.left()) + 10, 10, round(self.right.width()) - 20, self.height() - (20 if bare else 212))
         self.stage.setVisible(True)
-        self.place_chat((self.stage, self.go, self.piece, self.fix, self.show_ai))
+        self.keep_time()
         self.update()
         self.stage.update()
 
