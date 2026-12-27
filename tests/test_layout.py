@@ -285,11 +285,51 @@ class Typing(unittest.TestCase):
         self.assertEqual(board.screen, "привет ")
         self.press(one, board, "⌫")
         self.rest(one)
-        self.assertEqual((board.screen, spared), ("ghbdtn ", ["ghbdtn"]))
+        self.assertEqual((board.screen, spared), ("ghbdtn ", []))       # один раз вернул — ещё не повод запоминать
         board.layout = "en"
         self.press(one, board, "ghbdtn ")
         self.rest(one)
-        self.assertEqual(board.screen, "ghbdtn ghbdtn ")
+        self.assertEqual(board.screen, "ghbdtn привет ")
+        self.press(one, board, "⌫")
+        self.rest(one)
+        self.assertEqual((board.screen, spared), ("ghbdtn ghbdtn ", ["ghbdtn"]))
+        board.layout = "en"
+        self.press(one, board, "ghbdtn ")
+        self.rest(one)
+        self.assertEqual(board.screen, "ghbdtn ghbdtn ghbdtn ")
+
+    def test_typo_undone_is_not_learned(self):
+        """Поправили опечатку, человек нажал Backspace (например, ради запятой): в белый список она не идёт."""
+        one, board = self.born(layout="ru")
+        one.typos, one.window = True, board.window        # окно то же: слово не считается хвостом чужого
+        spared, returned = [], []
+        one.spared.connect(spared.append)
+        one.returned.connect(returned.append)
+        self.press(one, board, "выглдит ".translate(RU_TO_EN))
+        self.rest(one)
+        self.assertEqual(board.screen, "выглядит ")
+        self.press(one, board, "⌫")
+        self.rest(one)
+        self.assertEqual((returned, spared, one.leave), (["выглдит"], [], set()))
+
+    def test_only_real_words_are_learned(self):
+        for word in "выглдит пофишг понятнго проведли прни фыва оченбь оченб именн последнтй последнеий раздлел есмть цифпы asdf йцук фывфыв пррр".split():
+            self.assertEqual(spell.worth(word), "", word)
+        for word in "жумабеков мегалайн сарсенбаев технодом bitclean koptilni".split():
+            self.assertEqual(spell.worth(word), word)
+        for word in "lovi иишку бгашев Коворк".split():
+            self.assertEqual(spell.junk(word), "", word)
+        self.assertIn("очень", spell.junk("оченб"))
+        self.assertIn("клавиш", spell.junk("фыва"))
+
+    def test_retyped_space_counts_once(self):
+        one, board = self.born(layout="ru")
+        one.learn, one.window = True, board.window
+        got = []
+        one.learned.connect(got.append)
+        self.press(one, board, "сарсенбаев ".translate(RU_TO_EN) + "⌫ ⌫ ⌫ ")
+        self.rest(one)
+        self.assertEqual((got, one.seen), ([], {"сарсенбаев": 1}))
 
     def test_caps_lock(self):
         one, board = self.born()

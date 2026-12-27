@@ -65,7 +65,7 @@ bro bruh dude vibe cringe crush hype cozy lowkey highkey slay bestie selfie emoj
 hoodie merch sneakers outfit oversize streetwear
 lofi phonk synthwave vaporwave hyperpop boombap trap drill grime breakbeat ambient techno mixdown mastering sidechain reverb chorus flanger phaser vocoder autotune arpeggiator sequencer sampler synth bassline drumkit preset
 kerning tracking leading ligature glyph serif sans vector raster bleed dieline mockup moodboard wireframe gradient bokeh upscale inpaint outpaint retouch keyframe timecode lightbox rollup signage
-manicure pedicure gelpolish cuticle nailart""".split()
+manicure pedicure gelpolish cuticle nailart LOVI VOOB""".split()
 
 
 def _soft(word):

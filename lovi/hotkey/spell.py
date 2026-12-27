@@ -434,3 +434,34 @@ def stranger(word):
     if not 3 <= len(low) <= 24 or not re.fullmatch(r"[^\W\d_]+(?:-[^\W\d_]+)?", low):
         return ""
     return "" if any(often(low, q) for q in (("en",) if re.search("[a-z]", low) else ("ru", "kk"))) else low
+
+
+# --- что можно запоминать в белый список ----------------------------------------
+def mashed(word):
+    """«фыва», «asdf»: пальцы прошлись по ряду подряд."""
+    low = plain(word)
+    at = {c: (y, x) for rows in ROWS.values() for y, row in enumerate(rows) for x, c in enumerate(row)}
+    return len(low) >= 4 and all(a in at and b in at and at[a][0] == at[b][0] and abs(at[a][1] - at[b][1]) == 1 for a, b in zip(low, low[1:]))
+
+
+@functools.lru_cache(maxsize=1024)
+def junk(word):
+    """Почему это не слово, а мусор: опечатка или набор клавиш наугад. Пусто — похоже на настоящее имя или термин."""
+    low = stranger(word)
+    if not low:
+        return ""
+    if mashed(low):
+        return "случайный набор клавиш"
+    made = typo(low)
+    return f"опечатка в «{made}»" if made else ""
+
+
+def worth(word):
+    """Стоит ли запоминать самому. Строже, чем junk: в одной промашке от частого слова — значит, скорее опечатка."""
+    low = stranger(word)
+    if not low or junk(low) or not re.search("[aeiouyаеёиоуыэюяәіөүұ]", low) or re.fullmatch(r"(.{2,4}?)\1+.?", low):
+        return ""
+    lang = "ru" if re.fullmatch("[а-яё]+", low) else "en" if re.fullmatch("[a-z]+", low) else ""
+    if lang and len(low) >= 4 and any(data()[lang].get(made, 0.0) >= 4.0 for made in slips(low, lang)):
+        return ""
+    return low
