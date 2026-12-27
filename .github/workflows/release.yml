@@ -200,8 +200,8 @@ jobs:
           $names
           $engine = (Get-Item "$dir\llm\llama-server.exe").VersionInfo.FileDescription
           $engine
-          # 7 — сама программа и просмотрщики, ещё 7 — помощники из lovi/roles.py
-          if ($names.Count -ne 14 -or $names -notcontains 'LOVI-Dock.exe=LOVI Dock: панель задач' -or $engine -ne 'LOVI AI: нейросеть' -or $names -notcontains 'LOVI.exe=LOVI Studio' -or $names -notcontains 'LOVI-Player.exe=LOVI Плеер') { throw 'names' }
+          # 7 — сама программа и просмотрщики, ещё 8 — помощники из lovi/roles.py
+          if ($names.Count -ne 15 -or $names -notcontains 'LOVI-Dock.exe=LOVI Dock: панель задач' -or $engine -ne 'LOVI AI: нейросеть' -or $names -notcontains 'LOVI.exe=LOVI Studio' -or $names -notcontains 'LOVI-Player.exe=LOVI Плеер') { throw 'names' }
           $command = (Get-ItemProperty 'HKCU:\Software\Classes\LOVI.mp4\shell\open\command').'(default)'
           if ($command -notlike '*LOVI-Player.exe*') { throw "command: $command" }
           Add-Type -AssemblyName System.Drawing
@@ -305,18 +305,18 @@ jobs:
           if gh release view "v$VERSION" >/dev/null 2>&1; then echo "v$VERSION уже вышла"; exit 0; fi
           printf '%s\n' "LOVI Studio $VERSION" "" \
             "Новое:" \
-            "- Заметка на рабочем столе: чекбоксы, сворачивающиеся списки и даты, пять размеров." \
-            "- Новый персонаж Пингвин: в шапке, с рыбкой и катается на пузе." \
-            "- Камера сканера на телефоне: во весь экран, картинка едет за листом, снятая страница улетает в стопку." \
-            "- Плашка NEW на новых инструментах, пока их не открыли." \
+            "- Dock, виджеты, персонаж и HotKey могут работать после выхода из LOVI: тумблер «Оставлять после выхода» (Windows)." \
+            "- «Спутник»: при создании персонажа и виджета ChatGPT или Claude открываются прямо в окне." \
+            "- Два новых лица персонажа, «Объём» и «Искры», и три телосложения." \
+            "- Семь новых номеров персонажа: порталы, пушка, фокусник, художник по стеклу, вор курсора, рыбалка и лестница." \
             "" \
             "Стало лучше:" \
-            "- Сканер и сканер нот: страница ровная, даже если рука дёрнулась или лист мятый." \
-            "- Сканер берёт из серии самые резкие куски, а размытое место просит снять ближе." \
-            "- Создать виджет и Создать персонажа: понятная кнопка и живой набросок." \
-            "- Виджеты: без лишнего контура вокруг." \
-            "- Analyzer, Память: чистый стартовый экран." \
-            "- Диспетчер задач Windows показывает, какая функция LOVI работает: Dock, Сканер, Диктовка и другие." \
+            "- Dock появляется и прячется спокойно, без дрожи." \
+            "- QWERTY: большой русский и английский словарь, меньше лишних правок." \
+            "- LOVI AI: три лёгкие модели, в простое модель не занимает память." \
+            "- Код персонажа и виджета от ИИ принимается чаще: мелкие ошибки LOVI чинит сама." \
+            "- Персонаж не забирается к верхнему краю экрана." \
+            "- Переключатель «LOVI AI / Инструменты» появляется сразу после входа." \
             "" \
             "Windows: LOVI-Setup.exe" \
             "Mac (Apple Silicon): LOVI-mac.dmg, как открыть в первый раз написано внутри образа." > notes.md
