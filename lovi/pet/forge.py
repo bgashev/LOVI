@@ -19,7 +19,7 @@ from ..voiceparts import Marked, cool
 from ..widget import lesson
 from ..widget import satellite
 from ..widget.shop import Muse, Wide, Wish, scene
-from ..widget.steps import Steps
+from ..widget.steps import Half, Steps
 from ..widgets import T, animate, reduced_motion
 from .. import mirror
 from . import body, builds, dream, faces, kin, looks, own, tell
@@ -200,9 +200,9 @@ class Forge(Steps, QWidget):
         self.make = Wide("Создать персонажа", "ai", True, self.copy_task)
         self.dream, self.writing = dream.Dream(), None
         self.muse = Muse(self.invent)
-        self.again = Flat("Задание ещё раз", "copy", slot=self.copy_again, high=34)
+        self.again = Half("Задание ещё раз", "copy", -1, self.copy_again)
         self.again.setParent(self)
-        self.hand = Flat("Вставить вручную", "code", slot=self.flip_raw, high=34)
+        self.hand = Half("Вставить вручную", "code", 1, self.flip_raw)
         self.hand.setParent(self)
         self.muse.setParent(self)
         self.idea.taken.connect(lambda: self.hush())
@@ -319,11 +319,8 @@ class Forge(Steps, QWidget):
         put = lambda item, on, box: item.setVisible(on and fits(item, box))
         self.lay_start()
         low = round(chat.bottom()) - 18
-        self.paste.setGeometry(18, low - 46, l - 36, 46)
-        edge = 18 if self.again.width() + self.hand.width() + 44 <= l else 8      # в узком окне кнопки не налезают
-        self.again.move(edge, low - 90)
-        self.hand.move(l - edge - self.hand.width(), low - 90)
-        self.code.setGeometry(18, round(chat.top()) + 68, l - 36, max(40, low - round(chat.top()) - 168))
+        self.lay_answer(low)
+        self.code.setGeometry(18, round(chat.top()) + 68, l - 36, max(40, low - round(chat.top()) - 172))
         for item, on in ((self.paste, True), (self.again, True), (self.hand, True), (self.code, self.raw_open or bool(self.bad))):
             put(item, self.step == 1 and on, chat)
         low = round(last.bottom()) - 18

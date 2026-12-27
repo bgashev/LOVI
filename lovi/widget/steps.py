@@ -2,10 +2,12 @@
 import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QFontMetricsF, QPen
+from PySide6.QtGui import QColor, QDesktopServices, QFontMetricsF, QPainter, QPainterPath, QPen, QTransform
+from PySide6.QtWidgets import QAbstractButton
 
+from ..hotkey import art
 from ..hotkey.board import blend
-from ..hotkey.panel import LEFT
+from ..hotkey.panel import LEFT, Flat
 from ..studio import face, text
 from ..voiceparts import cool, melt
 from ..widgets import T, reduced_motion
@@ -14,6 +16,43 @@ from . import satellite
 GAP = 14
 # куда отнести задание: имя, адрес, знак из библиотеки
 CHATS = (("ChatGPT", "https://chatgpt.com/", "t:brand-openai"), ("Claude", "https://claude.ai/new", "s:claude"))
+
+
+class Half(Flat):
+    """Половина общей капсулы: снаружи круглая, у стыка почти прямая. Значок цветом программы, всё по центру."""
+
+    def __init__(self, words, icon, side, slot):
+        self.side = side                                     # -1 левая, 1 правая
+        super().__init__(words, icon, slot=slot, high=40)
+
+    def setText(self, words):
+        QAbstractButton.setText(self, words)                 # ширину задаёт раскладка, а не слова
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        box, hot = QRectF(self.rect()), self.underMouse() or self.hasFocus()
+        round_, seam = box.height() / 2, 7.0
+        w, h = box.width(), box.height()
+        shape = QPainterPath(QPointF(round_, 0))             # левая половина; правая — её отражение
+        shape.lineTo(w - seam, 0)
+        shape.arcTo(QRectF(w - 2 * seam, 0, 2 * seam, 2 * seam), 90, -90)
+        shape.lineTo(w, h - seam)
+        shape.arcTo(QRectF(w - 2 * seam, h - 2 * seam, 2 * seam, 2 * seam), 0, -90)
+        shape.lineTo(round_, h)
+        shape.arcTo(QRectF(0, 0, h, h), 270, -180)
+        if self.side > 0:
+            shape = QTransform(-1, 0, 0, 1, w, 0).map(shape)
+        p.setPen(Qt.NoPen)
+        p.setBrush(blend(cool(), T["fg"], .09 if hot else 0))
+        p.drawPath(shape)
+        room = box.width() - 24 - 24
+        metrics = QFontMetricsF(face(13, 700))
+        words = metrics.elidedText(self.text(), Qt.ElideRight, room)
+        x = (box.width() - metrics.horizontalAdvance(words) - 24) / 2
+        art.sign(p, self.icon_name, QRectF(x, (box.height() - 17) / 2, 17, 17), QColor(T["ac"]))
+        text(p, QRectF(x + 24, 0, box.width() - x - 24, box.height()), words, 13, T["fg"], 700, align=LEFT)
 
 
 class Steps:
@@ -28,6 +67,15 @@ class Steps:
         self.drawn, self.clockwork = 0.0, QTimer(self)
         self.clockwork.setInterval(33)
         self.clockwork.timeout.connect(self.tock)
+
+    def lay_answer(self, low):
+        """Низ второго шага: пара половинок и под ней главная кнопка той же ширины."""
+        wide = self.left - 36
+        half = (wide - 4) // 2
+        self.paste.setGeometry(18, low - 48, wide, 48)
+        for n, item in enumerate((self.again, self.hand)):
+            item.setFixedWidth(half)
+            item.move(18 + n * (wide - half), low - 94)
 
     def plan(self, step=None):
         """Плашки шагов: текущая занимает всю колонку, остальных не видно."""

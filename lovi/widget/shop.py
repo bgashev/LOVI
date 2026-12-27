@@ -26,7 +26,7 @@ from . import ask, lesson, net, shelf
 from .desk import plate
 from .kinds import Look
 from . import satellite
-from .steps import Steps
+from .steps import Half, Steps
 
 GAP = 14
 IDEAS = (("Помодоро", "Таймер помодоро: 25 минут работы и 5 отдыха, старт, пауза и сброс", "clock"),
@@ -573,8 +573,8 @@ class Shop(Steps, QWidget):
         self.code.setPlaceholderText("Вставь сюда код, который прислал ИИ")
         self.code.setLineWrapMode(QPlainTextEdit.WidgetWidth)
         self.paste = Wide("Вставить ответ", "paste", False, self.paste_code)
-        self.again = Flat("Задание ещё раз", "copy", slot=self.copy_again, high=34)
-        self.hand = Flat("Вставить вручную", "code", slot=self.flip_raw, high=34)
+        self.again = Half("Задание ещё раз", "copy", -1, self.copy_again)
+        self.hand = Half("Вставить вручную", "code", 1, self.flip_raw)
         self.wish = SmoothLine(self)
         self.wish.setPlaceholderText("Что поправить? Например: цифры крупнее")
         self.wish.returnPressed.connect(self.copy_wish)
@@ -1017,11 +1017,8 @@ class Shop(Steps, QWidget):
         self.lay_start()
         fits = lambda item, box: item.geometry().top() >= box.top() + 50 and item.geometry().bottom() <= box.bottom() - 6
         bottom = round(chat.bottom()) - 18
-        self.paste.setGeometry(18, bottom - 46, l - 36, 46)
-        self.code.setGeometry(18, round(chat.top()) + 68, l - 36, max(40, bottom - round(chat.top()) - 68 - 100))
-        edge = 18 if self.again.width() + self.hand.width() + 44 <= l else 8      # в узком окне кнопки не налезают
-        self.hand.move(l - edge - self.hand.width(), bottom - 90)
-        self.again.move(edge, bottom - 90)
+        self.lay_answer(bottom)
+        self.code.setGeometry(18, round(chat.top()) + 68, l - 36, max(40, bottom - round(chat.top()) - 68 - 104))
         for item, on in ((self.paste, True), (self.hand, True), (self.again, True), (self.code, self.raw)):
             item.setVisible(self.step == 1 and on and fits(item, chat))
         top, bottom = round(last.top()), round(last.bottom()) - 18
