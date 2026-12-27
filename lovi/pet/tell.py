@@ -74,6 +74,13 @@ THE USER'S REQUEST (their own words, any language)
 {idea.strip() or "[describe the character here: who it is and what it is like]"}
 >>>
 
+REFERENCE PHOTOS (obligatory)
+- If one or more pictures are attached to this message, they are THE original. You must build the character or object from them: look at every picture before writing anything, and take from them the silhouette, proportions, colours, materials and details.
+- Never ignore an attached picture and never invent a different design instead. The text of the request only adds to the picture or changes what it says to change.
+- Several pictures show the same original from different sides: combine them.
+- A photo of a real object, pet or person becomes a drawn version of exactly that one, recognisable to its owner.
+- Before you answer, compare your drawing with each picture trait by trait and fix what differs.
+
 LIKENESS (the most important rule when the request describes a particular character, or a picture of it is attached to this message)
 The user wants exactly THEIR character, not something roughly like it.
 - First list (silently) every trait they gave or the picture shows: proportions, silhouette, hair, colours, clothes, accessories, marks, what it holds, what is different on the left and on the right. Every one of them must be visible in your drawing, in the same place.
