@@ -4,7 +4,7 @@
 import math
 import random
 
-from . import body, scenes
+from . import body, scenes, shows
 from .body import clamp, ease
 
 G = 1500
@@ -48,6 +48,7 @@ class Mind:
         self.scene, self.errand, self.words, self.tall, self.half = None, None, None, 42.0, 17.0
         self.let = False                 # стряхнули: этот файл ему не отдадут, пока его не отпустят
         self.drag, self.miss, self.fun, self.ask, self.facts = None, 0.0, 25.0, None, {}
+        self.deck, self.mouse = [], None                # какие номера ещё не показывал в этом круге
 
     # --- мир ---
     def world(self, left, top, right, floor, icons, walls):
@@ -167,25 +168,42 @@ class Mind:
 
     # --- сценки ---
     def trick(self, kind=""):
-        """Показать фокус: лассо, если есть что ловить, или поднять файл. True, если нашлось что."""
+        """Показать фокус или номер, для которого здесь и сейчас есть место. True, если нашлось что."""
         if self.on is None or self.scene is not None:
             return False
-        ways = [kind] if kind else self.rnd.sample(["lasso", "strong"], 2)
-        for way in ways:
-            to = scenes.lasso_for(self) if way == "lasso" else scenes.strong_for(self)
-            if to is None:
+        if not self.deck:                               # новый круг: пока не покажет всё, что может, не повторяется
+            self.deck = self.rnd.sample(("lasso", "strong", *shows.KINDS), 2 + len(shows.KINDS))
+        for way in [kind] if kind else list(self.deck):
+            if not self.stage(way):
                 continue
+            if way in self.deck:
+                self.deck.remove(way)
             self.fun = self.between(45, 110) / SPEED[self.mood][1]
-            if way == "lasso":
-                self.scene = scenes.Lasso(self, to)
-            else:
-                self.facts.pop(to.key, None)
-                if self.ask:
-                    self.ask(to)
-                self.errand = ["strong", to, 8]
-                return self.run()
-            return True
+            return self.run() if self.errand and self.errand[0] in ("strong", "magic") else True
+        if not kind:
+            self.deck = []
         return False
+
+    def stage(self, way):
+        """Приготовить один номер: сценку сразу или поход к значку."""
+        if way == "lasso" or way == "strong":
+            to = scenes.lasso_for(self) if way == "lasso" else scenes.strong_for(self)
+        elif way == "magic":
+            to = shows.magic_target(self)
+            if to is None:
+                return shows.start(self, way)           # значков рядом нет: фокус со своим листком
+        else:
+            return shows.start(self, way)
+        if to is None:
+            return False
+        if way == "lasso":
+            self.scene = scenes.Lasso(self, to)
+        else:
+            self.facts.pop(to.key, None)
+            if self.ask:
+                self.ask(to)
+            self.errand = [way, to, 8]
+        return True
 
     def notice(self, new):
         """На столе появился файл. Под самый верх за ним не лезем."""
@@ -203,10 +221,15 @@ class Mind:
         if to is None or left <= 0:
             self.errand = None
             return False
-        spot = (kind == "new" and scenes.beside(self, to)) or (to, clamp(to.x + to.w / 2, *to.edge))
+        spot = (kind in ("new", "magic") and scenes.beside(self, to)) or (to, clamp(to.x + to.w / 2, *to.edge))
         if self.on is spot[0] and abs(self.x - spot[1]) < 9:
             self.errand = None
-            self.scene = scenes.Strong(self, to, self.facts.pop(to.key, None)) if kind == "strong" else scenes.Poke(self, to, spot[0] is not to)
+            if kind == "magic":
+                self.scene = shows.Magic(self, to, self.facts.pop(to.key, None))
+            elif kind == "strong":
+                self.scene = scenes.Strong(self, to, self.facts.pop(to.key, None))
+            else:
+                self.scene = scenes.Poke(self, to, spot[0] is not to)
             return True
         self.errand = [kind, to, left - 1]
         return self.reach(*spot)
@@ -435,7 +458,7 @@ class Mind:
             self.ph += pace * d / 15
             for w in self.walls:
                 if w is not self.on and w.y + 8 < self.y and self.y - 30 < w.y + w.h and w.x < self.x + self.dir * 17 < w.x + w.w:
-                    self.x, self.wall = w.x - 17 if self.dir > 0 else w.x + w.w + 17, w
+                    self.x, self.wall = clamp(w.x - 17 if self.dir > 0 else w.x + w.w + 17, self.left + 12, self.right - 12), w     # не за край экрана
                     return self.go("push", self.between(1, 1.8))
             if self.belly and self.t < 12 - 46 / pace:              # короткий разбег, и на пузо
                 self.belly = False

@@ -283,6 +283,9 @@ def head(s):
 
 def act(p, s, hero, clock, look, k, box):
     """Вся сценка целиком. box — видимая часть стола, k — точек экрана в единице."""
+    from . import shows, stage
+    if isinstance(s, shows.Show):
+        return stage.act(p, s, hero, clock, look, k, box)
     m, tone = s.m, fur(body.HEROES[hero])
     if isinstance(s, scenes.Strong) and s.shot is not None:         # на месте значка обои: он же у него в лапах
         to = s.target
