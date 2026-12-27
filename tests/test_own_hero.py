@@ -299,7 +299,14 @@ class Workshop(unittest.TestCase):
         self.wait(.4)
         forge = room.forge
         self.shot("forge0")
+        with mock.patch.object(forge.scene, "ground") as under:    # под пустой сценой нет обоев: их края проступали по бокам
+            forge.scene.grab()
+        under.assert_not_called()
         self.assertFalse(forge.make.isEnabled())
+        for words in ("", "сова " * 80, ""):                      # кость внутри рамки при любой высоте поля
+            forge.idea.setText(words)
+            self.wait(.1)
+            self.assertTrue(forge.idea.geometry().adjusted(2, 2, -2, -2).contains(forge.muse.geometry()), (forge.idea.geometry(), forge.muse.geometry()))
         forge.muse.click()                                        # «Придумать»: пишется по буквам, правка руками дописывает сразу
         self.wait(.25)
         half, whole = forge.idea.text(), forge.writing

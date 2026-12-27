@@ -156,19 +156,20 @@ def grid(p, box):
 
 
 def stage(p, box, kind, words):
-    """Пока никого нет: мягкий свет и круг с пунктирным наброском."""
+    """Пока никого нет: мягкий свет и круг с пунктирным наброском.
+
+    Рисуется прямо на панели, без обоев под собой и без обрезки: обрезка не сглаживается, и по краям проступал нижний слой."""
     p.save()
-    clip = QPainterPath()
-    clip.addRoundedRect(box, 22, 22)
-    p.setClipPath(clip, Qt.IntersectClip)
-    p.fillRect(box, QColor(T["card"]))
+    round_ = QPainterPath()
+    round_.addRoundedRect(box, 22, 22)
+    p.fillPath(round_, QColor(T["card"]))
     for x, y, colour in ((.18, .12, QColor(T["ac"])), (.88, .42, QColor("#8E6FD8"))):
         glow = QRadialGradient(QPointF(box.left() + box.width() * x, box.top() + box.height() * y), box.width() * .6)
         colour.setAlphaF(.17)
         glow.setColorAt(0, colour)
         colour.setAlphaF(0)
         glow.setColorAt(1, colour)
-        p.fillRect(box, glow)
+        p.fillPath(round_, glow)
     sketch(p, box.center(), max(40.0, min(96.0, box.height() * .24)), kind, 0.0, tint(words))
     p.restore()
 

@@ -446,6 +446,8 @@ class Own(unittest.TestCase):
         host.activateWindow()
         if os.environ.get("SHOT"):
             one.grab().save(os.environ["SHOT"] + "start.png")
+        one.grab()                                                     # раскладка без показа на экране
+        self.assertTrue(shop.idea.geometry().adjusted(2, 2, -2, -2).contains(shop.muse.geometry()), (shop.idea.geometry(), shop.muse.geometry()))
         shop.idea.setFocus()
         shop.idea.setText("")
         shop.idea.insertPlainText("сколько дней до моря")             # QTest кириллицу набирать не умеет
