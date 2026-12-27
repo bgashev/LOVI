@@ -119,7 +119,8 @@ Silently (print nothing of this) draw it in your mind and check as a strict art 
 - Does every hand reach the prop it uses? Do props sit on the ground instead of hanging in the air?
 - Go through each act frame by frame at 0, 0.25, 0.5, 0.75 of the loop: where exactly is the hand after its turn, and is the prop there? Movements are large enough to notice at 80 pixels: at least 25 degrees or 5 units.
 - Are there exactly five acts, each moving, each with its own idea and its own icon?
-- Is it valid JSON: double quotes, no comments, no trailing commas, every "in" and every act part refers to an existing id?
+- Is it valid JSON: double quotes, no comments, no trailing commas?
+- Is every "in" and every key in an act's "parts" the exact "id" of a part that exists (or "hero")? "role" is not an id: if a part has "id": "face" and "role": "head", write "face". Simplest: give the head "id": "head".
 
 NAME AND TEXT: "name", "note" and act names are in the language of the user's request, short, without emoji.
 Do not draw existing characters from films, games, cartoons or brands: make an original one with the same mood.

@@ -1,37 +1,43 @@
 """Свои персонажи: разобрать ответ ИИ, сохранить на диск, добавить к остальным."""
 import json
-import re
 import uuid
 
 from .. import store
-from . import body, kin, signs
+from . import body, kin, loose, signs
 
 FILE = "heroes.json"
 MOST, HEAVY = 24, 400_000
 
 
 def read(words):
-    """Ответ ИИ → чистое описание. Обёртка, пояснения и запятые в конце не мешают."""
+    """Ответ ИИ → чистое описание. Обёртка, пояснения, несколько блоков и мелкие огрехи JSON не мешают."""
     if len(words) > HEAVY:
         raise kin.Bad("Ответ слишком большой")
-    words = words.translate({0x201c: '"', 0x201d: '"', 0xfeff: None, 0xa0: " "})
-    start, end = words.find("{"), words.rfind("}")
-    if start < 0 or end < start:
+    words = words.translate({0xfeff: None, 0xa0: " "})
+    if "{" not in words:
         raise kin.Bad("Это не похоже на персонажа: нужен ответ ИИ целиком, от { до }")
-    words = words[start:end + 1]
-    for attempt in (words, re.sub(r",(\s*[}\]])", r"\1", re.sub(r"(?m)^\s*//.*$|(?<=[,\[{\]}])\s*//.*$", "", words))):
-        try:
-            return kin.check(json.loads(attempt))
-        except json.JSONDecodeError:
-            continue
-        except RecursionError:
-            raise kin.Bad("Ответ устроен слишком сложно") from None
-    raise kin.Bad("Ответ обрезан или с ошибкой. Попроси ИИ прислать его ещё раз целиком")
+    try:
+        found = loose.objects(words)
+        if "“" in words or "”" in words:                # «умные» кавычки вперемешку с обычными
+            found += loose.objects(words.translate({0x201c: '"', 0x201d: '"'}))
+        # берём тот объект, что больше всех похож на персонажа; из равных — целый и первый
+        rank = lambda one: (sum(k in one[0] for k in ("parts", "acts", "colors", "figure", "name")) + 3 * any(isinstance(v, dict) and "parts" in v for v in one[0].values()), not one[1])
+        data, cut = max(found, key=rank)
+        made = kin.check(data)
+    except (loose.Deep, RecursionError):
+        raise kin.Bad("Ответ устроен слишком сложно") from None
+    except kin.Bad:
+        raise
+    except (ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError):
+        raise kin.Bad("Ответ обрезан или с ошибкой. Попроси ИИ прислать его ещё раз целиком") from None
+    if cut:
+        made["_gaps"] = ["ответ пришёл обрезанным, конец потерян", *made.get("_gaps", ())]
+    return made
 
 
 def looks_like(words):
     """Похоже на ответ с персонажем: по буферу обмена решаем, подсветить ли кнопку."""
-    return 400 < len(words) <= HEAVY and all(f'"{k}"' in words for k in ("parts", "acts", "colors"))
+    return 200 < len(words) <= HEAVY and "{" in words and sum(k in words for k in ("parts", "acts", "colors", "figure")) >= 2
 
 
 def path():

@@ -2,7 +2,11 @@
 
 Опора в (0, 0), вверх — минус, рост около 45. Общее (походка, прыжок, сон, танец, мяч, парашют, взгляд) делает эта
 программа, а описание даёт детали и пять личных занятий. Чужого кода здесь не бывает: check() пропускает только числа,
-цвета и пути из букв SVG."""
+цвета и пути из букв SVG.
+
+ИИ пишет вслепую и ошибается в мелочах. Всё, что можно понять, чиним сами: находим деталь по роли или близкому имени,
+чужой цвет заменяем, плохую фигуру пропускаем, занятия дополняем до пяти. Отказ — только когда рисовать нечего."""
+import difflib
 import functools
 import re
 from math import cos, isfinite, sin, sqrt, tau
@@ -21,7 +25,7 @@ CHANNELS = ("turn", "x", "y", "grow", "wide", "tall", "show", "front")
 USUAL = {"turn": 0.0, "x": 0.0, "y": 0.0, "grow": 1.0, "wide": 1.0, "tall": 1.0, "show": 1.0}
 LIMITS = {"turn": 3600, "x": 90, "y": 90, "grow": 6, "wide": 6, "tall": 6, "show": 1, "front": 1}
 MOST = {"parts": 40, "props": 24, "draw": 40, "keys": 64}
-LETTERS = re.compile(r"[MmLlHhVvCcSsQqAaZz0-9eE\s,.+\-]{2,4000}")
+LETTERS = re.compile(r"[MmLlHhVvCcSsQqTtAaZz0-9eE\s,.+\-]{2,4000}")
 PAINT = re.compile(r"#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})")
 
 
@@ -31,6 +35,11 @@ class Bad(ValueError):
 
 # --- проверка ---
 def number(v, low, high, what):
+    if isinstance(v, str) and len(v) < 24:                              # "12" и "12px" — тоже числа
+        try:
+            v = float(v.strip().removesuffix("px"))
+        except ValueError:
+            pass
     if isinstance(v, bool) or not isinstance(v, (int, float)) or isinstance(v, float) and not isfinite(v):
         raise Bad(f"{what}: нужно число")
     return float(max(low, min(high, v)))                                # целое любой длины сначала зажимаем
@@ -61,6 +70,8 @@ def table(v, what):
 
 
 def point(v, what, far=90):
+    if isinstance(v, dict):
+        v = [v.get("x"), v.get("y")]
     if not isinstance(v, (list, tuple)) or len(v) != 2:
         raise Bad(f"{what}: нужны два числа")
     return [number(a, -far, far, what) for a in v]
@@ -88,38 +99,136 @@ def road(v, what):
     return v
 
 
-def figures(v, colours, what):
-    made = []
-    for n, one in enumerate(many(v, MOST["draw"], what), 1):
-        name = f"{what}, фигура {n}"
-        one = table(one, name)
-        got = {}
-        if "path" in one:
-            got["path"] = road(one["path"], name)
-        elif "oval" in one or "box" in one:
-            kind = "oval" if "oval" in one else "box"
-            size = 4 if kind == "oval" else 5
-            nums = one[kind]
-            if kind == "box" and isinstance(nums, list) and len(nums) == 4:
-                nums = nums + [0]
-            if not isinstance(nums, list) or len(nums) != size:
-                raise Bad(f"{name}: нужно {size} чисел")
-            got[kind] = [number(a, -200, 200, name) for a in nums]
+# --- чиним то, что можно понять ---
+NAMED = {"white": "#FFFFFF", "black": "#1B1718", "red": "#E5484D", "green": "#46A758", "blue": "#3E8EF7", "yellow": "#FFD43B", "orange": "#F7903D",
+         "pink": "#F59BC0", "purple": "#8E6FD8", "violet": "#8E6FD8", "brown": "#8A5A3B", "gray": "#8D8D93", "grey": "#8D8D93", "gold": "#E8BD70", "silver": "#C3CAD5"}
+RGB = re.compile(r"rgba?\(\s*(\d{1,3})[\s,]+(\d{1,3})[\s,]+(\d{1,3})[^)]*\)", re.I)
+WHO = {"head": ("head", ""), "face": ("head", ""), "body": ("body", ""), "torso": ("body", ""), "tail": ("tail", ""), "arm": ("arm", ""), "leg": ("leg", ""),
+       **{w: ("arm", "l") for w in ("arml", "leftarm", "lefthand", "handl", "larm")}, **{w: ("arm", "r") for w in ("armr", "rightarm", "righthand", "handr", "rarm")}}
+WHOLE = ("hero", "all", "root", "whole", "character", "self")
+ALIASES = {"rotate": "turn", "rotation": "turn", "angle": "turn", "scale": "grow", "scalex": "wide", "scaley": "tall", "opacity": "show", "alpha": "show"}
+ICON = "M12 3l2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4Z"
+# запасные занятия: двигают только самого героя, поэтому подходят кому угодно
+SPARE = (("Прыгает", "M12 4v12M7 9l5-5l5 5M5 20h14", "happy", {"y": [[0, 0], [.35, -12], [.6, 0], [1, 0]], "tall": [[0, 1], [.2, .86], [.35, 1.08], [.6, .86], [.75, 1], [1, 1]]}),
+         ("Качается", "M4 12q4-8 8 0q4 8 8 0", "calm", {"turn": [[0, 0], [.25, -9], [.75, 9], [1, 0]]}),
+         ("Крутится", "M12 4a8 8 0 1 0 8 8M20 6v6h-6", "happy", {"wide": [[0, 1], [.25, -1], [.5, 1], [1, 1]]}),
+         ("Кивает", "M6 9l6 6l6-6", "calm", {"tall": [[0, 1], [.2, .9], [.4, 1], [.6, .9], [.8, 1], [1, 1]]}),
+         ("Потягивается", "M12 3v18M7 8l5-5l5 5M7 16l5 5l5-5", "sleepy", {"tall": [[0, 1], [.4, 1.16], [.6, 1.16], [1, 1]], "wide": [[0, 1], [.4, .9], [.6, .9], [1, 1]]}))
+
+
+def plain(word):
+    """Имя без регистра, пробелов и чёрточек: armR, arm_r и «Arm R» — одно и то же."""
+    return re.sub(r"[\W_]+", "", str(word)[:40]).lower()
+
+
+def soft(fn, usual, *args):
+    """Не вышло разобрать мелочь — берём обычное значение."""
+    try:
+        return fn(*args)
+    except (Bad, ValueError, TypeError, KeyError, IndexError, OverflowError):
+        return usual
+
+
+def listed(v, name="id"):
+    """Список объектов, даже если ИИ прислал его объектом {имя: …}."""
+    if isinstance(v, dict):
+        v = [{name: key, **one} for key, one in v.items() if isinstance(one, dict)]
+    return [one for one in v if isinstance(one, dict)] if isinstance(v, list) else []
+
+
+def tint(v, colours, usual):
+    """Цвет фигуры по имени, #коду или обычному слову. "" — «без цвета», usual — ничего не узнали."""
+    if not isinstance(v, str):
+        return usual
+    s = v.strip()[:40]
+    if s[:20] in colours:
+        return colours[s[:20]]
+    if PAINT.fullmatch(s):
+        return s
+    if s.lower() in ("none", "transparent"):
+        return ""
+    if PAINT.fullmatch("#" + s) and len(s) > 3:
+        return "#" + s
+    rgb = RGB.fullmatch(s)
+    if rgb:
+        return "#" + "".join(f"{min(255, int(n)):02X}" for n in rgb.groups())
+    names = {plain(key): value for key, value in colours.items()}
+    low = plain(s[:20])
+    if low in names:
+        return names[low]
+    if low in NAMED:
+        return NAMED[low]
+    close = difflib.get_close_matches(low, list(names), 1, .75)
+    return names[close[0]] if close else usual
+
+
+def shade(colour):
+    """Насколько цвет светлый: для выбора обычной линии."""
+    h = colour.lstrip("#")
+    if len(h) == 3:
+        h = "".join(c * 2 for c in h)
+    return soft(lambda: int(h[-6:-4], 16) * 3 + int(h[-4:-2], 16) * 6 + int(h[-2:], 16), 0)
+
+
+def figure_(one, colours, what):
+    got = {}
+    path = one.get("path", one.get("d"))
+    oval, box = one.get("oval", one.get("ellipse", one.get("circle"))), one.get("box", one.get("rect"))
+    if path is not None:
+        got["path"] = road(path, what)
+    elif oval is not None:
+        if isinstance(oval, list) and len(oval) == 3:
+            oval = [*oval, oval[2]]
+        if not isinstance(oval, list) or len(oval) != 4:
+            raise Bad(f"{what}: нужно 4 числа")
+        got["oval"] = [number(a, -200, 200, what) for a in oval]
+    elif box is not None:
+        if isinstance(box, list) and len(box) == 4:
+            box = [*box, 0]
+        if not isinstance(box, list) or len(box) != 5:
+            raise Bad(f"{what}: нужно 5 чисел")
+        got["box"] = [number(a, -200, 200, what) for a in box]
+    else:
+        raise Bad(f"{what}: нужен path, oval или box")
+    usual = next(iter(colours.values()))
+    dark = min(colours.values(), key=shade)
+    fill, line = one.get("fill"), one.get("line", one.get("stroke"))
+    if fill:
+        fill = tint(fill, colours, usual)
+        if fill:
+            got["fill"] = fill
+    if line:
+        line = tint(line, colours, dark)
+        if line:
+            got["line"] = line
+    if not one.get("fill") and not one.get("line") and not one.get("stroke"):    # забыли цвет: контур — линией, замкнутое — заливкой
+        if "path" in got and not got["path"].rstrip().endswith(("z", "Z")):
+            got["line"] = dark
         else:
-            raise Bad(f"{name}: нужен path, oval или box")
-        if one.get("fill"):
-            got["fill"] = paint(one["fill"], colours, name)
-        if one.get("line"):
-            got["line"] = paint(one["line"], colours, name)
-            got["wide"] = number(one.get("wide", 2), .3, 20, name)
-        if "fill" not in got and "line" not in got:
-            raise Bad(f"{name}: нет ни fill, ни line")
-        made.append(got)
+            got["fill"] = usual
+    if "fill" not in got and "line" not in got:
+        raise Bad(f"{what}: нет ни fill, ни line")
+    if "line" in got:
+        got["wide"] = soft(number, 2.0, one.get("wide", one.get("width", 2)), .3, 20, what)
+    return got
+
+
+def figures(v, colours, what):
+    """Фигуры по порядку. Ту, что не читается, пропускаем: остальные нарисуются."""
+    made = []
+    if isinstance(v, dict):
+        v = [v]
+    for n, one in enumerate(v[:MOST["draw"]] if isinstance(v, list) else (), 1):
+        if isinstance(one, dict):
+            got = soft(figure_, None, one, colours, f"{what}, фигура {n}")
+            if got:
+                made.append(got)
     return made
 
 
 def motion(v, what):
-    """Ключевые кадры: {канал: [[время 0…1, значение], …]}."""
+    """Ключевые кадры: {канал: [[время 0…1, значение], …]}. Непонятный кадр пропускаем."""
+    v = {ALIASES.get(plain(key), key): value for key, value in v.items()} if isinstance(v, dict) else {}
     made = {}
     for name in CHANNELS:
         if name not in v:
@@ -128,118 +237,209 @@ def motion(v, what):
         if isinstance(keys, (int, float)) and not isinstance(keys, bool):
             keys = [[0, keys]]
         rows = []
-        for key in many(keys, MOST["keys"], f"{what}, {name}"):
+        for key in keys[:MOST["keys"]] if isinstance(keys, list) else ():
             if not isinstance(key, list) or len(key) != 2:
-                raise Bad(f"{what}, {name}: кадр — это [время, значение]")
-            rows.append([number(key[0], 0, 1, what), number(key[1], 0 if name in ("show", "front") else -LIMITS[name], LIMITS[name], what)])
+                continue
+            when = soft(number, None, key[0], 0, 1000, what)
+            what_ = soft(number, None, key[1], 0 if name in ("show", "front") else -LIMITS[name], LIMITS[name], what)
+            if when is not None and what_ is not None:
+                rows.append([when, what_])
         if rows:
-            made[name] = sorted(rows, key=lambda r: r[0])
+            last = max(r[0] for r in rows)
+            if last > 1.5:                                              # время прислали в секундах или процентах
+                rows = [[r[0] / last, r[1]] for r in rows]
+            made[name] = sorted(([min(1.0, a), b] for a, b in rows), key=lambda r: r[0])
     if made:
-        made["loop"] = number(v.get("loop", 0), 0, 30, what)             # 0 — как у всего занятия
-        made["late"] = number(v.get("late", 0), 0, 1, what)
+        made["loop"] = soft(number, 0.0, v.get("loop", 0), 0, 30, what)  # 0 — как у всего занятия
+        made["late"] = soft(number, 0.0, v.get("late", 0), 0, 1, what)
         made["even"] = bool(v.get("even"))                              # ровно, без разгона и торможения
     return made
 
 
+def find(ref, parts):
+    """Деталь, о которой речь: точное имя, то же имя иначе записанное, роль («head») или опечатка."""
+    ref = str(ref)[:24]
+    if any(p["id"] == ref for p in parts):
+        return ref
+    low = plain(ref)
+    names = {plain(p["id"]): p["id"] for p in reversed(parts)}
+    if low in names:
+        return names[low]
+    role, side = WHO.get(low, ("", ""))
+    for one in parts:
+        if one["role"] == role and (not side or one["side"] == side):
+            return one["id"]
+    close = difflib.get_close_matches(low, list(names), 1, .8)
+    return names[close[0]] if close else None
+
+
+def role_of(name):
+    low = plain(name)
+    if low in WHO:
+        return WHO[low][0]
+    return next((role for role in ("arm", "tail", "head", "body", "leg") if low.startswith(role)), "extra")
+
+
 def check(raw):
-    """Чужое описание → чистое. Лишнее выкидываем, числа зажимаем, непонятное — Bad с понятными словами."""
-    raw = figure.build(table(raw, "Персонаж"))
-    out = {"name": words(raw.get("name"), 18, "Имя"), "note": words(raw.get("note"), 34, "Характер"), "gait": raw.get("gait") if raw.get("gait") in GAITS else "step"}
+    """Чужое описание → чистое. Лишнее выкидываем, числа зажимаем, мелочи чиним; Bad — только когда рисовать нечего."""
+    raw = table(raw, "Персонаж")
+    keys = ("parts", "acts", "colors", "figure")
+    if not any(k in raw for k in keys):                                 # обёртка вида {"character": {…}}
+        raw = next((v for v in raw.values() if isinstance(v, dict) and any(k in v for k in keys)), raw)
+    raw = dict(raw)
+    for name, others in (("colors", ("colours", "palette")), ("acts", ("activities", "actions", "animations"))):
+        if not raw.get(name):
+            raw[name] = next((raw[k] for k in others if raw.get(k)), raw.get(name))
+    if isinstance(raw.get("parts"), dict):
+        raw["parts"] = listed(raw["parts"])
+    raw = figure.build(raw)
+    out = {"name": soft(words, "Без имени", raw.get("name"), 18, "Имя"), "note": soft(words, "придуман с ИИ", raw.get("note"), 34, "Характер"),
+           "gait": str(raw.get("gait")).lower() if str(raw.get("gait")).lower() in GAITS else "step"}
     if raw.get("figure"):
         out["figure"] = raw["figure"]
     if raw.get("story"):                                # занятия — маленькие истории: с начала и до конца
         out["story"] = True
     if raw.get("sway"):
-        out["sway"] = number(raw["sway"], 0, .4, "Походка")
+        out["sway"] = soft(number, .12, raw["sway"], 0, .4, "Походка")
     colours = {}
-    for key, value in list(table(raw.get("colors"), "Палитра").items())[:24]:
-        colours[str(key)[:20]] = paint(value, {}, f"Цвет {str(key)[:20]}")
+    palette = raw.get("colors") if isinstance(raw.get("colors"), dict) else {}
+    for key, value in list(palette.items())[:24]:
+        got = tint(value, colours, "")
+        if got:
+            colours[str(key)[:20]] = got
     if not colours:
-        raise Bad("Палитра пустая: нужен colors")
+        colours = {"main": "#F08A3C", "light": "#FFEBD2", "dark": "#3A2A24"}
     out["colors"] = colours
-    out["parts"], known = [], set()
-    for n, one in enumerate(many(raw.get("parts"), MOST["parts"], "Детали"), 1):
-        one = table(one, f"Деталь {n}")
-        key = str(one.get("id") or f"part{n}")[:24]
-        if key in known or key == "hero":
-            raise Bad(f"Деталь «{key}» встретилась дважды")
-        within = one.get("in")
-        if within is not None and within not in known:
-            raise Bad(f"Деталь «{key}» держится за «{str(within)[:24]}», а такой выше нет")
+    usual, dark = next(iter(colours.values())), min(colours.values(), key=shade)
+    out["parts"], known, refs, lost = [], set(), [], 0
+    for n, one in enumerate(listed(raw.get("parts"))[:MOST["parts"]], 1):
+        key = base = str(one.get("id") or one.get("name") or f"part{n}")[:24]
+        twin = 2
+        while key in known or key == "hero":
+            key, twin = f"{base[:21]}{twin}", twin + 1
         known.add(key)
-        made = {"id": key, "role": one.get("role") if one.get("role") in ROLES else "extra", "side": one.get("side") if one.get("side") in ("l", "r") else "",
-                "at": point(one.get("at", [0, -20]), f"Деталь «{key}»"), "in": within, "back": bool(one.get("back")), "clean": bool(one.get("clean")),
-                "draw": figures(one.get("draw"), colours, f"Деталь «{key}»")}
-        always = motion(table(one.get("always"), f"Деталь «{key}»"), f"Деталь «{key}»")
+        role = one.get("role") if one.get("role") in ROLES else role_of(key)
+        at = soft(point, [0.0, -20.0], one.get("at", [0, -20]), "Деталь")
+        side = one.get("side") if one.get("side") in ("l", "r") else ""
+        if role == "arm" and not side:
+            low = plain(key)
+            side = "l" if low.startswith("left") or low.endswith("l") else "r" if low.startswith("right") or low.endswith("r") else "l" if at[0] < 0 else "r"
+        draw = one.get("draw", one.get("shapes"))
+        if draw is None and any(k in one for k in ("path", "oval", "box")):
+            draw = [one]
+        made = {"id": key, "role": role, "side": side, "at": at, "in": None, "back": bool(one.get("back")), "clean": bool(one.get("clean")),
+                "draw": figures(draw, colours, f"Деталь «{key}»")}
+        lost += max(0, len(draw) - len(made["draw"])) if isinstance(draw, list) else 0
+        always = motion(one.get("always"), f"Деталь «{key}»")
         if one.get("near"):
-            made["near"] = number(one["near"], 0, 1.5, f"Деталь «{key}»")
+            made["near"] = soft(number, 0.0, one["near"], 0, 1.5, "Деталь")
         if always:
             always["loop"] = always["loop"] or 3.0
             made["always"] = always
         out["parts"].append(made)
+        refs.append(one.get("in"))
+    by = {p["id"]: p for p in out["parts"]}
+    for made, ref in zip(out["parts"], refs):           # держится за деталь ниже по списку — можно, по кругу — нет
+        target = find(ref, out["parts"]) if ref is not None else None
+        up = target
+        while up and up != made["id"]:
+            up = by[up]["in"]
+        if target and not up:
+            made["in"] = target
     if not any(p["draw"] for p in out["parts"]):
-        raise Bad("Нет ни одной детали")
+        raise Bad("Нет ни одной детали: рисовать нечего. Попроси ИИ прислать персонажа целиком")
     legs = raw.get("legs")
-    if legs:
-        legs = table(legs, "Ноги")
-        out["legs"] = {"x": number(legs.get("x", 7), 2, 20, "Ноги"), "h": number(legs.get("h", 7), 3, 24, "Ноги"), "wide": number(legs.get("wide", 4.6), 1, 12, "Ноги"),
-                       "ink": paint(legs.get("ink"), colours, "Ноги"), "foot": paint(legs["foot"], colours, "Ноги") if legs.get("foot") else "", "size": number(legs.get("size", 2.6), 1, 8, "Ноги"),
-                       "toe": paint(legs["toe"], colours, "Ноги") if legs.get("toe") else ""}
+    if isinstance(legs, dict):
+        sizes = {name: soft(number, value, legs.get(name, value), low, high, "Ноги") for name, value, low, high in
+                 (("x", 7.0, 2, 20), ("h", 7.0, 3, 24), ("wide", 4.6, 1, 12), ("size", 2.6, 1, 8))}
+        ink = tint(legs.get("ink"), colours, dark) or dark
+        out["legs"] = {**sizes, "ink": ink, "foot": tint(legs.get("foot"), colours, "") if legs.get("foot") else "",
+                       "toe": tint(legs.get("toe"), colours, "") if legs.get("toe") else ""}
     eyes = raw.get("eyes")
-    if eyes:
-        eyes = table(eyes, "Глаза")
-        out["eyes"] = {"x": [number(a, -30, 30, "Глаза") for a in many(eyes.get("x"), 4, "Глаза") or [-6.5, 6.5]], "y": number(eyes.get("y", -20), -80, 0, "Глаза"),
-                       "r": [number(a, .8, 14, "Глаза") for a in (eyes.get("r") if isinstance(eyes.get("r"), list) and len(eyes["r"]) == 2 else [3.1, 4.4])],
-                       "ink": paint(eyes.get("ink", "#221815"), colours, "Глаза"), "white": paint(eyes["white"], colours, "Глаза") if eyes.get("white") else "",
-                       "shine": eyes.get("shine", True) is not False, "box": bool(eyes.get("box")), "sweet": bool(eyes.get("sweet")), "glow": paint(eyes["glow"], colours, "Глаза") if eyes.get("glow") else "", "in": eyes.get("in") if eyes.get("in") in known else None}
-        if eyes.get("lid"):                             # полуприкрытые веки: доля глаза и цвет
-            out["eyes"].update(lid=number(eyes["lid"], 0, .8, "Глаза"), shade=paint(eyes.get("shade"), colours, "Глаза"))
+    if isinstance(eyes, dict):
+        xs = eyes.get("x")
+        xs = xs[:4] if isinstance(xs, list) else [xs]
+        xs = [a for a in (soft(number, None, a, -30, 30, "Глаза") for a in xs) if a is not None] or [-6.5, 6.5]
+        r = eyes.get("r")
+        if isinstance(r, (int, float)) and not isinstance(r, bool):
+            r = [r, r * 1.35]
+        r = soft(lambda: [number(a, .8, 14, "Глаза") for a in (r if len(r) == 2 else [3.1, 4.4])], [3.1, 4.4])
+        optional = lambda name: (tint(eyes[name], colours, "") if eyes.get(name) else "")
+        out["eyes"] = {"x": xs, "y": soft(number, -20.0, eyes.get("y", -20), -80, 0, "Глаза"), "r": r, "ink": tint(eyes.get("ink", "#221815"), colours, "#221815") or "#221815",
+                       "white": optional("white"), "shine": eyes.get("shine", True) is not False, "box": bool(eyes.get("box")), "sweet": bool(eyes.get("sweet")),
+                       "glow": optional("glow"), "in": find(eyes["in"], out["parts"]) if eyes.get("in") is not None else None}
+        lid = soft(number, 0.0, eyes.get("lid", 0), 0, .8, "Глаза")
+        if lid:                                         # полуприкрытые веки: доля глаза и цвет
+            out["eyes"].update(lid=lid, shade=tint(eyes.get("shade"), colours, usual) or usual)
     mouth = raw.get("mouth")
-    if mouth:
-        mouth = table(mouth, "Рот")
-        out["mouth"] = {"x": number(mouth.get("x", 0), -30, 30, "Рот"), "y": number(mouth.get("y", -12), -80, 0, "Рот"), "w": number(mouth.get("w", 5.6), 1, 24, "Рот"),
-                        "ink": paint(mouth.get("ink", "#221815"), colours, "Рот"), "flat": bool(mouth.get("flat")), "line": number(mouth.get("line", 1.9), .8, 4, "Рот")}
+    if isinstance(mouth, dict):
+        sizes = {name: soft(number, value, mouth.get(name, value), low, high, "Рот") for name, value, low, high in
+                 (("x", 0.0, -30, 30), ("y", -12.0, -80, 0), ("w", 5.6, 1, 24), ("line", 1.9, .8, 4))}
+        out["mouth"] = {**sizes, "ink": tint(mouth.get("ink", "#221815"), colours, "#221815") or "#221815", "flat": bool(mouth.get("flat"))}
     cheeks = raw.get("cheeks")
-    if cheeks:
-        cheeks = table(cheeks, "Щёки")
-        out["cheeks"] = {"x": number(cheeks.get("x", 11), 2, 30, "Щёки"), "y": number(cheeks.get("y", -14.5), -80, 0, "Щёки"), "ink": paint(cheeks.get("ink"), colours, "Щёки")}
-    chute = table(raw.get("parachute"), "Парашют")
-    canvas = [paint(c, colours, "Парашют") for c in many(chute.get("colors"), 5, "Парашют")]
+    if isinstance(cheeks, dict):
+        ink = tint(cheeks.get("ink"), colours, "#F2766B")
+        if ink:
+            out["cheeks"] = {"x": soft(number, 11.0, cheeks.get("x", 11), 2, 30, "Щёки"), "y": soft(number, -14.5, cheeks.get("y", -14.5), -80, 0, "Щёки"), "ink": ink}
+    chute = raw.get("parachute") if isinstance(raw.get("parachute"), dict) else {}
+    canvas = [c for c in (tint(c, colours, "") for c in (chute.get("colors") if isinstance(chute.get("colors"), list) else [])[:5]) if c]
     out["parachute"] = {"colors": canvas or list(colours.values())[:3], "draw": figures(chute.get("draw"), colours, "Парашют"), "square": bool(chute.get("square"))}
-    acts = many(raw.get("acts"), 5, "Занятия")
-    if len(acts) != 5:
-        raise Bad(f"Нужно ровно пять занятий, а пришло {len(acts)}")
 
-    def play(one, name):
-        one = table(one, name)
-        act = {"name": words(one.get("name"), 26, name), "icon": road(one.get("icon"), f"{name}, значок"), "loop": number(one.get("loop", 2), .3, 20, name),
-               "mood": one.get("mood") if one.get("mood") in MOODS else "calm", "look": point(one["look"], name, 3) if one.get("look") else None, "parts": {}, "props": []}
-        for key, moves in list(table(one.get("parts"), name).items()):
-            if key != "hero" and key not in known:
-                raise Bad(f"{name}: двигает деталь «{str(key)[:24]}», а такой нет")
-            got = motion(table(moves, name), f"{name}, «{key}»")
+    def play(one, n):
+        name = f"Занятие {n}"
+        act = {"name": soft(words, name, one.get("name"), 26, name), "icon": soft(road, ICON, one.get("icon"), name), "loop": soft(number, 2.0, one.get("loop", 2), .3, 20, name),
+               "mood": one.get("mood") if one.get("mood") in MOODS else "calm", "look": soft(point, None, one["look"], name, 3) if one.get("look") else None, "parts": {}, "props": []}
+        for key, moves in (one.get("parts").items() if isinstance(one.get("parts"), dict) else ()):
+            key = "hero" if plain(key) in WHOLE else find(key, out["parts"])
+            got = motion(moves, name) if key else {}
             if got:
-                act["parts"][key] = got
-        for m, prop in enumerate(many(one.get("props"), MOST["props"], f"{name}, предметы"), 1):
-            prop = table(prop, name)
+                act["parts"][key] = {**act["parts"].get(key, {}), **got}
+        for m, prop in enumerate(listed(one.get("props"))[:MOST["props"]], 1):
             what = f"{name}, предмет {m}"
-            act["props"].append({"at": point(prop.get("at", [0, 0]), what), "back": bool(prop.get("back")), "in": prop.get("in") if prop.get("in") in known else None,
-                                 "draw": figures(prop.get("draw"), colours, what), "move": motion({**prop, **table(prop.get("move"), what)}, what)})
-        if not act["parts"] and not any(p["move"] for p in act["props"]):
-            raise Bad(f"{name} «{act['name']}» стоит на месте: нет ни одного движения")
+            move = prop.get("move") if isinstance(prop.get("move"), dict) else {}
+            draw = figures(prop.get("draw", prop.get("shapes")), colours, what)
+            if draw:
+                act["props"].append({"at": soft(point, [0.0, 0.0], prop.get("at", [0, 0]), what), "back": bool(prop.get("back")),
+                                     "in": find(prop["in"], out["parts"]) if prop.get("in") is not None else None, "draw": draw, "move": motion({**prop, **move}, what)})
         return act
-    out["acts"] = [play(one, f"Занятие {n}") for n, one in enumerate(acts, 1)]
-    if raw.get("slide"):                                # едет на пузе вместо долгой ходьбы
-        out["slide"] = play(raw["slide"], "Скольжение")
+
+    def moving(act):
+        return bool(act["parts"]) or any(p["move"] for p in act["props"])
+
+    def spare(n):
+        _, _, _, hero_ = SPARE[n]
+        return {"hero": motion(hero_, "Занятие")}
+    acts = [play(one, n) for n, one in enumerate(listed(raw.get("acts"), "name")[:12], 1)]
+    while len(acts) > 5:                                # лишние: сначала те, что стоят на месте
+        acts.pop(next((n for n, a in enumerate(acts) if not moving(a)), len(acts) - 1))
+    for n, act in enumerate(acts):
+        if not moving(act):
+            act["parts"] = spare(n)
+    own_acts = len(acts)
+    for n, (name, icon, mood, _) in enumerate(SPARE):
+        if len(acts) < 5 and name not in [a["name"] for a in acts]:
+            acts.append({"name": name, "icon": icon, "loop": 2.0, "mood": mood, "look": None, "parts": spare(n), "props": []})
+    out["acts"] = acts
+    if isinstance(raw.get("slide"), dict):              # едет на пузе вместо долгой ходьбы
+        slide = play(raw["slide"], 6)
+        if moving(slide):
+            out["slide"] = slide
     drawn = [f for part in (*out["parts"], *(p for a in (*out["acts"], *filter(None, [out.get("slide")])) for p in a["props"]), out["parachute"]) for f in part["draw"]]
     if len(drawn) > 420 or sum(len(f.get("path", "")) for f in drawn) > 90_000:
         raise Bad("Рисунок слишком сложный: сделай проще, хватит 10-20 деталей")
+    gaps = []                                           # заметная пропажа: говорим человеку, остальное чиним молча
+    if own_acts < 5:
+        gaps.append(f"получил только {own_acts} занятий из пяти, остальные добавил LOVI")
+    if lost > 3:
+        gaps.append("часть фигур не прочиталась")
+    if gaps:
+        out["_gaps"] = gaps
     return out
 
 
 def flaws(data):
     """Что некрасиво, хотя и читается: понятные слова для человека и ИИ."""
-    box, said = bounds(data), []
+    box, said = bounds(data), list(data.get("_gaps", ()))
     if box.bottom() < -4 and not data.get("legs") and data["gait"] != "glide":
         said.append("висит над полом")
     if box.bottom() > 5:
