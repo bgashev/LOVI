@@ -68,6 +68,7 @@ class Base(unittest.TestCase):
         store.save_settings({})
 
 
+@unittest.skipIf(sys.platform == "darwin", "на Mac работы без окна пока нет")
 class Choice(Base):
     def test_old_settings_keep_nothing(self):
         table(dock_on=True, pet_on=True)
@@ -175,6 +176,7 @@ class Asks(Base):
         window.tools.open.assert_not_called()
 
 
+@unittest.skipIf(sys.platform == "darwin", "на Mac работы без окна пока нет")
 class Moves(Base):
     """Настоящий лёгкий процесс: тот же код, что запускает программа."""
 

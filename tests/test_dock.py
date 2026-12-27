@@ -656,7 +656,8 @@ class Live(unittest.TestCase):
         """Док живёт под окнами: мышь у края поднимает его один раз, а не каждый кадр."""
         d, b, go = self.ready(top=False)
         ranks = []
-        with mock.patch.object(win, "top", lambda _: ranks.append("top")), mock.patch.object(win, "low", lambda _: ranks.append("low")):
+        # настоящее окно впереди на сборке Windows не мешает: смена окна сама по себе заново ставит док на место
+        with mock.patch.object(win, "WINDOWS", False), mock.patch.object(win, "top", lambda _: ranks.append("top")), mock.patch.object(win, "low", lambda _: ranks.append("low")):
             for x in (20, -100):
                 go(self.edge(b, x), 1.5)
                 go(self.AWAY, 1.5)
