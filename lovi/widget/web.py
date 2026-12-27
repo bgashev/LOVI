@@ -55,7 +55,8 @@ window.veil=()=>{w.className="veil";o.className=""};window.bare=()=>{w.className
 window.born=(c,n=0)=>{if(!f.dataset.up&&n<30)return setTimeout(()=>born(c,n+1),40);o.style.setProperty("--c",c);w.className="born";o.className="go";setTimeout(bare,1000)};</script>"""
 # линейка: размер страницы, самый мелкий и самый крупный текст, а ещё сколько строк и сколько «бед»:
 # обрезанный текст, вылезшие за край и наехавшие друг на друга кусочки
-RULER = """<script>addEventListener("load",()=>setTimeout(()=>{const d=document.documentElement,b=document.body,r=b.getBoundingClientRect(),W=innerWidth,H=innerHeight;let m=99,M=0,n=0,bad=0;const L=[],cut=[];
+# конечные анимации (выезд при появлении) доводим до конца, иначе замер ловит виджет на полпути
+RULER = """<script>addEventListener("load",()=>setTimeout(()=>{document.getAnimations().forEach(a=>{try{a.finish()}catch(e){}});const d=document.documentElement,b=document.body,r=b.getBoundingClientRect(),W=innerWidth,H=innerHeight;let m=99,M=0,n=0,bad=0;const L=[],cut=[];
 const t=document.createTreeWalker(b,4);while(t.nextNode()&&L.length<160){const p=t.currentNode.parentElement;if(!t.currentNode.data.trim()||!p||/SCRIPT|STYLE/.test(p.tagName))continue;const c=getComputedStyle(p);
 if(c.visibility=="hidden"||c.display=="none"||+c.opacity==0)continue;const g=document.createRange();g.selectNodeContents(t.currentNode);const q=g.getBoundingClientRect(),z=parseFloat(c.fontSize)||99;if(!q.width||!q.height)continue;
 m=Math.min(m,z);M=Math.max(M,z);n+=Math.max(1,Math.round(q.height/(z*1.25)));L.push([q,p]);if(p.scrollWidth>p.clientWidth+1&&p.clientWidth&&c.overflowX!="visible"){bad++;if(cut.length<4)cut.push(t.currentNode.data.trim().slice(0,60))}}
