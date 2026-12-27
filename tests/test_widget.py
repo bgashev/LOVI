@@ -15,7 +15,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 QCoreApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
 from lovi import widgets
 from lovi import mirror
-from lovi.widget import ask, desk, kinds, page, shelf
+from lovi.widget import ask, chat, desk, kinds, page, shelf
 
 widgets._still = False           # на серверах анимации выключены
 
@@ -426,6 +426,9 @@ class Own(unittest.TestCase):
         ruler.deleteLater()
 
     def test_answer_is_seen_in_clipboard(self):
+        chats = mock.patch.object(chat.Chat, "load")                  # настоящий сайт в проверке не открываем
+        chats.start()
+        self.addCleanup(chats.stop)
         (shelf.store.data_dir() / shelf.FILE).unlink(missing_ok=True)
         host = Host()
         box = QWidget(host)
@@ -441,6 +444,8 @@ class Own(unittest.TestCase):
             shop.idea.setText(words)
             self.assertEqual(shop.make.isEnabled(), good, words)
         host.activateWindow()
+        if os.environ.get("SHOT"):
+            one.grab().save(os.environ["SHOT"] + "start.png")
         shop.idea.setFocus()
         shop.idea.setText("")
         shop.idea.insertPlainText("сколько дней до моря")             # QTest кириллицу набирать не умеет
@@ -479,7 +484,7 @@ class Own(unittest.TestCase):
         for size in ((960, 660), (1500, 900)):
             one.setGeometry(0, 0, *size)
             spin(.2)
-            boxes = [w.geometry() for w in (shop.idea, shop.make, shop.wish, shop.mend)]
+            boxes = [w.geometry() for w in (shop.idea, shop.make, shop.wish, shop.mend) if not w.isHidden()]
             self.assertFalse(any(a.intersects(b) for n, a in enumerate(boxes) for b in boxes[n + 1:]))
             if shot:
                 one.grab().save(shot + f"{size[0]}.png")
