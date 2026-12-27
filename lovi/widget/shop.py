@@ -481,9 +481,9 @@ class Stage(QWidget):
     def paintEvent(self, _):
         p = painter(self)
         box, page = QRectF(self.rect()), self.shop.page
-        scene(p, box, page.clear_paper(), 22)
         if self.teaches and self.shop.step == 0:
             return satellite.stage(p, box, "widget", self.shop.idea.text())
+        scene(p, box, page.clear_paper(), 22)
         if self.teaches:
             which, t = self.shop.scene_now()
             veil = QPainterPath()

@@ -87,14 +87,14 @@ class Scene(QWidget):
 
     def paintEvent(self, _):
         p, box, forge = painter(self), QRectF(self.rect()), self.forge
+        if forge.hero is None and forge.step == 0 and not forge.bad:
+            return satellite.stage(p, box, "pet", forge.idea.text())
         self.ground(p, box)
         if forge.teaches:                                  # выбирает чат: показываем, что там делать
             veil = QPainterPath()
             veil.addRoundedRect(box, 22, 22)
             p.fillPath(veil, QColor(14, 12, 18, 120))
             return lesson.draw(p, box, *forge.scene_now())
-        if forge.hero is None and forge.step == 0 and not forge.bad:
-            return satellite.stage(p, box, "pet", forge.idea.text())
         k = min(4.2, box.height() / 118, box.width() / 150)
         foot = QPointF(box.center().x(), box.top() + box.height() * .5 + 31 * k)
         shade = QColor(0, 0, 0, 34)

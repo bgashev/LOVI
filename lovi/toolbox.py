@@ -3945,7 +3945,7 @@ class Toolbox(QWidget):
                 return True
         except Exception:
             return True   # не смогли проверить — не мешаем обычному полю
-        return any(os.path.isfile(p) for p in self.host.settings.get("llm_own", []))
+        return False
 
     def keyPressEvent(self, event):
         text = event.text()

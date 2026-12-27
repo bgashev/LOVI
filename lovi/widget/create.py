@@ -325,18 +325,18 @@ def button(p, box, kind, hot, dark):
     if kind == "widget":
         r, left = 18, box.left() + 14
         x = left + 2 * r + 13
-        text(p, QRectF(x, y - 23, box.right() - x - 8, 28), "Создать виджет", 18 if box.width() < 294 else 19, ink, 800, align=LEFT)
-        text(p, QRectF(x, y + 3, box.right() - x - 8, 20), "Опиши словами, ИИ соберёт", 12.5, second, 600, align=LEFT, elide=True)
+        text(p, QRectF(x, y - 20, box.right() - x - 8, 24), "Создать виджет", 16 if box.width() < 294 else 17, ink, 800, align=LEFT)
+        text(p, QRectF(x, y + 2, box.right() - x - 8, 17), "Опиши словами, ИИ соберёт", 11.5, second, 600, align=LEFT, elide=True)
     else:
         r = min(16, box.width() / 9)
-        p.setFont(face(17, 800))
+        p.setFont(face(15, 800))
         wide = p.fontMetrics().horizontalAdvance("Создать")
-        p.setFont(face(13, 700))
+        p.setFont(face(11.5, 700))
         wide = max(wide, p.fontMetrics().horizontalAdvance("персонажа"))
         left = box.center().x() - (2 * r + 9 + wide) / 2
         x = left + 2 * r + 9
-        text(p, QRectF(x, y - 21, wide + 8, 25), "Создать", 17, ink, 800, align=LEFT)
-        text(p, QRectF(x, y + 1, wide + 8, 19), "персонажа", 13, second, 700, align=LEFT)
+        text(p, QRectF(x, y - 18, wide + 8, 21), "Создать", 15, ink, 800, align=LEFT)
+        text(p, QRectF(x, y, wide + 8, 17), "персонажа", 11.5, second, 700, align=LEFT)
     p.save()
     p.translate(left + r, y)
     p.setPen(Qt.NoPen)

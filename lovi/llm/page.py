@@ -41,7 +41,7 @@ from . import notescard, notesjob
 from .. import convert
 from ..analysis import model as analysis_model, scoreview, words
 from ..analysis.score import engrave, musicxml
-from . import ctxring, fitness
+from . import ctxring
 from . import chatlook, docs, modelhint, office, recap, slash, widetable
 from .hints import Hint
 from .smooth import SmoothInput
@@ -157,6 +157,11 @@ def length_text(seconds):
 def size_text(gb):
     return f"{gb * 1000:.0f} МБ" if gb < 1 else f"{gb:g}".replace(".", ",") + " ГБ" \
         if gb == round(gb, 1) else f"{gb:.1f} ГБ".replace(".", ",")
+
+
+def heaviness(size):
+    """Сколько файлы занимают на диске, словами."""
+    return size_text(size / 1e9) if size >= 1e9 else f"{max(1, round(size / 1e6))} МБ"
 
 
 def poster(video):
@@ -1027,9 +1032,6 @@ class LlmPage(FullPage):
         self.consent.hide()
         settings = box.host.settings
         self.models = store.Store(settings.get("llm_folder") or None)
-        for key in media.RETIRED:   # модели рисования больше не нужны: освобождаем гигабайты
-            if self.models.place(key).exists():
-                self.models.remove(key)
         self.shelf = shelf.read(self.models.folder)  # список и метки с прошлой проверки
         catalog.overlay(self.shelf["list"])
         self.updating, self.asked_check = "", False
@@ -1056,8 +1058,8 @@ class LlmPage(FullPage):
         self.chat = self.fresh_chat()   # каждый запуск LOVI Studio начинается с нового пустого разговора
         self.online = False   # читаю страницу по ссылке
         self.offered = False
+        self.asking = None    # открытый вопрос «удали старые модели»
         self.model = settings.get("llm_model", "")
-        self.ocr = settings.get("ocr_model", "")
         self.image_model = settings.get("media_image", "")   # для фоторедактора
         self.think = False   # долгих раздумий перед ответом больше нет: отвечаем сразу
         self.reply = Work(self)
@@ -1297,7 +1299,7 @@ class LlmPage(FullPage):
         found = (media.find(key) or catalog.find(key)) if key else None
         if found:
             return found["name"]
-        return os.path.splitext(os.path.basename(key[5:]))[0] if key.startswith("file:") else ""
+        return ""
 
     def edge_state(self):
         """Для кромки панели: (кто, что делает, вид модели, занят, в интернете)."""
@@ -1583,10 +1585,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
 
     # --- модели ----------------------------------------------------------------------
     def ready_models(self):
-        found = [(m["key"], m["name"]) for m in catalog.models() if self.models.path(m["key"])]
-        own = self.box.host.settings.get("llm_own", [])
-        found += [("file:" + p, os.path.basename(p)) for p in own if os.path.isfile(p)]
-        return found
+        return [(m["key"], m["name"]) for m in catalog.models() if self.models.path(m["key"])]
 
     def ready(self, kind):
         if kind == "text":
@@ -1598,10 +1597,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
 
     def choose(self, key):
         kind = media.kind_of(key)
-        if media.is_ocr(key):
-            self.ocr = key
-            self.remember_setting("ocr_model", key)
-        elif kind:
+        if kind:
             self.image_model = key
             self.remember_setting("media_" + kind, key)
         else:
@@ -1620,36 +1616,19 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                          rate=m["rate"], weight=size_text(m["gb"]), new=m.get("new", False),
                          adult=m.get("adult", False))
                     for m in media.KINDS.get(kind, ())]
-        rows = [dict(key=m["key"], name=m["name"], tag=m["tag"], license=m["license"],
+        return [dict(key=m["key"], name=m["name"], tag=m["tag"], license=m["license"],
                      line=f"{size_text(m['gb'])} · {m['tag']}", about=m["about"],
                      tip="Умеет рассуждать перед ответом." if m["thinks"]
                          else "Отвечает сразу, без режима рассуждения.",
                      facts=(f"Вес ≈ {size_text(m['gb'])}",
                             f"Память от {catalog.memory_for(m['gb'])} ГБ"),
                      works=("Текст", "Код"),
-                     # у модели из свежего списка оценок нет: выдумывать их не будем
                      rate=tuple(zip(catalog.RATE_NAMES, catalog.RATES.get(m["key"], ()))),
-                     weight=size_text(catalog.disk(m)), new=m["key"] in catalog.NEW or m.get("new", False))
-                for m in catalog.models()
-                if m["key"] not in catalog.OLD or m["key"] == self.model
-                or self.models.path(m["key"]) or self.models.partial(m["key"])]
-        for key, name in self.ready_models():
-            if key.startswith("file:"):
-                rows.append(dict(key=key, name=name, tag="Своя модель", license="лицензия неизвестна",
-                                 line="свой файл", about="Файл с этого компьютера.",
-                                 tip="Что умеет, зависит от самой модели.", facts=(),
-                                 works=("Текст",), rate=(), weight="свой"))
-        rows += [dict(key=m["key"], name=m["name"], tag=m["tag"], license=m["license"],
-                      line=f"{size_text(m['gb'])} · {m['tag']}", about=m["about"], tip=m["tip"],
-                      facts=(f"Вес ≈ {size_text(m['gb'])}", f"Память от {m['ram']} ГБ"),
-                      works=("Картинка → текст",), rate=m["rate"], weight=size_text(m["gb"]),
-                      new=m.get("new", False), group="ocr")
-                 for m in media.OCR]
-        return rows
+                     weight=size_text(catalog.disk(m)), new=False)
+                for m in catalog.models()]
 
     def state(self, key):
         model = media.find(key) or catalog.find(key)
-        own = key.startswith("file:")
         have = bool(self.models.path(key))
         busy = self.loading == key
         retired = catalog.retired(key)
@@ -1667,11 +1646,10 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         else:
             mark = ""
         return dict(have=have, busy=busy, mark=mark, news=news.strip(), queued=key in self.queue,
-                    partial=0 if own else self.models.partial(key),
+                    partial=self.models.partial(key),
                     share=self.work.share if busy else 0.0, caption=self.stage if busy else "",
-                    chosen=(self.ocr == key) if media.is_ocr(key)
-                    else self.chosen(media.kind_of(key) or "text") == key,
-                    fit="" if own or not model else FIT[store.fit(model["gb"], self.ram)],
+                    chosen=self.chosen(media.kind_of(key) or "text") == key,
+                    fit="" if not model else FIT[store.fit(model["gb"], self.ram)],
                     best=key in (self.starter(), *(m["key"] for m in media.IMAGE[:1])))
 
     def toggle_models(self, kind):
@@ -1682,7 +1660,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
 
     def offer_models(self):
         """Первый заход без моделей: список открывается сам, а Esc уводит из инструмента."""
-        if self.quiet:
+        if self.quiet or self.models.legacy():   # сначала старые модели: скачаем после их удаления
             return
         key = self.starter()   # «из коробки»: нужная модель качается сама, ничего выбирать не надо
         if not self.models.path(key) and not self.work.running and not self.loading:
@@ -1886,7 +1864,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
 
     def remove_model(self, key):
         warning = "\n\nОсторожно: на сервере её больше нет, скачать снова не получится." \
-            if not key.startswith("file:") and self.state(key)["mark"] == shelf.GONE else ""
+            if self.state(key)["mark"] == shelf.GONE else ""
         sure.Ask(self.window(), "Удалить модель?",
                  "Файлы этой модели исчезнут с диска." + warning.replace("\n\nОсторожно: ", " Осторожно: "),
                  on_yes=lambda: self.drop_model(key))
@@ -1896,22 +1874,42 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             if self.reply.running:
                 return self.box.say("Модель сейчас отвечает")
             self.server.let_go()
-        if key.startswith("file:"):  # свой файл только убираем из списка, на диске он остаётся
-            own = [p for p in self.box.host.settings.get("llm_own", []) if p != key[5:]]
-            self.remember_setting("llm_own", own)
-        else:
-            self.models.remove(key)
+        self.models.remove(key)
         self.panel.build()
         self.sync()
 
-    def own_model(self):
-        path, _ = QFileDialog.getOpenFileName(self.window(), "Своя модель", "", "Модель (*.gguf)")
-        if not path:
+    # --- модели прошлых версий ---------------------------------------------------------
+    def check_legacy(self, trouble=""):
+        """Лежат модели прошлых версий: LOVI AI просит их удалить и без этого дальше не пускает.
+        Сами ничего не стираем: только по кнопке."""
+        if not self.isVisible() or self.asking is not None and isValid(self.asking) and not self.asking.isHidden():
             return
-        own = [p for p in self.box.host.settings.get("llm_own", []) if p != path]
-        self.remember_setting("llm_own", [path, *own][:8])
-        self.choose("file:" + path)
+        old = self.models.legacy()
+        if not old:
+            return
+        total = sum(size for _, _, size in old)
+        lines = [trouble] if trouble else []
+        lines += [f"{name} · {heaviness(size)}" for _, name, size in old[:4]]
+        if len(old) > 4:
+            lines.append(f"И ещё {len(old) - 4} · {heaviness(sum(size for _, _, size in old[4:]))}")
+        lines.append(f"Освободится {heaviness(total)} на диске")
+        if not self.ready_models() and not self.quiet:
+            lines.append(f"Потом LOVI скачает {self.starter_name()} · {self.starter_size()}")
         self.panel.hide()
+        self.asking = sure.Ask(self, "Удали старые модели" if len(old) > 1 else "Удали старую модель", lines,
+                               yes="Удалить", no="Выйти", on_yes=self.drop_legacy, on_no=self.box.back)
+
+    def drop_legacy(self):
+        for key, _, _ in self.models.legacy():
+            if self.server.uses(self.models.place(key)):
+                self.server.let_go()
+            self.models.remove(key)
+        if self.models.legacy():     # файл занят другой программой: просим ещё раз
+            return self.check_legacy("Не всё удалилось: перезапусти LOVI и попробуй снова")
+        self.sync()
+        self.box.say("Старые модели удалены")
+        if not self.ready_models():
+            self.offer_models()
 
     def choose_folder(self):
         if self.work.running or self.reply.running:
@@ -2730,6 +2728,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             call.mini.leave()
         super().showEvent(event)
         QTimer.singleShot(700, self, self.get_ready)   # после того как экран доехал
+        QTimer.singleShot(700, self, self.check_legacy)
 
     def hideEvent(self, event):
         if getattr(self, "chooser", None) is not None:
@@ -2995,66 +2994,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         code = self.CODE_ASK.search(question)
         if not images or not (code or self.OCR_ASK.search(question)):
             return False
-        key = self.ocr if self.models.path(self.ocr or "") else next(
-            (m["key"] for m in media.OCR if self.models.path(m["key"])), "")
-        if code or not key:   # QR и обычный текст читает быстрый движок, модель не нужна
-            self.screen_ask(question, images[0])
-            screentext.shared(self.box.host).read(images[0], self.screen_reply)
-            return True
-        if self.reply.running:
-            self.box.say("Дождись ответа или нажми «Стоп»")
-            return True
-        self.read_image(question, images[0], key)
+        self.screen_ask(question, images[0])     # читает быстрый движок, «Точнее» — LOVI AI с «глазом»
+        screentext.shared(self.box.host).read(images[0], self.screen_reply)
         return True
-
-    def read_image(self, question, image, key):
-        import base64
-        model = media.find(key)
-        path = self.models.path(key)
-        eyes = media.mmproj_of(path)
-        name = os.path.basename(image)
-        self.panel.hide()
-        if not self.chat["messages"]:
-            self.clean(self.feed)
-            self.feed.setAlignment(Qt.AlignTop)
-            self.chat["title"] = question.splitlines()[0][:60]
-        self.chat["messages"].append({"role": "user", "content": question, "shown": question,
-                                      "files": "📎 " + name, "paths": [image]})
-        self.place(Message("user", question, "", "📎 " + name))
-        self.input.clear()
-        self.attached, self.paths, self.loose = [], [], []
-        self.answer = self.place(Message("assistant"))
-        self.answer.live()
-        self.feed.setAlignment(self.answer, Qt.AlignLeft)
-        self.answer.wait.say(LOADING)
-        self.buffer = ["", ""]
-        self.stick = True
-        self.idle.stop()
-        server, emit = self.server, self.stream.piece.emit
-
-        def job(progress, cancelled):
-            server.cool()
-            server.start(path, progress, cancelled, mmproj=eyes)
-            progress(1.0, "Читаю картинку")
-            with open(image, "rb") as handle:
-                data = base64.b64encode(handle.read()).decode()
-            mime = "image/jpeg" if image.lower().endswith((".jpg", ".jpeg")) else \
-                "image/" + image.rsplit(".", 1)[-1].lower()
-            ask = model["prompt"] or "Transcribe all text in this image exactly as written."
-            messages = [{"role": "user", "content": [
-                {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{data}"}},
-                {"type": "text", "text": ask}]}]
-            result = server.chat(messages, False, emit, cancelled, temperature=0)
-            if cancelled():
-                raise Cancelled()
-            return (*result, [])
-
-        self.reply.start(job)
-        self.save_chats()
-        self.flush.setInterval(90)
-        self.flush.start()
-        self.status_line.setText("")
-        self.sync()
 
     # --- документы из разговора -------------------------------------------------------
     def last_answer(self):
@@ -4571,10 +4513,6 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             stats.track("tool.llm")
             if speed:
                 self.answer.speed.setText(f"{speed:.0f} токенов в секунду")
-                if self.model and len(text) > 120:   # короткий ответ скорости не показывает
-                    self.remember_setting(fitness.KEY, fitness.remember(
-                        self.box.host.settings.get(fitness.KEY), self.model, speed,
-                        getattr(self.server, "slow", False)))
         else:  # ответа нет: вопрос возвращаем в поле
             question = self.chat["messages"].pop() if self.chat["messages"] else None
             if question:

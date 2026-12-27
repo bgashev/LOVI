@@ -19,21 +19,21 @@ class FakeModels:
 class Plan(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
-        self.model = os.path.join(self.dir, "Qwen3.5-9B-Q4_K_M.gguf")
+        self.model = os.path.join(self.dir, "Qwen3.5-4B-Q4_K_M.gguf")
         open(self.model, "w").close()
         patcher = mock.patch.object(engine, "server_path", lambda: "/x/llama-server")
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def eyes(self, name="mmproj-Qwen3.5-9B-BF16.gguf"):
+    def eyes(self, name="mmproj-Qwen3.5-4B-BF16.gguf"):
         path = os.path.join(self.dir, name)
         open(path, "w").close()
         return path
 
     def test_smart_when_model_and_eyes_are_there(self):
         eyes = self.eyes()
-        way = smart.plan({"llm_model": "qwen35-9b"}, FakeModels({"qwen35-9b": self.model}))
-        self.assertEqual(way, ("smart", "qwen35-9b", self.model, eyes))
+        way = smart.plan({"llm_model": "qwen35-4b"}, FakeModels({"qwen35-4b": self.model}))
+        self.assertEqual(way, ("smart", "qwen35-4b", self.model, eyes))
 
     def test_no_model_reads_fast_with_hint(self):
         way = smart.plan({}, FakeModels({}))
@@ -41,12 +41,12 @@ class Plan(unittest.TestCase):
         self.assertIn("скачаешь LOVI AI", smart.hint(way[1]))
 
     def test_model_without_eyes_offers_download(self):
-        way = smart.plan({"llm_model": "qwen35-9b"}, FakeModels({"qwen35-9b": self.model}))
-        self.assertEqual(way[:3], ("fast", "eyes", "qwen35-9b"))
-        self.assertIn("0,9 ГБ", smart.hint("eyes", "qwen35-9b"))
+        way = smart.plan({"llm_model": "qwen35-4b"}, FakeModels({"qwen35-4b": self.model}))
+        self.assertEqual(way[:3], ("fast", "eyes", "qwen35-4b"))
+        self.assertIn("0,7 ГБ", smart.hint("eyes", "qwen35-4b"))
 
     def test_half_downloaded_eyes_do_not_count(self):
-        self.eyes("mmproj-Qwen3.5-9B-BF16.gguf.part")
+        self.eyes("mmproj-Qwen3.5-4B-BF16.gguf.part")
         self.assertEqual(engine.eyes_beside(self.model), "")
 
     def test_switched_off_and_no_engine(self):
@@ -57,9 +57,9 @@ class Plan(unittest.TestCase):
 
     def test_blind_choice_falls_back_to_seeing_model(self):
         eyes = self.eyes()
-        way = smart.plan({"llm_model": "r1-8b"},
-                         FakeModels({"r1-8b": "/other/r1.gguf", "qwen35-9b": self.model}))
-        self.assertEqual(way, ("smart", "qwen35-9b", self.model, eyes))
+        way = smart.plan({"llm_model": "qwen35-2b"},
+                         FakeModels({"qwen35-2b": "/other/2b.gguf", "qwen35-4b": self.model}))
+        self.assertEqual(way, ("smart", "qwen35-4b", self.model, eyes))
 
 
 class Clean(unittest.TestCase):
@@ -86,24 +86,23 @@ class Picture(unittest.TestCase):
 
 
 class Eyes(unittest.TestCase):
-    TREE = [{"type": "file", "path": "Qwen3.5-9B-Q4_K_M.gguf", "lfs": {"size": 5, "oid": "a"}},
-            {"type": "file", "path": "mmproj-Qwen3.5-9B-BF16.gguf", "lfs": {"size": 9, "oid": "b"}},
-            {"type": "file", "path": "mmproj-Qwen3.5-9B-Q8_0.gguf", "lfs": {"size": 4, "oid": "c"}}]
+    TREE = [{"type": "file", "path": "Qwen3.5-4B-Q4_K_M.gguf", "lfs": {"size": 5, "oid": "a"}},
+            {"type": "file", "path": "mmproj-Qwen3.5-4B-BF16.gguf", "lfs": {"size": 9, "oid": "b"}},
+            {"type": "file", "path": "mmproj-Qwen3.5-4B-Q8_0.gguf", "lfs": {"size": 4, "oid": "c"}}]
 
     def test_lightest_good_eyes_are_picked(self):
-        self.assertEqual(store.pick_eyes(self.TREE), ("mmproj-Qwen3.5-9B-Q8_0.gguf", 4, "c"))
+        self.assertEqual(store.pick_eyes(self.TREE), ("mmproj-Qwen3.5-4B-Q8_0.gguf", 4, "c"))
         self.assertIsNone(store.pick_eyes(self.TREE[:1]))
 
     def test_chat_model_downloads_with_eyes_last(self):
         with mock.patch.object(store, "remote_tree", lambda repo: self.TREE):
-            files = store.remote_files(catalog.find("qwen35-9b"))
+            files = store.remote_files(catalog.find("qwen35-4b"))
             self.assertEqual([f[0] for f in files],
-                             ["Qwen3.5-9B-Q4_K_M.gguf", "mmproj-Qwen3.5-9B-Q8_0.gguf"])
-            blind = store.remote_files({**catalog.find("qwen35-9b"), "key": "r1-8b"})
+                             ["Qwen3.5-4B-Q4_K_M.gguf", "mmproj-Qwen3.5-4B-Q8_0.gguf"])
+            blind = store.remote_files({**catalog.find("qwen35-4b"), "key": "qwen35-2b"})
             self.assertEqual(len(blind), 1)
 
     def test_weights_include_eyes(self):
-        self.assertEqual(catalog.find("qwen35-9b")["gb"], 6.5)
         self.assertEqual(catalog.find("qwen35-4b")["gb"], 3.4)
 
 

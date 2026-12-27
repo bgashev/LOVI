@@ -25,9 +25,9 @@ class Ask(QWidget):
 
     W, PAD, FACE = 420, 26, 72
 
-    def __init__(self, host, title, text, yes="Удалить", no="Оставить", on_yes=None, danger=True, high=0):
+    def __init__(self, host, title, text, yes="Удалить", no="Оставить", on_yes=None, danger=True, high=0, on_no=None):
         super().__init__(host)
-        self.on_yes, self.danger = on_yes, danger
+        self.on_yes, self.on_no, self.danger = on_yes, on_no, danger
         self.title, self.labels = title, (no, yes)
         self.text, self.lines = (text, []) if isinstance(text, str) else ("", [line for line in text if line])
         self.glyph = "art:bin" if danger else "art:ask"
@@ -153,5 +153,6 @@ class Ask(QWidget):
         self.parent().removeEventFilter(self)
         self.hide()
         self.deleteLater()
-        if yes and self.on_yes:
-            self.on_yes()
+        then = self.on_yes if yes else self.on_no
+        if then:
+            then()
