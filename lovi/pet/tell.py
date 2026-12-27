@@ -82,6 +82,15 @@ The user wants exactly THEIR character, not something roughly like it.
 - Eyes, mouth and cheeks are still drawn by the app: match their place, size and colour, and add what is special around them (a scar, a mask, a ring, brows) as parts with "clean": true.
 - Do not use the ready figure below if it cannot carry the described look: draw freely.
 
+OBJECTS (when the request is a thing, not a living creature: a drink can, a cup, a gadget, a car, food, a tool, furniture)
+- Draw THAT thing, so it is named correctly at first glance. It stays an object: no animal ears, no tail, no big head, never use "figure". The cuteness rules below do not apply to its shape.
+- Start from the real silhouette and the real height-to-width ratio (a tall slim can is about 2.4 times taller than wide, so about 48 high and 20 wide). Do not squash it into a ball.
+- Then the parts that make it that thing: for a can the narrower neck, the metal lid with its rim and pull tab, the bottom rim, the label area, a vertical highlight. The same way for any other object.
+- Colours exactly as asked. A white object stays white: give it a thin grey contour and a soft shade on one side, so it reads on a light wallpaper.
+- A face only if the request asks for one; small legs and arms only if they do not break the silhouette. Without legs use "gait": "hop" or "glide".
+- The activities are what this object can do (fizz, open with a pop, tip over and roll, shake, sparkle), with "hero" moves and props.
+- Never copy a brand logo or brand lettering: keep the shape, colours and layout and put a simple mark of your own where the logo would be.
+
 CONCEPT FIRST (think silently, do not print it)
 1. Who is this, in one sentence? Give it a clear temper: that temper decides the pose, the face and every activity.
 2. Find a silhouette that is recognisable when filled with one flat colour. One bold feature (horns, a huge hat, a long neck, a missing side) beats ten small details when you invent the character yourself; for a described one LIKENESS wins.
