@@ -72,8 +72,8 @@ class Steps:
         self.idea.setGeometry(18, round(top) + 50, wide, tall)
         self.make.setGeometry(18, round(top) + 50 + tall + 68, wide, 46)
         self.muse.setText("")
-        self.muse.setMinimumWidth(44)
-        self.muse.setGeometry(18 + wide - 52, round(top) + 50 + tall - 46, 46, 40)
+        self.muse.setFixedSize(40, 40)          # свой размер: с высотой кнопки по умолчанию кость накрывала рамку поля
+        self.muse.move(18 + wide - 47, round(top) + 50 + tall - 47)
         for item in (self.idea, self.make, self.muse):
             item.setVisible(self.step == 0)
         self.muse.raise_()

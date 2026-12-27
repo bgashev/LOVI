@@ -17,6 +17,7 @@ from ..voiceparts import cool
 from ..widgets import T
 
 HEAD, ROUND = 46, 26
+ZOOM = .85                     # окно узкое: страницу чата показываем чуть мельче
 _profile = None
 
 
@@ -85,7 +86,8 @@ class Chat(QWidget):
         self.listen()
 
     def listen(self, *_):
-        """Клавиши получает внутренний виджет страницы, а он может смениться при переходе."""
+        """Клавиши получает внутренний виджет страницы, а он может смениться при переходе. Масштаб при переходе тоже сбивается."""
+        self.view.setZoomFactor(ZOOM)
         inner = self.view.focusProxy()
         if inner is not None and inner is not self.keys:
             self.keys = inner
