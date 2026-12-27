@@ -12,7 +12,7 @@ from PySide6.QtCore import QObject, Signal
 from ..dictate import typer
 from . import spell, system
 from .short import match, typed
-from .spell import correct, flip, judge, look_back, often, plain, stranger, tongue, typo  # noqa: F401  отсюда их берут страница и проверки
+from .spell import correct, flip, judge, look_back, often, plain, tongue, typo, worth  # noqa: F401  отсюда их берут страница и проверки
 
 SKIP = ("windowsterminal", "cmd", "powershell", "pwsh", "conhost", "code", "pycharm", "idea", "devenv", "sublime_text", "putty", "mstsc", "keepass", "bitwarden", "1password", "notepad++")
 VAULTS = ("keepass", "bitwarden", "1password", "lastpass")    # здесь молчат и сокращения
@@ -145,7 +145,8 @@ class Guard(QObject):
     fixed = Signal(str, str)            # было, стало
     bare = Signal(str, str)             # исправили без накладки: показать каплю
     grown = Signal(str)                 # развернули сокращение
-    spared = Signal(str)                # человек вернул слово: больше не трогаем
+    returned = Signal(str)              # человек вернул слово клавишей Backspace
+    spared = Signal(str)                # вернул то же слово второй раз: запоминаем, больше не трогаем
     learned = Signal(str)               # незнакомое слово набрали трижды: похоже, оно своё
     TWICE, USUAL = .35, 3               # секунд между двумя Shift; сколько раз набрать слово, чтобы оно стало своим
     ENDS = {0x20: " ", 0x0D: "\n", 0x09: "\t"}
@@ -164,6 +165,7 @@ class Guard(QObject):
         self.line, self.turn = [], None   # все слова с начала фразы, как они на экране; что сейчас переворачиваем
         self.flipkey, self.typos, self.learn = "shift", False, False
         self.apps, self.mode, self.seen = {}, "", {}               # программа → off или calm; незнакомые слова только в памяти
+        self.undone, self.again = set(), False      # что уже раз вернули; пишут ли заново уже сосчитанное слово
         self.choose, self.tapped, self.clean = None, 0.0, False    # кто перевернёт выделенное; когда отпустили Shift; был ли он один
         self.jobs = queue.Queue()
         self.layout, self.short, self.expand = True, [], None       # чинить ли раскладку; сокращения и кто их вставляет
@@ -260,6 +262,7 @@ class Guard(QObject):
         """Слово кончилось. True — есть что исправить, клавишу придержать."""
         word, self.word = self.word, ""
         loose, self.loose = self.loose, False
+        again, self.again = self.again, False
         if sign == " " and word:
             self.line = [*self.line, word][-40:]
         elif sign != " ":
@@ -287,7 +290,7 @@ class Guard(QObject):
             fixed = typo(word, self.kazakh)
             made, trail = (fixed, False) if fixed else None, [] if fixed else trail
         if not made:
-            if self.learn and not loose and sign == " " and self.known is not None and self.known[1]:
+            if self.learn and not loose and not again and sign == " " and self.known is not None and self.known[1]:
                 self.meet(word)
             return False
         self.jobs.put(("fix", word, made, trail, sign, window))
@@ -295,7 +298,7 @@ class Guard(QObject):
 
     def meet(self, word):
         """Незнакомое слово. На диск не пишем ничего: третий раз — и оно уходит в белый список, где его видно."""
-        low = stranger(word)
+        low = worth(word)
         if not low or low in self.leave:
             return
         self.seen[low] = self.seen.get(low, 0) + 1
@@ -309,6 +312,7 @@ class Guard(QObject):
     def forget(self):
         """Курсор в другом месте: что перед ним, больше не знаем."""
         self.word, self.last, self.trail, self.line, self.turn, self.loose = "", None, [], [], None, True
+        self.again = False
 
     def listen(self):
         from ctypes import wintypes
@@ -396,6 +400,7 @@ class Guard(QObject):
                 self.trail, self.line = [], [*self.line[:-len(now.split())], *was.split()]
             elif not self.word and self.line:           # стёрли пробел: снова пишут прошлое слово, а не новое
                 self.word, self.line, self.trail = self.line[-1] + " ", self.line[:-1], self.trail[:-1]
+                self.again = True
             elif not self.word:                         # стирают то, чего мы не видели
                 self.trail, self.loose = [], True
             self.turn = None
@@ -512,11 +517,18 @@ class Guard(QObject):
         self.grow(*job)
 
     def do_back(self, was, now, end):
-        """Backspace сразу после правки: вернуть как было и больше эти слова не трогать."""
+        """Backspace сразу после правки: вернуть как было. В белый список слово идёт только со второго раза: один Backspace
+        часто значит «хочу поставить запятую», и так в список набирались опечатки."""
         for one in was.split():
             if any(c.isalpha() for c in one):
-                self.leave.add(plain(one))
-                self.spared.emit(plain(one))
+                low = plain(one)
+                self.returned.emit(low)
+                if low in self.undone and len(low) > 1:
+                    self.undone.discard(low)
+                    self.leave.add(low)
+                    self.spared.emit(low)
+                else:
+                    self.undone.add(low)
         self.board.erase(len(now))                      # пробел человек стёр сам
         time.sleep(.01)
         self.board.put(was + end)

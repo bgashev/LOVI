@@ -136,6 +136,7 @@ class White(QWidget):
     def __init__(self):
         super().__init__()
         self.words, self.boxes, self.over, self.fresh, self.t = [], [], None, set(), 1.0
+        self.odd = {}                   # слово → почему похоже на мусор
         self.setMouseTracking(True)
 
     def show_words(self, words):
@@ -176,6 +177,9 @@ class White(QWidget):
             self.setCursor(Qt.PointingHandCursor if over else Qt.ArrowCursor)
             self.setToolTip(f"Снова исправлять «{over}»" if over else "")
             self.update()
+        if not over:
+            word = next((w for w, b in zip(self.words, self.boxes) if b.contains(at)), None)
+            self.setToolTip(f"Похоже на мусор: {self.odd[word]}" if word in self.odd else "")
 
     def leaveEvent(self, _):
         self.over = None
@@ -194,7 +198,7 @@ class White(QWidget):
             p.setPen(QColor(T["mu"]))
             p.setFont(face(13, 500))
             p.drawText(QRectF(0, 4, self.width(), self.height()), Qt.AlignLeft | Qt.AlignTop | Qt.TextWordWrap,
-                       "Пока пусто. Впиши слово выше или верни исправленное клавишей Backspace: оно ляжет сюда само.")
+                       "Пока пусто. Впиши слово выше или дважды верни исправленное клавишей Backspace: оно ляжет сюда само.")
             return
         for word, box in zip(self.words, self.boxes):
             p.save()
@@ -205,6 +209,11 @@ class White(QWidget):
             p.setPen(Qt.NoPen)
             p.setBrush(cool())
             p.drawRoundedRect(box, 19, 19)
+            if word in self.odd:                             # предлагаем убрать: пунктир, но слово пока на месте
+                p.setPen(QPen(QColor(T["ac"]), 1.4, Qt.DashLine))
+                p.setBrush(blend(cool(), T["ac"], .14))
+                p.drawRoundedRect(box.adjusted(.7, .7, -.7, -.7), 18.3, 18.3)
+                p.setPen(Qt.NoPen)
             text(p, box.adjusted(16, 0, -36, 0), word, 13.5, T["fg"], 600, align=LEFT, elide=True)
             hot, spot = word == self.over, self.cross(box)
             if hot:
@@ -349,7 +358,7 @@ class Offer(QWidget):
         p.setFont(face(13.5, 500))
         p.setPen(QColor(T["mu"]))
         p.drawText(QRectF(24, 58, box.width() - 48, box.height() - 130), Qt.AlignLeft | Qt.AlignTop | Qt.TextWordWrap,
-                   "Имена, бренды и термины, которые ты часто пишешь, сами попадут в белый список, и я перестану их трогать. Записываю только такие незнакомые слова, и только после третьего раза. Пароли не вижу, в сеть ничего не уходит.")
+                   "Имена, бренды и термины, которые ты часто пишешь, сами попадут в белый список, и я перестану их трогать. Записываю только такие незнакомые слова, и только после третьего раза. Опечатки не запоминаю. Пароли не вижу, в сеть ничего не уходит.")
 
 
 class Kinds(QWidget):
@@ -476,6 +485,11 @@ class FixPage(QWidget):
         self.white.dropped.connect(lambda word: self.service.keep_white([w for w in self.service.white if w != word]))
         self.area = scroller(self.white, self)
         self.area.viewport().setGraphicsEffect(Edges(self.area, 40))
+        self.sweep = Flat("Убрать", "x", True, self.clean, 34)
+        self.stay = Flat("Оставить", "", False, self.forgive, 34)
+        for item in (self.sweep, self.stay):
+            item.setParent(self)
+            item.hide()
         self.apps = Apps()
         self.apps.dropped.connect(lambda name: self.service.keep_apps({k: v for k, v in self.service.apps.items() if k != name}))
         self.apps.turned.connect(self.turn_app)
@@ -533,14 +547,28 @@ class FixPage(QWidget):
             item.setGeometry(PAD, round(smart.top()) + 12 + n * 62, wide, 58)
         self.keys.move(round(smart.right()) - PAD - self.keys.width(), round(smart.top()) + 154)
         x, wide = round(white.left()) + 22, round(white.width()) - 44
+        low = self.tidy_room()
         self.lists.move(x, round(white.top()) + 18)
         y = round(white.top()) + 104
         self.plus.move(x + wide - self.plus.width(), y)
         self.word.setGeometry(x, y, wide - self.plus.width() - 8, 46)
         self.more.move(x, y)
         self.kind_area.setGeometry(x, y, wide + 12, max(30, round(white.bottom()) - 14 - y))
-        for area in (self.area, self.app_area):
-            area.setGeometry(x, y + 60, wide + 12, max(30, round(white.bottom()) - 14 - y - 60))
+        self.stay.move(x + wide - self.stay.width(), y + 58)
+        self.sweep.move(self.stay.x() - 8 - self.sweep.width(), y + 58)
+        for area, more in ((self.area, low), (self.app_area, 0)):
+            area.setGeometry(x, y + 60 + more, wide + 12, max(30, round(white.bottom()) - 14 - y - 60 - more))
+
+    def tidy_room(self):
+        """Сколько места занимает строка «похоже на мусор»."""
+        return 46 if self.white.odd else 0
+
+    def clean(self):
+        """Человек нажал «Убрать»: только отмеченные."""
+        self.service.keep_white([w for w in self.service.white if w not in self.white.odd])
+
+    def forgive(self):
+        self.service.keep_mine(list(self.white.odd))
 
     # --- дела ---
     def swap(self, where):
@@ -548,6 +576,8 @@ class FixPage(QWidget):
         words = where == "words"
         for item in (self.word, self.plus, self.area):
             item.setVisible(words)
+        for item in (self.sweep, self.stay):
+            item.setVisible(words and bool(self.white.odd))
         for item in (self.more, self.app_area):
             item.setVisible(where == "apps")
         self.kind_area.setVisible(where == "show")
@@ -572,7 +602,16 @@ class FixPage(QWidget):
         if self.switch.isChecked() != on:
             self.switch.setChecked(on)
         self.roll.set_on(on)
-        words = self.service.white
+        words, odd = self.service.white, self.service.suspects()
+        if odd != self.white.odd:
+            self.white.odd = odd
+            self.sweep.setText(f"Убрать {len(odd)}")
+            self.sweep.setFixedWidth(self.sweep.needs(self.sweep.text()))
+            for item in (self.sweep, self.stay):
+                item.setVisible(bool(odd) and getattr(self, "where", "words") == "words")
+            if self.width() > 0:
+                self.resizeEvent(None)
+            self.white.update()
         if words != self.white.words:
             self.white.show_words(words)
         apps = self.service.apps
@@ -593,6 +632,7 @@ class FixPage(QWidget):
         if not words:
             return self.word.setFocus()
         self.word.setText("")
+        self.service.keep_mine(words)
         self.service.keep_white([*words, *self.service.white])
 
     # --- программы ---
@@ -669,7 +709,7 @@ class FixPage(QWidget):
         text(p, QRectF(PAD, 58, room - 90, 20), "Слово исправится само: на пробеле или перед Enter" if system.WINDOWS or not system.MAC else "Пока работает только на Windows", 13, T["mu"], 500, align=LEFT, elide=True)
         y = main.bottom() - 42
         art.sign(p, "undo", QRectF(PAD + 6, y + 2, 16, 16), T["mu"])
-        text(p, QRectF(PAD + 30, y, room - 30, 20), "Исправил зря? Backspace сразу после вернёт слово и запомнит его", 12.5, T["mu"], 500, align=LEFT, elide=True)
+        text(p, QRectF(PAD + 30, y, room - 30, 20), "Исправил зря? Backspace вернёт слово, а со второго раза запомнит", 12.5, T["mu"], 500, align=LEFT, elide=True)
         box = cards["smart"]
         plate = QRectF(PAD, box.top() + 156, 34, 34)
         p.setPen(Qt.NoPen)
@@ -687,6 +727,9 @@ class FixPage(QWidget):
         text(p, QRectF(x, box.center().y() - 21, box.right() - x - 16, 21), "исправил сегодня", 14, T["fg"], 700, align=LEFT, elide=True)
         text(p, QRectF(x, box.center().y() + 1, box.right() - x - 16, 19), f"За всё время: {whole}", 12.5, T["mu"], 500, align=LEFT, elide=True)
         box = cards["white"]
+        if self.where == "words" and self.white.odd:
+            room = self.sweep.x() - box.left() - 22 - 10
+            text(p, QRectF(box.left() + 22, self.sweep.y(), room, self.sweep.height()), "Похоже на мусор", 13.5, T["fg"], 700, align=LEFT, elide=True)
         mine = {"words": self.white.words, "apps": self.apps.words, "show": []}[self.where]
         if mine and self.lists.geometry().right() < box.right() - 70:
             text(p, QRectF(box.right() - 82, box.top() + 23, 60, 28), str(len(mine)), 15, T["mu"], 700, align=Qt.AlignRight | Qt.AlignVCenter)

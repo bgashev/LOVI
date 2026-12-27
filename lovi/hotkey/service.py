@@ -433,9 +433,29 @@ class Service(QObject):
         self.changed.emit()
 
     def spare(self, word):
-        """Вернули слово клавишей Backspace: в белый список, и из счёта долой."""
-        self.count(-1)
+        """Слово вернули клавишей Backspace уже второй раз: в белый список."""
         self.keep_white([word, *self.white])
+
+    @property
+    def mine(self):
+        """Слова, которые человек вписал сам или решил оставить: их убрать не предлагаем."""
+        return {str(w) for w in self.host.settings.get("layout_mine") or []}
+
+    def keep_mine(self, words):
+        from .guard import plain
+        self.host.settings["layout_mine"] = sorted(self.mine | {plain(w) for w in words if plain(w)})[-400:]
+        store.save_settings(self.host.settings)
+        self.changed.emit()
+
+    def suspects(self):
+        """{слово из белого списка: почему оно похоже на мусор}. Только предлагаем: сами не стираем."""
+        words = self.white
+        if not words:
+            return {}
+        from .guard import plain
+        from .spell import junk
+        mine = self.mine
+        return {w: why for w in words if plain(w) not in mine and (why := junk(w))}
 
     def counted(self):
         """(сегодня, всего) — сколько слов исправили."""
@@ -464,6 +484,7 @@ class Service(QObject):
             self.layout.bare.connect(self.drip)
             self.layout.fixed.connect(lambda was, _: self.count(len(was.split())))
             self.layout.spared.connect(self.spare)
+            self.layout.returned.connect(lambda _: self.count(-1))
             from .guard import plain
             self.layout.leave = {plain(w) for w in self.white}
             self.layout.expand, self.layout.choose = self.expand, self.flip_chosen
