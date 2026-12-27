@@ -19,9 +19,10 @@ from ..voiceparts import Marked, cool
 from ..widget import lesson
 from ..widget import satellite
 from ..widget.shop import Muse, Wide, Wish, scene
-from ..widget.steps import Steps
+from ..widget.steps import Half, Steps
 from ..widgets import T, animate, reduced_motion
 from .. import mirror
+from ..clip import Toggle
 from . import body, builds, dream, faces, kin, looks, own, tell
 
 GAP = 14
@@ -200,9 +201,12 @@ class Forge(Steps, QWidget):
         self.make = Wide("Создать персонажа", "ai", True, self.copy_task)
         self.dream, self.writing = dream.Dream(), None
         self.muse = Muse(self.invent)
-        self.again = Flat("Задание ещё раз", "copy", slot=self.copy_again, high=34)
+        self.free = Toggle("Полная свобода ИИ", "Как в оригинале, без стиля LOVI")
+        self.free.setParent(self)
+        self.extra = self.free.height() + 10
+        self.again = Half("Задание ещё раз", "copy", -1, self.copy_again)
         self.again.setParent(self)
-        self.hand = Flat("Вставить вручную", "code", slot=self.flip_raw, high=34)
+        self.hand = Half("Вставить вручную", "code", 1, self.flip_raw)
         self.hand.setParent(self)
         self.muse.setParent(self)
         self.idea.taken.connect(lambda: self.hush())
@@ -268,6 +272,12 @@ class Forge(Steps, QWidget):
         self.sync()
 
     # Steps зовёт «сырым» открытое поле для ручной вставки; у персонажа raw — принятые слова
+    def lay_start(self):
+        super().lay_start()
+        self.free.setFixedWidth(self.left - 36)
+        self.free.move(18, self.idea.geometry().bottom() + 66)
+        self.free.setVisible(self.step == 0)
+
     def chat_chips(self):
         return {} if self.raw_open else super().chat_chips()
 
@@ -319,11 +329,8 @@ class Forge(Steps, QWidget):
         put = lambda item, on, box: item.setVisible(on and fits(item, box))
         self.lay_start()
         low = round(chat.bottom()) - 18
-        self.paste.setGeometry(18, low - 46, l - 36, 46)
-        edge = 18 if self.again.width() + self.hand.width() + 44 <= l else 8      # в узком окне кнопки не налезают
-        self.again.move(edge, low - 90)
-        self.hand.move(l - edge - self.hand.width(), low - 90)
-        self.code.setGeometry(18, round(chat.top()) + 68, l - 36, max(40, low - round(chat.top()) - 168))
+        self.lay_answer(low)
+        self.code.setGeometry(18, round(chat.top()) + 68, l - 36, max(40, low - round(chat.top()) - 172))
         for item, on in ((self.paste, True), (self.again, True), (self.hand, True), (self.code, self.raw_open or bool(self.bad))):
             put(item, self.step == 1 and on, chat)
         low = round(last.bottom()) - 18
@@ -353,13 +360,13 @@ class Forge(Steps, QWidget):
         self.fond.setVisible(self.data is not None)
         right = self.scene.x() + self.scene.width() - 12
         for item, name in ((self.faces, "face"), (self.builds, "build")):       # в углу предпросмотра: видно сразу, что изменилось
-            item.setVisible(good)
+            item.setVisible(good and not self.data.get("free"))
             item.move(right - item.width(), self.scene.y() + 12)
             item.raise_()
             right -= item.width() + 8
             if item.key() != self.room.kept[name]:
                 item.select(self.room.kept[name])
-        self.place_chat((self.scene, self.fond, self.faces, self.builds, self.go, self.fix, self.show_ai))
+        self.keep_time()
         self.update()
         self.scene.update()
 
@@ -445,17 +452,29 @@ class Forge(Steps, QWidget):
         self.sent = words
         QGuiApplication.clipboard().setText(words)
 
+    def have_code(self):
+        """Ответ получен заранее: берём из буфера, а если там другое — открываем пустое поле."""
+        self.hush()
+        self.edits, self.asked, self.bad, words = "", "", "", QGuiApplication.clipboard().text()
+        self.open_step(1)
+        if own.looks_like(words) and not tell.ours(words):
+            return self.paste_code()
+        if not self.raw_open:
+            self.flip_raw()
+        self.code.clear()
+        self.code.setFocus()
+
     def copy_task(self):
         self.hush()
         if not self.make.isEnabled():
             return self.idea.setFocus()
         self.edits, self.raw_open, self.bad = "", False, ""
-        self.send(tell.rules(self.idea.text()))
+        self.send(tell.rules(self.idea.text(), self.free.isChecked()))
         self.open_step(1)
         self.show_chat(self.ai)
 
     def copy_again(self):
-        self.send(tell.rules(self.idea.text()))
+        self.send(tell.rules(self.idea.text(), self.free.isChecked()))
         self.again.setText("Скопировано")
         QTimer.singleShot(1800, self.again, lambda: (self.again.setText("Задание ещё раз"), self.sync()))
         self.sync()
@@ -474,7 +493,7 @@ class Forge(Steps, QWidget):
         self.mend.tell("Скопировано: вставь в чат, ответ подхвачу")
 
     def copy_fix(self):
-        self.carry(tell.mend(tell.pack(self.data) if self.data else self.raw, self.bad or ", ".join(self.faults)))
+        self.carry(tell.mend(tell.pack(self.data) if self.data else self.raw, self.bad or ", ".join(self.faults), self.free.isChecked()))
         self.fix.setText("Скопировано")
         self.fix.icon_name = "ok"
         QTimer.singleShot(2600, self.fix, lambda: (self.fix.setText("Переделать через ИИ"), setattr(self.fix, "icon_name", "copy"), self.sync()))
@@ -573,11 +592,14 @@ class Forge(Steps, QWidget):
             return
         self.raw, self.bad, self.faults, self.data, self.hero = words, "", [], None, None
         try:
-            self.open(own.read(words))
+            data = own.read(words)
+            if self.free.isChecked():
+                data["free"] = True
+            self.open(data)
             self.raw_open = False
             self.open_step(2)
         except kin.Bad as error:
-            self.bad, self.talk = str(error), False
+            self.bad = str(error)
             self.open_step(1)
         self.sniff()
         self.sync()
@@ -593,6 +615,7 @@ class Forge(Steps, QWidget):
         """Готовый свой персонаж: открыть, чтобы поправить словами."""
         one = next(h for h in own.mine() if h.key == key)
         self.edits, self.bad = key, ""
+        self.free.setChecked(bool(one.data.get("free")))
         self.raw = tell.pack(one.data)
         self.clock.stop()
         self.code.blockSignals(True)
@@ -690,6 +713,10 @@ class Forge(Steps, QWidget):
         area = QRectF(18, top + 56, self.left - 36, self.wish.y() - 12 - top - 56)
         if area.height() < 56:
             return
+        if self.data.get("free"):
+            self.styles.clear()
+            text(p, QRectF(area.left(), area.top(), area.width(), 20), "Нарисовано ИИ как есть", 13, T["fg"], 700, align=LEFT)
+            return text(p, QRectF(area.left(), area.top() + 22, area.width(), 18), "Стиль, лицо и сложение не меняются", 12, T["mu"], 500, align=LEFT, elide=True)
         many = len(looks.LOOKS)
         size = min((area.width() - 6 * (many - 1)) / many, area.height() - 20)
         self.styles.clear()

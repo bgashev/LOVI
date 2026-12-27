@@ -1,6 +1,7 @@
-"""Спутник: пока чат открыт справа, слева набросок того, кто появится, и одна подсказка, что сделать сейчас."""
+"""Спутник: пока человек в чате ИИ, слева набросок того, кто появится, и одна подсказка, что сделать сейчас."""
 import math
 import re
+import sys
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QBrush, QColor, QPainterPath, QPen, QRadialGradient
@@ -9,11 +10,11 @@ from ..hotkey import art
 from ..studio import text
 from ..voiceparts import cool
 from ..widgets import T
-from . import chat
 
 # цвет наброска берём из описания: «красный глаз» — красный
 HUES = ((r"красн|алый|огн", "#F0503C"), (r"син|голуб|мор|вод", "#3E8EF7"), (r"зел|трав|лес", "#46A758"), (r"фиол|сирен|ночь|сова", "#8E6FD8"),
         (r"ж[её]лт|золот|солн", "#E9A916"), (r"роз", "#F27BAA"), (r"ч[её]рн|т[её]мн|ниндз", "#6B5FA8"))
+PASTE = "⌘" if sys.platform == "darwin" else "Ctrl"
 
 
 def tint(words):
@@ -117,7 +118,7 @@ def bubble(p, box, phase, note, t):
     p.drawPath(nose)
     cx, top = box.center().x(), box.top() + 16
     if phase == "paste":
-        keys(p, cx, top, (chat.PASTE, "V", "⏎"), t)
+        keys(p, cx, top, (PASTE, "V", "⏎"), t)
         rows = ["Вставь в чат и отправь", note]
     else:
         pill = QRectF(cx - 74, top, 148, 40)

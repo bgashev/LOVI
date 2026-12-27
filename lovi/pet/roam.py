@@ -304,10 +304,11 @@ class Roam(QWidget):
         m = self.mind
         sign = lambda name: lambda p, box, ink: art.sign(p, name, box, ink)
         step = lambda table, now: table[(table.index(now) + 1) % len(table)]
+        free = bool((body.HEROES[m.hero].data or {}).get("free"))
         rows = [("Другой персонаж", lambda: self.desk.pet_set(who=step([h.key for h in body.HEROES], self.state["who"])), sign("tab:pet")),
-                ("Другой стиль", lambda: self.desk.pet_set(look=step([k for k, _ in looks.LOOKS], self.state["look"])), sign("look:" + self.state["look"])),
-                ("Другое лицо", lambda: self.desk.pet_set(face=step([k for k, _ in faces.KINDS], self.state["face"])), sign("face:" + self.state["face"])),
-                *([("Другое телосложение", lambda: self.desk.pet_set(build=step([k for k, _ in builds.NAMES], self.state["build"])), sign("build:" + self.state["build"]))] if body.HEROES[self.mind.hero].data else []),
+                *([] if free else [("Другой стиль", lambda: self.desk.pet_set(look=step([k for k, _ in looks.LOOKS], self.state["look"])), sign("look:" + self.state["look"])),
+                ("Другое лицо", lambda: self.desk.pet_set(face=step([k for k, _ in faces.KINDS], self.state["face"])), sign("face:" + self.state["face"]))]),
+                *([("Другое телосложение", lambda: self.desk.pet_set(build=step([k for k, _ in builds.NAMES], self.state["build"])), sign("build:" + self.state["build"]))] if body.HEROES[self.mind.hero].data and not free else []),
                 ("Другой размер", lambda: self.desk.pet_set(size=step(list(looks.SIZES), self.state["size"])), sign("size:" + self.state["size"])),
                 *([("Показать фокус", m.trick, sign("wand"))] if m.on is not None and (scenes.lasso_for(m) or scenes.strong_for(m)) else []),
                 ("Пусть поспит", self.mind.nap, sign("moon")),

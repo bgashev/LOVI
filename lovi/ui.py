@@ -13,14 +13,14 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from PySide6.QtCore import QCoreApplication, QEasingCurve, QObject, QPoint, QPointF, QRect, QRectF, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import (QColor, QDesktopServices, QIcon, QImage, QKeySequence, QPainter, QPalette,
+from PySide6.QtGui import (QColor, QDesktopServices, QFont, QIcon, QImage, QKeySequence, QPainter, QPalette,
                            QPainterPath, QPen, QPixmap, QRegion, QShortcut)
 from PySide6.QtWidgets import (QLabel, QApplication, QFileDialog, QGraphicsOpacityEffect, QStackedWidget,
                                QHBoxLayout, QLineEdit, QScrollArea, QVBoxLayout,
                                QWidget, QSystemTrayIcon)
 
 from . import fileicons
-from . import (__version__, accent, appupdate, background, comeback, components, cookiejar, engine, prober, quiet, store,
+from . import (__version__, accent, alone, appupdate, background, comeback, components, cookiejar, engine, prober, quiet, store,
                trayicon, tips, upkeep, viewers)
 from . import caught, movemodels, pace, warmup
 from . import legal, scale, terms
@@ -4204,6 +4204,9 @@ class Window(QWidget):
         for switch in (self.autoupdate_switch, self.heal_switch, self.gpu_switch, self.stats_switch):
             work.add(switch)
         page.addWidget(work)
+        if background.supported():
+            self.alone_card = alone.section(self, tone)
+            page.addWidget(self.alone_card)
         card = prefs.Card("doc", "Документы", None, tone, header=False)
         card.add(prefs.Row("file", "Оферта и конфиденциальность", "И правила использования",
                            button("Открыть", "soft", lambda: legal.LegalSheet(self.sheet)),
@@ -5189,6 +5192,7 @@ def run():
     typeface.load()
     face = app.font()  # размер остаётся системным, семейство своё
     face.setFamilies(FAMILIES)
+    face.setHintingPreference(QFont.PreferNoHinting)     # иначе мелкая «а» на Windows похожа на «ә»
     if not MAC:
         face.setPointSize(10)
     app.setFont(face)

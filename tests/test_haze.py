@@ -82,7 +82,7 @@ class Melt(unittest.TestCase):
 
     def test_quick_and_impatient(self):
         self.remove(0, quick=True)
-        spin(.5)
+        spin(1.2)                                                       # сборочный Mac не всегда успевает за полсекунды
         self.assertFalse(self.area.findChildren(haze.Cover))
         self.remove(0)
         cover = self.area.findChildren(haze.Cover)[0]

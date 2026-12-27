@@ -22,7 +22,7 @@ def use(key):
 
 def of(data):
     """Персонаж выбранного сложения. Считаем один раз и держим при нём: ключи с «_» на диск не пишутся."""
-    if chosen not in KINDS:
+    if chosen not in KINDS or data.get("free"):
         return data
     made = data.setdefault("_builds", {})
     if chosen not in made:

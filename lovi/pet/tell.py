@@ -38,11 +38,31 @@ ACT = {"name": "Жарит зефир", "icon": "M4 20L15 9M14 6h5v5h-5z", "loop
                  {"at": [40, 0], "loop": 0.5, "tall": [[0, 1], [0.5, 1.25], [1, 1]], "draw": [{"path": "M33 0C30-8 37-10 38-18C44-13 48-7 45 0Z", "fill": "accent"}]}]}
 
 
-def rules(idea):
+FREE = """FREE ART (the user switched off the app's own drawing style: likeness is everything)
+- The user wants their exact object or character: the same silhouette, proportions, colours, details and drawing style as described or shown in the attached picture. Do not make it cuter, rounder, chubbier or simpler, do not give it a big head it does not have.
+- Draw everything yourself in "parts". Never send "figure". The app adds no style, face or body shape of its own.
+- Use "eyes", "mouth", "cheeks" only if the app's simple ones match the original exactly (the app then blinks and changes mood). Otherwise leave them out and draw them as parts with "clean": true. A thing without a face gets no face.
+- Add "free": true at the top level of the JSON.
+
+"""
+
+
+def adapt(text):
+    """Те же технические правила без стиля LOVI: ни готовой фигуры, ни милых пропорций."""
+    head, rest = text.split("READY FIGURE (", 1)
+    rest = "DRAWING\n" + rest.split("\nDRAWING\n", 1)[1]
+    keep = [line for line in (head + FREE + rest).split("\n")
+            if not line.startswith(("- Style: flat, rounded", "- The app has six looks", "- If it is an animal, did you use", "- Eyes, mouth and cheeks are still drawn",
+                                    "- Do not use the ready figure", "- Standing height 38"))]
+    text = "\n".join(keep)
+    return text.replace("DRAWING\n", "DRAWING\n- Standing height 38 to 50 units, centred on x = 0, the lowest point at y = 0. Keep the real proportions of the original. Outlines, shading and highlights are welcome when the original has them.\n", 1)
+
+
+def rules(idea, free=False):
     act = json.dumps(ACT, ensure_ascii=False, separators=(",", ":"))
     figure = json.dumps(FIGURE, ensure_ascii=False, separators=(",", ":"))
     sample = json.dumps(SAMPLE, ensure_ascii=False, separators=(",", ":"))
-    return f"""{START}. Invent one small character that lives on the user's desktop: it walks along the taskbar and icons, sits, sleeps, dances, plays with a ball, jumps down with a parachute and has five activities of its own. You answer with data (JSON), not code. The app draws and animates it.
+    text = f"""{START}. Invent one small character that lives on the user's desktop: it walks along the taskbar and icons, sits, sleeps, dances, plays with a ball, jumps down with a parachute and has five activities of its own. You answer with data (JSON), not code. The app draws and animates it.
 
 OUTPUT CONTRACT (read first: a program reads your answer, not a person)
 Your whole reply is ONE code block holding ONE complete JSON object, from {{ to }}.
@@ -54,6 +74,13 @@ THE USER'S REQUEST (their own words, any language)
 {idea.strip() or "[describe the character here: who it is and what it is like]"}
 >>>
 
+REFERENCE PHOTOS (obligatory)
+- If one or more pictures are attached to this message, they are THE original. You must build the character or object from them: look at every picture before writing anything, and take from them the silhouette, proportions, colours, materials and details.
+- Never ignore an attached picture and never invent a different design instead. The text of the request only adds to the picture or changes what it says to change.
+- Several pictures show the same original from different sides: combine them.
+- A photo of a real object, pet or person becomes a drawn version of exactly that one, recognisable to its owner.
+- Before you answer, compare your drawing with each picture trait by trait and fix what differs.
+
 LIKENESS (the most important rule when the request describes a particular character, or a picture of it is attached to this message)
 The user wants exactly THEIR character, not something roughly like it.
 - First list (silently) every trait they gave or the picture shows: proportions, silhouette, hair, colours, clothes, accessories, marks, what it holds, what is different on the left and on the right. Every one of them must be visible in your drawing, in the same place.
@@ -61,6 +88,15 @@ The user wants exactly THEIR character, not something roughly like it.
 - Use as many shapes as likeness needs: up to 40 parts, up to 24 colours, about 150 shapes is fine. Never drop a trait to make the drawing simpler. No shape smaller than 1.5 units.
 - Eyes, mouth and cheeks are still drawn by the app: match their place, size and colour, and add what is special around them (a scar, a mask, a ring, brows) as parts with "clean": true.
 - Do not use the ready figure below if it cannot carry the described look: draw freely.
+
+OBJECTS (when the request is a thing, not a living creature: a drink can, a cup, a gadget, a car, food, a tool, furniture)
+- Draw THAT thing, so it is named correctly at first glance. It stays an object: no animal ears, no tail, no big head, never use "figure". The cuteness rules below do not apply to its shape.
+- Start from the real silhouette and the real height-to-width ratio (a tall slim can is about 2.4 times taller than wide, so about 48 high and 20 wide). Do not squash it into a ball.
+- Then the parts that make it that thing: for a can the narrower neck, the metal lid with its rim and pull tab, the bottom rim, the label area, a vertical highlight. The same way for any other object.
+- Colours exactly as asked. A white object stays white: give it a thin grey contour and a soft shade on one side, so it reads on a light wallpaper.
+- A face only if the request asks for one; small legs and arms only if they do not break the silhouette. Without legs use "gait": "hop" or "glide".
+- The activities are what this object can do (fizz, open with a pop, tip over and roll, shake, sparkle), with "hero" moves and props.
+- Never copy a brand logo or brand lettering: keep the shape, colours and layout and put a simple mark of your own where the logo would be.
 
 CONCEPT FIRST (think silently, do not print it)
 1. Who is this, in one sentence? Give it a clear temper: that temper decides the pose, the face and every activity.
@@ -138,6 +174,7 @@ ANSWER
 Exactly one code block that starts with ```json and holds the whole object from {{ to }}. No images, no second block, no words around it. If it would be too long, make the activities and props simpler first, keep the look of the character, and never cut the JSON.
 If I later send a picture titled "HOW IT LOOKS IN THE APP", it is a screenshot of your work: look at it carefully, fix what is weak and send the whole JSON again.
 When I ask for changes later, send the whole JSON again, not a fragment."""
+    return adapt(text) if free else text
 
 
 def pack(data):
@@ -151,13 +188,13 @@ def pack(data):
 
 def tweak(data, wish):
     return (f"{TWEAK}. What to change, in the user's words:\n<<<\n{wish.strip()}\n>>>\nKeep everything else, including its idea and temper.\n\n"
-            + rules("The same character as in the JSON at the end, with the change above.") + "\n\nCURRENT JSON\n" + pack(data))
+            + rules("The same character as in the JSON at the end, with the change above.", bool(data.get("free"))) + "\n\nCURRENT JSON\n" + pack(data))
 
 
-def mend(words, faults):
+def mend(words, faults, free=False):
     """Ответ не читается или некрасив: отдаём назад вместе с тем, что не так."""
     return (f"{MEND}. The app checked it and found: {faults}.\nFix exactly that and keep the rest.\n\n"
-            + rules("The same character as in the JSON at the end, repaired.") + "\n\nCURRENT JSON\n" + words[:200_000])
+            + rules("The same character as in the JSON at the end, repaired.", free) + "\n\nCURRENT JSON\n" + words[:200_000])
 
 
 def ours(words):

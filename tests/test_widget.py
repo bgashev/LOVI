@@ -15,7 +15,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 QCoreApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
 from lovi import widgets
 from lovi import mirror
-from lovi.widget import ask, chat, desk, kinds, page, shelf
+from lovi.widget import ask, desk, kinds, page, shelf, steps
 
 widgets._still = False           # на серверах анимации выключены
 
@@ -425,8 +425,20 @@ class Own(unittest.TestCase):
         self.assertTrue(ask.ours(ask.tweak("<b>1</b>", ask.troubles({"M": ["а"]}), "M")))
         ruler.deleteLater()
 
+    def test_entrance_slide_is_not_measured(self):
+        """Виджет выезжает снизу при появлении: это не повод считать, что он не влезает."""
+        from lovi.widget import web
+        got = []
+        ruler = web.Measure()
+        ruler.done.connect(got.append)
+        ruler.take("<!DOCTYPE html><style>*{box-sizing:border-box}html,body{margin:0;width:100%;height:100vh;overflow:hidden}"
+                   ".s{height:100%;animation:in 2s both}@keyframes in{from{transform:translateY(5px)}}</style><body><div class=s>12°</div></body></html>")
+        spin(20, lambda: got)
+        self.assertEqual(got[0]["ad"], ["S", "M", "L", "T", "X"])
+        ruler.deleteLater()
+
     def test_answer_is_seen_in_clipboard(self):
-        chats = mock.patch.object(chat.Chat, "load")                  # настоящий сайт в проверке не открываем
+        chats = mock.patch.object(steps.QDesktopServices, "openUrl")  # настоящий браузер в проверке не открываем
         chats.start()
         self.addCleanup(chats.stop)
         (shelf.store.data_dir() / shelf.FILE).unlink(missing_ok=True)

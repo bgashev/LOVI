@@ -29,6 +29,18 @@ PARTS = {"dock": ("Dock", "Dock на месте", "Dock исчезнет", "Сн
          "pet": ("персонажа", "Персонаж гуляет", "Персонаж уйдёт", "Сначала выпусти персонажа"),
          "hotkey": ("HotKey", "Клавиши работают", "Клавиши молчат", "Пока нет включённых сценариев")}
 
+# всплывающая подсказка: где остаётся, когда и зачем
+WHY = {"dock": "Где: Dock остаётся на экране.\nКогда: ты полностью вышел из LOVI, а не просто свернул окно.\n"
+               "Зачем: запускать программы из Dock, не держа всю LOVI открытой.",
+       "widgets": "Где: виджеты остаются на рабочем столе.\nКогда: ты полностью вышел из LOVI, а не просто свернул окно.\n"
+                  "Зачем: видеть время, погоду и остальное, не держа всю LOVI открытой.",
+       "pet": "Где: персонаж продолжает гулять по экрану.\nКогда: ты полностью вышел из LOVI, а не просто свернул окно.\n"
+              "Зачем: компания остаётся, а вся LOVI не занимает память.",
+       "hotkey": "Где: твои горячие клавиши работают во всей системе.\nКогда: ты полностью вышел из LOVI, а не просто свернул окно.\n"
+                 "Зачем: запускать сценарии, не держа всю LOVI открытой."}
+BOOT_WHY = ("Когда включаешь компьютер, запустится только то, что включено выше, без окна LOVI. "
+            "Остальная программа откроется, когда сам нажмёшь на значок.")
+
 
 def icon(p, name, box, colour, width=1.9):
     k = min(box.width(), box.height()) / 24
@@ -113,6 +125,7 @@ class Chip(QAbstractButton):
 
     def fit(self):
         self.setFixedSize(int(QFontMetricsF(face(13, 700)).horizontalAdvance(self.words())) + 108, self.HIGH)
+        self.setToolTip(WHY[self.part])
         self.setAccessibleName(self.words() + " после выхода из LOVI")
 
     def set_part(self, part):
@@ -355,6 +368,73 @@ class Card(QWidget):
             self.spots["boot"] = mini.adjusted(-8, -8, 8, 8)
 
 
+# --- в настройках «Система» ------------------------------------------------------
+def section(host, tone):
+    """Всё то же, что капсулы в шапках, одной карточкой: что остаётся работать после выхода из LOVI."""
+    from . import clip, prefs
+
+    class Row(prefs.SwitchRow):
+        def __init__(self, part, name, top=True):
+            super().__init__("dot", name, "", False, top=top)
+            self.part = part
+            self.setToolTip(WHY[part])
+
+        def paintEvent(self, event):
+            super().paintEvent(event)
+            p = painter(self)
+            plate(p, QRectF(0, 14, 32, 32), voiceparts.fill(), 10)
+            icon(p, self.part, QRectF(8, 22, 16, 16), T["mu"])
+
+    class Section(prefs.Card):
+        def __init__(self):
+            super().__init__("power", "После выхода из LOVI", "Что продолжит работать без основной программы", tone)
+            self.rows = {}
+            for n, (part, name) in enumerate((("dock", "Dock"), ("widgets", "Виджеты"), ("pet", "Персонаж"), ("hotkey", "HotKey"))):
+                row = self.rows[part] = Row(part, name, top=n > 0)
+                row.toggled.connect(lambda on, part=part: self.keep(part, on))
+                self.add(row)
+            self.boot = prefs.SwitchRow("power", "Включать вместе с компьютером", "", False)
+            self.boot.setToolTip(BOOT_WHY)
+            self.boot.toggled.connect(self.start)
+            self.add(self.boot)
+            self.sync()
+
+        def keep(self, part, on):
+            set_kept(part, host, on)
+            self.sync()
+
+        def start(self, on):
+            set_boot(host, on)
+            self.sync()
+
+        def put(self, row, on, note):
+            row.blockSignals(True)
+            row.setChecked(on)
+            row.slide(on)
+            row.blockSignals(False)
+            row.note = note
+            row.update()
+
+        def sync(self):
+            for part, row in self.rows.items():
+                _, stays, _, lack = PARTS[part]
+                on = kept(part, host)
+                note = "Закроется вместе с LOVI" if not on else stays if working(part, host) else lack
+                self.put(row, on, note)
+            able = bool(background.picked(host.settings)) and clip.can_autostart()
+            self.put(self.boot, booting(host),
+                     "Только выбранное, без окна LOVI" if able else
+                     "Сначала включи хотя бы один пункт выше" if clip.can_autostart() else
+                     "Работает только в установленной программе")
+            self.boot.setEnabled(able)
+
+        def showEvent(self, event):
+            self.sync()
+            super().showEvent(event)
+
+    return Section()
+
+
 # --- в шапке инструмента -----------------------------------------------------
 def place(page):
     """Капсула встаёт справа в строке названия."""
@@ -371,4 +451,4 @@ def room(page, wide):
     return wide if chip is None or chip.isHidden() else min(wide, chip.x() - SIDE - 66)
 
 
-__all__ = ["Chip", "Card", "place", "room", "working", "kept", "set_kept", "set_boot", "booting"]
+__all__ = ["Chip", "Card", "section", "place", "room", "working", "kept", "set_kept", "set_boot", "booting"]
