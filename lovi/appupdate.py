@@ -117,14 +117,19 @@ def download(release: dict, report=lambda done, total: None):
     return target
 
 
-def install(path) -> None:
-    """Запускает тихую установку. Программу после этого нужно сразу закрыть."""
+def install(path, relaunch=None) -> None:
+    """Запускает тихую установку. Программу после этого нужно сразу закрыть.
+
+    relaunch: None — обычное обновление по кнопке (окно установщика, потом открыть LOVI);
+    "tray", "light" или "" — автообновление без окон: вернуться в трей, в фон или не запускаться."""
     if MAC:
         from . import macupdate
-        return macupdate.install(path)
+        return macupdate.install(path, relaunch)
     env = dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1")
     flags = (getattr(subprocess, "DETACHED_PROCESS", 0)
              | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
-    subprocess.Popen([str(path), "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART",
+    how = ["/SILENT"] if relaunch is None else [
+        "/VERYSILENT", f"/RELAUNCH={relaunch}" if relaunch else "/NORUN=1"]
+    subprocess.Popen([str(path), *how, "/SUPPRESSMSGBOXES", "/NORESTART",
                       "/CLOSEAPPLICATIONS", "/FORCECLOSEAPPLICATIONS"],
                      env=env, close_fds=True, creationflags=flags)

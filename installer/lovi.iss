@@ -927,10 +927,24 @@ Filename: "{app}\LOVI.exe"; Parameters: "--alone-stop"; Flags: runhidden waitunt
 ; обычная установка: галочка «Запустить»
 Filename: "{app}\LOVI.exe"; Description: "{cm:LaunchProgram,LOVI}"; Flags: nowait postinstall skipifsilent
 ; тихое обновление из самой программы: запускаем снова
-Filename: "{app}\LOVI.exe"; Flags: nowait; Check: RelaunchWanted
+Filename: "{app}\LOVI.exe"; Parameters: "{code:RelaunchArgs}"; Flags: nowait; Check: RelaunchWanted
 
 [Code]
 #include "half\code.iss"
+
+// автообновление возвращает всё как было: в трей или в фон, без окна
+function RelaunchArgs(Param: String): String;
+var
+  How: String;
+begin
+  How := Lowercase(ExpandConstant('{param:RELAUNCH|}'));
+  if How = 'tray' then
+    Result := '--tray'
+  else if How = 'light' then
+    Result := '--relight'
+  else
+    Result := '';
+end;
 
 function RelaunchWanted: Boolean;
 begin

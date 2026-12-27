@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (QLabel, QApplication, QFileDialog, QGraphicsOpaci
                                QWidget, QSystemTrayIcon)
 
 from . import fileicons
-from . import (__version__, accent, appupdate, background, comeback, components, cookiejar, engine, prober, store,
+from . import (__version__, accent, appupdate, background, comeback, components, cookiejar, engine, prober, quiet, store,
                trayicon, tips, upkeep, viewers)
 from . import caught, movemodels, pace, warmup
 from . import legal, scale, terms
@@ -447,6 +447,8 @@ class Window(QWidget):
         self.release, self.stage, self.dismissed = None, "offer", ""
         self.setup_path = None
         self.install_after = False  # обновление из трея: скачать и сразу поставить
+        self.asked_update = False   # человек сам взялся за обновление: тогда всё на виду
+        self.after_quit = None      # автообновление: (установщик, как вернуться) после выхода
         # состояние капли
         self.t0 = time.monotonic()
         self.drop_y = 0.0      # 0: дома, 1: в центре
@@ -577,6 +579,9 @@ class Window(QWidget):
             self.release_timer = QTimer(self)  # окно могут не закрывать днями
             self.release_timer.timeout.connect(self.check_release)
             self.release_timer.start(15 * 60 * 1000)
+            self.quiet_timer = QTimer(self)     # автообновление: ждём, когда никому не помешаем
+            self.quiet_timer.timeout.connect(self.quiet_tick)
+            self.quiet_timer.start(60 * 1000)
 
     # --- главный экран --------------------------------------------------
     def build_home(self):
@@ -2911,7 +2916,7 @@ class Window(QWidget):
         """Выбранный значок; с кружком, когда вышла новая версия."""
         if not getattr(self, "tray", None):
             return
-        update = bool(self.release)
+        update = bool(self.release) and not self.hushed()
         self.tray.icon.setIcon(trayicon.make(self.settings.get("tray_icon"), update, self.tray_tone()))
         self.tray.update_name = self.release["version"] if update else ""
         self.tray.update_stage = self.stage
@@ -4192,7 +4197,11 @@ class Window(QWidget):
         self.stats_switch = prefs.SwitchRow("stats", "Помогать улучшать LOVI Studio",
                                             stats_note(stats.enabled()), stats.enabled())
         self.stats_switch.toggled.connect(self.set_stats)
-        for switch in (self.heal_switch, self.gpu_switch, self.stats_switch):
+        self.autoupdate_switch = prefs.SwitchRow("load", "Автообновление программы",
+                                                 "Тихо, когда LOVI не занята или после выхода",
+                                                 bool(self.settings.get(quiet.KEY)))
+        self.autoupdate_switch.toggled.connect(self.set_autoupdate)
+        for switch in (self.autoupdate_switch, self.heal_switch, self.gpu_switch, self.stats_switch):
             work.add(switch)
         page.addWidget(work)
         card = prefs.Card("doc", "Документы", None, tone, header=False)
@@ -4642,6 +4651,45 @@ class Window(QWidget):
             threading.Thread(target=healing.healer.quiet, daemon=True).start()
 
     # --- обновление самой программы -----------------------------------
+    def set_autoupdate(self, on):
+        self.set_option(quiet.KEY, bool(on))
+        if on:
+            self.set_option(quiet.TRIED, "")        # включили заново: можно пробовать ещё раз
+            self.asked_update = False
+        if not self.release:
+            if on and appupdate.enabled():
+                self.check_release()
+            return
+        if on and self.hushed():
+            self.head.want(self.update_line, False)
+            self.paint_tray()
+            if self.stage in ("offer", "error"):
+                self.fetch_update()
+        else:
+            self.show_update()
+            self.paint_tray()
+
+    def hushed(self):
+        """Обновление идёт само: ни плашки, ни точки на значке, ни всплывающих слов."""
+        return bool(self.release and not self.asked_update
+                    and quiet.may_try(self.settings, self.release["version"]))
+
+    def quiet_tick(self):
+        if (self.stage != "ready" or not self.hushed() or not self.tray or self.isVisible()
+                or not self.setup_path or not os.path.isfile(self.setup_path)
+                or not quiet.away() or quiet.busy(self)):
+            return
+        self.plan_quiet("tray")
+        self.really_quit()
+
+    def plan_quiet(self, relaunch):
+        """Поставить после выхода. Отметка нужна, чтобы неудачная установка не повторялась по кругу."""
+        stats.track("app.update")
+        stats.flush_soon()
+        self.set_option(quiet.TRIED, quiet.pair(self.release["version"]))
+        self.after_quit = (self.setup_path, relaunch)
+        self.no_light = True
+
     def app_button(self):
         if self.release:
             self.update_action()
@@ -4676,11 +4724,15 @@ class Window(QWidget):
         if fresh:
             self.stage, self.setup_path = "offer", None
         self.release = release
-        self.paint_tray()
         if asked:
-            self.dismissed = ""
+            self.dismissed, self.asked_update = "", True
+        elif fresh:
+            self.asked_update = False
+        self.paint_tray()
         if fresh or asked:  # фоновая проверка не стирает «скачано» и текст ошибки
             self.show_update()
+        if self.hushed() and self.stage in ("offer", "error"):
+            self.fetch_update()
 
     def show_update(self, detail="", progress=0.0):
         """Одно состояние обновления сразу в строке на главном и в настройках."""
@@ -4689,11 +4741,14 @@ class Window(QWidget):
         line, note = {
             "offer": (f"Новая {version}", ""),
             "load": (f"Качаю {progress * 100:.0f}%", detail),
-            "ready": (f"Установить {version}", "Поставлю, когда нажмёшь"),
+            "ready": (f"Установить {version}",
+                      "Встанет сама, когда не помешает" if self.hushed() else "Поставлю, когда нажмёшь"),
             "install": ("Обновляю…", "Программа сейчас перезапустится"),
             "error": ("Повторить", detail),
         }[self.stage]
         self.app_card.offer(self.stage, version, note, progress)
+        if self.hushed():
+            return
         if self.tray:
             self.tray.update_stage, self.tray.update_share = self.stage, progress
             self.tray.show_update_item()
@@ -4709,7 +4764,7 @@ class Window(QWidget):
 
     def tray_update(self):
         """Один щелчок в трее: скачать и поставить. Вход в аккаунт для этого не нужен."""
-        if not self.release or self.stage in ("load", "install"):
+        if not self.release or self.stage == "install" or self.stage == "load" and self.asked_update:
             return
         self.install_after = True
         self.update_action()
@@ -4721,10 +4776,22 @@ class Window(QWidget):
 
     def update_action(self):
         """Один щелчок качает, второй (уже по кнопке «Обновить») ставит."""
-        if not self.release or self.stage in ("load", "install"):
+        if not self.release:
+            return
+        if self.stage == "load" and not self.asked_update:   # уже качается тихо: дальше показываем
+            self.asked_update = True
+            self.paint_tray()
+            return self.show_update()
+        if self.stage in ("load", "install"):
             return
         if self.setup_path and os.path.isfile(self.setup_path):
+            self.asked_update = True
             return self.install_update()
+        self.asked_update = True
+        self.paint_tray()
+        self.fetch_update()
+
+    def fetch_update(self):
         self.stage = "load"
         self.show_update()
         release = self.release
@@ -4962,6 +5029,9 @@ class Window(QWidget):
             self.devices.shutdown()
         if getattr(self, "dock", None) and self.dock.later.isActive():
             dockshelf.save(self.dock.state)
+        if (not app.isSavingSession() and not self.no_light and self.stage == "ready" and self.hushed()
+                and self.setup_path and os.path.isfile(self.setup_path)):     # вышли сами: лучший момент
+            self.plan_quiet("light" if background.wanted(self.settings) else "")
         stays = [] if app.isSavingSession() else background.leave(self)   # что живёт дальше без окна
         if getattr(self, "hotkey", None):
             self.hotkey.shutdown()
@@ -5169,6 +5239,7 @@ def run():
             window.torrents.stop()
 
     app.aboutToQuit.connect(leaving)
+    app.commitDataRequest.connect(lambda _: setattr(window, "after_quit", None))   # выключают компьютер
     QTimer.singleShot(4500, window.resume_torrents)
     if MAC:  # Mac сам не ставит безрамочное окно по центру
         free = app.primaryScreen().availableGeometry()
@@ -5197,4 +5268,13 @@ def run():
         QTimer.singleShot(250, show_main)  # файл из Finder приходит чуть позже запуска
     else:
         show_main()
-    return app.exec()
+    code = app.exec()
+    if window.after_quit:       # автообновление: всё уже закрыто, ставим
+        lock = getattr(app, "lock", None)
+        if lock:
+            lock.unlock()
+        try:
+            appupdate.install(*window.after_quit)
+        except Exception:
+            sys.excepthook(*sys.exc_info())
+    return code

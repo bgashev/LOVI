@@ -375,6 +375,7 @@ class Life(QObject):
         super().__init__()
         self.lock, self.boot, self.host, self.leaving = lock, boot, None, False
         self.done = done or QApplication.instance().quit
+        self.after = None          # (установщик, как вернуться): запустить после выхода
         QLocalServer.removeServer(light_name())
         self.server = QLocalServer(self)
         self.server.newConnection.connect(self.greet)
@@ -446,6 +447,10 @@ class Life(QObject):
             hotkey.wake(self.host)
         self.icon()
         self.watch.start()
+        from . import appupdate
+        if appupdate.enabled():
+            from . import quiet
+            self.quiet = quiet.Light(self)
 
     def icon(self):
         from . import trayicon
@@ -596,4 +601,9 @@ def main(argv=None):
     app.setFont(face)
     life = Life(lock, boot)
     app.commitDataRequest.connect(lambda _: life.leave(handover=False))   # компьютер выключают: вернуть панель задач
-    return app.exec()
+    code = app.exec()
+    if life.after:
+        from . import appupdate
+        lock.unlock()
+        appupdate.install(*life.after)
+    return code
