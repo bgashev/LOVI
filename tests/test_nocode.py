@@ -37,7 +37,7 @@ class Rule(unittest.TestCase):
 
     def test_rule_is_in_both_openings(self):
         for slow in (False, True):
-            self.assertIn("ChatGPT, Claude или Gemini", ready.opening(slow))
+            self.assertIn("ChatGPT или Claude", ready.opening(slow))
         self.assertIn("КОД НЕ ПИШИ", persona.PERSONA)
 
     def test_answer_without_model(self):

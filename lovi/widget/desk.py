@@ -291,6 +291,41 @@ class Handles(QWidget):
                 art.sign(p, key, QRectF(at.x() - side / 2, at.y() - side / 2, side, side), "#FFFFFF")
 
 
+class Shade(QWidget):
+    """Мягкая тень под виджетом: отдельное окно вокруг него, мышь проходит насквозь."""
+    PAD, DROP = 22, 5
+
+    def __init__(self, tile):
+        super().__init__(tile, Qt.FramelessWindowHint | Qt.Tool | Qt.WindowStaysOnBottomHint | Qt.NoDropShadowWindowHint
+                         | Qt.WindowTransparentForInput | Qt.WindowDoesNotAcceptFocus)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.tile = tile
+
+    def follow(self):
+        pad = self.PAD
+        self.setGeometry(self.tile.geometry().adjusted(-pad, -pad, pad, pad))
+        self.update()
+
+    def paintEvent(self, _):
+        p = painter(self)
+        pad = self.PAD
+        box = QRectF(pad, pad, self.width() - 2 * pad, self.height() - 2 * pad)
+        radius = self.tile.corner_of(box)
+        # под самим виджетом тени нет: стекло и прозрачные углы не темнеют
+        hole, around = QPainterPath(), QPainterPath()
+        hole.addRoundedRect(box, radius, radius)
+        around.addRect(QRectF(self.rect()))
+        p.setClipPath(around.subtracted(hole))
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(0, 0, 0, 2))
+        cast = box.translated(0, self.DROP)
+        for grow in range(pad - self.DROP, -4, -1):     # слой на слое: к краю сходит на нет
+            p.drawRoundedRect(cast.adjusted(-grow, -grow, grow, grow), radius + grow, radius + grow)
+
+
 class Tile(QWidget):
     """Один виджет на столе."""
     ROUND = ROUND
@@ -316,6 +351,7 @@ class Tile(QWidget):
             self.view.installEventFilter(self)
         self.k = 1.0                                   # во сколько раз увеличена раскладка готового виджета
         self.handles = Handles(self)
+        self.shade = Shade(self)
         self.rims = [Rim(self, e) for e in ("l", "t", "r", "b", "lt", "rt", "rb", "lb")]
         self.alive = QTimer(self)
         tune(self.alive)
@@ -416,8 +452,26 @@ class Tile(QWidget):
     def moveEvent(self, _):
         if getattr(self, "handles", None) and self.handles.isVisible():
             self.handles.place()
+        if getattr(self, "shade", None):
+            self.shade.follow()
+
+    def resizeEvent(self, _):
+        if getattr(self, "shade", None):
+            self.shade.follow()
+
+    def showEvent(self, _):
+        self.shade.setWindowOpacity(self.windowOpacity())
+        self.shade.follow()
+        self.shade.show()
+
+    def setWindowOpacity(self, value):      # тень появляется и тает вместе с виджетом
+        super().setWindowOpacity(value)
+        if getattr(self, "shade", None):
+            self.shade.setWindowOpacity(value)
 
     def hideEvent(self, _):
+        if getattr(self, "shade", None):
+            self.shade.hide()
         if getattr(self, "handles", None):
             self.handles.on = False
             self.handles.hide()

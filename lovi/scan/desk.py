@@ -6,7 +6,7 @@ import threading
 import time
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QLinearGradient, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import QColor, QDesktopServices, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QFileDialog
 
 from .. import heavy, toolwork
@@ -56,6 +56,7 @@ class Desk(base.Desk):
         self.default = ink.look_of((options or {}).get("look"))       # вид, с которым приходят новые листы
         self.session.look = self.default
         self.zoom, self.pan, self.drag = 1.0, QPointF(0, 0), None
+        self.glide = None               # откуда ведём сдвиг, пока масштаб доезжает
         self.curtain = None             # доля видимой части листа, до которой показан снимок; None — шторки нет
         self.frame, self.frame_page = None, None        # четыре угла в правке
         self.gear = False
@@ -125,6 +126,7 @@ class Desk(base.Desk):
             if self.picked is not None:
                 self.picked.rest()
             self.zoom, self.pan, self.curtain = 1.0, QPointF(0, 0), None
+            self.glide = None
             self.pix = {}
         self.picked, self.result = page, None
         if page is not None:
@@ -250,6 +252,8 @@ class Desk(base.Desk):
         box = fitted(page.wide.size(), self.stage().adjusted(6, 0, -6, -60))
         k = self.to("zoom", self.zoom)
         whole = QRectF(0, 0, box.width() * k, box.height() * k)
+        if self.glide and page is self.picked:
+            self.follow(k)
         whole.moveCenter(box.center() + self.pan)
         return whole
 
@@ -259,13 +263,21 @@ class Desk(base.Desk):
     def shot(self, name, image, stamp, leaf, view):
         """Видимая часть картинки в точках экрана: пока ничего не меняется, рисуем готовое."""
         ratio, part = self.devicePixelRatioF(), leaf.intersected(view)
-        key = (stamp, image.width(), ratio, *(round(v, 1) for v in (*leaf.getRect(), *part.getRect())))
+        key = (stamp, image.width(), ratio, bool(self.glide), *(round(v, 1) for v in (*leaf.getRect(), *part.getRect())))
         if self.pix.get(name, (None,))[0] != key:
-            size = QSize(max(1, math.ceil(part.width() * ratio)), max(1, math.ceil(part.height() * ratio)))
+            size = QSize(max(1, round(part.width() * ratio)), max(1, round(part.height() * ratio)))
             kx, ky = image.width() / leaf.width(), image.height() / leaf.height()
             source = QRectF((part.left() - leaf.left()) * kx, (part.top() - leaf.top()) * ky, part.width() * kx, part.height() * ky)
-            piece = image.copy(source.toAlignedRect().intersected(image.rect()))
-            made = QPixmap.fromImage(piece.scaled(size, Qt.IgnoreAspectRatio, Qt.SmoothTransformation))
+            if self.glide:              # в движении берём доли точки: по целым лист дрожит
+                made = QPixmap(size)
+                made.fill(Qt.white)
+                brush = QPainter(made)
+                brush.setRenderHint(QPainter.SmoothPixmapTransform)
+                brush.drawImage(QRectF(made.rect()), image, source)
+                brush.end()
+            else:
+                piece = image.copy(source.toAlignedRect().intersected(image.rect()))
+                made = QPixmap.fromImage(piece.scaled(size, Qt.IgnoreAspectRatio, Qt.SmoothTransformation))
             self.pix[name] = key, made
         return self.pix[name][1], part
 
@@ -790,6 +802,7 @@ class Desk(base.Desk):
         if key.startswith("knob."):
             self.turn_knob(at, False)
         elif key in ("sheet", "curtain"):
+            self.glide = None               # взяли рукой: лист там, где его видно
             self.drag = at, QPointF(self.pan)
 
     def on_card(self, at):
@@ -859,21 +872,34 @@ class Desk(base.Desk):
         if page is None:
             return
         zoom = min(6.0, max(1.0, zoom))
-        leaf = self.leaf(page)
-        centre = leaf.center() - self.pan
+        shown = self.to("zoom", self.zoom)
+        leaf = self.leaf(page)          # заодно ставит сдвиг под то, что сейчас на экране
         at = at or self.view().center()
-        self.pan = at - centre - (at - centre - self.pan) * (zoom / self.zoom)
+        # приближаем: точка под курсором стоит на месте; отдаляем до целого: лист плавно едет в середину
+        spot = (at, (at - leaf.center()) / shown) if zoom > 1 else None
+        self.glide = spot, leaf.center() - self.pan, QPointF(self.pan), shown
         self.zoom = zoom
-        if zoom == 1:
-            self.pan = QPointF(0, 0)
-        self.hold_pan()
+        self.to("zoom", zoom)
 
-    def hold_pan(self):
+    def follow(self, k):
+        """Сдвиг считается из того же масштаба, что и размер: иначе лист прыгает вперёд и догоняет."""
+        spot, centre, pan, start = self.glide
+        if spot:
+            at, inside = spot
+            self.pan = at - centre - inside * k
+        else:
+            self.pan = pan * ((k - 1) / (start - 1)) if start > 1 else QPointF(0, 0)
+        self.hold_pan(k)
+        if k == self.zoom:
+            self.glide = None
+
+    def hold_pan(self, k=None):
         """Лист не утащить за край."""
         page, stage = self.picked, self.stage().adjusted(6, 0, -6, -60)
         box = fitted(page.wide.size(), stage)
-        far_x = max(0.0, (box.width() * self.zoom - stage.width()) / 2 + 20)
-        far_y = max(0.0, (box.height() * self.zoom - stage.height()) / 2 + 20)
+        k = k or self.zoom
+        far_x = max(0.0, (box.width() * k - stage.width()) / 2 + 20)
+        far_y = max(0.0, (box.height() * k - stage.height()) / 2 + 20)
         self.pan = QPointF(min(far_x, max(-far_x, self.pan.x())), min(far_y, max(-far_y, self.pan.y())))
 
     def wheelEvent(self, event):

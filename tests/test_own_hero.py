@@ -282,8 +282,8 @@ class Workshop(unittest.TestCase):
         self.shot("forge_where")
         QGuiApplication.clipboard().setText("другое")
         with mock.patch.object(steps.QDesktopServices, "openUrl") as opened:
-            QTest.mouseClick(forge, Qt.LeftButton, pos=forge.chat_chips()["Gemini"].center().toPoint())
-        self.assertIn("gemini", opened.call_args[0][0].toString())
+            QTest.mouseClick(forge, Qt.LeftButton, pos=forge.chat_chips()["Claude"].center().toPoint())
+        self.assertIn("claude.ai", opened.call_args[0][0].toString())
         self.assertTrue(tell.ours(QGuiApplication.clipboard().text()))
         QGuiApplication.clipboard().setText("{ это не персонаж }" * 5)
         forge.paste_code()

@@ -14,8 +14,7 @@ from ..widgets import T, animate, reduced_motion
 
 GAP = 14
 # куда отнести задание: имя, адрес, знак из библиотеки
-CHATS = (("ChatGPT", "https://chatgpt.com/", "t:brand-openai"), ("Claude", "https://claude.ai/new", "s:claude"),
-         ("Gemini", "https://gemini.google.com/app", "s:googlegemini"), ("DeepSeek", "https://chat.deepseek.com/", "s:deepseek"))
+CHATS = (("ChatGPT", "https://chatgpt.com/", "t:brand-openai"), ("Claude", "https://claude.ai/new", "s:claude"))
 SHUT = 62                                        # высота свёрнутого шага
 
 

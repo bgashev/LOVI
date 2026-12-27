@@ -11,7 +11,8 @@ import zipfile
 
 from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QApplication, QFileDialog, QPushButton, QWidget
+from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QPushButton, QScrollArea, QVBoxLayout,
+                               QWidget)
 
 from . import pace
 from . import bridge, dropclip, nearby
@@ -21,9 +22,9 @@ from .dropbar import Beacon, Shelf
 from .dropcards import Arrived, ClipCard, PasteSheet, add_menu
 from .home import Lively, _box, _dot, _line, obj_colour, renderer
 from .parts import font
-from .rail import SPOT, HomeBack
+from .rail import SPOT, GearButton, HomeBack
 from .toolparts import heading
-from .widgets import corner, T, window_shape
+from .widgets import button, corner, T, window_shape
 
 # места вокруг центра в долях полуосей
 SPOTS = ((-.72, -.55), (.72, -.6), (.8, .4), (0, -1.0), (-1.0, .02), (1.0, -.1), (.38, .78))
@@ -220,6 +221,66 @@ def zipped(paths, scratch, cancelled=lambda: False):
     return ready
 
 
+class Setup(QWidget):
+    """Где ждёт точка Drop и чем вызывается."""
+
+    def __init__(self, radar):
+        super().__init__(radar)
+        self.radar = radar
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.card = QFrame(self)
+        self.card.setObjectName("prefsCard")
+        self.card.setStyleSheet(f"QFrame#prefsCard {{ background: {T['bg']}; border: 1px solid {T['soft']};"
+                                " border-radius: 22px; }")
+        box = QVBoxLayout(self.card)
+        box.setContentsMargins(14, 14, 14, 14)
+        box.setSpacing(10)
+        area = QScrollArea()
+        area.setWidgetResizable(True)
+        area.setFrameShape(QFrame.NoFrame)
+        area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        area.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
+        inside = QWidget()
+        cards = QVBoxLayout(inside)
+        cards.setContentsMargins(0, 0, 0, 0)
+        cards.setSpacing(10)
+        radar.host.build_drop_settings(cards)
+        cards.addStretch()
+        area.setWidget(inside)
+        box.addWidget(area, 1)
+        done = button("Готово", "go", self.dismiss)
+        box.addWidget(done, 0, Qt.AlignHCenter)
+        self.setGeometry(radar.rect())
+        self.show()
+        self.raise_()
+        self.setFocus()
+
+    def resizeEvent(self, _):
+        wide, high = min(520, self.width() - 40), min(600, self.height() - 90)
+        self.card.setGeometry((self.width() - wide) // 2, (self.height() - high) // 2 + 15, wide, high)
+
+    def dismiss(self):
+        self.radar.setup = None
+        self.hide()
+        self.deleteLater()
+        self.radar.setFocus()
+
+    def keyPressEvent(self, event):
+        event.accept()
+        if event.key() == Qt.Key_Escape:
+            self.dismiss()
+
+    def mousePressEvent(self, event):
+        event.accept()
+        if not self.card.geometry().contains(event.position().toPoint()):
+            self.dismiss()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillPath(window_shape(self.rect()), QColor(20, 16, 12, 140))
+
+
 class Radar(QWidget):
     offered = Signal(object)
     arrived = Signal(object, str)
@@ -248,6 +309,10 @@ class Radar(QWidget):
         self.photo = None  # аватарка LOVI STUDIO ID, если вошли и она есть
         self.always_btn = Beacon(self)  # «Меня видно»: маячок, раскрывается при наведении
         self.always_btn.clicked.connect(lambda _=False: self.flip_always())
+        self.tune_btn = GearButton("Настройки Drop", 38)
+        self.tune_btn.setParent(self)  # настройки точки Drop: живут здесь, а не в настройках программы
+        self.tune_btn.clicked.connect(lambda _=False: self.tune())
+        self.setup = None
         self.shelf = Shelf(self)  # файлы и «+» на одной стеклянной полке внизу
         self.shelf.adding.connect(self.plus_menu)
         self.shelf.removed.connect(self.drop)
@@ -349,9 +414,16 @@ class Radar(QWidget):
         self.make_room(at_once=True)
         QTimer.singleShot(260, self, self.check_clip)  # после того как экран раскрылся
 
+    def tune(self):
+        """Окошко настроек точки Drop поверх радара."""
+        if self.setup is None:
+            self.setup = Setup(self)
+
     def tuck(self):
         if self.isHidden():
             return
+        if self.setup:
+            self.setup.dismiss()
         self.clip_card.hide()
         self.paste_sheet.hide()
         self.hide()
@@ -582,12 +654,17 @@ class Radar(QWidget):
             badge = getattr(getattr(self.host, owner, None), name, None)
             if badge is not None and not badge.isHidden():
                 edge = min(edge, badge.x())
-        goal = edge - self.always_btn.width() + self.always_btn.pad - 8
-        x = self.always_btn.x()
-        step = goal - x
+        # шестерёнка в самом краю, маячок прижат к ней слева и раскрывается влево.
+        # Плавно едет только сам край: тогда при раскрытии маячок не наезжает на шестерёнку
+        now = getattr(self, "edge_now", edge)
+        step = edge - now
         if not at_once and abs(step) > 1:
             step = max(1, abs(step) // 4) * (1 if step > 0 else -1)
-        self.always_btn.move(x + step, self.always_btn.y())
+        self.edge_now = now + step
+        gear, beacon = self.tune_btn, self.always_btn
+        top = beacon.y()
+        gear.move(self.edge_now - 8 - gear.width(), top + (beacon.height() - gear.height()) // 2)
+        beacon.move(gear.x() - 8 - beacon.width() + beacon.pad, top)
 
     def centre(self):
         return QPointF(self.width() / 2, self.height() / 2 - 14)
@@ -608,7 +685,11 @@ class Radar(QWidget):
         corner = self.corner()
         self.always_btn.move(corner.x() - self.always_btn.width() + self.always_btn.pad,
                              corner.y() - self.always_btn.height() // 2)
+        self.tune_btn.show()
         self.make_room(at_once=True)
+        if self.setup:
+            self.setup.setGeometry(self.rect())
+            self.setup.raise_()
         if self.clip_card.isVisible():
             self.clip_card.place()
         if self.paste_sheet.isVisible():

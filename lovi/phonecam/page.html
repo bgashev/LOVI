@@ -30,7 +30,7 @@ video.me{transform:scaleX(-1)}
 #level{display:flex;align-items:center;gap:12px;padding:12px 16px;border-radius:99px;background:var(--card);border:1px solid var(--line)}
 #level svg{flex:none;width:18px;height:18px}
 #meter{flex:1;height:8px;border-radius:4px;background:var(--soft);overflow:hidden}
-#meter i{display:block;height:100%;width:0;border-radius:4px;background:linear-gradient(90deg,color-mix(in srgb,var(--ac) 45%,transparent),var(--ac));transition:width .09s linear}
+#meter i{display:block;height:100%;width:100%;transform:scaleX(0);transform-origin:left;border-radius:4px;background:linear-gradient(90deg,color-mix(in srgb,var(--ac) 45%,transparent),var(--ac));transition:transform .09s linear}
 nav{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
 nav button{display:flex;flex-direction:column;align-items:center;gap:8px;border:1px solid var(--line);border-radius:24px;padding:14px 6px 12px;background:var(--card);color:inherit;font:600 12px system-ui,sans-serif;transition:transform .15s,background .25s,color .25s}
 nav button em{display:grid;place-items:center;width:44px;height:44px;border-radius:50%;background:var(--soft);transition:background .25s,color .25s}
@@ -61,7 +61,7 @@ const base = location.pathname.replace(/\/$/, "");
 let S = {mode:"both", facing:"environment", res:"720", fps:"30", quality:6, noise:true, echo:false, auto:true, zoom:1, torch:false};
 let stream = null, audioCtx = null, node = null, source = null, ws = null, audioWs = null;
 let posting = false, allowed = false, dead = false, muted = false, inflight = 0, encoding = false;
-let lastFrame = 0, pingAt = 0, rtt = 0, soundQueue = [], soundBusy = false, capturing = 0, lock = null;
+let due = 0, levelAt = 0, pingAt = 0, rtt = 0, soundQueue = [], soundBusy = false, capturing = 0, lock = null;
 const say = t => { $("state").textContent = t; $("pill").classList.toggle("live", t.startsWith("Идёт передача")); };
 
 async function camera() {
@@ -84,14 +84,34 @@ async function camera() {
 }
 
 // зум и фонарик: говорим компьютеру, что умеет камера, и выставляем без перезапуска
+let aimed = null, zoomNow = 1, aiming = false;
 function lens() {
   const track = stream && stream.getVideoTracks()[0];
   const caps = track && track.getCapabilities ? track.getCapabilities() : {};
   if (allowed) tell({t:"caps", zoom: caps.zoom ? [caps.zoom.min, caps.zoom.max] : null, torch: !!caps.torch});
-  const want = {};
-  if (caps.zoom) want.zoom = Math.max(caps.zoom.min, Math.min(caps.zoom.max, S.zoom));
+  aim();
+}
+// ползунок на компьютере шлёт команды пачкой: камера берёт только свежую цель и едет к ней плавно
+async function aim() {
+  const track = stream && stream.getVideoTracks()[0];
+  if (aiming || !track || !track.getCapabilities) return;
+  const caps = track.getCapabilities(), want = {};
+  if (track !== aimed) { aimed = track; zoomNow = (track.getSettings && track.getSettings().zoom) || 1; }
+  let goal = 0;
+  if (caps.zoom) {
+    goal = Math.max(caps.zoom.min, Math.min(caps.zoom.max, S.zoom));
+    want.zoom = Math.abs(goal - zoomNow) < .06 ? goal : zoomNow + (goal - zoomNow) * .4;
+  }
   if (caps.torch) want.torch = S.torch;
-  if (Object.keys(want).length) track.applyConstraints({advanced:[want]}).catch(() => {});
+  if (!Object.keys(want).length) return;
+  const torch = S.torch;
+  aiming = true;
+  let done = true;
+  try { await track.applyConstraints({advanced:[want]}); } catch (e) { done = false; }
+  aiming = false;
+  if (want.zoom) zoomNow = want.zoom;
+  const next = caps.zoom ? Math.max(caps.zoom.min, Math.min(caps.zoom.max, S.zoom)) : 0;
+  if (done && (track !== (stream && stream.getVideoTracks()[0]) || (caps.zoom && zoomNow !== next) || S.torch !== torch)) aim();
 }
 
 async function microphone() {
@@ -121,7 +141,8 @@ function packet(kind, buffer) {
 function sound(buffer) {
   const v = new Int16Array(buffer);
   let top = 0; for (let k = 0; k < v.length; k += 8) top = Math.max(top, Math.abs(v[k]));
-  $("meter").firstChild.style.width = muted ? "0" : Math.min(100, top / 200) + "%";
+  const at = performance.now();
+  if (at - levelAt > 50) { levelAt = at; $("meter").firstChild.style.transform = "scaleX(" + (muted ? 0 : Math.min(1, top / 20000)) + ")"; }
   if (!allowed || muted) return;
   if (!posting) {
     if (audioWs && audioWs.readyState === 1 && audioWs.bufferedAmount < 16000) audioWs.send(packet(2, buffer));
@@ -146,9 +167,12 @@ async function postSound() {
 function grab(now) {
   requestAnimationFrame(grab);
   if (!allowed || encoding || S.mode === "audio" || !view.videoWidth) return;
-  if (now - lastFrame < 1000 / +S.fps - 4) return;
-  if (!posting && (!ws || ws.readyState !== 1 || inflight >= 2 || ws.bufferedAmount > 100000)) return;
-  lastFrame = now; encoding = true;
+  if (now < due - 4) return;
+  // прямая дорога длиннее на один перегон: с двумя кадрами в пути телефон простаивал бы
+  if (!posting && (!ws || ws.readyState !== 1 || inflight >= (window.LOVI ? 3 : 2) || ws.bufferedAmount > (window.LOVI ? 400000 : 100000))) return;
+  const step = 1000 / +S.fps;
+  due = now - due > step ? now + step : due + step;    // шаг не уплывает, после паузы не частим
+  encoding = true;
   const short = +S.res, scale = Math.min(1, short / Math.min(view.videoWidth, view.videoHeight));
   const w = Math.round(view.videoWidth * scale), h = Math.round(view.videoHeight * scale);
   if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
