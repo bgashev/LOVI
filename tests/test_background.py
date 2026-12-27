@@ -21,7 +21,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 app = QApplication.instance() or QApplication([])
-from lovi import background, clip, store, terms, widgets
+from lovi import alone, background, clip, store, terms, widgets
 from lovi.dock import keeper, service as dock, shelf as dockshelf
 from lovi.widget import desk, shelf as deskshelf
 
@@ -191,7 +191,8 @@ class Moves(Base):
         return one
 
     def up(self, child):
-        self.assertTrue(spin(20, lambda: background.held(background.light_name())), "лёгкий процесс не поднялся")
+        spin(20, lambda: background.held(background.light_name()) or child.poll() is not None)
+        self.assertTrue(background.held(background.light_name()), f"лёгкий процесс не поднялся, код {child.poll()}: {child.stderr.read()[-1500:] if child.poll() is not None else None}")
         time.sleep(1.5)
         self.assertIsNone(child.poll(), child.stderr.read() if child.poll() is not None else "")
 
@@ -245,12 +246,72 @@ class Moves(Base):
 
     def test_hung_process_is_removed(self):
         code = (f"from lovi import background\nimport time\n"
-                f"lock = background.lock_for({self.name + '-light'!r})\nassert lock.tryLock(0)\ntime.sleep(60)\n")
+                f"lock = background.lock_for({self.name + '-light'!r})\nassert lock.tryLock(2000)\ntime.sleep(60)\n")
         one = subprocess.Popen([sys.executable, "-c", code], cwd=ROOT, env={**os.environ, "PYTHONPATH": ROOT})
         self.addCleanup(lambda: one.poll() is None and one.kill())
         self.assertTrue(spin(20, lambda: background.held(background.light_name())))
         self.assertTrue(background.retire(timeout=1.0))
         self.assertIsNotNone(one.wait(10))
+
+
+class Tray(Base):
+    def test_parts_from_the_menu_by_the_clock(self):
+        table(dock_on=True, widgets_on=True, pet_on=True)
+        ended = []
+        lock = background.lock_for(background.light_name())
+        life = background.Life(lock, done=lambda: ended.append(1))
+        life.wait.stop()
+        life.host = host = background.Host(settings(**{background.KEY: ["pet"]}), ["pet"], start=lambda ask: True)
+        desk.wake(host)
+        self.assertEqual(len(host.desk.tiles), 0)
+        life.keep_part("widgets", True)
+        self.assertEqual((len(host.desk.tiles), host.desk.pet is not None), (1, True))
+        life.keep_part("dock", True)
+        self.assertIsNotNone(host.dock)
+        life.keep_part("dock", False)
+        self.assertIsNone(host.dock)
+        life.keep_part("pet", False)
+        self.assertEqual(host.settings[background.KEY], ["widgets"])
+        self.assertEqual(ended, [])
+        life.keep_part("widgets", False)                 # убрали последнее: процесс уходит
+        self.assertEqual(ended, [1])
+
+
+class Toggle(Base):
+    """Капсула в шапке и настройки за ней."""
+
+    def host(self, **more):
+        host = mock.Mock(dock=None, desk=None, settings=settings(**{background.KEY: [], **more}))
+        host.set_option.side_effect = lambda name, value: host.settings.__setitem__(name, value)
+        host.set_autostart.side_effect = lambda on: host.settings.__setitem__("autostart", on)
+        return host
+
+    def test_keep_and_drop(self):
+        host = self.host()
+        alone.set_kept("pet", host, True)
+        alone.set_kept("dock", host, True)
+        self.assertEqual(host.settings[background.KEY], ["dock", "pet"])
+        alone.set_kept("pet", host, False)
+        self.assertEqual(host.settings[background.KEY], ["dock"])
+
+    def test_boot_returns_autostart_as_it_was(self):
+        host = self.host(autostart=False)
+        alone.set_kept("dock", host, True)
+        alone.set_boot(host, True)
+        self.assertTrue(alone.booting(host) and host.settings["autostart"])
+        alone.set_kept("dock", host, False)              # оставлять нечего: запуск с системой как был
+        self.assertFalse(host.settings["autostart"] or host.settings[background.BOOT])
+
+    def test_one_tap_switches_the_thing_on(self):
+        page = mock.Mock()
+        page.dock.state = {"on": False}
+        chip = mock.Mock(part="dock", page=page)
+        alone.Chip.rouse(chip)
+        page.power.click.assert_called_once_with()
+        page.desk.state = {"pet": {"on": False}}
+        chip.part = "pet"
+        alone.Chip.rouse(chip)
+        page.desk.pet_set.assert_called_once_with(on=True)
 
 
 class Light(unittest.TestCase):

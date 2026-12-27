@@ -8,7 +8,7 @@ from PySide6.QtCore import QBuffer, QByteArray, QEasingCurve, QIODevice, QPoint,
 from PySide6.QtGui import QColor, QGuiApplication, QImage, QPixmap, QPainter, QLinearGradient, QPainterPath, QPen
 from PySide6.QtWidgets import QLineEdit, QPlainTextEdit, QWidget
 
-from .. import pageturn, voiceparts
+from .. import alone, pageturn, voiceparts
 from ..hotkey import art
 from ..hotkey.board import blend
 from ..hotkey.panel import LEFT, Flat, Flip, scroller
@@ -318,6 +318,7 @@ class WidgetPage(FullPage):
 
     def __init__(self, box):
         super().__init__(box)
+        self.alone = alone.Chip(self, "widgets")
         self.consent.hide()
         self.desk = shared(box.host)
         self.note, self.where = "", "ready"
@@ -369,6 +370,7 @@ class WidgetPage(FullPage):
         if not hasattr(self, "shop"):
             return
         place_header(self, TOP, SIDE)
+        alone.place(self)
         w, h = self.width(), self.height()
         # одна строка: слева стиль, посередине вкладки, справа подложка и тема
         ready, line = self.where == "ready", TOP + 56
@@ -398,7 +400,7 @@ class WidgetPage(FullPage):
         p = painter(self)
         if self.where != "pet" and self.looks.x() - self.tabs.geometry().right() > 98:      # слово, если перед значками есть место
             text(p, QRectF(self.looks.x() - 98, self.looks.y(), 86, self.looks.height()), "Подложка", 13, T["mu"], 600, align=Qt.AlignRight | Qt.AlignVCenter)
-        header(p, self.title, self.status(), TOP, SIDE, self.width() - 2 * SIDE - 70)
+        header(p, self.title, self.status(), TOP, SIDE, alone.room(self, self.width() - 2 * SIDE - 70))
         text(p, QRectF(SIDE + 180, self.height() - 50, self.width() - 2 * SIDE - 330, 34), self.note or ("На столе его можно взять мышью и кинуть. Правый клик откроет меню" if self.where == "pet" else "На столе виджет можно таскать. Наведи мышь, чтобы поменять размер или убрать"), 12, T["ac"] if self.note else T["mu"], 500,
              align=LEFT, elide=True)
 
@@ -453,6 +455,7 @@ class WidgetPage(FullPage):
             # вкладки остаются поверх, под ними едет всё остальное вместе со строкой настроек
             move = pageturn.Glide.catch(self, QRect(0, TOP + 50, self.width(), self.height() - TOP - 50 - 4), 1 if order.index(where) > order.index(self.where) else -1, (self.tabs,))
         self.where, self.note = where, ""
+        self.alone.set_part("pet" if where == "pet" else "widgets")
         self.make(where)
         self.area.setVisible(where == "ready")
         if self.room:

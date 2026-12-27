@@ -665,7 +665,8 @@ class Desk(QObject):
         app.screenAdded.connect(lambda _: QTimer.singleShot(600, self, self.gather))
         QGuiApplication.styleHints().colorSchemeChanged.connect(self.system_changed)
         self.show_all()
-        self.pet_sync()
+        if self.wants("pet"):
+            self.pet_sync()
         self.ruler, self.queue = None, []
         QTimer.singleShot(6000, self, self.refit)
 
@@ -717,7 +718,7 @@ class Desk(QObject):
             self.pet.show()
             desktop_level(self.pet)
         elif self.pet is not None:
-            if on:
+            if self.state["pet"]["on"]:
                 return self.pet.refresh()
             self.pet.farewell()
             self.pet = None
