@@ -95,6 +95,20 @@ class Behaviour(unittest.TestCase):
             one.step(1 / 60)
             self.assertFalse(one.open)
 
+    def test_stays_below_the_top(self):
+        """Сам не забирается на значки и виджеты у верхнего края: там его теряют из виду."""
+        for seed, mood in enumerate(mind.SPEED):
+            one = born(seed, mood=mood)
+            for _ in range(60 * 600):
+                one.step(1 / 60)
+                self.assertFalse(one.on is not None and one.lofty(one.on))
+        one.x, one.y = 85, 40                               # бросили на самый верх: опустился ниже
+        one.grab()
+        one.throw(0, 0)
+        while one.on is None:
+            one.step(1 / 60)
+        self.assertFalse(one.lofty(one.on))
+
     def test_somersault(self):
         one, flips = born(5), 0
         for _ in range(60 * 600):
