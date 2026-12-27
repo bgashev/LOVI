@@ -1,7 +1,7 @@
 """Оферта, конфиденциальность и правила: тексты лежат в программе и открываются окошком."""
 from PySide6.QtCore import QEasingCurve, QEvent, Qt
 from PySide6.QtGui import QColor, QPainter
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QTextBrowser, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QStackedWidget, QFrame, QHBoxLayout, QTextBrowser, QVBoxLayout, QWidget
 
 from .widgets import T, animate, button, label, window_shape
 
@@ -172,6 +172,8 @@ class LegalSheet(QWidget):
         self.setFocusPolicy(Qt.StrongFocus)
         self.card = QFrame(self)
         self.card.setObjectName("prefsCard")
+        self.card.setStyleSheet(f"QFrame#prefsCard {{ background: {T['bg']}; border: 1px solid {T['soft']};"
+                                " border-radius: 22px; }")    # тонкий, едва заметный контур
         box = QVBoxLayout(self.card)
         box.setContentsMargins(22, 18, 22, 16)
         box.setSpacing(10)
@@ -181,14 +183,23 @@ class LegalSheet(QWidget):
         self.tabs = Segments(list(DOCS), key, 168, 38, True)
         # подложка чисто чёрная, как у переключателя в шапке; в светлой теме — светлая
         self.tabs.tone = lambda: QColor("#000000") if QColor(T["bg"]).lightness() < 128 else cool()
+        self.tabs.anim.setDuration(320)        # без перелёта: на крайних пунктах он обрывался толчком
+        self.tabs.anim.setEasingCurve(QEasingCurve.OutCubic)
         self.tabs.changed.connect(self.show_doc)
         box.addWidget(self.tabs, 0, Qt.AlignHCenter)
-        self.text = QTextBrowser()
-        self.text.setFrameShape(QFrame.NoFrame)
-        self.text.setOpenLinks(False)
-        self.text.setStyleSheet(
-            f"QTextBrowser {{background: transparent; color: {T['fg']}; font-size: 13px;}}")
-        box.addWidget(self.text, 1)
+        # все три листа готовы заранее: набирать текст на ходу — переключатель замирал бы
+        self.pages, self.texts = QStackedWidget(), {}
+        self.pages.setStyleSheet("background: transparent;")
+        for name, _ in DOCS:
+            view = QTextBrowser()
+            view.setFrameShape(QFrame.NoFrame)
+            view.setOpenLinks(False)
+            view.setStyleSheet(
+                f"QTextBrowser {{background: transparent; color: {T['fg']}; font-size: 13px;}}")
+            view.setHtml(page(name))
+            self.pages.addWidget(view)
+            self.texts[name] = view
+        box.addWidget(self.pages, 1)
         row = QHBoxLayout()
         row.addStretch()
         self.close_btn = button("Понятно", "go", self.dismiss)
@@ -206,7 +217,9 @@ class LegalSheet(QWidget):
     def show_doc(self, key):
         self.key = key
         self.head.setText(TITLES[key])
-        self.text.setHtml(page(key))
+        self.text = self.texts[key]
+        self.text.verticalScrollBar().setValue(0)
+        self.pages.setCurrentWidget(self.text)
 
     def place(self):
         self.setGeometry(self.parentWidget().rect())

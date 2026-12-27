@@ -3971,7 +3971,7 @@ class Window(QWidget):
             self.toggle_max()
 
     def build_drop_settings(self, page):
-        """Точка Drop поверх системы: где она и чем вызывается."""
+        """Точка Drop поверх системы: где она и чем вызывается. Живёт внутри самого Drop."""
         able = dropspot.supported()
         tone = prefs.kit.TONES["drop"]
         where = prefs.Card("dot", "Где ждать файлы", "Нажми на точку на экране", tone)
@@ -4099,8 +4099,6 @@ class Window(QWidget):
         card.gap(4)
         card.add(self.drives)
         page.addWidget(card)
-
-        self.build_drop_settings(sheet.add_page("Drop"))
 
         page = sheet.add_page("Трей")
         tone = prefs.kit.TONES["tray"]
