@@ -133,6 +133,10 @@ class Keep(unittest.TestCase):
         patch = mock.patch.object(engine, "shared", return_value=self.server)
         patch.start()
         self.addCleanup(patch.stop)
+        # уборка брошенного движка идёт в своём потоке и на миг занимает замок: выгрузка тогда откладывается
+        tidy = mock.patch.object(self.server, "tidy")
+        tidy.start()
+        self.addCleanup(tidy.stop)
 
     def keeper(self, ram, settings=None):
         settings = {ready.KEY: True} if settings is None else settings     # «держать готовым» включено
