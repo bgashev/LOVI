@@ -164,6 +164,17 @@ class Scene(QWidget):
 class Idea(Wish):
     """Поле для идеи на пару строк; Enter по-прежнему создаёт. taken — человек взялся за текст сам."""
     taken = Signal()
+    LINES = 7
+
+    def tall(self, room):
+        """Высота под текст: не ниже прежней, не выше семи строк и свободного места."""
+        line = self.fontMetrics().lineSpacing()
+        lines = min(self.LINES, int(self.document().size().height()))       # у QPlainTextEdit это число строк на экране
+        most = max(92, lines * line + 2 * int(self.document().documentMargin()) + 2 * self.frameWidth() + 2)
+        return max(46, min(most, room))
+
+    def wheelEvent(self, event):
+        SmoothInput.wheelEvent(self, event)
 
     def keyPressEvent(self, event):
         self.taken.emit()
@@ -197,7 +208,7 @@ class Muse(Wide):
     def paintEvent(self, event):
         super().paintEvent(event)
         p, ink = painter(self), QColor(T["fg"])
-        p.translate(self.width() / 2 - (QFontMetricsF(face(13.5, 700)).horizontalAdvance(self.text()) + 26) / 2 + 9, self.height() / 2 - 3.5 * math.sin(max(0.0, min(1.0, self.turn)) * math.pi))
+        p.translate(self.width() / 2 - ((QFontMetricsF(face(13.5, 700)).horizontalAdvance(self.text()) + 26) / 2 - 9 if self.text() else 0), self.height() / 2 - 3.5 * math.sin(max(0.0, min(1.0, self.turn)) * math.pi))
         p.rotate(180 * self.turn)
         p.setPen(QPen(ink, 1.7))
         p.setBrush(Qt.NoBrush)
@@ -228,6 +239,8 @@ class Forge(Steps, QWidget):
         self.idea.setPlaceholderText("Опишите персонажа, желательно детально")
         self.idea.returnPressed.connect(self.copy_task)
         self.idea.typed.connect(self.weigh)
+        self.idea.limit = 1500                              # подробное описание — точнее персонаж
+        self.idea.typed.connect(self.stretch)
         self.make = Wide("Создать через ИИ", "ai", True, self.copy_task)
         self.dream, self.writing = dream.Dream(), None
         self.muse = Muse(self.invent)
@@ -335,15 +348,26 @@ class Forge(Steps, QWidget):
         shift = self.right.bottom() - 74 - low
         return {k: b.translated(x, shift) for k, b in found.items()}
 
+    def stretch(self, *_):
+        """Поле растёт за текстом: до семи строк, дальше крутится внутри."""
+        if hasattr(self, "right") and self.idea.tall(self.make.y() - 10 - self.idea.y()) != self.idea.height():
+            self.sync()
+
     def sync(self):
         if not hasattr(self, "right"):
             return
         good, l, (first, chat, last) = self.data is not None, self.left, self.cards()
         fits = lambda item, box: item.geometry().top() >= box.top() + 50 and item.geometry().bottom() <= box.bottom() - 6
         put = lambda item, on, box: item.setVisible(on and fits(item, box))
-        self.idea.setGeometry(18, round(first.top()) + 68, l - 36, 92)
-        self.muse.setGeometry(18, round(first.top()) + 170, l - 36, 46)
         self.make.setGeometry(18, round(first.bottom()) - 64, l - 36, 46)
+        top = round(first.top()) + 68
+        self.idea.setGeometry(18, top, l - 36, self.idea.tall(self.make.y() - 10 - top))
+        under = self.idea.geometry().bottom() + 11
+        tight = under + 54 > self.make.y()                 # длинный текст или низкое окно: кость встаёт рядом с главной кнопкой
+        self.muse.setText("" if tight else "Придумать за меня")
+        self.muse.setGeometry(l - 78 if tight else 18, self.make.y() if tight else under, 60 if tight else l - 36, 46)
+        if tight:
+            self.make.resize(l - 104, 46)
         for item in (self.idea, self.muse, self.make):
             put(item, self.step == 0, first)
         low = round(chat.bottom()) - 18
