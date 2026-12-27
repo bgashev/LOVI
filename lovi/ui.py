@@ -1351,6 +1351,7 @@ class Window(QWidget):
         if self.state == "smart" or self.smart_task:
             self.smart_rest()
         self.state = "home"
+        self.sync_switch()
         self.ghost = None
         self.update()
         animate(self, self.drop_y, 0.0, 500, lambda v: setattr(self, "drop_y", v))
@@ -1514,6 +1515,7 @@ class Window(QWidget):
             self.head.want(widget, visible)
         self.sync_logins()
         self.sync_catcher()
+        self.sync_switch()
 
     def build_panel(self):
         info = self.info
@@ -3779,6 +3781,7 @@ class Window(QWidget):
     def drop_gate(self):
         gate, self.gate = self.gate, None
         self.head_for_gate()
+        self.sync_switch()        # пока экран стоял, переключатель и «←» были спрятаны
         gate.hide()
         gate.deleteLater()
 
