@@ -15,27 +15,32 @@ def best(ram, balance, notes=None):
 
 
 class Fitness(unittest.TestCase):
-    def test_seven_models_are_described(self):
-        self.assertEqual(len(catalog.TOP), 7)
-        for key in catalog.TOP:
-            self.assertTrue(catalog.find(key) and key in fitness.FACTS and key in fitness.WORDS, key)
+    def test_three_models_are_offered(self):
+        self.assertEqual([m["key"] for m in catalog.models() if m["key"] not in catalog.OLD], list(catalog.OFFERED))
+        self.assertEqual(catalog.OFFERED, ("qwen35-08b", "qwen35-2b", "qwen35-4b"))
+        for key in catalog.OFFERED:
+            self.assertTrue(catalog.find(key) and key in fitness.WORDS and fitness.facts(key), key)
 
     def test_order_follows_computer_and_slider(self):
-        self.assertEqual(best(16, 0), "qwen35-2b")
+        self.assertEqual(best(16, 0), "qwen35-08b")
         self.assertEqual(best(16, .5), "qwen35-4b")
-        self.assertEqual(best(16, 1), "qwen35-9b")
-        self.assertEqual(best(32, 1), "gemma4-26b")   # на 16 ГБ она не влезает
+        self.assertEqual(best(16, 1), "qwen35-4b")
+
+    def test_downloaded_old_model_is_not_advised_to_others(self):
+        room = lambda k: store.fit(catalog.find(k)["gb"], 32)
+        keys = [*catalog.OFFERED, "qwen35-9b", "gemma4-26b"]   # большие уже лежат на диске
+        self.assertEqual(set(fitness.plain(keys, "qwen35-2b", room)), set(catalog.OFFERED))
 
     def test_plain_choice(self):
         """Обычный выбор: немного, без повторов, влезает в память."""
-        keys = [m["key"] for m in catalog.models() if m["key"] not in catalog.OLD]
+        keys = [*catalog.OFFERED, "gpt-oss-20b"]     # та скачана раньше
         for ram in (6, 8, 16, 32, 64):
             room = lambda k, ram=ram: store.fit(catalog.find(k)["gb"], ram)
             advised = catalog.starter(ram, store.fit)
             found = fitness.plain(keys, advised, room, "gpt-oss-20b")
             self.assertIn(advised, found)
             self.assertIn("gpt-oss-20b", found)
-            self.assertTrue(3 <= len(found) <= 5, (ram, found))
+            self.assertEqual(set(found), {*(k for k in catalog.OFFERED if room(k) != "no"), "gpt-oss-20b"}, ram)   # три и своя скачанная раньше
             self.assertEqual(len({v[0] for v in found.values()}), len(found))
             for key in found:
                 self.assertTrue(room(key) != "no" or key in (advised, "gpt-oss-20b"), (ram, key))

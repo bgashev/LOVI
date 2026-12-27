@@ -66,7 +66,7 @@ def loaders(key, settings):
         from .analysis import words
         return [(lambda one=one: bool(models.path(one)), lambda p, c, one=one: models.download(one, p, c)) for one in words.needed("ru")]
     import psutil
-    best = catalog.starter(psutil.virtual_memory().total / 2 ** 30, shop.fit, False)
+    best = catalog.starter(psutil.virtual_memory().total / 2 ** 30, shop.fit)
     return [(lambda: bool(models.path(best)), lambda p, c: models.download(best, p, c))]
 
 
