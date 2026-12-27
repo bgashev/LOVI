@@ -15,7 +15,7 @@ from ..toolparts import painter
 from ..voiceparts import cool
 from ..widgets import T, reduced_motion
 from ..widget.create import Sketch
-from . import body, looks, own, roam, signs  # noqa: F401  signs раздаёт значки
+from . import faces, body, looks, own, roam, signs  # noqa: F401  signs раздаёт значки
 
 LEFT = Qt.AlignLeft | Qt.AlignVCenter
 SIZES = (("usual", "Обычный"), ("big", "Побольше"), ("huge", "Крупный"))
@@ -118,7 +118,7 @@ class Cast(QWidget):
 
     def quiet(self, n, size, k):
         """Неподвижный портрет: рисуем один раз и держим."""
-        key = body.HEROES[n].key, self.room.kept["look"], round(size.width()), round(size.height())
+        key = body.HEROES[n].key, self.room.kept["look"], self.room.kept["face"], round(size.width()), round(size.height())
         if key not in self.still:
             d = self.devicePixelRatioF()
             image = QImage(round(size.width() * d), round(size.height() * d), QImage.Format_ARGB32_Premultiplied)
@@ -170,8 +170,9 @@ class Room(QWidget):
         self.styles = voiceparts.Marked([(k, "", "look:" + k) for k, _ in looks.LOOKS], self.kept["look"], 36)
         self.moods = voiceparts.Marked([(k, "", "mood:" + k) for k, _ in MOODS], self.kept["mood"], 42)
         self.sizes = voiceparts.Marked([(k, "", "size:" + k) for k, _ in SIZES], self.kept["size"], 34)
-        self.bars = (self.styles, "look"), (self.sizes, "size"), (self.moods, "mood")
-        for item, names in ((self.styles, looks.LOOKS), (self.sizes, SIZES), (self.moods, MOODS)):
+        self.faces = voiceparts.Marked([(k, "", "face:" + k) for k, _ in faces.KINDS], self.kept["face"], 34)
+        self.bars = (self.styles, "look"), (self.sizes, "size"), (self.moods, "mood"), (self.faces, "face")
+        for item, names in ((self.styles, looks.LOOKS), (self.sizes, SIZES), (self.moods, MOODS), (self.faces, faces.KINDS)):
             for part, (_, words) in zip(item.buttons, names):
                 part.setToolTip(words)
                 part.setAccessibleName(words)
@@ -213,6 +214,7 @@ class Room(QWidget):
         self.boxes = {"hero": hero, "stage": QRectF(8, TOP + 8, wide - 16, max(120, hero.height() - 16 - low))}
         stage = self.boxes["stage"]
         self.sizes.move(round(stage.center().x() - self.sizes.width() / 2), round(stage.bottom()) - 48)        # прямо под тем, кто растёт
+        self.faces.move(round(stage.center().x() - self.faces.width() / 2), round(stage.top()) + 12)           # над головой — какое у него лицо
         y = stage.bottom() + 70
         for row in rows:
             x = 10.0
@@ -241,7 +243,7 @@ class Room(QWidget):
     def swap(self, on):
         """Мастерская вместо списка и обратно: снимок старого тает поверх нового."""
         voiceparts.melt(self, 0)
-        for item in (self.styles, self.sizes, self.moods, self.area):
+        for item in (self.styles, self.sizes, self.moods, self.faces, self.area):
             item.setVisible(not on)
         self.forge.setVisible(on)
         self.page.tabs.raise_()

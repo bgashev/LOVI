@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QWidget
 from .. import pace
 from ..hotkey import art
 from ..studio import menu
-from . import body, looks, mind, own, props, scenes, signs, things  # noqa: F401  own добавляет своих
+from . import body, faces, looks, mind, own, props, scenes, signs, things  # noqa: F401  own добавляет своих
 
 SIZE = 1.25                     # точек экрана в единице рисунка, если размер обычный
 BUSY = ("walk", "slide", "air", "push", "crouch", "held", "squish", "poof", "pop", "scene")
@@ -306,6 +306,7 @@ class Roam(QWidget):
         step = lambda table, now: table[(table.index(now) + 1) % len(table)]
         rows = [("Другой персонаж", lambda: self.desk.pet_set(who=step([h.key for h in body.HEROES], self.state["who"])), sign("tab:pet")),
                 ("Другой стиль", lambda: self.desk.pet_set(look=step([k for k, _ in looks.LOOKS], self.state["look"])), sign("look:" + self.state["look"])),
+                ("Другое лицо", lambda: self.desk.pet_set(face=step([k for k, _ in faces.KINDS], self.state["face"])), sign("face:" + self.state["face"])),
                 ("Другой размер", lambda: self.desk.pet_set(size=step(list(looks.SIZES), self.state["size"])), sign("size:" + self.state["size"])),
                 *([("Показать фокус", m.trick, sign("wand"))] if m.on is not None and (scenes.lasso_for(m) or scenes.strong_for(m)) else []),
                 ("Пусть поспит", self.mind.nap, sign("moon")),
@@ -314,7 +315,7 @@ class Roam(QWidget):
                 ("Спрятать", lambda: self.desk.pet_set(on=False), sign("x"))]
         if things.MAC:                                                 # Finder спросит разрешение, поэтому включают сами
             on = self.state["folders"]
-            rows.insert(3, ("Не замечать значки" if on else "Ходить по значкам", lambda: self.desk.pet_set(folders=not on), sign("grid")))
+            rows.insert(4, ("Не замечать значки" if on else "Ходить по значкам", lambda: self.desk.pet_set(folders=not on), sign("grid")))
         self.menu = menu(self, rows)
         self.menu.popup(event.globalPos())
 

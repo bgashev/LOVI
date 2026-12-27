@@ -12,7 +12,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QPainterPath
 
 from ..hotkey import art
-from . import figure
+from . import faces, figure
 
 GAITS = ("step", "waddle", "hop", "glide")
 ROLES = ("body", "head", "arm", "leg", "tail", "extra")
@@ -507,12 +507,32 @@ def pet(x, h, o, t, shade):
             ink(x, one["draw"])
             x.restore()
 
+    styled = styled_face(d, o, t, act)
+    head = head_of(d) if styled else None
+    under = next((q["id"] for q in d["parts"] if head and on_head(q, head["id"], by) and q["role"] == "extra" and not q["back"] and not q["clean"]), None)
+
+    def skinned():
+        """Тень и румянец нового лица: на голове, но под волосами и шапкой."""
+        nonlocal styled_skin
+        if styled and not styled_skin:
+            styled_skin = True
+            x.save()
+            shown = into((d.get("eyes") or {}).get("in"))
+            x.alpha = alpha * shown
+            if shown > .01:
+                faces.skin(x, styled)
+            x.restore()
+
+    styled_skin = False
+
     def parts(kind):
         for one in d["parts"]:
             s = poses[one["id"]][0]
             behind = s["front"] < .5 if "front" in s else one["back"]
             if (0 if behind else 2 if one["clean"] else 1) != kind or not one["draw"]:
                 continue
+            if one["id"] == under:
+                skinned()
             x.save()
             shown = into(one["id"])
             x.alpha = alpha * shown
@@ -564,9 +584,10 @@ def pet(x, h, o, t, shade):
     x.shift(0, -base)
     parts(0)
     parts(1)
+    skinned()
     shade(x)
     parts(2)
-    face(x, d, o, t, act, into, alpha)
+    face(x, d, o, t, act, into, alpha, styled)
     props(False, True)
     x.restore()
     props(False, False)
@@ -585,21 +606,96 @@ def glance(o, act):
     return max(-2.4, min(2.4, look[0])), max(-2.0, min(2.0, look[1]))
 
 
-def face(x, d, o, t, act, into, alpha):
+def expression(eyes, o, act):
+    """Настроение лица и куда смотрят глаза."""
+    mood = act["mood"] if act else "shut" if o.st == "sleep" else ("calm" if eyes.get("lid") else "happy") if o.st == "dance" else "wow" if o.st in ("air", "held") else "pain" if o.st == "squish" else "calm"
+    dx, dy = glance(o, act)
+    born = getattr(o, "born", 1.0)
+    if born < 1:                                          # только что собрался: открывает глаза и осматривается
+        mood = "shut" if born < .8 else "calm"
+        dx, dy = (sin((born - .8) / .2 * 6.283) * 2.4, -.3) if born > .8 else (0, 0)
+    return mood, dx, dy
+
+
+def head_of(d):
+    """Деталь, на которой лицо."""
+    holds = (d.get("eyes") or {}).get("in")
+    return next((q for q in d["parts"] if q["id"] == holds), None) or next((q for role in ("head", "body") for q in d["parts"] if q["role"] == role and q["draw"]), None)
+
+
+def on_head(one, head, by):
+    while one:
+        if one["id"] == head:
+            return True
+        one = by.get(one["in"])
+    return False
+
+
+def styled_face(d, o, t, act):
+    """Всё для «Объёма» и «Искр». None — рисуем обычное лицо."""
+    eyes, born = d.get("eyes"), getattr(o, "born", 1.0)
+    if faces.chosen == "usual" or not eyes or born < .72 or (eyes["box"] and faces.chosen == "volume"):   # квадратным глазам робота сферы не идут
+        return None
+    mood, dx, dy = expression(eyes, o, act)
+    head = head_of(d)
+    by, c = {q["id"]: q for q in d["parts"]}, d["colors"]
+    first = next(iter(c.values()))
+
+    def under_point(x, y, only_head):
+        found = None
+        for q in d["parts"]:
+            if q["back"] or q["role"] == "extra" or only_head and not (head and on_head(q, head["id"], by)):
+                continue
+            for f in q["draw"]:
+                if "fill" in f and outline(f).contains(QPointF(x, y)):
+                    found = f["fill"], q
+        return found
+
+    mid = sum(eyes["x"]) / len(eyes["x"])
+    made = []
+    for at in eyes["x"]:
+        spot = under_point(at, eyes["y"], True) or under_point(at, eyes["y"], False)
+        made.append(faces.Eye(at + dx, eyes["y"] + dy, -1 if at < mid else 1, *eyes["r"], spot[0] if spot else first))
+    ink = eyes.get("glow") or eyes["ink"]
+    iris = eyes["glow"] if eyes.get("glow") else eyes["ink"] if eyes["box"] else next((c[k] for k in ("iris", "violet", "blue", "accent", "gold", "main") if k in c), "#6a7fb5")
+    mouth, nose, m = None, None, d.get("mouth")
+    if m:
+        mouth = m["x"] + dx * .8, m["y"] + dy * .5, m["w"] / 2, m["flat"]
+        at = mid, eyes["y"] + (m["y"] - eyes["y"]) * .56
+        over = None                                         # что лежит на месте носа: свой нос, клюв или маска
+        for kind in (0, 1, 2):
+            for q in d["parts"]:
+                if (0 if q["back"] else 2 if q["clean"] else 1) == kind and any("fill" in f and outline(f).contains(QPointF(*at)) for f in q["draw"]):
+                    over = q
+        if over is not None and head and over["id"] == head["id"]:
+            nose = at[0] + dx * .9, at[1] + dy * .6
+    clip = None
+    if head:
+        clip = QPainterPath()
+        clip.setFillRule(Qt.WindingFill)
+        for f in head["draw"]:
+            if "fill" in f:
+                clip = clip.united(outline(f))
+        clip = None if clip.isEmpty() else clip
+    blink = 0.0 if (o.blink or 1) < 0 and mood in ("calm", "wow", "angry") else 1.0
+    return faces.Face(made, ink, iris, faces.mix(c.get("hair") or c.get("dark") or ink, ink, .25), mood, blink, dx, dy, mouth, nose,
+                      eyes.get("lid", 0.0), clip, any(q["role"] == "extra" and not q["back"] and head and on_head(q, head["id"], by) for q in d["parts"]))
+
+
+def face(x, d, o, t, act, into, alpha, styled=None):
     """Глаза, рот и щёки: моргают, смотрят по сторонам и показывают настроение."""
     eyes = d.get("eyes")
     born = getattr(o, "born", 1.0)
     if not eyes or born < .72:
         return
-    mood = act["mood"] if act else "shut" if o.st == "sleep" else ("calm" if eyes.get("lid") else "happy") if o.st == "dance" else "wow" if o.st in ("air", "held") else "pain" if o.st == "squish" else "calm"
-    dx, dy = glance(o, act)
-    if born < 1:                                          # только что собрался: открывает глаза и осматривается
-        mood = "shut" if born < .8 else "calm"
-        dx, dy = (sin((born - .8) / .2 * 6.283) * 2.4, -.3) if born > .8 else (0, 0)
+    mood, dx, dy = expression(eyes, o, act)
     x.save()
     if eyes["in"]:
         alpha *= into(eyes["in"])                       # голову спрятали — лица тоже нет
     x.alpha = alpha
+    if styled:
+        faces.face(x, styled)
+        return x.restore()
     a, b = eyes["r"]
     blink = (o.blink or 1) < 0 and mood in ("calm", "wow", "angry")
     for n, at in enumerate(eyes["x"]):

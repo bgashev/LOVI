@@ -16,13 +16,13 @@ from ..pace import tune
 from ..smart import halt
 from ..studio import face, text
 from ..toolparts import painter
-from ..voiceparts import cool
+from ..voiceparts import Marked, cool
 from ..widget import lesson
 from ..widget.shop import Wide, Wish, scene
 from ..widget.steps import SHUT, Steps
 from ..widgets import T, animate, reduced_motion
 from .. import mirror
-from . import body, dream, kin, looks, own, tell
+from . import body, dream, faces, kin, looks, own, tell
 
 GAP = 14
 STEPS = (("text", "Опиши персонажа", "Своими словами, как другу"), ("ask", "Выбери, где создать", "Задание уже скопировано, открою нужный чат"), ("ok", "Поправь и выпусти на стол", "Здесь он появится"))
@@ -245,6 +245,12 @@ class Forge(Steps, QWidget):
         self.wish.returnPressed.connect(self.copy_wish)
         self.mend = Wide("Скопировать правку для ИИ", "copy", False, self.copy_wish)
         self.anew = Flat("Заменить", "paste", slot=self.start_over, high=34)
+        self.faces = Marked([(k, "", "face:" + k) for k, _ in faces.KINDS], room.kept["face"], 34, 34)
+        self.faces.setParent(self)
+        for part, (_, words) in zip(self.faces.buttons, faces.KINDS):
+            part.setToolTip(words)
+            part.setAccessibleName(words)
+        self.faces.changed.connect(self.wear)
         self.back = Flat("К персонажам", "back", slot=self.left_.emit, high=38)
         self.go = Flat("Выпустить на стол", "ok", True, self.finish, 44)
         self.fix = Flat("Переделать через ИИ", "copy", slot=self.copy_fix, high=44)
@@ -354,10 +360,13 @@ class Forge(Steps, QWidget):
             put(item, self.step == 1 and on, chat)
         low = round(last.bottom()) - 18
         self.anew.move(l - 18 - self.anew.width(), round(last.top()) + 62)
+        self.faces.move(self.anew.x() - 8 - self.faces.width(), self.anew.y())
+        if self.faces.key() != self.room.kept["face"]:
+            self.faces.select(self.room.kept["face"])
         self.name_mend()
         self.mend.setGeometry(18, low - 46, l - 36, 46)
         self.wish.setGeometry(18, low - 102, l - 36, 46)
-        for item in (self.wish, self.mend, self.anew):
+        for item in (self.wish, self.mend, self.anew, self.faces):
             put(item, self.step == 2 and good, last)
         self.go.setVisible(good)
         self.go.setText("Обновить на столе" if self.edits else "Выпустить на стол")
@@ -410,6 +419,13 @@ class Forge(Steps, QWidget):
         elif key[:1] == "g":
             self.open_step(int(key[1:]))
         self.update()
+
+    def wear(self, key):
+        """Лицо выбирают прямо здесь: оно же будет и на столе."""
+        if key != self.room.kept["face"]:
+            self.room.desk.pet_set(face=key)
+        self.update()
+        self.scene.update()
 
     def next_ground(self, stay=False):
         names = [k for k, _ in GROUNDS]
@@ -701,7 +717,8 @@ class Forge(Steps, QWidget):
 
     def receipt(self, p, top):
         """Карточка: стили разом, щёлкни любой."""
-        text(p, QRectF(20, top + 12, self.left - 60 - self.anew.width(), 34), "Стиль", 13, T["mu"], 600, align=LEFT)
+        if self.faces.x() > 66:                                      # в узком окне переключатель лиц занимает место слова
+            text(p, QRectF(20, top + 12, self.faces.x() - 24, 34), "Стиль", 13, T["mu"], 600, align=LEFT)
         area = QRectF(18, top + 56, self.left - 36, self.wish.y() - 12 - top - 56)
         if area.height() < 56:
             return
