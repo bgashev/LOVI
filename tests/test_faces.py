@@ -1,4 +1,5 @@
-"""Лица на выбор: каждое рисуется у всех персонажей, во всех стилях и настроениях, и выбор переживает перезапуск."""
+"""Лица и телосложения на выбор: каждое рисуется у всех персонажей, во всех стилях и настроениях, и выбор переживает перезапуск."""
+import copy
 import os
 import tempfile
 import unittest
@@ -12,7 +13,7 @@ from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QApplication
 
 app = QApplication.instance() or QApplication([])
-from lovi.pet import body, faces, looks, own  # noqa: F401  own добавляет своих
+from lovi.pet import body, builds, faces, kin, looks, own, tell  # noqa: F401  own добавляет своих
 from lovi.widget import shelf
 
 
@@ -54,6 +55,45 @@ class Faces(unittest.TestCase):
         self.assertEqual(shelf.pet({})["face"], "usual")
         self.assertEqual(shelf.pet({"face": "volume"})["face"], "volume")
         self.assertEqual(shelf.pet({"face": "anime"})["face"], "usual")
+
+
+class Builds(unittest.TestCase):
+    def tearDown(self):
+        builds.use("puffy")
+
+    def test_every_build_draws_and_fits(self):
+        for hero in [n for n, h in enumerate(body.HEROES) if h.data]:
+            data = body.HEROES[hero].data
+            for kind, _ in builds.NAMES:
+                builds.use(kind)
+                for st in ("sit", "walk", "air", "sleep", "own0", "own4"):
+                    self.assertTrue(any(shot(hero, st, "flat")), (kind, body.HEROES[hero].key, st))
+                self.assertLess(-kin.bounds(builds.of(data)).top(), 80)
+
+    def test_build_changes_body_and_keeps_the_original(self):
+        hero = next(n for n, h in enumerate(body.HEROES) if h.key == "bear")
+        data = body.HEROES[hero].data
+        before = repr(data["parts"])
+        usual = shot(hero, "sit", "flat")
+        for kind in ("slim", "athlete"):
+            builds.use(kind)
+            made = builds.of(data)
+            self.assertNotEqual(usual, shot(hero, "sit", "flat"), kind)
+            self.assertGreater(made["legs"]["h"], data["legs"]["h"])
+            a, b = data["eyes"]["r"], made["eyes"]["r"]
+            self.assertAlmostEqual(a[0] / a[1], b[0] / b[1])            # голова и лицо пропорций не меняют
+        self.assertEqual(repr(data["parts"]), before)
+
+    def test_figure_and_sample_survive(self):
+        for raw in (tell.SAMPLE,):
+            one = kin.check(copy.deepcopy({**raw, "acts": [{"name": f"Прыг {n}", "icon": "M3 3h4", "parts": {"hero": {"y": [[0, 0], [1, -4]]}}} for n in range(5)]}))
+            for kind in builds.KINDS:
+                self.assertTrue(builds.shape(one, kind)["parts"])
+
+    def test_choice_is_kept_and_cleaned(self):
+        self.assertEqual(shelf.pet({})["build"], "puffy")
+        self.assertEqual(shelf.pet({"build": "slim"})["build"], "slim")
+        self.assertEqual(shelf.pet({"build": "giant"})["build"], "puffy")
 
 
 if __name__ == "__main__":

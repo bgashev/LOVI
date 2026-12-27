@@ -22,7 +22,7 @@ from ..widget.shop import Wide, Wish, scene
 from ..widget.steps import SHUT, Steps
 from ..widgets import T, animate, reduced_motion
 from .. import mirror
-from . import body, dream, faces, kin, looks, own, tell
+from . import body, builds, dream, faces, kin, looks, own, tell
 
 GAP = 14
 STEPS = (("text", "Опиши персонажа", "Своими словами, как другу"), ("ask", "Выбери, где создать", "Задание уже скопировано, открою нужный чат"), ("ok", "Поправь и выпусти на стол", "Здесь он появится"))
@@ -65,7 +65,7 @@ class Scene(QWidget):
     def appear(self):
         """Свет обводит контур, детали слетаются, персонаж открывает глаза."""
         halt(self.anim)
-        self.contour, self.clock = kin.edge(self.forge.data), 0.0
+        self.contour, self.clock = kin.edge(builds.of(self.forge.data)), 0.0
         if reduced_motion() or not self.isVisible():
             self.birth = None
             return self.update()
@@ -250,7 +250,13 @@ class Forge(Steps, QWidget):
         for part, (_, words) in zip(self.faces.buttons, faces.KINDS):
             part.setToolTip(words)
             part.setAccessibleName(words)
-        self.faces.changed.connect(self.wear)
+        self.faces.changed.connect(lambda key: self.wear("face", key))
+        self.builds = Marked([(k, "", "build:" + k) for k, _ in builds.NAMES], room.kept["build"], 34, 34)
+        self.builds.setParent(self)
+        for part, (_, words) in zip(self.builds.buttons, builds.NAMES):
+            part.setToolTip(words)
+            part.setAccessibleName(words)
+        self.builds.changed.connect(lambda key: self.wear("build", key))
         self.back = Flat("К персонажам", "back", slot=self.left_.emit, high=38)
         self.go = Flat("Выпустить на стол", "ok", True, self.finish, 44)
         self.fix = Flat("Переделать через ИИ", "copy", slot=self.copy_fix, high=44)
@@ -360,13 +366,10 @@ class Forge(Steps, QWidget):
             put(item, self.step == 1 and on, chat)
         low = round(last.bottom()) - 18
         self.anew.move(l - 18 - self.anew.width(), round(last.top()) + 62)
-        self.faces.move(self.anew.x() - 8 - self.faces.width(), self.anew.y())
-        if self.faces.key() != self.room.kept["face"]:
-            self.faces.select(self.room.kept["face"])
         self.name_mend()
         self.mend.setGeometry(18, low - 46, l - 36, 46)
         self.wish.setGeometry(18, low - 102, l - 36, 46)
-        for item in (self.wish, self.mend, self.anew, self.faces):
+        for item in (self.wish, self.mend, self.anew):
             put(item, self.step == 2 and good, last)
         self.go.setVisible(good)
         self.go.setText("Обновить на столе" if self.edits else "Выпустить на стол")
@@ -383,6 +386,14 @@ class Forge(Steps, QWidget):
         low = min((b.top() for b in chips.values()), default=self.right.bottom() - 98) - 12
         self.scene.setGeometry(round(self.right.left()) + 10, self.top + 10, round(self.right.width()) - 20, max(120, round(low) - self.top - 10))
         self.fond.move(self.scene.x() + 12, self.scene.y() + 12)
+        right = self.scene.x() + self.scene.width() - 12
+        for item, name in ((self.faces, "face"), (self.builds, "build")):       # в углу предпросмотра: видно сразу, что изменилось
+            item.setVisible(good)
+            item.move(right - item.width(), self.scene.y() + 12)
+            item.raise_()
+            right -= item.width() + 8
+            if item.key() != self.room.kept[name]:
+                item.select(self.room.kept[name])
         self.update()
         self.scene.update()
 
@@ -420,10 +431,10 @@ class Forge(Steps, QWidget):
             self.open_step(int(key[1:]))
         self.update()
 
-    def wear(self, key):
-        """Лицо выбирают прямо здесь: оно же будет и на столе."""
-        if key != self.room.kept["face"]:
-            self.room.desk.pet_set(face=key)
+    def wear(self, name, key):
+        """Лицо и телосложение выбирают прямо здесь: они же будут и на столе."""
+        if key != self.room.kept[name]:
+            self.room.desk.pet_set(**{name: key})
         self.update()
         self.scene.update()
 
@@ -524,7 +535,14 @@ class Forge(Steps, QWidget):
     def copy_shot(self):
         """ИИ рисует вслепую: показываем ему, что вышло."""
         self.sent, self.waiting = "", True
-        QGuiApplication.clipboard().setImage(self.portrait())
+        worn = faces.chosen, builds.chosen                     # ИИ должен видеть то, что нарисовал сам, без выбранных лица и сложения
+        faces.use("usual")
+        builds.use("puffy")
+        try:
+            QGuiApplication.clipboard().setImage(self.portrait())
+        finally:
+            faces.use(worn[0])
+            builds.use(worn[1])
         if self.asked:
             self.browse(self.asked)
         self.show_ai.setText("Снимок скопирован")
@@ -717,8 +735,7 @@ class Forge(Steps, QWidget):
 
     def receipt(self, p, top):
         """Карточка: стили разом, щёлкни любой."""
-        if self.faces.x() > 66:                                      # в узком окне переключатель лиц занимает место слова
-            text(p, QRectF(20, top + 12, self.faces.x() - 24, 34), "Стиль", 13, T["mu"], 600, align=LEFT)
+        text(p, QRectF(20, top + 12, self.left - 60 - self.anew.width(), 34), "Стиль", 13, T["mu"], 600, align=LEFT)
         area = QRectF(18, top + 56, self.left - 36, self.wish.y() - 12 - top - 56)
         if area.height() < 56:
             return
@@ -733,7 +750,7 @@ class Forge(Steps, QWidget):
             p.setPen(QPen(QColor(T["ac"]), 1.8) if on else Qt.NoPen)
             p.drawRoundedRect(box.adjusted(1, 1, -1, -1), 16, 16)
             p.save()
-            k = size / max(78, kin.bounds(self.data).height() * 1.24)       # заяц с ушами выше других
+            k = size / max(78, kin.bounds(builds.of(self.data)).height() * 1.24)       # заяц с ушами выше других
             p.translate(box.center().x(), box.top() + size * .82)
             p.scale(k, k)
             self.someone(p, 2.0, "sit", key, k * self.devicePixelRatioF())

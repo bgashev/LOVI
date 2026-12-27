@@ -416,7 +416,8 @@ def step(x, at, s, more=0.0):
 
 def pet(x, h, o, t, shade):
     from .body import after, clamp
-    d = h.data
+    from . import builds
+    d = builds.of(h.data)
     slip = getattr(o, "slip", 0.0)                       # 0 — стоит, 1 — лежит на пузе, между ними плюхается
     act = d["acts"][int(o.st[3])] if o.st.startswith("own") else d["slide"] if slip >= .5 and "slide" in d else None
     loop = act["loop"] if act else 1.0

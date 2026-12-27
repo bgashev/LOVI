@@ -8,7 +8,7 @@ import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QBrush, QColor, QImage, QPainter, QPainterPath, QPainterPathStroker, QPen
 
-from . import body, faces
+from . import body, builds, faces
 from .ink import Ink
 
 STITCH = 2.7, 2.35          # петля в единицах рисунка: ширина и высота
@@ -277,7 +277,7 @@ _held = {}
 def still(look, i, o, t, k):
     """Готовый лист: новый раз в 1/BEAT секунды или когда сменилось занятие."""
     k = round(min(4.0, max(1.0, k)) * 8) / 8
-    key = look, faces.chosen, i, k, o.st, o.dir
+    key = look, faces.chosen, builds.chosen, i, k, o.st, o.dir
     beat = math.floor(t * BEAT)
     found = _held.get(key)
     if found is None or found[0] != beat or body.HEROES[i] is not found[2]:
