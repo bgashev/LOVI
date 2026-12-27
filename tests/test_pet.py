@@ -13,7 +13,7 @@ from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QApplication
 
 app = QApplication.instance() or QApplication([])
-from lovi.pet import body, looks, mind, props, scenes, things
+from lovi.pet import body, looks, mind, props, scenes, shows, things
 
 FLOOR = 640
 
@@ -158,6 +158,88 @@ class Behaviour(unittest.TestCase):
         one.x, one.y = 200, 300
         for _ in range(60 * 300):
             one.step(1 / 60)
+
+
+class Shows(unittest.TestCase):
+    """Номера: порталы, пушка, фокус, рисунок на стекле, вор курсора, рыбалка и лестница."""
+
+    def ready(self, kind, hero=1, seed=1):
+        one = mind.Mind(hero, "usual", random.Random(seed))
+        one.world(0, 0, 1090, FLOOR, [mind.Stand("icon", 330, FLOOR - 170, 58, 48, "", 0)], [mind.Stand("wall", 600, FLOOR - 150, 170, 150, "", "w")])
+        one.x, one.y, one.on = 250, FLOOR, one.floor
+        one.tall, one.half = props.size(hero)
+        one.mouse = (430, FLOOR - 80) if kind == "thief" else None
+        self.assertTrue(one.trick(kind), (kind, hero))
+        for _ in range(60 * 20):                        # фокуснику ещё дойти до значка
+            if one.scene is not None:
+                break
+            one.step(1 / 60)
+        self.assertIsInstance(one.scene, shows.Show, (kind, hero))
+        return one
+
+    def test_every_show_ends_on_screen(self):
+        for hero, _ in enumerate(body.HEROES):
+            for kind in shows.KINDS:
+                one = self.ready(kind, hero)
+                for _ in range(60 * 30):
+                    if one.scene is None:
+                        break
+                    one.step(1 / 60)
+                    self.assertTrue(0 < one.x < 1090 and 0 < one.y <= FLOOR + 90, (kind, hero, one.x, one.y))
+                self.assertIsNone(one.scene, (kind, hero))
+                self.assertTrue(one.on is not None and one.y == one.on.y, (kind, hero))
+
+    def test_every_show_drawn(self):
+        from PySide6.QtCore import QRectF
+        area = QRectF(0, 0, 1090, 700)
+        for hero, _ in enumerate(body.HEROES):
+            for look in (name for name, _ in looks.LOOKS) if hero < 2 else ("flat",):
+                for kind in shows.KINDS:
+                    one = self.ready(kind, hero)
+                    for moment in range(6):
+                        for _ in range(75):
+                            one.step(1 / 60)
+                        if one.scene is None:
+                            break
+                        image = QImage(545, 350, QImage.Format_ARGB32_Premultiplied)
+                        image.fill(0)
+                        p = QPainter(image)
+                        p.scale(.5, .5)
+                        props.act(p, one.scene, hero, one.scene.t, look, .5, area)
+                        p.end()
+                        self.assertTrue(any(image.pixelColor(x, y).alpha() for x in range(0, 545, 3) for y in range(0, 350, 3)), (hero, look, kind, moment))
+
+    def test_grabbed_or_target_gone(self):
+        for kind in shows.KINDS:
+            one = self.ready(kind)
+            for _ in range(90):
+                one.step(1 / 60)
+            one.grab()
+            self.assertIsNone(one.scene)
+            self.assertEqual(one.st, "held")
+        one = self.ready("ladder")
+        one.world(0, 0, 1090, FLOOR, [], [])                # виджет убрали из-под лестницы
+        self.assertIsNone(one.scene)
+        for _ in range(600):
+            one.step(1 / 60)
+        self.assertEqual(one.y, FLOOR)
+
+    def test_no_room(self):
+        one = born(1)
+        one.world(0, 0, 160, 200, [], [])
+        one.x, one.y, one.on = 80, 200, one.floor
+        for kind in ("portal", "cannon", "ladder", "thief"):
+            self.assertFalse(one.trick(kind), kind)
+
+    def test_all_numbers_get_their_turn(self):
+        one = self.ready("paint")
+        seen = set()
+        one.scene, one.on, one.y = None, one.floor, FLOOR
+        for _ in range(40):
+            one.x, one.scene, one.errand, one.on, one.y, one.mouse = 250, None, None, one.floor, FLOOR, (430, FLOOR - 80)
+            if one.trick():
+                seen.add(type(one.scene).__name__ if one.scene else one.errand[0])
+        self.assertGreaterEqual(len(seen), 7, seen)
 
 
 class Drawing(unittest.TestCase):

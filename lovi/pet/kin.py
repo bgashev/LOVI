@@ -757,7 +757,7 @@ def pet(x, h, o, t, shade):
     low = 0.0
     if legs and born < 1:
         x.alpha = alpha * clamp((born - .55) / .2, 0, 1)
-    if legs:
+    if legs and not getattr(o, "nolegs", False):     # на лестнице ноги рисует stage.py
         low = legs["h"] - 2 if sleep else 0.0
         if not sleep:
             for q in (0, 3.1416):
