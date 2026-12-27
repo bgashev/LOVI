@@ -234,7 +234,7 @@ class Fan(QWidget):
         self.setMouseTracking(True)
         self.setAccessibleName("Последние загрузки")
         self.rows, self.t, self.anim, self.hot, self.pos_, self.pressed, self.album = [], 0.0, None, None, "b", None, {}
-        self.born = 0.0
+        self.born, self.carrying = 0.0, False                   # carrying — файл из веера сейчас несут в другую программу
 
     def open(self, around, pos, screen):
         from . import faces
@@ -298,7 +298,9 @@ class Fan(QWidget):
             data.setUrls([QUrl.fromLocalFile(path)])
             drag.setMimeData(data)
             drag.setPixmap(self.album[path].scaled(56, 56, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+            self.carrying = True
             drag.exec(Qt.CopyAction)
+            self.carrying = False
             return self.shut()
         hot = self.hit(event.position())
         if hot != self.hot:

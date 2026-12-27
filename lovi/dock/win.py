@@ -167,6 +167,21 @@ def panel(screen, top=False):
     return 0
 
 
+def filled(window, box, screen):
+    """Окно закрыло экран целиком: фильм, игра, презентация. Просто развёрнутое окно без рамки сюда не входит:
+    без панели задач оно тоже достаёт до краёв, но док над ним звать можно."""
+    x, y, wide, high = box
+    a, b, c, d = screen
+    if not (x <= a and y <= b and x + wide >= a + c and y + high >= b + d):
+        return False
+    style = system.user.GetWindowLongW(window, -16)
+    if style & 0x00C00000 or style & 0x00040000 and system.user.IsZoomed(window):
+        return False
+    from PySide6.QtWidgets import QWidget
+    own = QWidget.find(int(window))                              # окна LOVI без рамки всегда: спрашиваем у них самих
+    return own is None or own.isFullScreen()
+
+
 def covered(screen):
     """Развёрнута ли на этом экране программа без рамки: фильм, игра, презентация."""
     if not WINDOWS:
@@ -174,9 +189,7 @@ def covered(screen):
     window = system.user.GetForegroundWindow()
     if not window or system.owner(window) in ("explorer", "searchhost", "startmenuexperiencehost", "shellexperiencehost"):
         return False
-    x, y, wide, high = system.rect(window)
-    a, b, c, d = screen
-    return not system.user.GetWindowLongW(window, -16) & 0x00C00000 and x <= a and y <= b and x + wide >= a + c and y + high >= b + d
+    return filled(window, system.rect(window), screen)
 
 
 def sight(front, windows, screen):
@@ -198,24 +211,92 @@ def sight(front, windows, screen):
     return found
 
 
-def look(screen, tops):
-    """То же для настоящего экрана. tops — номера окон сверху вниз. None — впереди наша мелочь или «Пуск»: оставить как было."""
+def look(screen, tops, was="desk"):
+    """То же для настоящего экрана. tops — номера окон сверху вниз, was — что было в прошлый раз.
+
+    Впереди стол, «Пуск» или панель задач: сами они ничего не говорят о том, что лежит на этом экране, поэтому смотрим на окна.
+    Раньше в этот миг оставалось старое, и свёрнутое с панели задач окно док считал развёрнутым, пока не щёлкнешь по столу."""
     if not WINDOWS:
         return None
-    user = system.user
+    user, tops = system.user, (*wide_own(), *tops)
     front = user.GetForegroundWindow()
     name = ctypes.create_unicode_buffer(64)
     user.GetClassNameW(front, name, 64)
-    if not front or name.value in ("Progman", "WorkerW"):
-        return "desk" if front else None
-    style = user.GetWindowLongW(front, -20)
-    if name.value.startswith(("Shell_", "Windows.UI.Core", "XamlExplorer", "TaskSwitcher", "MultitaskingView")) or style & 0x80 and system.owner(front) in ("", *QUIET) or style & 0x08000000:
-        return None
-    rows = []
-    for window in dict.fromkeys((int(front), *tops)):
+    desk = name.value in ("Progman", "WorkerW")
+    style = user.GetWindowLongW(front, -20) if front else 0
+    shell = not front or name.value.startswith(("Shell_", "Windows.UI.Core", "XamlExplorer", "TaskSwitcher", "MultitaskingView")) or style & 0x80 and system.owner(front) in ("", *QUIET) or style & 0x08000000
+    if desk or shell and was == "desk":                          # «показать рабочий стол» окна не сворачивает, а кладёт под стол: верим глазам
+        found = sight("", rows(facing(screen, tops), screen), screen)
+        return found if found in ("big", "full") else "desk"
+    return sight("", rows(tops if shell else (int(front), *tops), screen), screen)
+
+
+def wide_own():
+    """Окна самой LOVI на весь экран: в списке чужих их нет, а место они занимают так же."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QApplication
+    return [int(w.winId()) for w in QApplication.topLevelWidgets() if w.isVisible() and w.windowType() == Qt.Window and (w.isMaximized() or w.isFullScreen())]
+
+
+def rows(windows, screen):
+    """Окна для sight: место, развёрнуто ли, с рамкой ли. Свёрнутые и закрытые пропускаем."""
+    user, out = system.user, []
+    for window in dict.fromkeys(int(w) for w in windows):
         if user.IsWindow(window) and user.IsWindowVisible(window) and not user.IsIconic(window):
-            rows.append((*system.rect(window), bool(user.IsZoomed(window)), bool(user.GetWindowLongW(window, -16) & 0x00C00000)))
-    return sight("", rows, screen)
+            box = system.rect(window)
+            out.append((*box, bool(user.IsZoomed(window)), not filled(window, box, screen)))
+    return out
+
+
+def facing(screen, tops):
+    """Окна, которые на этом экране правда видны: смотрим, что лежит в пяти его точках."""
+    from ctypes import wintypes
+    user = ctypes.WinDLL("user32")
+    user.WindowFromPoint.argtypes, user.WindowFromPoint.restype = [wintypes.POINT], wintypes.HWND
+    user.GetAncestor.argtypes, user.GetAncestor.restype = [wintypes.HWND, wintypes.UINT], wintypes.HWND
+    a, b, c, d = screen
+    found = [user.GetAncestor(user.WindowFromPoint(wintypes.POINT(round(a + c * x), round(b + d * y))), 2) for x, y in ((.5, .5), (.25, .3), (.75, .3), (.25, .7), (.75, .7))]
+    return [w for w in tops if w in found]
+
+
+def hauling():
+    """Человек сейчас тащит или растягивает чужое окно: край экрана нужен ему, а не доку."""
+    if not WINDOWS:
+        return False
+    from ctypes import wintypes
+
+    class Info(ctypes.Structure):
+        """GUITHREADINFO."""
+        _fields_ = [("size", wintypes.DWORD), ("flags", wintypes.DWORD), *((n, wintypes.HWND) for n in ("active", "focus", "capture", "menu", "move", "caret")), ("rect", wintypes.RECT)]
+    info = Info()
+    info.size = ctypes.sizeof(info)
+    return bool(ctypes.WinDLL("user32").GetGUIThreadInfo(0, ctypes.byref(info)) and info.flags & 0x2)
+
+
+def pressed():
+    """Нажата ли кнопка мыши, где бы она ни была."""
+    if not WINDOWS:
+        return False
+    state = ctypes.WinDLL("user32").GetAsyncKeyState
+    state.restype = ctypes.c_short
+    return state(1) < 0 or state(2) < 0
+
+
+def buried(widget):
+    """Рабочий стол лежит поверх дока: так бывает после «Показать рабочий стол»."""
+    if not WINDOWS:
+        return False
+    user, name = system.user, ctypes.create_unicode_buffer(64)
+    front = user.GetForegroundWindow()
+    user.GetClassNameW(front, name, 64)
+    if name.value not in ("Progman", "WorkerW"):
+        return False
+    above = int(widget.winId())
+    for _ in range(600):
+        above = user.GetWindow(above, 3)
+        if not above or above == front:
+            return bool(above)
+    return False
 
 
 def low(widget):

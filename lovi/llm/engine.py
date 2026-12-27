@@ -21,6 +21,7 @@ from ..toolwork import Cancelled, Failed
 CONTEXT = 8192        # память модели, если не знаем размера модели и компьютера
 ANSWER = 3072         # столько токенов держим свободными под ответ
 IMAGE = 700           # картинка в запросе стоит примерно столько токенов
+IDLE = 2 * 60         # секунд без дела — модель уходит из памяти (пока человек сам не попросил держать)
 OVERFLOW = "текст не помещается в память модели: укороти или начни новый разговор"
 # Движок опрашивает видеокарту через Vulkan даже с «-ngl 0», и сбой драйвера роняет его молча, до
 # чтения модели (NVIDIA 621.40, nvoglv64.dll, 0xC0000005). Настройки Vulkan тут не помогают:
@@ -264,7 +265,26 @@ class Server:
         self.wire = None  # соединение идущего ответа: его можно оборвать из другого потока
         self.wire_lock = threading.Lock()
         self.cleared = False  # брошенный прошлым запуском движок убираем один раз
+        self.touched = None   # зовут после каждого обращения к модели: с него идёт отсчёт до выгрузки
         atexit.register(self.stop)
+
+    def used(self):
+        if self.touched:
+            try:
+                self.touched()
+            except RuntimeError:     # окно уже закрыто
+                pass
+
+    def busy(self):
+        """Модель отвечает или грузится прямо сейчас: выгружать нельзя."""
+        return self.wire is not None or self.lock.locked()
+
+    def tidy(self):
+        """Движок, брошенный прошлым запуском, не ждёт первого вопроса: убираем сразу при старте."""
+        with self.lock:
+            if not self.cleared:
+                self.cleared = True
+                clear_stray()
 
     @property
     def alive(self):
@@ -292,6 +312,7 @@ class Server:
     def _start(self, model, progress, cancelled, mmproj, gentle=False):
         with self.lock:
             if self.alive and self.model == model and getattr(self, "eyes", "") == mmproj:
+                self.used()
                 return
             self.stop()
             binary = server_path()
@@ -321,6 +342,7 @@ class Server:
                         remember_way(way if not reason else "")
                     self.way = way if not reason else None
                     self.slow = way == "processor"
+                    self.used()
                     return
                 said, code = self.tail(), self.code
                 self.keep_log(way, first)
@@ -549,6 +571,7 @@ class Server:
             wire.close()
         except (OSError, AttributeError):
             pass
+        self.used()
 
     def chat(self, messages, think, on_piece, cancelled, temperature=.7, tools=None):
         """Ответ по кусочкам: on_piece(рассуждение, текст). Возвращает (текст, токенов/с).

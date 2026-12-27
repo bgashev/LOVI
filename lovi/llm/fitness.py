@@ -34,7 +34,7 @@ def facts(key):
 
 # ключ: (значок, одной строкой, чем хороша, что учесть)
 WORDS = {
-    "qwen35-2b": ("bolt", "Мгновенно на любом компьютере", "Короткие ответы и простые команды",
+    "qwen35-2b": ("bolt", "Основная модель LOVI AI", "Короткие ответы и простые команды",
                   "Путается в длинных цепочках"),
     "gemma4-e2b": ("drop", "Самая лёгкая от Google", "Быстро сократить текст",
                    "Команды LOVI понимает плохо"),
@@ -42,7 +42,7 @@ WORDS = {
                   "Важные факты проверяй"),
     "gemma4-e4b": ("pen", "Лёгкая для работы с текстом", "Переписать, сократить, перевести",
                    "В командах LOVI слабее Qwen"),
-    "qwen35-9b": ("star", "Основная модель LOVI AI", "И тексты, и команды, и документы",
+    "qwen35-9b": ("star", "Сильная и с «глазом»", "И тексты, и команды, и документы",
                   "Без видеокарты неторопливая"),
     "gemma4-12b": ("book", "Сильный язык для длинных текстов", "Статьи, сценарии, переводы",
                    "Отвечает неторопливо"),
@@ -138,7 +138,7 @@ def score(key, balance, room, notes=None):
 
 def plain(keys, advised, room, mine="", notes=None):
     """Обычный выбор для тех, кто не разбирается: {ключ: (место, значок, для чего, почему)}. Не больше четырёх."""
-    fits = [k for k in keys if k != mine and room(k) != "no"]
+    fits = [k for k in keys if k != mine and k not in catalog.OLD and room(k) != "no"]
     out, taken = {}, {advised}
 
     def take(place, sign, title, line, found):
@@ -149,11 +149,11 @@ def plain(keys, advised, room, mine="", notes=None):
 
     if advised in keys:
         out[advised] = 1, "ai", "На каждый день", "Тексты, вопросы и команды. Подойдёт почти всем"
-    chat = [k for k in fits if k in FACTS]       # советуем только из проверенных
+    chat = [k for k in fits if k in FACTS or k == catalog.TINY]       # советуем только из проверенных
     light = [k for k in chat if weight(k) < weight(advised)]
     heavy_ = [k for k in chat if weight(k) > weight(advised)]
-    take(0, "bolt", "Быстрая", "Отвечает сразу, для простых просьб", sorted(light, key=lambda k: -score(k, 0, room(k), notes)))
-    take(2, "wand", "Самая умная", "Длинные тексты и сложные вопросы, отвечает дольше", sorted(heavy_, key=lambda k: -score(k, 1, room(k), notes)))
+    take(0, "bolt", "Самая лёгкая", "Для старого ноутбука, только простые просьбы", sorted(light, key=lambda k: -score(k, 0, room(k), notes)))
+    take(2, "wand", "Самая умная", "Увереннее с командами и видит картинки, отвечает дольше", sorted(heavy_, key=lambda k: -score(k, 1, room(k), notes)))
     if mine and mine not in out and mine in keys:
         out[mine] = 4, "ok", "Твоя сейчас", "Модель, которая уже работает в LOVI AI"
     return out

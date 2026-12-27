@@ -11,7 +11,7 @@ import threading
 import zlib
 from pathlib import Path
 
-from . import slang
+from . import lexicon, slang
 from .textwork import EN, RU
 
 KK_KEYS = {"2": "ә", "3": "і", "4": "ң", "5": "ғ", "8": "ү", "9": "ұ", "0": "қ", "-": "ө", "=": "һ", "@": "Ә", "#": "І", "$": "Ң", "%": "Ғ", "*": "Ү", "(": "Ұ", ")": "Қ", "_": "Ө", "+": "Һ"}
@@ -25,8 +25,9 @@ AFTER = {"en": {"/": ".", "?": ",", "&": "?", "^": ":", "$": ";", "@": '"'}, "ru
 BEFORE = {"en": {"@": '"', "#": "№"}, "ru": {"Э": '"', "э": "'"}}
 KEEP_AFTER, KEEP_BEFORE = "!)…»”.,:;?\"'", "(«“\"—–-*"
 NAMES = re.compile(r"[a-z0-9_-]{2,}(\.[a-z0-9_-]+)*\.(com|ru|kz|org|net|io|dev|app|me|рф|info|biz|gov|edu|tv|ai|uk|de|py|js|ts|css|html?|json|xml|txt|md|pdf|docx?|xlsx?|pptx?|jpe?g|png|gif|svg|webp|ico|psd|cdr|eps|tiff?|raw|exe|msi|bat|cmd|ps1|sh|dll|zip|rar|7z|iso|dmg|apk|mp[34]|wav|flac|ogg|mov|avi|mkv|csv|ini|cfg|log|bak|tmp)", re.I)
+CODE = re.compile(r"#[0-9a-fA-F]{3,8}[.,;]?|`+[.,;]?")           # цвет «#fff» и кавычки кода — не слова
 RARE = 21.0                  # столько «стоит» тройка, которой в языке нет
-SURE, FAR = 1.6, 16.0        # незнакомое слово: насколько другая раскладка правдоподобнее и насколько она сама похожа на язык
+SURE, FAR = 2.4, 14.5        # незнакомое слово: насколько другая раскладка правдоподобнее и насколько она сама похожа на язык
 NEED = {1: 9.0, 2: 4.6, 3: 3.6, 4: 3.0}                             # короткое слово обязано быть частым
 MORE = {1: 9.0, 2: 1.6, 3: 1.1, 4: .8}                              # и заметно чаще набранного
 UNITS = {"шт", "кг", "км", "см", "мм", "кв", "руб", "тг", "тыс", "млн", "ул", "пр", "гг", "вв", "тв", "рф"}
@@ -61,6 +62,8 @@ def data():
 
 
 KNOWN = 1.4                  # «частота» слова, которое есть в языке, но встречается редко
+QUIET = 2.4                  # ниже этого слово редкое: мешать правке может, а сам повод для неё слабый
+SLIP = 3.0                   # насколько частое слово своего языка должно быть чаще чужого редкого, чтобы набранное счесть опечаткой в нём
 
 
 @functools.lru_cache(maxsize=8192)
@@ -81,6 +84,8 @@ def often(word, lang):
     found = table.get(word)
     if lang == "ru" and word in slang.words():
         return max(found or 0.0, 2.8 if slang.rare(word) else 4.0)       # сленг: в больших словарях его нет
+    if lang != "kk" and word in ours(lang):
+        return max(found or 0.0, lexicon.HERE)                          # города, имена, бренды, термины
     if found:
         return found
     parts = [q for q in re.split(r"['-]", word) if q]
@@ -94,6 +99,27 @@ def often(word, lang):
             if word[:cut] in table and odd(word, "kk") < 13.5:
                 return 2.6
     return KNOWN if real(word, lang) else 0.0
+
+
+def ours(lang):
+    """Наш словарь: города, имена, бренды, термины."""
+    return lexicon.ru() if lang == "ru" else lexicon.en()
+
+
+def mistyped(word, lang, than):
+    """Набрано почти настоящее слово своего языка («htat» → «that»): это опечатка, а не чужая раскладка."""
+    low = word.lower()
+    if len(low) < 4 or not re.fullmatch("[а-яё]+" if lang == "ru" else "[a-z]+", low):
+        return False
+    table = data()[lang]
+    return any(table.get(made, 0.0) >= max(4.5, than + SLIP) for made in slips(low, lang))
+
+
+def brand(word):
+    """«НщгЕгиу» → «YouTube»: чужие заглавные внутри слова сами не пишутся, но так пишет себя сама марка."""
+    core = word.strip(EDGE)
+    made = core.translate(TO_EN)
+    return word.replace(core, made) if core and made in lexicon.cased() else None
 
 
 @functools.lru_cache(maxsize=4096)
@@ -173,12 +199,15 @@ def odd_case(word):
 
 def weigh(word, kazakh=False):
     """(исправленное, насколько уверен) или None. Уверенность от нуля."""
-    if not 2 <= len(word) <= 40 or re.search(r"https?:|www\.|\\|//|\w@\w", word) or NAMES.fullmatch(word.strip(".,!?;:()\"'")):
+    if not 2 <= len(word) <= 40 or re.search(r"https?:|www\.|\\|//|\w@\w", word) or NAMES.fullmatch(word.strip(".,!?;:()\"'")) or CODE.fullmatch(word):
         return None
     lang = tongue(word)
     digits = bool(re.search(r"\d", word))
-    if not lang or digits and not (kazakh and lang == "en") or odd_case(word) or lang == "kk" and not kazakh:
+    if not lang or digits and not (kazakh and lang == "en") or lang == "kk" and not kazakh:
         return None
+    if odd_case(word):
+        made = brand(word) if lang == "ru" else None
+        return (made, 1.0) if made else None
     core = word.strip(EDGE)
     if lang == "en" and (latin(core) or re.match("--?[A-Za-z]", word)):          # и ключи команд: -v, --help
         return None
@@ -207,12 +236,18 @@ def weigh(word, kazakh=False):
                 more = max(more, 2.6)                                  # набрано живое слово: «руку» не станет «here»
             sure = min(z - need, z - own - more - min(signs, 1) * 1.4 if own else 9.0)
             rank = z - signs * .35
+            weight = data()[other].get(low, 0.0)                       # насколько слово живое в больших текстах
+            if other != "kk" and lang != "kk" and weight < QUIET and low not in ours(other):
+                if z < QUIET and n < 5 or mistyped(body, lang, weight):
+                    continue                                           # редкое слово само правку не вызывает
         else:
             letters = re.sub(r"[^a-zа-яёәғқңөұүһі]", "", body.lower())
             if n < 5 or own or not letters or body[0] in "-<`" or "'" in low or made.isupper() and n < 9:
                 continue
             mine, theirs = odd(letters, lang if lang != "kk" else "kk"), odd(low, other)
             sure = min(mine - theirs - SURE - (.9 if made[0].isupper() else .5), FAR - theirs)       # ни там, ни там такого слова нет: нужен запас, а имена ещё строже
+            if lang != "kk" and mistyped(body, lang, 1.5):
+                continue
             rank = -3 + min(2.0, sure * .3) - signs * .3
         if best is None or rank > best[0]:
             best = rank, before + made + after, sure
@@ -243,7 +278,8 @@ def caps(word):
     if len(core) < 4 or not core.isalpha() or not core[0].islower() or not core[1:].isupper():
         return None
     low = core.lower()
-    return word.swapcase() if any(often(low, q) >= 2 for q in ("ru", "en", "kk")) else None
+    least = 3.5 if len(core) == 4 else 2                              # «мРНК» — сокращение, а не забытый Caps Lock
+    return word.swapcase() if any(often(low, q) >= least for q in ("ru", "en", "kk")) else None
 
 
 def correct(word, kazakh=False, before="", calm=0.0):
@@ -314,12 +350,13 @@ LETTERS = {"ru": "абвгдежзийклмнопрстуфхцчшщъыьэю
 # ошибки, которые делают не пальцы, а привычка: по буквам до верного слова далеко
 HABIT = dict(pair.split("=") for pair in """вообщем=в общем|вобщем=в общем|вообще-то=вообще-то|ихний=их|ихние=их|прийдется=придется|прийдётся=придётся|прийти́=прийти|придти=прийти|зделать=сделать|зделал=сделал|зделала=сделала|зделаю=сделаю
 сдесь=здесь|здраствуйте=здравствуйте|здравствуте=здравствуйте|пожалуста=пожалуйста|пожалуйсто=пожалуйста|пожайлуста=пожалуйста|извените=извините|извени=извини|спосибо=спасибо|превет=привет|спасиба=спасибо
-сегодьня=сегодня|сиводня=сегодня|севодня=сегодня|щас=сейчас|сечас=сейчас|сейчяс=сейчас|завтро=завтра|вчира=вчера|кагда=когда|тагда=тогда|тоесть=то есть|какбудто=как будто|какбы=как бы|потомучто=потому что|потамучто=потому что
+сегодьня=сегодня|сиводня=сегодня|севодня=сегодня|сечас=сейчас|сейчяс=сейчас|завтро=завтра|вчира=вчера|кагда=когда|тагда=тогда|тоесть=то есть|какбудто=как будто|какбы=как бы|потомучто=потому что|потамучто=потому что
 немогу=не могу|незнаю=не знаю|нехочу=не хочу|небыло=не было|небудет=не будет|небуду=не буду|нету=нету|всмысле=в смысле|вкурсе=в курсе|впринципе=в принципе|всеравно=все равно|всёравно=всё равно|наврядли=навряд ли|врятли=вряд ли|врядли=вряд ли
 агенство=агентство|агенства=агентства|граммотно=грамотно|рассчет=расчет|рассчёт=расчёт|расчитать=рассчитать|расчитываю=рассчитываю|координально=кардинально|кординально=кардинально|конкурентноспособный=конкурентоспособный|компания=компания
 девченка=девчонка|девченки=девчонки|попробывать=попробовать|попробывал=попробовал|учавствовать=участвовать|учавствую=участвую|будующий=будущий|будующем=будущем|следущий=следующий|следующе=следующее|чтото=что-то|ктото=кто-то|гдето=где-то|какойто=какой-то|почемуто=почему-то|когданибудь=когда-нибудь|чтонибудь=что-нибудь|изза=из-за|изпод=из-под
 програма=программа|програмы=программы|колличество=количество|адресс=адрес|коментарий=комментарий|коментарии=комментарии|комерческий=коммерческий|рекламма=реклама|росписание=расписание|расспродажа=распродажа|скидачный=скидочный|дизаин=дизайн|дезайн=дизайн|макит=макет|оффициальный=официальный|офицальный=официальный|паралельно=параллельно|приемущество=преимущество|симпотичный=симпатичный|сообшение=сообщение|успеть=успеть
-teh=the|recieve=receive|recieved=received|definately=definitely|seperate=separate|occured=occurred|untill=until|wich=which|becuase=because|beleive=believe|adress=address|tommorow=tomorrow|tommorrow=tomorrow|alot=a lot|goverment=government|enviroment=environment|occurence=occurrence|thier=their|freind=friend|wierd=weird|dont=don't|doesnt=doesn't|cant=can't|wont=won't|didnt=didn't|isnt=isn't|im=I'm|ive=I've""".replace("\n", "|").split("|"))
+сдравствуйте=здравствуйте|здраствуй=здравствуй|извеняюсь=извиняюсь|будующее=будущее|будующие=будущие|прецендент=прецедент|инцедент=инцидент|эсклюзивный=эксклюзивный|експерт=эксперт|нащет=насчет|нащёт=насчёт|помоему=по-моему|подчерк=почерк|ксожалению=к сожалению|врядле=вряд ли|серебрянный=серебряный|учереждение=учреждение|вообщемто=в общем-то|симпатишный=симпатичный|переодически=периодически|прийти=прийти
+teh=the|accomodate=accommodate|acheive=achieve|arguement=argument|calender=calendar|embarass=embarrass|existance=existence|independant=independent|neccessary=necessary|noticable=noticeable|publically=publicly|succesful=successful|succesfull=successful|tounge=tongue|truely=truly|writting=writing|begining=beginning|belive=believe|foriegn=foreign|occassion=occasion|posession=possession|refered=referred|similer=similar|recieve=receive|recieved=received|definately=definitely|seperate=separate|occured=occurred|untill=until|wich=which|becuase=because|beleive=believe|adress=address|tommorow=tomorrow|tommorrow=tomorrow|alot=a lot|goverment=government|enviroment=environment|occurence=occurrence|thier=their|freind=friend|wierd=weird|dont=don't|doesnt=doesn't|cant=can't|wont=won't|didnt=didn't|isnt=isn't|im=I'm|ive=I've""".replace("\n", "|").split("|"))
 HABIT = {a: b for a, b in HABIT.items() if a != b and "\u0301" not in a}
 
 
@@ -365,7 +402,8 @@ def typo(word, kazakh=False, calm=0.0):
             return None
         if re.search(r"(.)\1\1", low):                                # «даааа» пишут нарочно
             return None
-        ranked = sorted(((often(w, lang) - price * 1.7, w, price) for w, price in slips(low, lang).items() if data()[lang].get(w)), reverse=True)[:2]
+        table, mine = data()[lang], ours(lang)
+        ranked = sorted(((often(w, lang) - price * 1.7, w, price) for w, price in slips(low, lang).items() if w in table or len(w) > 5 and w in mine), reverse=True)[:2]
         if not ranked:
             return None
         score, made, price = ranked[0]

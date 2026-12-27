@@ -16,7 +16,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 app = QApplication.instance() or QApplication([])
 from lovi import widgets
-from lovi.dock import bar, faces, keeper, looks, row, service, shelf, win
+from lovi.dock import bar, faces, keeper, life, looks, row, service, shelf, win
 from lovi.hotkey import system
 
 widgets._still = False           # на серверах анимации выключены
@@ -520,6 +520,205 @@ class Live(unittest.TestCase):
         self.assertTrue(b.over)
         d.set(on=False)
 
+    def ready(self, **state):
+        """Док с тремя значками, который двигаем сами: at — мышь на экране, отдаём, насколько он выехал на каждом кадре."""
+        d = self.dock
+        d.pin_paths([self.file(n) for n in ("a.exe", "b.exe", "c.exe")])
+        d.set(on=True, **state)
+        b = d.bar
+        b.timer.stop()
+        b.alive = False
+        b.heard.disconnect()                                                     # список окон задаёт сам тест
+        app.processEvents()
+
+        def go(at, seconds, step=.016):
+            out = []
+            with mock.patch.object(bar.QCursor, "pos", return_value=at):
+                for _ in range(max(1, round(seconds / step))):
+                    b.last = time.monotonic() - step
+                    b.tick()
+                    out.append(b.row.shown)
+            return out
+        return d, b, go
+
+    def edge(self, b, x, depth=1):
+        """Точка экрана: x от начала ряда, depth вглубь от края."""
+        along = round(b.row.start + x)
+        return b.mapToGlobal({"t": QPoint(along, depth), "b": QPoint(along, b.height() - depth), "l": QPoint(depth, along), "r": QPoint(b.width() - depth, along)}[b.state["pos"]])
+
+    AWAY = QPoint(400, 400)
+
+    def test_never_trembles(self):
+        """Где бы ни стояла мышь, док либо едет в одну сторону, либо стоит. Раньше в стороне от центра он дрожал на полпути."""
+        for pos, wild_ in (("t", ""), ("b", ""), ("l", ""), ("r", ""), ("t", "lava")):
+            d, b, go = self.ready(hide=True, pos=pos, wild=wild_)
+            wide = b.row.end - b.row.start
+            go(self.AWAY, 2)
+            for x in (-330, -200, -90, -41, -39, 5, wide / 2, wide + 39, wide + 41, wide + 90, wide + 200, wide + 330):
+                for depth, step in ((1, .008), (4, .03), (8, .016), (60, .03), (140, .03)):
+                    go(self.AWAY, 1.2, .05)
+                    self.assertEqual((b.row.shown, b.phase()), (0.0, life.HIDDEN))
+                    path = go(self.edge(b, x, depth), 1, step)
+                    self.assertTrue(all(q >= p for p, q in zip(path, path[1:])), (pos, x, depth, step))
+                    self.assertIn(path[-1], (0.0, 1.0), (pos, x, depth, step))
+            d.set(on=False)
+            d.state["items"].clear()
+
+    def test_stages(self):
+        """Спрятан → появляется → держится → прячется → спрятан; соскользнувшую мышь ждёт, а с полпути возвращается без скачка."""
+        d, b, go = self.ready(hide=True)
+        go(self.AWAY, 3)
+        self.assertEqual(b.phase(), life.HIDDEN)
+        spot, seen = self.edge(b, 20), []
+        go(spot, .06)                                                            # пролетела мимо
+        self.assertEqual(max(go(self.AWAY, .5)), 0.0)
+        for at, seconds in ((spot, 1), (self.AWAY, 1.5)):
+            for _ in range(round(seconds / .016)):
+                go(at, .016)
+                if not seen or seen[-1] != b.phase():
+                    seen.append(b.phase())
+        self.assertEqual(seen, [life.HIDDEN, life.COMING, life.HELD, life.LEAVING, life.HIDDEN])
+        go(spot, 1)
+        self.assertEqual(min(go(self.AWAY, .25)), 1.0)                           # соскользнула на миг
+        go(spot, .1)
+        path = go(self.AWAY, .45)
+        self.assertTrue(.2 < path[-1] < .97, path[-1])
+        path += go(spot, .8)
+        self.assertEqual(path[-1], 1.0)
+        steps = [q - p for p, q in zip(path, path[1:])]
+        self.assertLess(max(abs(q - p) for p, q in zip(steps, steps[1:])), .08)  # скорость меняется плавно и на развороте
+
+    def test_end_of_the_way(self):
+        """Пока док едет, кадры идут часто до самого конца. Раньше последняя четверть пути шла по 14 кадров в секунду."""
+        for shown in (False, True):
+            line = row.Row()
+            line.put(["a", "b"])
+            line.settle(shelf.usual(), 1600, not shown)
+            while line.step(1 / 120, shelf.usual(), 1600, None, shown):
+                pass
+            self.assertEqual(line.shown, float(shown))
+
+    def test_busy_holds(self):
+        """Меню, миниатюры и перенос держат док, даже если мышь далеко; кончились — он уходит."""
+        d, b, go = self.ready(hide=True)
+        go(self.edge(b, 20), 1)
+        b.menu_ = mock.Mock()
+        self.assertEqual(min(go(self.AWAY, 2)), 1.0)
+        b.menu_ = None
+        self.assertEqual(go(self.AWAY, 2)[-1], 0.0)
+
+    def test_fan_goes_away(self):
+        """Веер загрузок открыли и забыли: он закрывается сам и отпускает док."""
+        d, b, go = self.ready(hide=True)
+        go(self.edge(b, 20), 1)
+        b.press("@down")
+        self.assertTrue(b.fan.isVisible())
+        go(self.edge(b, 20), 2)
+        self.assertTrue(b.fan.isVisible())                                       # мышь у дока: не торопим
+        go(QPoint(5, 5), 1.4)
+        spin(.4)
+        self.assertFalse(b.fan.isVisible())
+        self.assertEqual(go(QPoint(5, 5), 2)[-1], 0.0)
+
+    def test_blink_of_windows(self):
+        """Окно мелькнуло развёрнутым на один взгляд — док не дёргается. Развернулось всерьёз — прячется, фильм убирает его даже из-под мыши."""
+        d, b, go = self.ready(show="big")
+        now = ["desk"]
+        with mock.patch.object(win, "look", lambda *_: now[0]):
+            go(self.AWAY, 1)
+            now[0] = "big"
+            path = go(self.AWAY, .26)
+            now[0] = "desk"
+            self.assertEqual(min(path + go(self.AWAY, 1)), 1.0)
+            on = self.edge(b, 20, 40)
+            go(on, .5)
+            now[0] = "big"
+            self.assertEqual(min(go(on, 2)), 1.0)                                # окно развернулось, а мышь на доке: ждёт, пока уйдёт
+            self.assertEqual(go(self.AWAY, 2)[-1], 0.0)
+            go(self.edge(b, 20), 1)
+            now[0] = "full"
+            self.assertEqual(go(self.edge(b, 20), 2)[-1], 0.0)
+            now[0] = "desk"
+            self.assertEqual(go(self.AWAY, 2)[-1], 1.0)
+
+    def test_start_without_flash(self):
+        """LOVI запустилась под развёрнутым окном: док не выскакивает на миг. А когда его включил человек, показывается."""
+        d = self.dock
+        d.state.update(on=True, show="big")
+        with mock.patch.object(win, "look", lambda *_: "big"):
+            d.refresh(False)
+            self.assertEqual((d.bar.shown, d.bar.row.shown), (False, 0.0))
+            d.set(on=False)
+            d.set(on=True)
+            self.assertTrue(d.bar.shown)
+
+    def test_under_windows(self):
+        """Док живёт под окнами: мышь у края поднимает его один раз, а не каждый кадр."""
+        d, b, go = self.ready(top=False)
+        ranks = []
+        # настоящее окно впереди на сборке Windows не мешает: смена окна сама по себе заново ставит док на место
+        with mock.patch.object(win, "WINDOWS", False), mock.patch.object(win, "top", lambda _: ranks.append("top")), mock.patch.object(win, "low", lambda _: ranks.append("low")):
+            for x in (20, -100):
+                go(self.edge(b, x), 1.5)
+                go(self.AWAY, 1.5)
+        self.assertEqual(ranks, ["top", "low"] * 2)
+
+    def test_previews_do_not_blink(self):
+        """Мышь соскользнула со значка и вернулась: миниатюры остались."""
+        d, b, go = self.ready()
+        key = d.state["items"][0]["id"]
+        b.run = {key: [(1, "Чат")]}
+        on = self.edge(b, b.row.size / 2, 40)
+        go(on, 1)
+        self.assertEqual(b.preview.key, key)
+        with mock.patch.object(b.preview, "shut") as shut:
+            go(self.AWAY, .05)
+            self.assertTrue(b.preview.away.isActive())
+            go(on, .05)
+            spin(.3)
+            shut.assert_not_called()
+
+    def test_look(self):
+        """Что впереди, а что на экране: свернули окно с панели задач, открыли «Пуск», щёлкнули по столу соседнего экрана."""
+        screen, front, name, open_ = (0, 0, 1920, 1080), [0], [""], {}
+        # окно → (место, развёрнуто, стиль, свёрнуто)
+        frame, thick = 0x00C00000, 0x00040000
+        user = mock.Mock(GetForegroundWindow=lambda: front[0], IsWindow=lambda w: w in open_, IsWindowVisible=lambda w: True, IsIconic=lambda w: open_[w][3], IsZoomed=lambda w: open_[w][1],
+                         GetWindowLongW=lambda w, what: open_[w][2] if what == -16 and w in open_ else 0, GetClassNameW=lambda w, buffer, size: setattr(buffer, "value", name[0]))
+        seen = []
+        with mock.patch.object(win, "WINDOWS", True), mock.patch.object(system, "user", user, create=True), mock.patch.object(system, "rect", lambda w: open_[w][0], create=True), \
+                mock.patch.object(system, "owner", lambda w: "app", create=True), mock.patch.object(win, "facing", lambda *_: seen), mock.patch.object(win, "wide_own", lambda: []):
+            small, big = ((200, 100, 900, 700), False, frame, False), ((-8, -8, 1936, 1096), True, frame, False)
+            open_.update({1: small, 2: big})
+            front[0] = 1
+            self.assertEqual(win.look(screen, [1, 2], "desk"), "big")
+            open_[2] = (*big[:3], True)                                          # свернули щелчком по панели задач: впереди осталась она
+            front[0], name[0] = 9, "Shell_TrayWnd"
+            self.assertEqual(win.look(screen, [1, 2], "big"), "window")
+            open_[1] = (*small[:3], True)
+            self.assertEqual(win.look(screen, [1, 2], "window"), "desk")
+            open_[2] = big
+            self.assertEqual(win.look(screen, [2], "big"), "big")                # «Пуск» поверх развёрнутого окна
+            self.assertEqual(win.look(screen, [2], "desk"), "desk")              # «показать стол»: окно есть, но его не видно
+            name[0] = "Progman"
+            self.assertEqual(win.look(screen, [2], "big"), "desk")
+            seen.append(2)                                                       # щёлкнули по столу другого экрана, а здесь окно
+            self.assertEqual(win.look(screen, [2], "desk"), "big")
+            film = 99003                                                         # номер, которого нет у наших окон
+            front[0], name[0] = film, "App"
+            open_[film] = ((0, 0, 1920, 1080), False, 0, False)
+            self.assertEqual((win.look(screen, [film], "desk"), win.covered(screen)), ("full", True))       # фильм
+            open_[film] = ((0, 0, 1920, 1080), True, thick, False)
+            self.assertEqual((win.look(screen, [film], "desk"), win.covered(screen)), ("big", False))       # просто развёрнутое без рамки, панель задач убрана
+
+    def test_new_resolution(self):
+        """Сменили разрешение: док переезжает к новому краю сам."""
+        d, b, go = self.ready()
+        b.setGeometry(5, 5, 300, 200)
+        b.desk_ = None
+        go(self.AWAY, .5)
+        self.assertEqual(b.geometry().bottom(), b.screen_().geometry().bottom())
+
     def test_place(self):
         """Высота над краем, сдвиг вдоль края и панель задач: док стоит где просили и весь на экране."""
         d = self.dock
@@ -546,9 +745,15 @@ class Live(unittest.TestCase):
                         self.assertLess(a if along == 0 else whole - z, 45)
         d.set(pos="b", rise=10, along=50)
         with mock.patch.object(win, "panel", return_value=48):                   # панель задач на месте: док над ней
-            b.clock += 5
+            b.real += 5
             b.slow()
-            self.assertAlmostEqual(area.bottom() + 1 - slab().bottom(), 58, delta=1.5)
+            gaps = []
+            for _ in range(60):                                                  # доезжает плавно, а не прыжком
+                b.last -= .016
+                b.tick()
+                gaps.append(area.bottom() + 1 - slab().bottom())
+            self.assertAlmostEqual(gaps[-1], 58, delta=1.5)
+            self.assertLess(max(abs(q - p) for p, q in zip(gaps, gaps[1:])), 14)
         d.set(on=False)
 
     def test_taskbar(self):
@@ -558,6 +763,7 @@ class Live(unittest.TestCase):
                 mock.patch.object(keeper, "state", return_value=2), mock.patch.object(keeper, "post", return_value=dog) as post, mock.patch.object(keeper, "seen", return_value=False), \
                 mock.patch.object(service.Dock, "keys"), mock.patch.object(win.Room, "take"), mock.patch.object(win.Room, "give"), mock.patch.object(win, "top"), mock.patch.object(service.Dock, "remember"), \
                 mock.patch.object(win, "opened", return_value=[]), mock.patch.object(win, "covered", return_value=False), mock.patch.object(win, "bin_full", return_value=False), \
+                mock.patch.object(win, "look", return_value="desk"), mock.patch.object(win, "pressed", return_value=False), mock.patch.object(win, "hauling", return_value=False), mock.patch.object(win, "buried", return_value=False), \
                 mock.patch.object(system, "user", mock.Mock(GetForegroundWindow=lambda: 0), create=True), mock.patch.object(win.Meter, "now", return_value=0.0):
             self.dock.set(on=True, bar=True)
             self.assertEqual((calls, post.call_count), ([(False, 0)], 1))

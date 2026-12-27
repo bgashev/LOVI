@@ -64,7 +64,7 @@ TEXTS = (".txt", ".md", ".csv", ".json", ".srt", ".vtt", ".log", ".py", ".js", "
 BLIND = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".heic", ".tif", ".tiff", ".psd",
          ".mp3", ".wav", ".m4a", ".flac", ".ogg", ".mp4", ".mov", ".mkv", ".avi", ".webm")
 ATTACH_LIMIT = 12000  # знаков: больше в память модели всё равно не поместится
-IDLE = 10 * 60        # секунд без дела — модель уходит из памяти
+IDLE = engine.IDLE    # секунд без дела — модель уходит из памяти
 # роли, в которых ассистент знает программу и берётся за инструменты
 ACTIONISH = re.compile(r"(нарисуй|сгенерир|подпиши|напиши на|диктовк|тему|трей|слайд|сравни|сдела|убер|удал|сожм|обреж|конверт|переведи в|увелич|скача|раздел|"
                        r"соедин|склей|поверн|распак|запак|открой|запусти|вырежь|вырежи|включи|поставь|проиграй|нарежь|порежь|паспорт|тональност|темп\b|торрент|раздач)", re.I)
@@ -1035,7 +1035,6 @@ class LlmPage(FullPage):
         self.updating, self.asked_check = "", False
         self.server = engine.shared()   # тот же, что греет фоновая подготовка
         self.ram = store.memory_gb()
-        self.fast_chip = store.fast_chip()
         self.loading = ""
         self.queue = []             # модели, которые скачаем следом, одну за другой
         self.after_download = None  # (модель, плашка, подсказка): что сделать после загрузки
@@ -1691,10 +1690,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                               else self.act(key))
 
     def starter(self):
-        settings = self.box.host.settings
-        slow = (settings.get(fitness.KEY) or {}).get("slow")   # уже замерили: считает процессор
-        fast = self.fast_chip and settings.get("gpu", True) and not slow
-        return catalog.starter(self.ram, store.fit, fast)
+        return catalog.starter(self.ram, store.fit)
 
     def open_models(self, kind):
         self.offered = False
@@ -2749,6 +2745,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             call.mini.appear()  # созвон идёт дальше: Рой уменьшается и улетает в шапку
         if not event.spontaneous() and ears_ and ears_.listening:
             self.stop_hearing()
+        elif not event.spontaneous() and ears_ and not self.box.host.settings.get("dictate_on"):
+            self.forget_ears.start()    # ушли из LOVI AI: модель речи тоже не держим вечно
         super().hideEvent(event)
 
     def press_send(self):

@@ -6,11 +6,11 @@ MODELS = (
     ("qwen35-08b", "Qwen 3.5 · 0.8B", "unsloth/Qwen3.5-0.8B-GGUF", "Q4_K_M", 0.5,
      "Apache 2.0", "Самая лёгкая", "Старый ноутбук: короткие ответы", True),
     ("qwen35-2b", "Qwen 3.5 · 2B", "lmstudio-community/Qwen3.5-2B-GGUF", "Q4_K_M", 1.3,
-     "Apache 2.0", "Слабый компьютер", "Быстрые ответы, черновики, короткие тексты", True),
+     "Apache 2.0", "Начни с неё", "Лёгкая и быстрая: команды LOVI, короткие тексты", True),
     ("phi4-mini", "Phi-4 mini", "unsloth/Phi-4-mini-instruct-GGUF", "Q4_K_M", 2.5,
      "MIT", "Лёгкая", "Логика и английский; по-русски слабее остальных", False),
     ("qwen35-4b", "Qwen 3.5 · 4B", "lmstudio-community/Qwen3.5-4B-GGUF", "Q4_K_M", 3.4,
-     "Apache 2.0", "Начни с неё", "Разумный баланс для ноутбука с 8 ГБ", True),
+     "Apache 2.0", "Умнее и с «глазом»", "Понимает команды увереннее и читает картинки", True),
     ("gemma4-e2b", "Gemma 4 · E2B", "ggml-org/gemma-4-E2B-it-GGUF", "Q4_0", 2.8,
      "Apache 2.0", "Лёгкая от Google", "Переписать, перевести, ответить на вопрос", True),
     ("gemma4-e4b", "Gemma 4 · E4B", "ggml-org/gemma-4-E4B-it-GGUF", "Q4_0", 4.6,
@@ -48,8 +48,10 @@ MODELS = (
 )
 # скачать надо больше, чем занимает в памяти: таблица слов Qwen 4 остаётся на диске
 DISK = {"qwen4-35b": 30.9}
-# больше не предлагаем: кто уже скачал, пользуется дальше, остальным не показываем
-OLD = ("phi4-mini", "r1-8b", "mistral-24b", "qwen36-27b", "qwen36-35b")
+# предлагаем только эти три (27 дек 2026). Остальные строки выше живут ради тех, кто их уже скачал:
+# у них модель работает дальше, остальным не показываем
+OFFERED = ("qwen35-08b", "qwen35-2b", "qwen35-4b")
+OLD = tuple(row[0] for row in MODELS if row[0] not in OFFERED)
 KAZAKH = ("qolda-5b", "qolda-9b")
 # оценки на глаз, для выбора: тексты, русский, код, рассуждения, скорость (1–5)
 RATES = {
@@ -69,17 +71,13 @@ RATE_NAMES = ("Тексты", "Русский язык", "Код", "Рассуж
 # Вес выше уже с ним: 9B = 5,6 + 0,9 ГБ, 4B = 2,7 + 0,7 ГБ
 SEES = ("qwen35-4b", "qwen35-9b")
 
-TOP = ("qwen35-2b", "gemma4-e2b", "qwen35-4b", "gemma4-e4b", "qwen35-9b", "gemma4-12b",
-       "gemma4-26b")   # семь моделей окна «Подбор»; цифры и слова о них — в fitness.py
-DEFAULT, SMALL, TINY = "qwen35-9b", "qwen35-4b", "qwen35-2b"   # что советуем скачать первым
+TOP = OFFERED
+DEFAULT, SMALL, TINY = "qwen35-2b", "qwen35-4b", "qwen35-08b"   # основная, с «глазом», совсем лёгкая
 
 
-def starter(ram, fit, fast=True):
-    """Модель под этот компьютер. 9B — где есть на чём считать быстро; без этого 4B: команды
-    она понимает не хуже, а отвечает вдвое быстрее. 2B — только если не влезает и 4B."""
-    if fast and fit(find(DEFAULT)["gb"], ram) != "no":
-        return DEFAULT
-    return SMALL if fit(find(SMALL)["gb"], ram) != "no" else TINY
+def starter(ram, fit):
+    """Что скачать первым: 2B, она быстрая на любом компьютере. 0.8B — только если не влезает и она."""
+    return TINY if fit(find(DEFAULT)["gb"], ram) == "no" else DEFAULT
 
 
 def disk(model):
@@ -119,4 +117,4 @@ def models():
 def find(key):
     return next((m for m in models() if m["key"] == key), None)
 
-NEW = ("qwen4-35b", "muse-30b", "qolda-9b")  # пометка «новая»
+NEW = ()  # пометка «новая»

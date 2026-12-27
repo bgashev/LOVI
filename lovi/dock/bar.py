@@ -14,9 +14,9 @@ from ..smart import halt
 from ..studio import face, menu, text
 from ..toolparts import painter
 from ..widgets import T, animate, reduced_motion
-from . import faces, redraw, shelf, wild, win
+from . import faces, life, redraw, shelf, wild, win
 from .extra import FLAGS, Fan, Ghost, Preview, float_
-from .row import THIN, Row, drop, hop, squish
+from .row import THIN, Row, drop, ease, hop, squish
 
 TAKES = {"hop": .9, "drop": .82, "ring": 1.0, "echo": 1.15}
 
@@ -41,6 +41,12 @@ DEEDS = (((".jpg", ".jpeg", ".png", ".webp", ".heic", ".bmp"), (("Убрать �
          ((".mp3", ".wav", ".flac", ".m4a", ".ogg"), (("Обрезать", "scissors", "audio"), ("Аккорды", "music", "analysis"))))
 
 
+def row_step(low, goal, dt):
+    """Отступ догоняет панель задач."""
+    low += (goal - low) * ease(dt, 14)
+    return float(goal) if abs(low - goal) < .3 else low
+
+
 def deeds(path):
     ext = os.path.splitext(path)[1].lower()
     return [d for kinds, rows in DEEDS if ext in kinds for d in rows] + [("На телефон", "phone", "bridge"), ("В корзину", "bin", "")]
@@ -49,7 +55,7 @@ def deeds(path):
 class Bar(QWidget):
     heard = Signal(list)
 
-    def __init__(self, dock):
+    def __init__(self, dock, greet=True):
         super().__init__(None, FLAGS)
         float_(self)
         self.setAcceptDrops(True)
@@ -68,19 +74,25 @@ class Bar(QWidget):
         self.over, self.sight = True, "desk"                                              # поверх окон ли сейчас; что на экране
         self.scene, self.mood, self.places, self.hits, self.pointer, self.pace_ = None, "", {}, {}, None, 0.0      # необычный док: сцена, места значков, щелчки, мышь и её скорость
         self.sheet, self.meter, self.panel = None, win.Meter(), self.taskbar_()
+        self.life, self.real, self.looked = life.Life(), 0.0, 0.0                          # этапы дока; честные секунды: clock на простое отстаёт
+        self.low, self.guess, self.bared, self.down = float(self.panel), "", False, False  # отступ под панель задач, догоняет её плавно; что увидели на экране впервые; подняты над «показанным столом»; нажата ли мышь
+        self.far_since, self.desk_ = None, self.deskkey()                                  # с какой секунды мышь не у веера; размеры экрана
         self.heard.connect(self.windows)
         self.preview.picked.connect(self.raise_window)
         self.preview.closed.connect(lambda w: system.close(w) if win.WINDOWS else None)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
         self.turner, self.redrawn = redraw.Turner(), float(bool(self.state["sign"]))      # превращения значков; насколько перерисованы живые блоки
-        self.waited = None                                        # с какой секунды мышь стоит над панелью задач
         self.timer.setTimerType(Qt.PreciseTimer)
         self.quick = 8 if (self.screen_().refreshRate() or 60) > 90 else 16
         self.eye = threading.Thread(target=self.watch, daemon=True)
         self.alive = True
+        self.hidden_by = self.guess = self.survey()               # сразу знаем, быть ли доку: запуск не выбрасывает его поверх развёрнутого окна
         self.restyle()
-        self.row.settle(self.state, self.length())
+        if greet:
+            self.life.greet(self.real)
+        self.shown = self.life.step(self.real, self.rests(), self.hidden_by == "full")
+        self.row.settle(self.state, self.length(), self.shown)
         self.timer.start(self.quick)
         self.eye.start()
 
@@ -92,6 +104,10 @@ class Bar(QWidget):
     def screen_(self):
         name = self.state["screen"]
         return next((s for s in QGuiApplication.screens() if s.name() == name), None) or QGuiApplication.primaryScreen()
+
+    def deskkey(self):
+        screen = self.screen_()
+        return screen.name(), screen.geometry(), screen.devicePixelRatio()
 
     def upright(self):
         return self.state["pos"] in ("l", "r")
@@ -106,7 +122,7 @@ class Bar(QWidget):
 
     def deep(self):
         """Высота полосы: место под выросший значок, подпись и кнопки действий."""
-        return round(self.state["size"] * (3.3 if self.odd() else 2.2) + 150 + self.away())
+        return round(self.state["size"] * (3.3 if self.odd() else 2.2) + 150 + self.state["rise"] + (0 if self.upright() else max(self.panel, self.low)))
 
     @property
     def pad(self):
@@ -132,7 +148,7 @@ class Bar(QWidget):
 
     def away(self):
         """Сколько от края экрана до подложки: высота из настроек, а снизу ещё и панель задач Windows."""
-        return self.state["rise"] + (0 if self.upright() else self.panel)
+        return self.state["rise"] + (0 if self.upright() else self.low)
 
     def aside(self):
         """Сдвиг вдоль края: 0 — по центру. Док всегда остаётся на экране целиком."""
@@ -143,7 +159,7 @@ class Bar(QWidget):
     def stand(self):
         """Окно дока на своё место. Вдоль края едет оно само, поэтому подписи и миниатюры едут следом."""
         area, deep, pos, by = self.screen_().geometry(), self.deep(), self.state["pos"], self.aside()
-        wide = max(deep, 300 + self.away()) if self.upright() else deep          # подписи сбоку длиннее
+        wide = max(deep, 300 + round(self.away())) if self.upright() else deep          # подписи сбоку длиннее
         box = (QRect(area.left() + by, area.bottom() + 1 - deep, area.width(), deep) if pos == "b" else QRect(area.left() + by, area.top(), area.width(), deep) if pos == "t" else
                QRect(area.left() if pos == "l" else area.right() + 1 - wide, area.top() + by, wide, area.height()))
         if box != self.geometry():
@@ -312,28 +328,34 @@ class Bar(QWidget):
     # --- кадр ---
     def tick(self):
         now = time.monotonic()
-        dt, self.last = min(.05, now - self.last), now
+        gone = max(0.0, now - self.last)
+        dt, self.last = min(.05, gone), now
         self.clock += dt
+        self.real += min(1.0, gone)
         at = QPointF(self.mapFromGlobal(QCursor.pos()))
-        along, depth, row, away = self.along(at), self.depth(at), self.row, self.away()
-        near = row.start - 40 < along < row.end + 40
-        tall = self.thick()
-        touch = near and away - 12 <= depth < (tall if self.scene else row.size * (1.9 if row.hot > .3 else 1.0) + 2 * self.pad) + away
+        along, depth, row = self.along(at), self.depth(at), self.row
+        settling = self.low != self.panel                         # панель задач появилась или ушла: док переезжает, а не скачет
+        if settling:
+            self.low = row_step(self.low, self.panel, dt)
+        away, tall = self.away(), self.thick()
+        touch = row.start - 40 < along < row.end + 40 and away - 12 <= depth < (tall if self.scene else row.size * (1.9 if row.hot > .3 else 1.0) + 2 * self.pad) + away
+        strip, hold, seen = life.zones(along, depth, start=row.start, end=row.end, length=self.length(), size=row.size, tall=tall, away=away, panel=0 if self.upright() else self.panel, rise=self.state["rise"], visible=self.base() + tall)
+        self.clicked(strip or hold)
         busy = bool(self.drag or self.coming or self.menu_ or self.preview.isVisible() or self.fan.isVisible())
-        edge = self.called(along, depth, near, max(tall, row.size * 2) + 20 + away)
-        call = edge and self.state["peek"] if self.hidden_by == "mode" else edge
-        self.shown = self.hidden_by != "full" and (busy or call or not self.state["hide"] and not self.hidden_by)
-        if not self.state["top"]:                                 # живёт под окнами, а к мыши у края поднимается
-            self.rank(busy or self.state["peek"] and (near and depth < row.size * 2 + 20 + away if self.over else edge))
+        rest = self.rests()
+        if not self.over:                                         # под чужим окном мышь работает с ним, а не с доком
+            hold = seen = False
+        self.shown = self.life.step(self.real, rest, self.hidden_by == "full", strip and (self.life.called or not win.hauling()),
+                                    hold and (self.life.called or rest) or seen and row.shown > 0, busy, self.state["peek"] or self.hidden_by != "mode" and (self.state["top"] or self.state["hide"]))
+        if not self.state["top"]:                                 # живёт под окнами, а к мыши у края поднимается; уезжая, под окна не проваливается
+            self.rank(self.life.called or self.bared or self.over and not rest and row.shown > 0)
         hot = along if touch and row.shown > .6 and not self.drag and not self.coming and not self.menu_ and self.shown and (self.over or win.under_hand(self)) else None
-        if self.drag:
-            hot = None
         view = self.state
         if self.scene:                                            # сцена двигает значки сама, от ряда ей нужны места и близость мыши
             view = {**view, "hover": "zoom", "power": view["power"] * self.scene.zoom}
             self.pace_ += (((along - self.pointer) / dt if self.pointer is not None and dt > 0 else 0.0) - self.pace_) * .4
             self.pointer = along
-        moving = row.step(dt, view, self.length(), hot, self.shown)
+        moving = row.step(dt, view, self.length(), hot, self.shown) or settling
         self.mouse_ = at
         self.dwell_on(self.under(hot) if hot is not None else None)
         ready = self.album.work()
@@ -346,7 +368,7 @@ class Bar(QWidget):
             moving = True
         alive = moving or ready or self.turner.busy() or self.redrawn != goal or self.jumps or self.drag or self.coming or self.moving or self.level > .01 or self.state["clock"] and row.shown > .05
         self.moving = False
-        want = self.quick if alive and not (self.state["clock"] and not moving and not self.jumps and not self.drag and not self.turner.busy() and self.redrawn == goal) else 100 if self.state["clock"] and row.shown > .05 else 70
+        want = self.quick if alive and not (self.state["clock"] and not moving and not self.jumps and not self.drag and not self.turner.busy() and self.redrawn == goal) else 40 if row.shown <= 0 else 100 if self.state["clock"] else 70       # спрятанный слушает край чаще
         if self.scene and want == self.quick and row.hot < .02 and not any(self.clock - t < 2 for t in self.hits.values()):
             want = max(want, 16)                                  # сцена просто живёт: 120 кадров в секунду ей ни к чему
         if self.timer.interval() != want:
@@ -365,48 +387,69 @@ class Bar(QWidget):
         self.update(box.united(getattr(self, "drawn", box)))          # и то место, откуда док только что ушёл
         self.drawn = box
 
-    def called(self, along, depth, near, whole):
-        """Зовут ли спрятанный док. Сам край экрана отвечает сразу. Если у края стоит панель задач, до него не дотянуться,
-        поэтому слушаем и полоску над ней, где док и появится; там ждём мгновение, чтобы не выскакивать, когда мышь едет мимо."""
-        if self.row.shown > .5:
-            return near and depth < whole
-        spread = max(120.0, self.length() * .16)
-        if not self.row.start - spread < along < self.row.end + spread or depth < -2:
-            self.waited = None
-            return False
-        if depth < 5:
-            return True
-        if not self.panel or not self.panel - 6 <= depth < self.panel + 16 + self.state["rise"]:
-            self.waited = None
-            return False
-        if self.waited is None:
-            self.waited = self.clock
-        return self.clock - self.waited > .12
+    def rests(self):
+        """Виден ли док сам, без мыши."""
+        return not self.state["hide"] and not self.hidden_by
+
+    def phase(self):
+        """Этап: спрятан, появляется, показан, держится у мыши, прячется."""
+        return self.life.phase(self.row.shown)
+
+    def clicked(self, home):
+        """Меню и веер фокус не забирают, поэтому сами не узнают, что человек ушёл: щёлкнул в другое место или увёл мышь."""
+        down, was = win.pressed(), self.down
+        self.down = down
+        fresh, at = down and not was, QCursor.pos()
+        if self.menu_ is not None and fresh and self.menu_.isVisible() and not self.menu_.geometry().contains(at):
+            self.menu_.close()
+        if not self.fan.isVisible() or self.fan.carrying or home or self.fan.geometry().contains(at):
+            self.far_since = None
+            return
+        self.far_since = self.real if self.far_since is None else self.far_since
+        if fresh or self.real - self.far_since > 1.2:
+            self.far_since = None
+            self.fan.shut()
+
+    def survey(self):
+        """Что на экране велит доку: "full" — фильм или игра, "mode" — так просили в настройках, "" — ничего."""
+        area, k = self.screen_().geometry(), self.screen_().devicePixelRatio()
+        spot = round(area.left()), round(area.top()), round(area.width() * k), round(area.height() * k)
+        self.sight = win.look(spot, self.tops, self.sight) or self.sight
+        return "full" if self.sight == "full" or win.covered(spot) else self.asked()
 
     def slow(self):
-        """Раз в полсекунды: полный экран, передний план, панель задач."""
-        if self.clock - getattr(self, "looked", -9) < .5:
+        """Четыре раза в секунду: полный экран, передний план, панель задач."""
+        if self.real - self.looked < .25:
             return
-        self.looked = self.clock
+        self.looked = self.real
+        desk = self.deskkey()
+        if desk != self.desk_:                                    # сменили разрешение или масштаб: край теперь в другом месте
+            self.desk_ = desk
+            self.stand()
+            self.dock.reserve()
         panel = self.taskbar_()
         if panel != self.panel:                                   # панель задач появилась, спряталась или сменила размер
             self.panel = panel
+            if self.row.shown <= 0:
+                self.low = float(panel)
             self.stand()
             self.dock.reserve()
-        area = self.screen_().geometry()
-        k = self.screen_().devicePixelRatio()
-        spot = round(area.left()), round(area.top()), round(area.width() * k), round(area.height() * k)
-        self.sight = win.look(spot, self.tops) or self.sight
-        hidden = "full" if win.covered(spot) else self.asked()
-        if hidden != self.hidden_by:
-            self.hidden_by, self.moving = hidden, True
-            if hidden:
-                self.shut()
+        hidden, self.guess, before = self.survey(), self.hidden_by, self.guess
+        if hidden != self.hidden_by:                              # верим, когда увидели дважды: окна мелькают, пока открываются и сворачиваются
+            if hidden != before:
+                self.guess = hidden
+            else:
+                self.hidden_by = self.guess = hidden
+                self.moving = True
+                if hidden == "full":
+                    self.shut()
         front = int(system.user.GetForegroundWindow() or 0) if win.WINDOWS else 0
         if front != self.front:
-            self.front, self.moving = front, True
+            self.front, self.moving, self.bared = front, True, False
             if front and not self.preview.isVisible():
                 self.rank(self.over, True)
+        if not self.state["top"] and not self.over and win.buried(self):
+            self.bared = True
         self.dock.mind_taskbar()
 
     def asked(self):
@@ -429,6 +472,10 @@ class Bar(QWidget):
             if self.preview.isVisible() and key and key != self.preview.key:
                 self.dwell_at -= .42                       # миниатюры уже открыты: к соседу переходим быстрее
             return
+        if key and self.preview.isVisible() and self.preview.away.isActive() and key == self.preview.key:
+            self.preview.away.stop()                       # соскользнул со значка и вернулся: миниатюры не мигают
+        elif key and self.preview.isVisible() and key != self.preview.key and not self.run.get(key) and not self.preview.away.isActive():
+            self.preview.away.start()                      # у соседа окон нет: чужие миниатюры над ним не висят
         if key and self.state["prev"] and self.run.get(key) and key != self.preview.key and not self.press_ and not self.fan.isVisible() and self.clock - self.dwell_at > .5:
             box = self.cell_box(key)
             self.preview.open(key, self.run[key], QRectF(QPointF(self.mapToGlobal(box.topLeft().toPoint())), box.size()), self.state["pos"], self.screen_().geometry())
@@ -823,7 +870,7 @@ class Bar(QWidget):
 
     def paintEvent(self, _):
         p, row, state = painter(self), self.row, self.state
-        if row.shown < .01:
+        if row.shown <= 0:
             return
         if self.scene and row.keys:
             return self.stage(p)

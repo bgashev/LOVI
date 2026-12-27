@@ -428,31 +428,6 @@ def memory_gb() -> float:
         return 0.0
 
 
-def video_gb() -> float:
-    """Память самой большой видеокарты (только Windows: спрашиваем реестр)."""
-    best = 0
-    if sys.platform == "win32":
-        import winreg
-        root = (r"SYSTEM\CurrentControlSet\Control\Class"
-                r"\{4d36e968-e325-11ce-bfc1-08002be10318}")
-        for number in range(8):
-            try:
-                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, rf"{root}\{number:04d}") as key:
-                    size = winreg.QueryValueEx(key, "HardwareInformation.qwMemorySize")[0]
-                best = max(best, int.from_bytes(size, "little") if isinstance(size, bytes) else size)
-            except OSError:
-                continue
-    return best / 2 ** 30
-
-
-def fast_chip() -> bool:
-    """Есть ли на чём быстро считать 9B: видеокарта от 6 ГБ или Apple Silicon."""
-    if sys.platform == "darwin":
-        import platform
-        return platform.machine() == "arm64"
-    return video_gb() >= 5.5
-
-
 def fit(gb, ram) -> str:
     """"ok" — пойдёт легко, "tight" — впритык, "no" — не потянет."""
     if not ram:

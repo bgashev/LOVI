@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (QLabel, QApplication, QFileDialog, QGraphicsOpaci
                                QWidget, QSystemTrayIcon)
 
 from . import fileicons
-from . import (__version__, accent, appupdate, comeback, components, cookiejar, engine, prober, store,
+from . import (__version__, accent, appupdate, background, comeback, components, cookiejar, engine, prober, store,
                trayicon, tips, upkeep, viewers)
 from . import caught, movemodels, pace, warmup
 from . import legal, scale, terms
@@ -39,6 +39,7 @@ from .startart import paint_pair
 from .startparts import ActionCapsule
 from .nod import ArrowButton
 from .compressor import Compressor
+from .dock import shelf as dockshelf
 from .converter import Converter, natural
 from .feed import BARS, Feed, save_thumb
 from .assemble import Scene, worth
@@ -399,6 +400,8 @@ class TroubleLine(QLabel):
 
 
 class Window(QWidget):
+    takes_over = True        # главное окно забирает Dock и виджеты у лёгкого процесса
+    no_light = False         # выходим ради обновления или перезапуска: в фоне ничего не оставляем
     def __init__(self):
         super().__init__()
         typeface.load()
@@ -560,7 +563,7 @@ class Window(QWidget):
             self.catch_links(True)
         if self.settings.get("autostart"):  # пока тумблер включён, запись в системе должна быть
             try:
-                clip.set_autostart(True)
+                clip.set_autostart(True, background.boot_args(self.settings))
             except OSError:
                 pass
         self.after = After(self)  # луна «что сделать после»
@@ -1351,6 +1354,7 @@ class Window(QWidget):
         if self.state == "smart" or self.smart_task:
             self.smart_rest()
         self.state = "home"
+        self.sync_switch()
         self.ghost = None
         self.update()
         animate(self, self.drop_y, 0.0, 500, lambda v: setattr(self, "drop_y", v))
@@ -1514,6 +1518,7 @@ class Window(QWidget):
             self.head.want(widget, visible)
         self.sync_logins()
         self.sync_catcher()
+        self.sync_switch()
 
     def build_panel(self):
         info = self.info
@@ -2914,7 +2919,7 @@ class Window(QWidget):
 
     def set_autostart(self, on):
         try:
-            clip.set_autostart(on)
+            clip.set_autostart(on, background.boot_args(self.settings))
         except OSError:
             self.clip_note.setText("Система не дала изменить автозапуск.")
             self.auto_switch.blockSignals(True)
@@ -3232,6 +3237,7 @@ class Window(QWidget):
     def start_again(self):
         """Перезапуск ради нового масштаба. Идёт работа — сначала спросим, как при выходе."""
         def go():
+            self.no_light = True
             scale.relaunch()
             self.really_quit()
         busy = [e for e in taskdock.collect(self)]
@@ -3629,12 +3635,12 @@ class Window(QWidget):
         QTimer.singleShot(3000, warmup.start)    # инструменты читаются с диска, пока человек осматривается
         from .firstwish import Wish
         self.wish = Wish(self)                   # умные функции, отмеченные в установщике
-        from .hotkey import service as hotkey
-        QTimer.singleShot(250, lambda: hotkey.wake(self))
-        from .widget import desk
-        QTimer.singleShot(1500, lambda: desk.wake(self))
         from .dock import service as dock
-        QTimer.singleShot(1900, lambda: dock.wake(self))
+        from .hotkey import service as hotkey
+        from .widget import desk
+        quick = background.takeover(self)        # Dock и виджеты жили без нас: поднимаем сразу, без дыры на экране
+        for after, part in ((250, hotkey), (1500, desk), (1900, dock)):
+            QTimer.singleShot(0 if quick else after, lambda part=part: part.wake(self))
         if self.settings.get("nearby_always", True):
             QTimer.singleShot(400, self.radar.wake)
         QTimer.singleShot(800, self.spot.refresh)
@@ -3779,6 +3785,7 @@ class Window(QWidget):
     def drop_gate(self):
         gate, self.gate = self.gate, None
         self.head_for_gate()
+        self.sync_switch()        # пока экран стоял, переключатель и «←» были спрятаны
         gate.hide()
         gate.deleteLater()
 
@@ -3952,6 +3959,8 @@ class Window(QWidget):
             self.update()
         if event.type() in (event.Type.ActivationChange, event.Type.WindowStateChange) and getattr(self, "comeback", None):
             self.comeback.aside = self.isMinimized() or not self.isActiveWindow()
+        if event.type() == event.Type.WindowStateChange and self.isMinimized() and getattr(self, "ai_keeper", None):
+            self.ai_keeper.away()
         if event.type() == event.Type.ActivationChange and self.isActiveWindow() and getattr(self, "devices", None):
             self.devices.focus()
         super().changeEvent(event)
@@ -4150,7 +4159,7 @@ class Window(QWidget):
                           prefs.kit.TONES["box"])
         self.ready_switch = prefs.SwitchRow(
             "clock", "Держать LOVI AI готовым", llm_ready.note(self.ai_keeper.ram),
-            bool(self.settings.get(llm_ready.KEY, True)), top=False)
+            bool(self.settings.get(llm_ready.KEY, False)), top=False)
         self.ready_switch.toggled.connect(self.set_ai_ready)
         card.add(self.ready_switch)
         card.gap(6)
@@ -4743,6 +4752,7 @@ class Window(QWidget):
                 self.install_update()
             return
         if stage == "quit":  # замена подготовлена: выходим, новая версия откроется сама
+            self.no_light = True
             return self.really_quit()
         self.show_update(value)
         if self.install_after:
@@ -4780,6 +4790,7 @@ class Window(QWidget):
         except Exception as exc:
             self.stage = "error"
             return self.show_update(f"Не удалось обновить. {appupdate.reason(exc)}")
+        self.no_light = True
         self.really_quit()  # установщик сам запустит новую версию
 
     # --- события окна -------------------------------------------------
@@ -4927,6 +4938,7 @@ class Window(QWidget):
             event.ignore()  # прячемся в трей: загрузки и конвертер продолжают работать
             self.hide()
             self.tray.hint()
+            self.ai_keeper.away()
             return
         if not self.quitting and not app.isSavingSession() and taskdock.collect(self):
             event.ignore()
@@ -4948,12 +4960,15 @@ class Window(QWidget):
             timer._shared.shutdown()
         if self.devices:
             self.devices.shutdown()
+        if getattr(self, "dock", None) and self.dock.later.isActive():
+            dockshelf.save(self.dock.state)
+        stays = [] if app.isSavingSession() else background.leave(self)   # что живёт дальше без окна
         if getattr(self, "hotkey", None):
             self.hotkey.shutdown()
         if getattr(self, "desk", None):
             self.desk.shutdown()
         if getattr(self, "dock", None):
-            self.dock.shutdown()
+            self.dock.handover() if "dock" in stays else self.dock.shutdown()
         if self.tray:
             self.watcher.set_on(False)
             self.drop.vanish()
@@ -5173,6 +5188,9 @@ def run():
             window.play_intro()
             window.show()
 
+    ask = background.asked(sys.argv)          # открыли из Dock или виджета, пока LOVI была закрыта
+    if ask:
+        QTimer.singleShot(0, lambda: background.apply(window, ask))
     if "--tray" in sys.argv and window.tray and not asking:  # автозапуск: тихо садимся в трей
         window.skip_intro()
     elif MAC and not wanted:

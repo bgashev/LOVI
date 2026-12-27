@@ -1,6 +1,7 @@
 """Мастерская своего виджета: задание для ИИ, ответ, замер, подгонка под размеры и «На рабочий стол»."""
 import base64
 import math
+import random
 import re
 import time
 import uuid
@@ -24,7 +25,8 @@ from ..widgets import T, animate, reduced_motion
 from . import ask, lesson, net, shelf
 from .desk import plate
 from .kinds import Look
-from .steps import SHUT, Steps
+from . import satellite
+from .steps import Steps
 
 GAP = 14
 IDEAS = (("Помодоро", "Таймер помодоро: 25 минут работы и 5 отдыха, старт, пауза и сброс", "clock"),
@@ -36,7 +38,7 @@ IDEAS = (("Помодоро", "Таймер помодоро: 25 минут ра
          ("Мысль дня", "Короткая мысль дня, новая каждый день из встроенного списка", "quote"),
          ("Решить за меня", "Монетка, которая решает за меня: да или нет, красиво крутится", "shop:coin"))
 art.PATHS.update({"shop:drop": "M12 3s6.500 7 6.500 11.500a6.500 6.500 0 0 1-13 0C5.500 10 12 3 12 3M9 15a3 3 0 0 0 3 3", "shop:go": "M9 6l6 6l-6 6", "shop:coin": "M12 4a8 8 0 1 0 0 16a8 8 0 0 0 0-16M9.500 9h5M9.500 12h5M12 9v7"})
-STEPS = (("text", "Опиши виджет", "Своими словами, как другу"), ("ask", "Отнеси задание ИИ", "Оно уже скопировано. Выбери, где открыть"), ("ok", "Поправь и поставь на стол", "Здесь появится готовый виджет"))
+
 # частые правки: нажал, и пожелание уже написано
 WISHES = (("Крупнее", "Главное сделай заметно крупнее", "text"), ("Живее", "Больше движения и жизни, но без суеты", "bolt"), ("Спокойнее", "Спокойнее: меньше движения и деталей", "moon"),
           ("Богаче", "В больших размерах покажи больше полезного", "grid"), ("Проще", "Проще: одна мысль и меньше слов", "broom"), ("Другая идея", "Придумай другую метафору, необычнее", "wand"))
@@ -117,6 +119,9 @@ class Wish(SmoothLine):
         self.setLineWrapMode(QPlainTextEdit.WidgetWidth)
         self.document().setDocumentMargin(13)
 
+    def wheelEvent(self, event):
+        SmoothInput.wheelEvent(self, event)
+
     def resizeEvent(self, event):
         SmoothInput.resizeEvent(self, event)
         if self.viewportMargins().left():
@@ -196,6 +201,40 @@ def shape(p, box, size, ink, fill=None):
     p.setPen(QPen(QColor(ink), 1.5))
     p.setBrush(QColor(fill) if fill else Qt.NoBrush)
     p.drawRoundedRect(spot, 2.8, 2.8)
+
+
+class Muse(Wide):
+    """«Придумать»: игральная кость катится и встаёт новой гранью."""
+    PIPS = {1: ((0, 0),), 2: ((-1, -1), (1, 1)), 3: ((-1, -1), (0, 0), (1, 1)), 4: ((-1, -1), (1, -1), (-1, 1), (1, 1)), 5: ((-1, -1), (1, -1), (0, 0), (-1, 1), (1, 1)), 6: ((-1, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (1, 1))}
+
+    def __init__(self, slot):
+        super().__init__("Придумать за меня", "blank", False, slot)
+        self.side, self.was, self.turn, self.rolling = 5, 5, 1.0, None
+        self.setToolTip("Каждый раз совсем другой персонаж")
+
+    def roll(self):
+        self.was, self.side = self.side, random.choice([n for n in self.PIPS if n != self.side])
+        halt(self.rolling)
+        if reduced_motion() or not self.isVisible():
+            return self.spin(1.0)
+        self.rolling = animate(self, 0.0, 1.0, 520, self.spin, QEasingCurve.OutBack)
+
+    def spin(self, value):
+        self.turn = value
+        self.update()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        p, ink = painter(self), QColor(T["fg"])
+        p.translate(self.width() / 2 - ((QFontMetricsF(face(13.5, 700)).horizontalAdvance(self.text()) + 26) / 2 - 9 if self.text() else 0), self.height() / 2 - 3.5 * math.sin(max(0.0, min(1.0, self.turn)) * math.pi))
+        p.rotate(180 * self.turn)
+        p.setPen(QPen(ink, 1.7))
+        p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(QRectF(-7.5, -7.5, 15, 15), 4, 4)
+        p.setPen(Qt.NoPen)
+        p.setBrush(ink)
+        for x, y in self.PIPS[self.side if self.turn > .5 else self.was]:
+            p.drawEllipse(QPointF(x * 3.6, y * 3.6), 1.35, 1.35)
 
 
 class Row:
@@ -443,6 +482,8 @@ class Stage(QWidget):
         p = painter(self)
         box, page = QRectF(self.rect()), self.shop.page
         scene(p, box, page.clear_paper(), 22)
+        if self.teaches and self.shop.step == 0:
+            return satellite.stage(p, box, "widget", self.shop.idea.text())
         if self.teaches:
             which, t = self.shop.scene_now()
             veil = QPainterPath()
@@ -506,6 +547,7 @@ class Shop(Steps, QWidget):
     """Три шага, раскрыт всегда один: описать, отнести задание ИИ, поправить и поставить на стол. Справа живая подсказка,
     что делать сейчас, а потом сам виджет."""
     done = Signal(dict)
+    TITLE, KIND = ("Что", "создаём?"), "widget"
 
     def __init__(self, page):
         super().__init__(page)
@@ -516,11 +558,16 @@ class Shop(Steps, QWidget):
         self.start_steps()
         self.setMouseTracking(True)
         self.idea = Wish(self)
-        self.idea.setPlaceholderText("Например: сколько дней до отпуска, крупно, с морем и волной")
+        self.idea.setPlaceholderText("Опишите виджет, желательно детально")
+        self.idea.limit, self.rolled = 1500, 0
         self.idea.returnPressed.connect(self.copy_task)
-        self.make = Wide("Создать через ИИ", "ai", True, self.copy_task)
+        self.muse = Muse(self.invent)
+        self.muse.setParent(self)
+        self.muse.setToolTip("Придумать за меня")
+        self.make = Wide("Создать виджет", "ai", True, self.copy_task)
         self.make.setParent(self)
         self.idea.typed.connect(self.weigh)
+        self.idea.typed.connect(self.stretch)
         self.weigh()
         self.code = SmoothInput(self)
         self.code.setPlaceholderText("Вставь сюда код, который прислал ИИ")
@@ -575,8 +622,6 @@ class Shop(Steps, QWidget):
         if now != self.shown:
             self.shown = now
         self.update(QRectF(self.right.left(), self.height() - 200, self.right.width(), 200).toAlignedRect())
-        if self.step == 1:                          # точка «жду ответ» дышит
-            self.update(self.pulse_box().toAlignedRect())
 
     # --- разметка ---
     def dress(self):
@@ -592,23 +637,15 @@ class Shop(Steps, QWidget):
         halt(self.flow_anim)
         self.flow = None
         self.right = QRectF(self.left + GAP, 0, w - self.left - GAP, h)
-        self.stage.setGeometry(round(self.right.left()) + 10, 10, round(self.right.width()) - 20, h - 212)
         self.sync()
 
-    def idea_chips(self):
-        """Готовые идеи в два столбца: сколько поместилось."""
-        if self.step != 0:
-            return {}
-        out, top = {}, self.cards()[0].top() + 68 + self.idea_high() + 40
-        low, w = self.make.y() - 14, (self.left - 36 - 8) / 2
-        for n, (name, *_) in enumerate(IDEAS):
-            box = QRectF(18 + n % 2 * (w + 8), top + n // 2 * 48, w, 40)
-            if box.bottom() <= low:
-                out[name] = box
-        return out
+    def invent(self):
+        self.muse.roll()
+        self.idea.setText(IDEAS[self.rolled % len(IDEAS)][1])
+        self.rolled += 1
 
-    def idea_high(self):
-        return 104 if self.height() >= 540 else 74
+    def raw_field(self):
+        return self.raw
 
     def wish_chips(self):
         """Готовые пожелания между карточкой и полем: сколько поместилось."""
@@ -630,18 +667,14 @@ class Shop(Steps, QWidget):
         return self.chips(self.right.adjusted(18, 0, -18, 0), self.height() - 190, 66)
 
     def where(self, at):
-        for name, box in self.idea_chips().items():
-            if box.contains(at):
-                return "i" + name
+        if self.step and self.back_spot().contains(at):
+            return self.back_to()
         for name, box in self.wish_chips().items():
             if box.contains(at):
                 return "e" + name
         for name, box in self.chat_chips().items():
             if box.contains(at):
                 return "c" + name
-        for n, box in enumerate(self.cards()):
-            if n != self.step and box.contains(at) and self.can_open(n):
-                return f"g{n}"
         if self.found:
             for size, box in self.size_chips().items():
                 if box.contains(at):
@@ -661,10 +694,7 @@ class Shop(Steps, QWidget):
 
     def mousePressEvent(self, event):
         key = self.where(event.position())
-        if key[:1] == "i":
-            self.idea.setText(next(words for name, words, _ in IDEAS if name == key[1:]))
-            self.idea.setFocus()
-        elif key[:1] == "c":
+        if key[:1] == "c":
             self.open_chat(key[1:])
         elif key[:1] == "e":
             self.wish.setText(next(words for name, words, _ in WISHES if name == key[1:]))
@@ -677,9 +707,6 @@ class Shop(Steps, QWidget):
             self.size_row.pick(key[1:])
             self.show_it()
         self.sync()
-
-    def can_open(self, n):
-        return n == 0 or n == 1 and self.make.isEnabled() or n == 2 and bool(self.ready_code)
 
     def copy_again(self):
         self.send(ask.words(self.idea.text(), self.want, *self.colours()))
@@ -709,6 +736,7 @@ class Shop(Steps, QWidget):
         self.send(ask.words(self.idea.text(), self.want, *self.colours()))
         self.raw, self.asked = False, ""
         self.open_step(1)
+        self.show_chat(self.ai)
 
     def copy_wish(self):
         if not self.wish.text().strip():
@@ -777,7 +805,8 @@ class Shop(Steps, QWidget):
             self.sent, self.waiting = "", True
             QGuiApplication.clipboard().setImage(mirror.sheet(ask.LOOKS, [[cell("S"), cell("M")], [cell("L"), cell("T")], [cell("X")]]))
             if self.asked:
-                self.browse(self.asked)
+                self.open_step(1)
+                self.show_chat(self.asked)
         if self.found:
             self.show_it()
         self.show_ai.setText("Снимок скопирован" if whole else "Показать ИИ")
@@ -831,6 +860,7 @@ class Shop(Steps, QWidget):
         self.code.clear()
         self.measure()
         self.open_step(1)
+        self.show_chat(self.asked or self.ai)
         self.code.setFocus()
 
     def flip_raw(self):
@@ -853,9 +883,15 @@ class Shop(Steps, QWidget):
             code = assemble(blocks) or code
         low = code.lower()
         start, end = low.find("<!doctype"), low.rfind("</html>")
+        if start < 0:                               # без <!DOCTYPE>: слова перед кодом всё равно не код
+            found = re.search(r"^[ \t]*<(html|head|body|style|script|meta|div|main|svg|canvas)\b", code, re.I | re.M)
+            start = found.start() if found else -1
         if start > 0:
             code, end = code[start:], end - start if end >= 0 else end
-        return (code[:end + 7] if end > 0 else code).strip()
+        code = code[:end + 7] if end > 0 else code
+        if not re.search(r'=\s*"', code):           # все кавычки атрибутов «умные»: чат заменил их при копировании
+            code = re.sub(r'=\s*[“”„]([^“”„"<>\n]*)[“”]', r'="\1"', code)
+        return code.strip()
 
     def measure(self):
         code = self.tidy(self.code.toPlainText())
@@ -978,16 +1014,14 @@ class Shop(Steps, QWidget):
         good, l, boxes = self.found is not None, self.left, self.cards()
         card = bool(self.ready_code) and not self.raw          # код принят: вместо простыни текста — карточка
         first, chat, last = boxes
-        self.idea.setGeometry(18, round(first.top()) + 68, l - 36, self.idea_high())
-        self.make.setGeometry(18, round(first.bottom()) - 64, l - 36, 46)
+        self.lay_start()
         fits = lambda item, box: item.geometry().top() >= box.top() + 50 and item.geometry().bottom() <= box.bottom() - 6
-        for item in (self.idea, self.make):
-            item.setVisible(self.step == 0 and fits(item, first))
         bottom = round(chat.bottom()) - 18
         self.paste.setGeometry(18, bottom - 46, l - 36, 46)
         self.code.setGeometry(18, round(chat.top()) + 68, l - 36, max(40, bottom - round(chat.top()) - 68 - 100))
-        self.hand.move(l - 18 - self.hand.width(), bottom - 90)
-        self.again.move(18, bottom - 90)
+        edge = 18 if self.again.width() + self.hand.width() + 44 <= l else 8      # в узком окне кнопки не налезают
+        self.hand.move(l - edge - self.hand.width(), bottom - 90)
+        self.again.move(edge, bottom - 90)
         for item, on in ((self.paste, True), (self.hand, True), (self.again, True), (self.code, self.raw)):
             item.setVisible(self.step == 1 and on and fits(item, chat))
         top, bottom = round(last.top()), round(last.bottom()) - 18
@@ -1016,6 +1050,10 @@ class Shop(Steps, QWidget):
                 item.move(x, y)
                 x -= 8
         self.room = x
+        bare = self.step == 0 and not self.found and not self.waits and not self.bad      # показывать нечего: сцена во всю половину
+        self.stage.setGeometry(round(self.right.left()) + 10, 10, round(self.right.width()) - 20, self.height() - (20 if bare else 212))
+        self.stage.setVisible(True)
+        self.place_chat((self.stage, self.go, self.piece, self.fix, self.show_ai))
         self.update()
         self.stage.update()
 
@@ -1059,38 +1097,17 @@ class Shop(Steps, QWidget):
         text(p, QRectF(spot.right() + 12, spot.top() - 3, self.right.right() - spot.right() - 36, 21), title, 15, T["ac"] if bad else T["fg"], 700, align=LEFT, elide=True)
         text(p, QRectF(spot.right() + 12, spot.top() + 18, self.right.right() - spot.right() - 36, 18), note, 12.5, T["mu"], 500, align=LEFT, elide=True)
 
-    STEPS = STEPS
-
-    def note_of(self, n, note):
-        if n == 2 and self.step == 2 and self.found:
-            return "Скажи, что не так, или сразу ставь"
-        return self.idea.text() or ("Меняем виджет со стола" if self.edits else note) if n == 0 and self.step > 0 else note
-
     def has_answer(self):
         return bool(self.ready_code)
 
     def step_card(self, p, n, box):
         """Плашка шага: номер, значок и слова; пройденный отмечен галочкой, открытый показывает своё содержимое."""
         self.frame_card(p, n, box)
-        if n != self.step or box.height() < SHUT + 60:
+        if n != self.step or box.height() < 120:
             return
         p.save()
         p.setClipRect(box.adjusted(0, 56, 0, -8), Qt.IntersectClip)
-        if n == 0:
-            chips = self.idea_chips()
-            if chips:
-                y = min(b.top() for b in chips.values()) - 30
-                text(p, QRectF(20, y, 200, 24), "Или начни с готовой мысли", 12, T["mu"], 600, align=LEFT)
-            for name, spot in chips.items():
-                sign, hot = next(i for t, _, i in IDEAS if t == name), self.hot == "i" + name
-                p.setPen(Qt.NoPen)
-                p.setBrush(blend(cool(), T["fg"], .08 if hot else 0))
-                p.drawRoundedRect(spot, 13, 13)
-                art.sign(p, sign, QRectF(spot.left() + 12, spot.center().y() - 8.5, 17, 17), T["ac"], 2)
-                text(p, spot.adjusted(38, 0, -8, 0), name, 12.5, T["fg"], 600, align=LEFT, elide=True)
-        elif n == 1 and not self.raw:
-            self.chat_card(p)
-        elif n == 2 and self.ready_code and not self.raw:
+        if n == 2 and self.ready_code and not self.raw:
             self.receipt(p, box.top() + 50)
             chips = self.wish_chips()
             if chips:
@@ -1106,6 +1123,8 @@ class Shop(Steps, QWidget):
 
     def guide(self, p):
         """Справа внизу словами то, что сейчас показывает сценка."""
+        if self.step == 0 and not self.waits and not self.bad:
+            return
         left, y, room = self.right.left() + 24, self.height() - 176, self.right.width() - 48
         if self.waits or self.bad:
             rows = ("eye" if self.bad else "grid", "Не получилось" if self.bad else "Примеряю", self.bad or "Смотрю, как виджет ложится в каждый размер", ())

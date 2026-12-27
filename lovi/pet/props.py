@@ -5,7 +5,7 @@ import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFontMetricsF, QImage, QPainter, QPainterPath, QPen
 
-from . import body, looks, scenes
+from . import body, builds, looks, scenes
 from .ink import Ink, face
 
 DARK, CREAM, ROPE = "#1B1420", "#FFF9EF", "#E6B566"
@@ -15,7 +15,7 @@ _sizes = {}
 def size(hero):
     """(рост, полуширина) героя по самому рисунку: одинаково для готовых, новых и своих."""
     one = body.HEROES[hero]
-    key = one.key, id(one.data)
+    key = one.key, id(one.data), builds.chosen
     if key not in _sizes:
         k, w, h = 2, 200, 150
         image = QImage(w * k, h * k, QImage.Format_ARGB32_Premultiplied)
@@ -283,6 +283,9 @@ def head(s):
 
 def act(p, s, hero, clock, look, k, box):
     """Вся сценка целиком. box — видимая часть стола, k — точек экрана в единице."""
+    from . import shows, stage
+    if isinstance(s, shows.Show):
+        return stage.act(p, s, hero, clock, look, k, box)
     m, tone = s.m, fur(body.HEROES[hero])
     if isinstance(s, scenes.Strong) and s.shot is not None:         # на месте значка обои: он же у него в лапах
         to = s.target

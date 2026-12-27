@@ -39,9 +39,9 @@ def _memory(ram):
 def code(current, has, ram):
     """Код поручен лёгкой модели, а компьютер тянет посильнее. None — советовать нечего."""
     mine = catalog.find(current)
-    if not mine or mine["gb"] >= 4:
+    if not mine or mine["gb"] >= 3:
         return None
-    better = [m for m in catalog.models() if m["gb"] >= 4.5 and m["key"].startswith("qwen")
+    better = [m for m in catalog.models() if m["gb"] >= 3 and m["key"].startswith("qwen")
               and (m["key"] not in catalog.OLD or has(m["key"]))
               and (has(m["key"]) or store.fit(m["gb"], ram) == "ok")]
     if not better:

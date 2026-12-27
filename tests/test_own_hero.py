@@ -18,7 +18,7 @@ from PySide6.QtWidgets import QApplication
 
 app = QApplication.instance() or QApplication([])
 from lovi import mirror
-from lovi.widget import steps
+from lovi.widget import chat, steps
 from lovi.pet import dream, figure, body, five, kin, looks, own, roam, tell
 
 
@@ -74,8 +74,8 @@ class Reading(unittest.TestCase):
             self.assertEqual(parts["glasses"]["draw"], kin.check({**tell.FIGURE, "parts": [glasses], "acts": [act] * 5})["parts"][-1]["draw"])
             self.assertEqual(own.read(tell.pack(got)), got)              # второй раз шляпа не усыхает
         for broken in ([{"id": "hat", "in": "head", "draw": [{"path": "M", "fill": "accent"}]}], [{"id": "hat", "draw": 5}], [7]):
-            with self.assertRaises(kin.Bad):
-                kin.check({**tell.FIGURE, "figure": {"ears": "bunny"}, "parts": broken, "acts": [act] * 5})
+            got = kin.check({**tell.FIGURE, "figure": {"ears": "bunny"}, "parts": broken, "acts": [act] * 5})      # кривая шляпа не губит зайца
+            self.assertFalse([f for q in got["parts"] if q["id"] == "hat" for f in q["draw"]])
 
     def test_dream(self):
         """Подряд идут разные миры, а внутри мира никто не повторяется, пока не выйдут все."""
@@ -101,21 +101,58 @@ class Reading(unittest.TestCase):
         self.assertFalse(own.looks_like("просто текст" * 100))
         self.assertEqual(own.read(tell.pack(got)), got)               # чистое описание читается обратно тем же
 
-    def test_every_break_has_words(self):
-        """Любая порча: понятные слова, а не падение."""
+    def test_nothing_to_draw_has_words(self):
+        """Отказ — только когда рисовать нечего: понятные слова, а не падение."""
         def cut(change):
             one = sample()
             change(one)
             return json.dumps(one)
-        bad = ["", "привет", "{", "{}", "[1,2]", json.dumps(sample())[:-300], "{" * 5000 + "}" * 5000,
-               cut(lambda o: o.pop("name")), cut(lambda o: o["acts"].pop()), cut(lambda o: o.update(parts=5)), cut(lambda o: o.update(colors={"a": "red"})),
-               cut(lambda o: o["parts"][0]["draw"][0].update(path="M<script>")), cut(lambda o: o["parts"][0]["draw"][0].update(path="M1")), cut(lambda o: o["parts"][0]["draw"][0].update(path="5 5")),
-               cut(lambda o: o["parts"][1].update(**{"in": "wing"})), cut(lambda o: o["parts"][1].update(id="tail")), cut(lambda o: o["acts"][0]["parts"].update(wing={"turn": [[0, 1]]})),
-               cut(lambda o: o["acts"][1].update(parts={}, props=[])), cut(lambda o: o.update(eyes={"x": "left"})), cut(lambda o: o["parts"][1]["draw"][0].update(oval=[0, None, 3, 4]))]
+        bad = ["", "привет", "{", "{}", "[1,2]", "{привет}", "{" * 5000 + "}" * 5000, "[" * 5000, cut(lambda o: o.update(parts=5)), cut(lambda o: o.update(parts=[{"id": "a", "draw": [{"path": "M<script>"}]}]))]
         for words in bad:
             with self.assertRaises(kin.Bad, msg=words[:60]) as caught:
                 own.read(words)
             self.assertRegex(str(caught.exception), "[а-яё]")
+
+    def test_small_slips_are_mended(self):
+        """Обычные ошибки ИИ: персонаж всё равно получается и рисуется."""
+        def cut(change):
+            one = sample()
+            change(one)
+            return json.dumps(one, ensure_ascii=False)
+        whole = json.dumps(sample(), ensure_ascii=False)
+        slips = [cut(lambda o: o.pop("name")), cut(lambda o: o["acts"].pop()), cut(lambda o: o["acts"].extend(o["acts"][:2])), cut(lambda o: o.pop("acts")),
+                 cut(lambda o: o.update(colors={"a": "red"})), cut(lambda o: o.pop("colors")),
+                 cut(lambda o: o["parts"][0]["draw"][0].update(path="M1")), cut(lambda o: o["parts"][0]["draw"][0].update(path="5 5")), cut(lambda o: o["parts"][0]["draw"][0].update(path="M0 0z5 5")),
+                 cut(lambda o: o["parts"][1].update(**{"in": "wing"})), cut(lambda o: o["parts"][1].update(**{"in": o["parts"][-1]["id"]})), cut(lambda o: o["parts"][1].update(id="tail")),
+                 cut(lambda o: o["acts"][0]["parts"].update(wing={"turn": [[0, 1]]})), cut(lambda o: o["acts"][1].update(parts={}, props=[])),
+                 cut(lambda o: o.update(eyes={"x": "left"})), cut(lambda o: o["parts"][1]["draw"][0].update(oval=[0, None, 3, 4])),
+                 cut(lambda o: o["parts"][1]["draw"][0].pop("fill")), cut(lambda o: o["parts"][1]["draw"][0].update(fill="skinny")),
+                 cut(lambda o: o.update(parts={q["id"]: q for q in o["parts"]})), json.dumps({"character": sample()}),
+                 "Вот твой персонаж { готово }:\n```json\n" + whole + "\n```\n```json\n{\"tip\": 1}\n```",
+                 whole.replace('"', "“", 1), whole.replace('", "', '" "', 3), whole.replace("}, {", "} {"), whole.replace('"gait"', "// походка\n\"gait\""),
+                 whole.replace('[0, -', '[.0, -'), whole.replace('"parts"', "parts", 1)]
+        for words in slips:
+            got = own.read(words)
+            self.assertEqual(len(got["acts"]), 5, words[:80])
+            draw(kin.hero("own-x", got), "own4")
+            self.assertEqual(own.read(tell.pack(got))["parts"], got["parts"])      # сохранённый читается так же
+
+    def test_role_instead_of_id(self):
+        """Как у ChatGPT: голова названа «face» с ролью head, а занятия двигают «head»."""
+        one = sample()
+        one["parts"][1].update(id="face", role="head")
+        for act in one["acts"]:
+            act["parts"]["head"] = {"turn": [[0, 0], [.5, 8], [1, 0]]}
+        one["eyes"]["in"] = "Head"
+        got = own.read(json.dumps(one))
+        self.assertEqual(got["eyes"]["in"], "face")
+        self.assertTrue(all("face" in a["parts"] for a in got["acts"]))
+        self.assertEqual(kin.flaws(got), [])
+
+    def test_cut_answer_is_told(self):
+        got = own.read(json.dumps(sample(), ensure_ascii=False)[:-300])
+        self.assertIn("обрезанным", " ".join(kin.flaws(got)))
+        self.assertNotIn("_gaps", tell.pack(got))
 
     def test_wild_numbers(self):
         """Огромные числа зажимаются и рисуются без ошибки."""
@@ -126,8 +163,7 @@ class Reading(unittest.TestCase):
         got = own.read(json.dumps(one))
         for st in ("sit", "own0", "sleep"):
             draw(kin.hero("own-x", got), st)
-        with self.assertRaises(kin.Bad):
-            own.read(json.dumps(sample()).replace('"loop": 1.6', '"loop": NaN'))
+        self.assertEqual(own.read(json.dumps(sample()).replace('"loop": 1.6', '"loop": NaN'))["acts"][0]["loop"], 2.0)
 
     def test_flaws(self):
         one = own.read(json.dumps(sample()))
@@ -253,6 +289,9 @@ class Workshop(unittest.TestCase):
         page.show()
         page.tabs.select("pet")
         page.turn("pet")
+        chats = mock.patch.object(chat.Chat, "load")               # настоящий сайт в проверке не открываем
+        loaded = chats.start()
+        self.addCleanup(chats.stop)
         self.wait(.5)
         self.shot("cast")
         room = page.room
@@ -274,21 +313,27 @@ class Workshop(unittest.TestCase):
         self.shot("forge_muse")
         forge.idea.setText("сова, которая вечно не выспалась")
         forge.weigh()
+        QTest.mouseClick(forge, Qt.LeftButton, pos=forge.chat_chips()["Claude"].center().toPoint())
+        self.assertEqual((forge.ai, forge.step), ("Claude", 0))    # на первом шаге только выбираем
         forge.copy_task()
         self.assertTrue(tell.ours(QGuiApplication.clipboard().text()))
         self.assertFalse(forge.fresh)
         self.wait(.7)
-        self.assertEqual(forge.step, 1)                            # кнопки, где создать
+        self.assertEqual(forge.step, 1)
+        self.assertIn("claude.ai", loaded.call_args[0][0])         # чат открыт в окне, рядом спутник
+        self.assertTrue(forge.chatbox.isVisible() and forge.scene.isHidden() and forge.chat_chips() == {})
+        forge.chatbox.pasted.emit()
+        self.assertEqual(forge.phase, "wait")
         self.shot("forge_where")
         QGuiApplication.clipboard().setText("другое")
         with mock.patch.object(steps.QDesktopServices, "openUrl") as opened:
-            QTest.mouseClick(forge, Qt.LeftButton, pos=forge.chat_chips()["Claude"].center().toPoint())
+            forge.chatbox.out.click()                              # «В браузере»: то же задание снова в буфере
         self.assertIn("claude.ai", opened.call_args[0][0].toString())
         self.assertTrue(tell.ours(QGuiApplication.clipboard().text()))
         QGuiApplication.clipboard().setText("{ это не персонаж }" * 5)
         forge.paste_code()
         self.wait(.6)
-        self.assertTrue(forge.bad and not forge.fix.isHidden() and forge.go.isHidden())
+        self.assertTrue(forge.bad and not forge.fix.isHidden() and forge.go.isHidden() and forge.chatbox.isHidden())
         self.shot("forge_bad")
         QGuiApplication.clipboard().setText(json.dumps(sample(), ensure_ascii=False))
         forge.sniff()
@@ -322,9 +367,10 @@ class Workshop(unittest.TestCase):
         self.assertEqual(forge.edits, key)
         forge.wish.setText("шляпу побольше")
         forge.asked = "Claude"
-        with mock.patch.object(steps.QDesktopServices, "openUrl") as opened:
-            forge.copy_wish()                                      # правку несём сразу в тот же чат
-        self.assertIn("claude", opened.call_args[0][0].toString())
+        loaded.reset_mock()
+        forge.copy_wish()                                          # правку несём сразу в тот же чат
+        self.assertIn("claude", loaded.call_args[0][0])
+        self.assertTrue(forge.chatbox.isVisible())
         self.assertIn("шляпу побольше", QGuiApplication.clipboard().text())
         self.shot("forge_wish")
         again = sample()

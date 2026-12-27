@@ -5,6 +5,7 @@ import subprocess
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtGui import QGuiApplication
 
+from .. import background
 from ..hotkey import system
 from . import keeper, shelf, signs, win
 
@@ -27,7 +28,7 @@ class Dock(QObject):
         app.screenRemoved.connect(lambda _: QTimer.singleShot(600, self, self.refresh))
         app.primaryScreenChanged.connect(lambda _: QTimer.singleShot(600, self, self.refresh))
         self.heal()
-        self.refresh()
+        self.refresh(False)
 
     def heal(self):
         """Прошлый раз программа не вернула панель задач: вернуть сейчас."""
@@ -75,11 +76,12 @@ class Dock(QObject):
         self.later.start()
         self.changed.emit()
 
-    def refresh(self):
+    def refresh(self, greet=True):
+        """greet — док включил человек, а не запуск программы: показать его хотя бы на миг."""
         on = self.state["on"]
         if on and self.bar is None:
             from .bar import Bar
-            self.bar = Bar(self)
+            self.bar = Bar(self, greet)
             self.keys(True)
         elif not on and self.bar is not None:
             self.keys(False)
@@ -97,7 +99,7 @@ class Dock(QObject):
             return self.room.give()
         screen = self.bar.screen_()
         area, k = screen.geometry(), screen.devicePixelRatio()
-        self.room.take(self.bar, self.state["pos"], (round(area.left()), round(area.top()), round(area.width() * k), round(area.height() * k)), round((self.bar.thick(self.state["size"]) + self.bar.away() + 10) * k))
+        self.room.take(self.bar, self.state["pos"], (round(area.left()), round(area.top()), round(area.width() * k), round(area.height() * k)), round((self.bar.thick(self.state["size"]) + self.state["rise"] + self.bar.panel + 10) * k))
 
     # --- панель задач ---
     def taskbar(self, show):
@@ -228,6 +230,9 @@ class Dock(QObject):
         self.host.tools.send([path], {"bridge": "phone"}.get(tool, tool))
 
     def empty_bin(self):
+        confirm = getattr(self.host, "light_confirm", None)          # без LOVI окна, где спросить, нет
+        if confirm is not None:
+            return confirm("Очистить корзину?", "Файлы удалятся насовсем, вернуть их не получится", "Очистить", system.empty_bin)
         from ..llm.sure import Ask
         self.open_page()
         Ask(self.host.window() if hasattr(self.host, "window") else self.host, "Очистить корзину?", ["Файлы удалятся насовсем, вернуть их не получится"], yes="Очистить", on_yes=system.empty_bin)
@@ -241,6 +246,20 @@ class Dock(QObject):
     def open_page(self):
         self.host.wake()
         self.host.tools.open("dock")
+
+    def handover(self):
+        """Отдать док другой копии LOVI: панель задач не возвращаем, чтобы она не мигала."""
+        if self.later.isActive():
+            self.later.stop()
+            shelf.save(self.state)
+        self.keys(False)
+        self.room.give()
+        if self.watcher is not None:
+            keeper.hand(os.getpid())            # сторож дождётся преемника, а не вернёт панель сразу
+            self.watcher = None
+        if self.bar is not None:
+            self.bar.farewell()
+            self.bar = None
 
     def shutdown(self):
         if self.later.isActive():
@@ -276,6 +295,7 @@ class Keys(QAbstractNativeEventFilter):
 
 def shared(host):
     if getattr(host, "dock", None) is None:
+        background.takeover(host)
         host.dock = Dock(host)
     return host.dock
 
