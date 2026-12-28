@@ -39,6 +39,17 @@ NAMES = ("Кто", "Именно", "Характер", "Дело", "Одежда
 
 
 TOP_BODY = 104      # под лентой шагов, вопросом и подсказкой
+TIGHT_BODY = 78     # в низком окне: подсказка убрана, вопрос поднят
+FOOT = 66           # полоса с «Назад» и «Дальше»
+
+
+def snap(v, stops=3):
+    """Ползунок встаёт только на свои значения: сколько слов, столько и точек."""
+    return round(clamp(v, 0.0, 1.0) * (stops - 1)) / (stops - 1)
+
+
+def word_at(says, v):
+    return says[round(clamp(v, 0.0, 1.0) * (len(says) - 1))]
 
 
 def clamp(v, low, high):
@@ -89,7 +100,8 @@ class Builder(QWidget):
         self.pending.setInterval(230)
         self.pending.timeout.connect(self.forward)
         self.hits, self.hot, self.dragging = {}, "", ""
-        self.cards, self.tall = {}, 60.0        # подложки ползунков и высота плашки помощника
+        self.cards, self.knobs = {}, {}         # подложки ползунков и где сейчас их кружки
+        self.tall, self.strip, self.top, self.cover = 60.0, 38.0, TOP_BODY, False      # что помещается по высоте
         self.born, self.way, self.glow, self.popped, self.sparks, self.rail_x, self.flying = time.monotonic(), 1, {}, {}, [], None, {}
         self.beat = QTimer(self)
         self.beat.setInterval(16)
@@ -99,7 +111,7 @@ class Builder(QWidget):
     # --- ответы ---
     def reset(self):
         self.at, self.answers, self.extras, self.asked = 0, {}, [], []
-        self.levels = {"round": .5, "mischief": .5, "rich": .7}
+        self.levels, self.knobs = {"round": .5, "mischief": .5, "rich": 1.0}, {}
         self.question, self.note, self.busy, self.touched = None, "", False, False
         self.ticket += 1
         self.pending.stop()
@@ -123,7 +135,7 @@ class Builder(QWidget):
             if label and self.answers.get(key):
                 lines.append(f"{label}: {', '.join(self.answers[key])}.")
         if self.touched:
-            words = [says[min(2, int(self.levels[key] * 3))] for key, _, _, says in SLIDERS]
+            words = [word_at(says, self.levels[key]) for key, _, _, says in SLIDERS]
             lines.append(f"Вид: {', '.join(words)}.")
         lines += [f"{ask} {answer}." for ask, answer in self.extras]
         return " ".join(lines)[:1500]
@@ -170,7 +182,7 @@ class Builder(QWidget):
     def surprise(self):
         key, _, _, most, _ = self.step()
         if not most:
-            self.levels = {k: random.random() for k in self.levels}
+            self.levels = {key: random.randrange(len(says)) / (len(says) - 1) for key, _, _, says in SLIDERS}
             self.touched = True
             return self.told()
         options = self.options()
@@ -262,6 +274,9 @@ class Builder(QWidget):
             goal, now = 1.0 if name == self.hot else 0.0, self.glow.get(name, 0.0)
             if goal != now:
                 self.glow[name] = goal if abs(goal - now) < .02 else now + (goal - now) * .22
+        for name, value in self.levels.items():
+            now = self.knobs.get(name, value)
+            self.knobs[name] = value if abs(value - now) < .004 else now + (value - now) * .35
         for spark in self.sparks:
             spark[0] += spark[2]
             spark[1] += spark[3]
@@ -283,10 +298,37 @@ class Builder(QWidget):
 
     # --- разметка ---
     def helper(self):
-        return QRectF(14, self.height() - 66 - self.tall, self.width() - 28, self.tall)
+        if self.cover:                      # в низком окне вопрос занимает всё место под заголовком
+            return QRectF(14, self.top, self.width() - 28, self.height() - FOOT - self.top)
+        return QRectF(14, self.height() - FOOT - self.tall, self.width() - 28, self.tall)
 
     def passport(self):
-        return QRectF(14, self.helper().top() - 38, self.width() - 28, 32)
+        return QRectF(14, self.helper().top() - self.strip + (6 if self.strip else 0), self.width() - 28, 32 if self.strip else 0)
+
+    def floor(self):
+        """Ниже этой черты шагу рисовать нельзя."""
+        return self.height() - FOOT - (self.tall + 8 if self.tall else 0) - self.strip - 2
+
+    def needs(self, least):
+        """Сколько высоты просит сам шаг: удобно (least=False) или хотя бы читаемо."""
+        key, _, _, most, _ = self.step()
+        if most:
+            rows = math.ceil(len(self.shown()) / columns(len(self.shown()), self.width()))
+            return rows * (44 if least else 62) + 10 * (rows - 1) + (42 if least else 50)
+        if key == "shape":
+            return 3 * (54 if least else 70) + 2 * (6 if least else 12)
+        return len(self.summary()) * 23 + 16
+
+    def budget(self, idle, asked):
+        """Что помещается по высоте. Уступают по очереди: паспорт, подсказка под вопросом, сама плашка помощника."""
+        said = asked or idle
+        for top, strip, tall in ((TOP_BODY, 38.0, said), (TOP_BODY, 0.0, said), (TIGHT_BODY, 0.0, said),
+                                 (TIGHT_BODY, 0.0, asked or 48.0), *(() if asked else ((TIGHT_BODY, 0.0, 0.0),))):
+            self.top, self.strip, self.tall, self.cover = top, strip, tall, False
+            if self.floor() - top >= self.needs(bool(asked)):
+                return
+        if asked:                           # и так не влезло: пока идёт вопрос, варианты ждут
+            self.top, self.strip, self.tall, self.cover = TIGHT_BODY, 0.0, asked, True
 
     def hint(self):
         key, _, _, most, _ = self.step()
@@ -302,7 +344,7 @@ class Builder(QWidget):
         """Карточка героя на последнем шаге: что выбрано, по строкам."""
         out = [(NAMES[n], list(self.answers[key])) for n, (key, *_) in enumerate(STEPS) if self.answers.get(key)]
         if self.touched:
-            out.append(("Вид", [says[min(2, int(self.levels[key] * 3))] for key, _, _, says in SLIDERS]))
+            out.append(("Вид", [word_at(says, self.levels[key]) for key, _, _, says in SLIDERS]))
         if self.extras:
             out.append(("Детали", [answer for _, answer in self.extras]))
         return out
@@ -332,8 +374,10 @@ class Builder(QWidget):
         key, _, _, most, _ = self.step()
         self.hits, self.cards = {}, {}
         # лента шагов посередине: все кликабельны, открытый шире и с названием
-        small, wide = 32.0, 32.0 + QFontMetricsF(face(12, 700)).horizontalAdvance(NAMES[self.at]) + 16
-        gap = max(3.0, min(7.0, (self.width() - 28 - wide - small * (len(STEPS) - 1)) / (len(STEPS) - 1)))
+        named = QFontMetricsF(face(12, 700)).horizontalAdvance(NAMES[self.at])
+        small = clamp((self.width() - 28 - named - 48 - 3 * (len(STEPS) - 1)) / (len(STEPS) - 1), 22.0, 32.0)
+        wide = small + named + 16
+        gap = max(2.0, min(7.0, (self.width() - 28 - wide - small * (len(STEPS) - 1)) / (len(STEPS) - 1)))
         x = (self.width() - wide - small * (len(STEPS) - 1) - gap * (len(STEPS) - 1)) / 2
         for n in range(len(STEPS)):
             w = wide if n == self.at else small
@@ -347,54 +391,58 @@ class Builder(QWidget):
             metrics, left, right = QFontMetricsF(face(12.5, 600)), 70.0, self.width() - 26.0
             x, row = left, 0
             for word in (*self.question[1], "Не надо"):
-                w = metrics.horizontalAdvance(word) + 28
+                w = min(right - left, metrics.horizontalAdvance(word) + 28)
                 if x > left and x + w > right:
                     x, row = left, row + 1
                 chips.append((word, x, row, w))
                 x += w + 8
-            self.tall = 48.0 + (chips[-1][2] + 1) * 35 + 6
-        else:
-            beside = self.width() - 28 - 56 - self.help.width() - 20 >= 200
-            self.tall = 60.0 if beside or self.busy else 96.0
+        beside = self.width() - 28 - 56 - self.help.width() - 20 >= 200
+        idle = 60.0 if beside or self.busy else 96.0
+        self.budget(idle, 48.0 + (chips[-1][2] + 1) * 35 + 6 if chips else 0.0)
         helper = self.helper()
         for word, x, row, w in chips:
             self.hits["a:" + word] = QRectF(x, helper.top() + 48 + row * 35, w, 30)
-        if self.tall == 60.0:
-            self.help.move(int(helper.right() - self.help.width() - 12), int(helper.top() + (60 - self.help.height()) / 2))
+        bottom = self.height() - 54
+        if 0 < self.tall < 96:
+            self.help.move(int(helper.right() - self.help.width() - 12), int(helper.top() + (helper.height() - self.help.height()) / 2))
         else:
             self.help.move(int(helper.left() + 56), int(helper.top() + 52))
-        self.help.setVisible(not self.question and not self.busy)
+        self.help.setVisible(not self.question and not self.busy and self.tall > 0)
         # варианты и ползунки: всё вместе стоит посередине свободного места
-        floor = self.passport().top() - 8
-        if most:
+        floor, top, tight = self.floor(), self.top, self.top == TIGHT_BODY
+        if most and not self.cover:
             words = self.shown()
             across = columns(len(words), self.width())
             rows = math.ceil(len(words) / across)
             w = min(190.0, (self.width() - 28 - 10 * (across - 1)) / across)
-            h = clamp((floor - TOP_BODY - 50 - 10 * (rows - 1)) / rows, 48.0, 176.0)
+            field = 32 if tight else 38
+            under = field + (10 if tight else 12)
+            h = clamp((floor - top - under - 10 * (rows - 1)) / rows, 20.0, 176.0)
             tall = rows * h + 10 * (rows - 1)
-            y = TOP_BODY + max(0.0, (floor - TOP_BODY - tall - 50) / 2)
+            y = top + max(0.0, (floor - top - tall - under) / 2)
             for row in range(rows):                 # неполный последний ряд — по центру
                 part = words[row * across:(row + 1) * across]
                 x = (self.width() - len(part) * w - 10 * (len(part) - 1)) / 2
                 for n, word in enumerate(part):
                     self.hits["o:" + word] = QRectF(x + n * (w + 10), y + row * (h + 10), w, h)
             span = int(min(self.width() - 28, max(320.0, across * w + 10 * (across - 1))))
-            self.own.setGeometry((self.width() - span) // 2, int(min(y + tall + 12, floor - 38)), span, 38)
-        elif key == "shape":
-            h = clamp((floor - TOP_BODY - 2 * 12) / 3, 70.0, 104.0)
-            y = TOP_BODY + max(0.0, (floor - TOP_BODY - 3 * h - 2 * 12) / 2)
+            self.own.setGeometry((self.width() - span) // 2, int(y + tall + under - field), span, field)
+        elif key == "shape" and not self.cover:
+            space = 6 if tight else 12
+            h = clamp((floor - top - 2 * space) / 3, 40.0, 104.0)
+            y = top + max(0.0, (floor - top - 3 * h - 2 * space) / 2)
             span = min(560.0, self.width() - 28)
             left = (self.width() - span) / 2
             for n, (name, *_) in enumerate(SLIDERS):
-                card = QRectF(left, y + n * (h + 12), span, h)
+                card = QRectF(left, y + n * (h + space), span, h)
                 self.cards[name] = card
-                self.hits["s:" + name] = QRectF(card.left() + 22, card.top() + h * .57 - 13, span - 44, 26)
-        self.own.setVisible(bool(most))
+                middle = card.top() + h * (.57 if h >= 70 else .68)
+                self.hits["s:" + name] = QRectF(card.left() + 22, middle - 13, span - 44, min(26.0, card.bottom() - middle + 13))
+        self.own.setVisible(bool(most) and not self.cover)
         # паспорт героя: набранное по центру, каждое можно снять крестиком
         strip, metrics = self.passport(), QFontMetricsF(face(12, 600))
         pills, used = [], -6.0
-        for source, n, word in reversed(self.traits()):
+        for source, n, word in reversed(self.traits() if self.strip else []):
             w = min(170.0, metrics.horizontalAdvance(word) + 40)
             if used + 6 + w > strip.width():
                 break
@@ -404,13 +452,16 @@ class Builder(QWidget):
         for name, w in pills:
             self.hits[name] = QRectF(x, strip.top() + 2, w, 28)
             x += w + 6
-        bottom = self.height() - 54
         self.back.setVisible(self.at > 0)
         self.back.move(14, bottom)
         self.next.setText("Скопировать промпт" if key == "done" else "Дальше")
+        self.dice.setText("Удиви меня")
         for item in (self.back, self.dice, self.next):
             item.adjustSize()
         self.next.move(self.width() - 14 - self.next.width(), bottom)
+        if self.next.x() - 10 - self.dice.width() < (14 + self.back.width() + 8 if self.at else 14):     # узко: остаётся значок
+            self.dice.setText("")
+            self.dice.adjustSize()
         self.dice.setVisible(key != "done")
         self.dice.move(self.next.x() - 10 - self.dice.width(), bottom)
         self.update()
@@ -424,9 +475,11 @@ class Builder(QWidget):
 
     def slide(self, x):
         box = self.hits[self.dragging]
-        self.levels[self.dragging[2:]] = max(0.0, min(1.0, (x - box.left()) / box.width()))
-        self.touched = True
-        self.told()
+        name = self.dragging[2:]
+        value = snap((x - box.left()) / box.width(), len(next(s for s in SLIDERS if s[0] == name)[3]))
+        if value != self.levels[name] or not self.touched:
+            self.levels[name], self.touched = value, True
+            self.told()
 
     def mouseMoveEvent(self, event):
         if self.dragging:
@@ -480,14 +533,18 @@ class Builder(QWidget):
         p.setBrush(fill)
         p.drawRoundedRect(card, 20, 20)
         swatch = marks.SWATCH.get(word)
-        stacked = card.height() >= 92 or card.width() < 140     # значок над подписью; в низкой карточке — слева от неё
         size = 14.0 if card.width() >= 130 else 12.0
         font = face(size, 700 if on else 600)
-        if stacked:
-            disc = clamp(min(card.height() * .46, card.height() - 46), 26.0, 76.0)
-            if swatch:
-                disc = min(disc, (card.width() - 16) / 1.77)
-            words = QFontMetricsF(font).boundingRect(QRectF(0, 0, card.width() - 10, 100), Qt.AlignCenter | Qt.TextWordWrap, word).height()
+        words = QFontMetricsF(font).boundingRect(QRectF(0, 0, card.width() - 10, 100), Qt.AlignCenter | Qt.TextWordWrap, word).height()
+        stacked = card.height() >= 92 or card.width() < 140      # значок над подписью; в низкой широкой карточке — слева от неё
+        disc = clamp(min(card.height() * .46, card.height() - words - 12), 0.0, 76.0)
+        if swatch:
+            disc = min(disc, (card.width() - 16) / 1.77)
+        bare = stacked and disc < 20 or not stacked and card.width() < 128      # некуда: одна подпись
+        if bare:
+            disc, icon = 0.0, QRectF()
+            where, align = card.adjusted(5, 0, -5, 0), Qt.AlignCenter
+        elif stacked:
             gap = clamp((card.height() - disc - words) / 4, 3.0, 12.0)
             top = -(disc + gap + words) / 2
             icon = QRectF(-disc / 2, top, disc, disc)
@@ -497,7 +554,9 @@ class Builder(QWidget):
             icon = QRectF(card.left() + 10, -disc / 2, disc, disc)
             left = icon.left() + (disc * .6 * 3.04 if swatch else disc) + 9
             where, align = QRectF(left, card.top(), card.right() - left - 6, card.height()), Qt.AlignLeft | Qt.AlignVCenter
-        if swatch:
+        if bare:
+            pass
+        elif swatch:
             d = disc * (.58 if stacked else .6)
             step_ = d * .68 + 3 * hot
             first = -1.5 * step_ if stacked else card.left() + 10 + d / 2
@@ -520,7 +579,7 @@ class Builder(QWidget):
         p.setPen(QColor(T["fg"]))
         p.setFont(font)
         p.drawText(where, align | Qt.TextWordWrap, word)
-        if on:
+        if on and not bare and card.height() >= 44:
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(T["ac"]))
             p.drawEllipse(QPointF(card.right() - 14, card.top() + 14), 9, 9)
@@ -530,7 +589,7 @@ class Builder(QWidget):
     def sheet(self, p):
         """Последний шаг: карточка героя — подписи слева, выбранное плашками справа."""
         rows = self.summary()
-        floor = self.passport().top() - 8
+        floor = self.floor()
         span = min(560.0, self.width() - 28)
         left, label = (self.width() - span) / 2, 92.0
         metrics = QFontMetricsF(face(12, 600))
@@ -549,21 +608,21 @@ class Builder(QWidget):
                 y += high + gap
             return placed, y - gap
 
-        room = floor - TOP_BODY
+        room = floor - self.top
         for high, gap, pad in ((28.0, 10.0, 20.0), (24.0, 6.0, 14.0), (20.0, 3.0, 8.0)):
             placed, tall = lay(high, gap)
             if tall + 2 * pad <= room:
                 break
-        top = TOP_BODY + max(0.0, (room - tall - 2 * pad) / 2) + (1 - ease(self.age(.08))) * 16
+        top = self.top + max(0.0, (room - tall - 2 * pad) / 2) + (1 - ease(self.age(.08))) * 16
         p.save()
         p.setOpacity(self.age(.08))
-        p.setClipRect(QRectF(0, TOP_BODY - 4, self.width(), room + 8))
+        p.setClipRect(QRectF(0, self.top - 4, self.width(), room + 6))
         p.setPen(Qt.NoPen)
         p.setBrush(cool())
         if not rows:
             p.setPen(QColor(T["mu"]))
             p.setFont(face(13.5, 500))
-            p.drawText(QRectF(left, TOP_BODY, span, room), Qt.AlignCenter | Qt.TextWordWrap, "Пока пусто: нажми на любой шаг сверху и выбери хоть что-нибудь.")
+            p.drawText(QRectF(left, self.top, span, room), Qt.AlignCenter | Qt.TextWordWrap, "Пока пусто: нажми на любой шаг сверху и выбери хоть что-нибудь.")
             return p.restore()
         p.drawRoundedRect(QRectF(left, top, span, tall + 2 * pad), 24, 24)
         soft = QColor(T["ac"])
@@ -612,8 +671,10 @@ class Builder(QWidget):
         p.save()
         p.setOpacity(self.age())
         slid = self.way * (1 - rise) * 40
-        text(p, QRectF(18 + slid, 50, self.width() - 36, 30), ask, 22, T["fg"], 800, elide=True)
-        text(p, QRectF(18 + slid, 80, self.width() - 36, 18), self.hint(), 12.5, T["mu"], 500, elide=True)
+        low = self.top == TIGHT_BODY
+        text(p, QRectF(18 + slid, 46 if low else 50, self.width() - 36, 28 if low else 30), ask, 19 if low else 22, T["fg"], 800, elide=True)
+        if not low:
+            text(p, QRectF(18 + slid, 80, self.width() - 36, 18), self.hint(), 12.5, T["mu"], 500, elide=True)
         p.restore()
         order = 0
         for name, box in self.hits.items():
@@ -624,31 +685,47 @@ class Builder(QWidget):
             box, card = self.hits.get("s:" + name), self.cards.get(name)
             if box is None:
                 continue
-            value, hot = self.levels[name], max(self.glow.get("s:" + name, 0.0), float(self.dragging == "s:" + name))
+            hot = max(self.glow.get("s:" + name, 0.0), float(self.dragging == "s:" + name))
+            still = reduced_motion() or not self.isVisible()
+            value = self.levels[name] if still else self.knobs.get(name, self.levels[name])
             p.save()
             p.setOpacity(self.age(order * .07))
             p.translate(0, (1 - ease(self.age(order * .07))) * 16)
             p.setPen(Qt.NoPen)
             p.setBrush(cool())
-            p.drawRoundedRect(card, 22, 22)
-            tight = card.height() < 90
-            text(p, QRectF(box.left(), card.top() + (7 if tight else 14), box.width(), 22), says[min(2, int(value * 3))], 15 if tight else 17, T["fg"], 800, align=LEFT, elide=True)
-            y = box.center().y()
-            p.setPen(QPen(blend(cool(), T["fg"], .12), 10, Qt.SolidLine, Qt.RoundCap))
+            p.drawRoundedRect(card, 22 if card.height() >= 60 else 16, 22 if card.height() >= 60 else 16)
+            tall, small = card.height() >= 90, card.height() < 70
+            said = word_at(says, self.levels[name])
+            head = QRectF(box.left(), card.top() + (14 if tall else 3 if small else 7), box.width(), 18 if small else 22)
+            text(p, head, said, 13 if small else 17 if tall else 15, T["fg"], 800, align=LEFT, elide=True)
+            y = box.center().y() if not small else card.top() + card.height() * .68
+            thick = 6 if small else 10
+            p.setPen(QPen(blend(cool(), T["fg"], .12), thick, Qt.SolidLine, Qt.RoundCap))
             p.drawLine(QPointF(box.left(), y), QPointF(box.right(), y))
-            p.setPen(QPen(QColor(T["ac"]), 10, Qt.SolidLine, Qt.RoundCap))
+            p.setPen(QPen(QColor(T["ac"]), thick, Qt.SolidLine, Qt.RoundCap))
             p.drawLine(QPointF(box.left(), y), QPointF(box.left() + box.width() * value, y))
-            p.setPen(QPen(QColor(T["ac"]), 4))
+            p.setPen(Qt.NoPen)
+            for stop in range(len(says)):                   # все значения видны точками на дорожке
+                at = stop / (len(says) - 1)
+                p.setBrush(QColor(T["on"]) if at <= value + .001 else QColor(T["mu"]))
+                p.drawEllipse(QPointF(box.left() + box.width() * at, y), thick * .26, thick * .26)
+            p.setPen(QPen(QColor(T["ac"]), 3 if small else 4))
             p.setBrush(QColor(T["card"]))
-            p.drawEllipse(QPointF(box.left() + box.width() * value, y), 10 + 3 * hot, 10 + 3 * hot)
-            ends = QRectF(box.left(), card.bottom() - (19 if tight else 26), box.width(), 16)
-            text(p, ends, low, 12, T["mu"], 500, align=LEFT)
-            text(p, ends, high, 12, T["mu"], 500, align=Qt.AlignRight | Qt.AlignVCenter)
+            knob = (6 if small else 10) + 3 * hot
+            p.drawEllipse(QPointF(box.left() + box.width() * value, y), knob, knob)
+            if small:                                       # низкая карточка: подписи краёв справа от названия, если влезают
+                edges = f"{low} — {high}"
+                if QFontMetricsF(face(13, 800)).horizontalAdvance(said) + QFontMetricsF(face(11, 500)).horizontalAdvance(edges) + 14 <= head.width():
+                    text(p, head, edges, 11, T["mu"], 500, align=Qt.AlignRight | Qt.AlignVCenter)
+            else:
+                ends = QRectF(box.left(), card.bottom() - (26 if tall else 17), box.width(), 15)
+                text(p, ends, low, 12 if tall else 11, T["mu"], 500, align=LEFT)
+                text(p, ends, high, 12 if tall else 11, T["mu"], 500, align=Qt.AlignRight | Qt.AlignVCenter)
             p.restore()
-        if key == "done":
+        if key == "done" and not self.cover:
             self.sheet(p)
         # паспорт героя
-        if not self.traits():
+        if self.strip and not self.traits():
             text(p, self.passport(), "Паспорт героя пуст: выбирай, и он соберётся здесь", 12, T["mu"], 500, elide=True)
         words = {(source, n): word for source, n, word in self.traits()}
         for name, box in self.hits.items():
@@ -671,13 +748,15 @@ class Builder(QWidget):
             art.sign(p, "x", QRectF(here.right() - 20, here.center().y() - 5, 10, 10), blend(QColor(T["mu"]), T["ac"], hot), 2.2)
         # помощник
         helper = self.helper()
+        if not self.tall:
+            return self.spark(p)
         soft = QColor(T["ac"])
         soft.setAlphaF(.09)
         p.setPen(Qt.NoPen)
         p.setBrush(soft)
         p.drawRoundedRect(helper, 22, 22)
         t = 0.0 if reduced_motion() else now
-        orb = QPointF(helper.left() + 30, helper.top() + (30 if self.tall == 60 else 28) + math.sin(t * 2) * 2)
+        orb = QPointF(helper.left() + 30, helper.top() + (helper.height() / 2 if self.tall < 96 and not self.question else 28) + math.sin(t * 2) * 2)
         for r, alpha in ((19 + math.sin(t * (7 if self.busy else 2.4)) * 3, .16), (14, 1.0)):
             tone = QColor(T["ac"])
             tone.setAlphaF(alpha)
@@ -688,22 +767,22 @@ class Builder(QWidget):
             p.drawEllipse(orb + QPointF(side * 4.5 + math.sin(t * .9) * 1.5, -1), 2.2, .4 if t % 4 > 3.85 else 3)
         head = "Придумываю вопрос" if self.busy else self.question[0] if self.question else self.note or "Расспрошу о деталях: с ними герой выйдет живее"
         fresh = 1.0 if not self.question or reduced_motion() or not self.isVisible() else min(1.0, (now - self.asked_at) / .4)
-        beside = self.tall == 60 and not self.question
+        beside = self.tall < 96 and not self.question
         wide = helper.width() - 66
         if beside:
             wide = (helper.width() - 74 - 3 * 14) if self.busy else self.help.x() - helper.left() - 64
-        place = QRectF(helper.left() + 56, helper.top() + (4 if beside else 8), wide, 52 if beside else 40)
+        place = QRectF(helper.left() + 56, helper.top() + (4 if beside else 8), wide, helper.height() - 8 if beside else 40)
         p.save()
         p.setClipRect(QRectF(place.left(), helper.top(), wide * fresh, 56))
         p.setPen(QColor(T["fg"]))
-        p.setFont(face(13.5, 700))
+        p.setFont(face(12 if self.tall == 48 else 13.5, 700))
         p.drawText(place, Qt.TextWordWrap | Qt.AlignVCenter, head)
         p.restore()
         if self.busy:
             for n in range(3):
                 p.setPen(Qt.NoPen)
                 p.setBrush(QColor(T["ac"]))
-                p.drawEllipse(QPointF(helper.right() - 46 + n * 14, helper.top() + 34 - abs(math.sin(t * 5 - n * .7)) * 8), 4, 4)
+                p.drawEllipse(QPointF(helper.right() - 46 + n * 14, helper.top() + min(34.0, helper.height() / 2 + 4) - abs(math.sin(t * 5 - n * .7)) * 8), 4, 4)
         for n, (name, box) in enumerate((k, v) for k, v in self.hits.items() if k.startswith("a:")):
             v = 1.0 if reduced_motion() or not self.isVisible() else max(0.0, min(1.0, (now - self.asked_at - .1 - n * .07) / .3))
             hot = self.glow.get(name, 0.0)
@@ -715,6 +794,9 @@ class Builder(QWidget):
             p.drawRoundedRect(box, 15, 15)
             text(p, box, name[2:], 12.5, T["mu" if name == "a:Не надо" else "fg"], 600, elide=True)
             p.restore()
+        self.spark(p)
+
+    def spark(self, p):
         for x, y, _, _, life, colour in self.sparks:
             tone = QColor(colour)
             tone.setAlphaF(max(0.0, min(1.0, life)))

@@ -8,6 +8,7 @@ os.environ.update(HOME=home, XDG_DATA_HOME=home, APPDATA=home, LOVI_DATA=os.path
 
 from types import SimpleNamespace
 
+from PySide6.QtCore import QRectF
 from PySide6.QtGui import QGuiApplication, QImage
 from PySide6.QtWidgets import QApplication, QWidget
 
@@ -65,6 +66,50 @@ class Builder(unittest.TestCase):
         self.assertTrue(board.startswith(tell.START) and "лис" in board)
         one.clean()
         self.assertEqual((build.answers, one.idea.text()), ({}, ""))
+
+    def test_nothing_overlaps_at_any_size(self):
+        room, one = shop()
+        build = one.build
+        build.pick("Зверёк")
+        build.pending.stop()
+        for word in ("стесняшка", "путешествует", "бабочка", "тёплые осенние"):   # паспорт полный
+            build.answers.setdefault("temper", []).append(word)
+        for wide, high in ((420, 360), (420, 420), (560, 440), (600, 470), (600, 520), (660, 600), (900, 800), (380, 500)):
+            build.resize(wide, high)
+            for at in range(len(builder.STEPS)):
+                for asked in (False, True):
+                    build.question = ("Что у него всегда с собой?", ("потрёпанный блокнот", "кружку с какао", "старинный ключ")) if asked else None
+                    build.at = at
+                    build.arrange()
+                    self.check(build, f"{wide}x{high} шаг {at} вопрос {asked}")
+
+    def check(self, build, where):
+        boxes = {name: box for name, box in build.hits.items()}
+        for item in (build.own, build.back, build.dice, build.next, build.help):
+            if not item.isHidden():
+                boxes[f"{type(item).__name__} {id(item)}"] = QRectF(item.geometry())
+        if build.tall:
+            helper = build.helper()
+            for name, box in boxes.items():                  # на плашке помощника только его кнопка и ответы
+                mine = name.startswith("a:") or name.endswith(str(id(build.help)))
+                self.assertEqual(helper.intersects(box), mine, f"{where}: {name} и плашка")
+        names = list(boxes)
+        for n, first in enumerate(names):
+            self.assertTrue(QRectF(build.rect()).adjusted(-1, -1, 1, 1).contains(boxes[first]), f"{where}: {first} за краем")
+            for second in names[n + 1:]:
+                self.assertFalse(boxes[first].intersects(boxes[second]), f"{where}: {first} и {second}")
+
+    def test_sliders_stick_to_their_words(self):
+        room, one = shop()
+        build = one.build
+        build.go(7)
+        track = build.hits["s:round"]
+        for share, value in ((0, 0.0), (.2, 0.0), (.3, .5), (.6, .5), (.8, 1.0), (1.3, 1.0)):
+            build.dragging = "s:round"
+            build.slide(track.left() + track.width() * share)
+            self.assertEqual(build.levels["round"], value, share)
+        build.surprise()
+        self.assertTrue(set(build.levels.values()) <= {0.0, .5, 1.0})
 
     def test_every_option_is_an_original(self):
         for kind, names in builder.WHO.items():
