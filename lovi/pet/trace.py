@@ -1,13 +1,14 @@
 """«Из картинки»: персонаж обводится с самой картинки, без чужого ИИ.
 
 Рисует не пересказ по словам, а сам оригинал: фон убираем, цвета сводим к палитре, VTracer обводит их кривыми.
-Если у фигуры есть шея, голова уходит в свою деталь и может кивать. Всё остальное оживляет программа: ходит вразвалку,
-прыгает, танцует. Лицо, стиль и сложение LOVI на такого персонажа не накладываются."""
+Где на фигуре видны шея, просвет между ног и отставленные руки, голова, руки и ноги уходят в свои детали и двигаются
+от суставов. Чего не видно, то остаётся частью туловища: лучше не двигать, чем оторвать кусок. Лицо, стиль и сложение LOVI
+на такого персонажа не накладываются."""
 import re
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from .. import toolwork, vectorize
 
@@ -107,11 +108,103 @@ def road(d, dx, dy, scale, left, floor):
     return " ".join(out)
 
 
-def shapes(image, colours, speckle, scale, left, floor):
-    """Кусок картинки → фигуры в координатах персонажа."""
-    flat, _ = vectorize.flatten(image, "art", colours)
-    svg = vectorize.trace(flat, "art", 1, flat.size, speckle)
+def shapes(flat, mask, speckle, scale, left, floor):
+    """Кусок сведённой в палитру картинки (только точки из mask) → фигуры в координатах персонажа."""
+    data = np.asarray(flat).copy()
+    data[~mask] = 0
+    svg = vectorize.trace(Image.fromarray(data, "RGBA"), "art", 1, flat.size, speckle)
     return [{"path": road(d, float(dx or 0), float(dy or 0), scale, left, floor), "fill": fill} for d, fill, dx, dy in PATH.findall(svg)]
+
+
+# --- где руки и ноги -------------------------------------------------------------
+def runs(row):
+    """Сплошные отрезки строки: [(начало, конец)]."""
+    edges = np.flatnonzero(np.diff(np.concatenate([[0], row.astype(np.int8), [0]])))
+    return [(a, b) for a, b in zip(edges[::2], edges[1::2]) if b - a > 1]
+
+
+def pieces(mask):
+    """Отдельные пятна маски, крупные первыми."""
+    found, left = [], mask.copy()
+    while left.any() and len(found) < 40:
+        field = Image.fromarray(np.where(left, 255, 0).astype(np.uint8), "L").copy()     # copy: в общий с numpy кусок не залить
+        y, x = np.unravel_index(left.argmax(), left.shape)
+        ImageDraw.floodfill(field, (int(x), int(y)), 128)
+        one = np.asarray(field) == 128
+        if not one.any():
+            break
+        found.append(one)
+        left &= ~one
+    return sorted(found, key=lambda one: -int(one.sum()))
+
+
+def crotch(solid):
+    """(строка, где ноги расходятся; колонка просвета) или None: юбка, один низ, ноги вместе."""
+    high, wide = solid.shape
+    middle = float(np.nonzero(solid)[1].mean())
+    top, gaps, missed = None, [], 0
+    for y in range(high - 1, int(high * .45), -1):
+        found = runs(solid[y])
+        gap = [(b + c) / 2 for (_, b), (c, _) in zip(found, found[1:]) if abs((b + c) / 2 - middle) < wide * .14]
+        if gap:
+            top, missed = y, 0
+            gaps.append(min(gap, key=lambda v: abs(v - middle)))
+        elif gaps:
+            missed += 1
+            if missed > 2:
+                break
+        elif y < high * .9:                     # у самого низа просвета может не быть (сомкнутые ступни), выше — уже нет ног
+            break
+    if top is None or not high * .08 <= high - top <= high * .52:
+        return None
+    return top, int(np.median(gaps))
+
+
+def limbs(image):
+    """Маски частей тела и суставы: {имя: (маска, (x, y) сустава)}. Что не нашлось — остаётся в туловище."""
+    solid = np.asarray(image)[..., 3] > 127
+    high, wide = solid.shape
+    rows, cols = np.mgrid[0:high, 0:wide]
+    at, legs = neck(image), crotch(solid)
+    over = max(3, high // 60)                    # заход внахлёст: при повороте не видно щели
+    found, taken = {}, np.zeros_like(solid)
+    head = solid & (rows < at + over) if at is not None else None
+    if head is not None:
+        found["head"] = (head, (float(np.nonzero(solid[at])[0].mean()), at))
+        taken |= solid & (rows < at - over)
+    start = at + over if at is not None else int(high * .34)
+    end = legs[0] if legs else int(high * .72)
+    middle = legs[1] if legs else int(np.median(np.nonzero(solid)[1]))
+    widths = [next((b - a for a, b in runs(solid[y]) if a <= middle < b), 0) for y in range(start, max(start + 1, end))]
+    widths = [w for w in widths if w]
+    if widths:                                   # руки: то, что торчит за туловище
+        half = np.median(widths) / 2 + 1
+        outside = solid & (rows >= start - over) & (np.abs(cols - middle) > half)
+        for one in pieces(outside)[:6]:
+            ys, xs = np.nonzero(one)
+            side = "armL" if xs.mean() < middle else "armR"
+            reach = np.abs(xs - middle).max() - half
+            if side in found or one.sum() < solid.sum() * .012 or reach < wide * .07 or ys.min() > start + (end - start) * .55:
+                continue
+            near = np.abs(xs - middle) <= np.abs(xs - middle).min() + 2
+            joint = (float(xs[near].mean()), float(ys[near].min() + over))
+            cap = solid & ((cols - joint[0]) ** 2 + (rows - joint[1]) ** 2 <= (over * 2) ** 2)
+            found[side] = (one | cap, joint)
+            taken |= one
+    if legs:
+        low = solid & (rows >= legs[0] - over) & ~taken
+        for name, half_ in (("legL", low & (cols < legs[1])), ("legR", low & (cols >= legs[1]))):
+            big = pieces(half_)[:1]
+            if big and big[0].sum() > solid.sum() * .02:
+                xs = np.nonzero(big[0][legs[0]:legs[0] + over * 2])[1]
+                found[name] = (half_, (float(xs.mean()) if len(xs) else float(legs[1]), legs[0]))
+        if "legL" in found and "legR" in found:
+            taken |= solid & (rows >= legs[0] + over)
+        else:
+            found.pop("legL", None)
+            found.pop("legR", None)
+    found["body"] = (solid & ~taken, (float(middle), (start + end) / 2))
+    return found
 
 
 def parts_of(name, found, at, parent=None, role="body"):
@@ -121,39 +214,64 @@ def parts_of(name, found, at, parent=None, role="body"):
             for n, start in enumerate(range(0, len(found), 40))]
 
 
-def acts(head):
-    nod = {"head": {"turn": [[0, 0], [.25, 11], [.45, -3], [.65, 9], [1, 0]]}} if head else {"hero": {"tall": [[0, 1], [.25, .93], [.45, 1.03], [.65, .94], [1, 1]]}}
-    look = {"head": {"turn": [[0, 0], [.2, -10], [.45, -10], [.6, 10], [.85, 10], [1, 0]]}} if head else {"hero": {"turn": [[0, 0], [.25, -7], [.5, 0], [.75, 7], [1, 0]]}}
-    dance = {"hero": {"turn": [[0, -8], [.5, 8], [1, -8]], "y": [[0, 0], [.25, -4], [.5, 0], [.75, -4], [1, 0]]}}
+def acts(has):
+    """Пять занятий из того, что у этого персонажа есть: руки, ноги, голова."""
+    arm, legs, head = "armR" in has or "armL" in has, "legL" in has and "legR" in has, "head" in has
+    hand = "armR" if "armR" in has else "armL"
+    side = 1 if hand == "armR" else -1
+    jump = {"hero": {"y": [[0, 0], [.2, 0], [.45, -13], [.7, 0], [1, 0]], "tall": [[0, 1], [.18, .85], [.32, 1.1], [.7, .86], [.82, 1], [1, 1]],
+                     "wide": [[0, 1], [.18, 1.1], [.32, .94], [.7, 1.1], [.82, 1], [1, 1]]}}
+    dance = {"hero": {"turn": [[0, -6], [.5, 6], [1, -6]], "y": [[0, 0], [.25, -4], [.5, 0], [.75, -4], [1, 0]]}}
+    stretch = {"hero": {"tall": [[0, 1], [.35, 1.09], [.6, 1.09], [.85, .97], [1, 1]], "wide": [[0, 1], [.35, .95], [.6, .95], [.85, 1.02], [1, 1]]}}
+    for name, way in (("armL", 1), ("armR", -1)):
+        if name in has:                          # руки: взлёт в прыжке, поочерёдно в танце, вверх в потягушках
+            jump[name] = {"turn": [[0, 0], [.18, -18 * way], [.45, 105 * way], [.75, 0], [1, 0]]}
+            dance[name] = {"turn": [[0, 80 * way if way > 0 else 0], [.5, 0 if way > 0 else 80 * way], [1, 80 * way if way > 0 else 0]]}
+            stretch[name] = {"turn": [[0, 0], [.35, 120 * way], [.6, 128 * way], [.9, 0], [1, 0]]}
+    if legs:
+        dance["legL"] = {"turn": [[0, 14], [.25, 0], [1, 14]]}
+        dance["legR"] = {"turn": [[0, 0], [.5, -14], [.75, 0], [1, 0]]}
+        jump["legL"] = {"turn": [[0, 0], [.45, 18], [.75, 0], [1, 0]]}
+        jump["legR"] = {"turn": [[0, 0], [.45, -18], [.75, 0], [1, 0]]}
     if head:
-        dance["head"] = {"turn": [[0, 7], [.5, -7], [1, 7]]}
-    return [{"name": "Прыгает", "icon": JUMP, "loop": 1.6, "mood": "happy",
-             "parts": {"hero": {"y": [[0, 0], [.2, 0], [.45, -13], [.7, 0], [1, 0]], "tall": [[0, 1], [.18, .85], [.32, 1.1], [.7, .86], [.82, 1], [1, 1]],
-                                "wide": [[0, 1], [.18, 1.1], [.32, .94], [.7, 1.1], [.82, 1], [1, 1]]}}},
-            {"name": "Пританцовывает", "icon": NOTE, "loop": 1.2, "mood": "happy", "parts": dance},
-            {"name": "Кивает", "icon": NOD, "loop": 1.8, "mood": "calm", "parts": nod},
-            {"name": "Осматривается", "icon": EYE, "loop": 3.2, "mood": "wow", "parts": look},
-            {"name": "Тянется", "icon": STRETCH, "loop": 2.6, "mood": "sleepy",
-             "parts": {"hero": {"tall": [[0, 1], [.35, 1.13], [.6, 1.13], [.85, .96], [1, 1]], "wide": [[0, 1], [.35, .92], [.6, .92], [.85, 1.03], [1, 1]]}}}]
+        dance["head"] = {"turn": [[0, 8], [.5, -8], [1, 8]]}
+        stretch["head"] = {"turn": [[0, 0], [.4, -9], [.65, -9], [1, 0]]}
+    if arm:
+        wave = {hand: {"turn": [[0, 0], [.18, -125 * side], [.34, -158 * side], [.5, -118 * side], [.66, -158 * side], [.82, -125 * side], [1, 0]]}}
+        if head:
+            wave["head"] = {"turn": [[0, 0], [.2, 7 * side], [.8, 7 * side], [1, 0]]}
+        third = ("Машет", NOD, "happy", 2.2, wave)
+    else:
+        nod = {"head": {"turn": [[0, 0], [.25, 11], [.45, -3], [.65, 9], [1, 0]]}} if head else {"hero": {"tall": [[0, 1], [.25, .93], [.45, 1.03], [.65, .94], [1, 1]]}}
+        third = ("Кивает", NOD, "calm", 1.8, nod)
+    look = {"head": {"turn": [[0, 0], [.2, -12], [.45, -12], [.6, 12], [.85, 12], [1, 0]]}} if head else {"hero": {"turn": [[0, 0], [.25, -7], [.5, 0], [.75, 7], [1, 0]]}}
+    rows = (("Прыгает", JUMP, "happy", 1.6, jump), ("Пританцовывает", NOTE, "happy", 1.2, dance), third,
+            ("Осматривается", EYE, "wow", 3.2, look), ("Тянется", STRETCH, "sleepy", 2.6, stretch))
+    return [{"name": name, "icon": icon, "mood": mood, "loop": loop, "parts": parts} for name, icon, mood, loop, parts in rows]
+
+
+ORDER = (("legL", "leg", "l", None), ("legR", "leg", "r", None), ("body", "body", "", None), ("head", "head", "", "body"),
+         ("armL", "arm", "l", "body"), ("armR", "arm", "r", "body"))
 
 
 def build(image, name, height, colours, speckle):
     small = image if image.height == height else image.resize((max(8, round(image.width * height / image.height)), height), Image.LANCZOS)
     scale = min(TALL / small.height, WIDE / small.width)
     left, floor = small.width / 2, small.height
-    at = neck(small)
-    y = lambda row: round((row - floor) * scale, 2)
-    if at is None:
-        parts = parts_of("body", shapes(small, colours, speckle, scale, left, floor), [0, y(small.height * .5)])
-    else:
-        over = max(3, small.height // 60)                        # заход внахлёст: при кивке не видно щели
-        body = small.copy()
-        body.paste((0, 0, 0, 0), (0, 0, small.width, at - over))
-        head = small.copy()
-        head.paste((0, 0, 0, 0), (0, at + over, small.width, small.height))
-        parts = (parts_of("body", shapes(body, colours, speckle, scale, left, floor), [0, y(at + (small.height - at) / 2)])
-                 + parts_of("head", shapes(head, colours, speckle, scale, left, floor), [0, y(at)], role="head"))
-    return {"name": name, "note": "с картинки", "gait": "waddle", "free": True, "traced": True, "parts": parts, "acts": acts(at is not None)}
+    flat, _ = vectorize.flatten(small, "art", colours)          # палитра одна на всех: куски сходятся цвет в цвет
+    cut_ = limbs(small)
+    parts = []
+    for part, role, side, parent in ORDER:
+        if part not in cut_:
+            continue
+        mask, (x, y) = cut_[part]
+        found = shapes(flat, mask, speckle, scale, left, floor)
+        made = parts_of(part, found, [round((x - left) * scale, 2), round((y - floor) * scale, 2)], parent, role)
+        for one in made[:1]:
+            one["side"], one["clean"] = side, part.startswith(("head", "arm"))
+        parts += made
+    return {"name": name, "note": "с картинки", "gait": "waddle" if "legL" not in cut_ else "step", "free": True, "traced": True,
+            "parts": parts, "acts": acts({p["id"] for p in parts})}
 
 
 def size(data):
