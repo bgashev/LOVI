@@ -11,10 +11,11 @@ from ..studio import face, text
 from ..toolparts import painter
 from ..voiceparts import cool
 from ..widgets import T
+from . import glyphs  # noqa: F401 — значки Cut
 from .model import FPS, TRACKS, Project, sort
 
 LEFT = Qt.AlignLeft | Qt.AlignVCenter
-SIGNS = {"text": "text", "over": "image", "main": "wins", "sound": "music"}
+SIGNS = {"text": "cut:text", "over": "cut:image", "main": "cut:film", "sound": "cut:music"}
 SHARE = {"text": 26, "over": 34, "main": 54, "sound": 30}
 TONES = {"text": "#C2553C", "sound": "#2F8F78", "sound2": "#4C7FB5"}
 MIME = "application/x-lovi-cut"
@@ -475,7 +476,7 @@ class Ribbon(QWidget):
             p.setBrush(QColor(T["ac"]) if clip.join else QColor("#FFFFFF"))
             p.drawEllipse(c, r, r)
             if r > 6:
-                art.sign(p, "swap" if clip.join else "plus", QRectF(c.x() - 5, c.y() - 5, 10, 10), "#FFFFFF" if clip.join else "#1B1917", 2.4)
+                art.sign(p, "swap" if clip.join else "cut:plus", QRectF(c.x() - 5, c.y() - 5, 10, 10), "#FFFFFF" if clip.join else "#1B1917", 2.4)
 
     def paint_clip(self, p, clip, box):
         on, kind = clip.id == self.selected, sort(clip.track)
@@ -557,6 +558,6 @@ def ghost(kind):
     fill.setColorAt(0, QColor(a))
     fill.setColorAt(1, QColor(b))
     p.fillRect(image.rect(), fill)
-    art.sign(p, {"audio": "music", "image": "image"}.get(kind, "play"), QRectF(50, 22, 28, 28), "#FFFFFF", 1.8)
+    art.sign(p, {"audio": "cut:music", "image": "cut:image"}.get(kind, "cut:play"), QRectF(50, 22, 28, 28), "#FFFFFF", 1.8)
     p.end()
     return image

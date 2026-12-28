@@ -16,7 +16,7 @@ from ..studio import TOP, FullPage, face, menu, text
 from ..toolparts import painter
 from ..voiceparts import cool, header, place_header
 from ..widgets import T, animate, reduced_motion
-from . import captions, colour, export, media, shelfstore, titles
+from . import captions, colour, export, glyphs, media, shelfstore, titles
 from .bin import Bin
 from .keys import letter
 from .model import FPS, FORMATS, LAYERS, SIDE_MAX, SIDE_MIN, History, Project, own_key, own_size, q, sort
@@ -26,14 +26,12 @@ from .side import Grid, Props, Shelf, scenery
 from .view import View
 
 SIDE, GAP = 22, 10
-MODES = (("table", "Стол", "grid"), ("film", "Лента", "cut:film"), ("reel", "Рилс", "phone"))
+MODES = (("table", "Стол", "cut:grid"), ("film", "Лента", "cut:film"), ("reel", "Рилс", "cut:phone"))
 ABOUT = {"table": "Материалы, просмотр, свойства и дорожки", "film": "Почти весь экран занимает кадр", "reel": "Вертикальный кадр во всю высоту"}
 FRAMES = (("9:16", "Вертикальный", "Reels, TikTok, Shorts"), ("16:9", "Широкий", "YouTube, кино"), ("1:1", "Квадрат", "Лента и карусели"), ("led", "LED-экран", "Экраны в городе"))
 SIZES = {"table": {"l": 250, "r": 262, "h": 232}, "film": {"l": 270, "r": 262, "h": 184}, "reel": {"l": 250, "r": 262, "h": 220}}
 LIMITS = {"l": (190, 420), "r": (210, 420), "h": (150, 420)}
 FILES = (*convert.VIDEO_TYPES, *convert.AUDIO_TYPES, *pdfmaker.TYPES)
-art.PATHS.update({"cut:home": "M6 6v12M18 6l-8 6l8 6z", "cut:end": "M18 6v12M6 6l8 6l-8 6z", "cut:prev": "M15 6l-6 6l6 6", "cut:nxt": "M9 6l6 6l-6 6", "cut:zones": "M7 3h10v18H7zM14 8v5M10 17h3", "cut:magnet": "M6 4v8a6 6 0 0 0 12 0V4h-4v8a2 2 0 0 1-4 0V4zM6 8h4M14 8h4",
-                  "cut:snow": "M12 3v18M4 8l16 8M20 8L4 16", "cut:caps": "M4 6h16v12H4zM7 14h4M13 14h4", "cut:zout": "M7 12h10", "cut:fit": "M4 12h16M8 8l-4 4l4 4M16 8l4 4l-4 4", "cut:pause": "M9 6v12M15 6v12"})
 
 
 class Signals(QObject):
@@ -96,7 +94,7 @@ class Bar(QWidget):
                 p.setPen(Qt.NoPen)
                 p.setBrush(QColor(T["ac"]) if on or main else blend(T["card"], T["fg"], .08))
                 p.drawRoundedRect(box, box.height() / 2, box.height() / 2)
-            p.setOpacity(1.0 if live else .32)
+            p.setOpacity(1.0 if live else .4)
             ink = T["on"] if on or main else T["fg"]
             art.sign(p, icon, QRectF(box.left() + 9, box.center().y() - 8, 16, 16), ink, 2)
             if words:
@@ -262,7 +260,7 @@ class Start(QWidget):
         text(p, QRectF(x, box.top() + 29, room, 18), hint, 12.5, T["mu"], 500, align=LEFT, elide=True)
         text(p, QRectF(box.right() - 130, box.top(), 92 if hot else 114, box.height()), tail, 12.5, T["fg" if hot else "mu"], 600, align=Qt.AlignRight | Qt.AlignVCenter)
         if hot:
-            art.sign(p, "cut:nxt", QRectF(box.right() - 30, box.center().y() - 8, 16, 16), T["ac"], 2.1)
+            art.sign(p, "cut:chevron", QRectF(box.right() - 30, box.center().y() - 8, 16, 16), T["ac"], 2.1)
         p.setOpacity(1)
 
     def paintEvent(self, _):
@@ -281,7 +279,7 @@ class Start(QWidget):
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["line"]))
         p.drawRect(QRectF(last.left() + 12, last.top() - 9, last.width() - 24, 1))
-        self.line(p, last, "o:", "dir", "Открыть видео или фото", "Или брось сюда. Формат возьму из файла", "", max(0.0, min(1.0, self.t * 1.8 - .8)))
+        self.line(p, last, "o:", "cut:folder", "Открыть видео или фото", "Или брось сюда. Формат возьму из файла", "", max(0.0, min(1.0, self.t * 1.8 - .8)))
         cards = self.cards()
         if cards:
             text(p, QRectF(next(iter(cards.values())).left() + 2, 6, 300, 28), "Недавние", 18, T["fg"], 800, True, LEFT)
@@ -309,7 +307,7 @@ class Start(QWidget):
                 p.setPen(Qt.NoPen)
                 p.setBrush(QColor(20, 18, 17, 235 if hot[1] else 160))
                 p.drawEllipse(spot)
-                art.sign(p, "bin", spot.adjusted(6.5, 6.5, -6.5, -6.5), "#FFFFFF")
+                art.sign(p, "cut:bin", spot.adjusted(6.5, 6.5, -6.5, -6.5), "#FFFFFF")
 
 
 def ask_size(parent, last=None):
@@ -382,18 +380,18 @@ class CutPage(FullPage):
         self.modes = voiceparts.Marked(MODES, self.mode, 96)
         self.modes.setParent(self)
         self.modes.changed.connect(self.turn_mode)
-        self.back_bar = Bar(self, lambda: [("undo", "undo", "", "Отменить, Ctrl+Z", False, bool(self.history.past)), ("redo", "again", "", "Вернуть, Ctrl+Y", False, bool(self.history.future))])
-        self.save = Flat("Сохранить", "down", True, self.export_clicked, 38)
+        self.back_bar = Bar(self, lambda: [("undo", "cut:undo", "", "Отменить, Ctrl+Z", False, bool(self.history.past)), ("redo", "cut:redo", "", "Вернуть, Ctrl+Y", False, bool(self.history.future))])
+        self.save = Flat("Сохранить", "cut:export", True, self.export_clicked, 38)
         self.save.setParent(self)
-        self.play_bar = Bar(self, lambda: [("home", "cut:home", "", "В начало", False, True), ("prev", "cut:prev", "", "Кадр назад, ←", False, True), ("play", "cut:pause" if self.engine.playing else "play", "", "Играть, пробел", False, bool(self.project.clips)),
+        self.play_bar = Bar(self, lambda: [("home", "cut:home", "", "В начало", False, True), ("prev", "cut:prev", "", "Кадр назад, ←", False, True), ("play", "cut:pause" if self.engine.playing else "cut:play", "", "Играть, пробел", False, bool(self.project.clips)),
                                            ("next", "cut:nxt", "", "Кадр вперёд, →", False, True), ("end", "cut:end", "", "В конец", False, True)], 40)
         chosen = lambda: self.project.get(self.ribbon.selected)
-        self.edit_bar = Bar(self, lambda: [("split", "scissors", "Разрезать" if self.width() > 1150 and self.mode != "reel" else "", "Разрезать у головки, S", False, bool(self.project.clips)), ("delete", "bin", "", "Удалить и сомкнуть, Delete", False, chosen() is not None),
-                                           ("copy", "copy", "", "Копия рядом, Ctrl+D", False, chosen() is not None), ("freeze", "cut:snow", "", "Стоп-кадр, F", False, self.project.at("main", self.engine.t) is not None)])
-        self.smart_bar = Bar(self, lambda: [("say", "cut:word", "Слова" if self.mode == "table" else "", "Монтаж текстом", self.shelf.key == "say" and (self.mode != "film" or self.drawer), True), ("tight", "wavy", "", "Убрать паузы и «эм»", False, True),
+        self.edit_bar = Bar(self, lambda: [("split", "cut:split", "Разрезать" if self.width() > 1150 and self.mode != "reel" else "", "Разрезать у головки, S", False, bool(self.project.clips)), ("delete", "cut:bin", "", "Удалить и сомкнуть, Delete", False, chosen() is not None),
+                                           ("copy", "cut:copy", "", "Копия рядом, Ctrl+D", False, chosen() is not None), ("freeze", "cut:snow", "", "Стоп-кадр, F", False, self.project.at("main", self.engine.t) is not None)])
+        self.smart_bar = Bar(self, lambda: [("say", "cut:word", "Слова" if self.mode == "table" else "", "Монтаж текстом", self.shelf.key == "say" and (self.mode != "film" or self.drawer), True), ("tight", "cut:tight", "", "Убрать паузы и «эм»", False, True),
                                             ("caps", "cut:caps", "Субтитры" if self.mode == "table" else "", "Субтитры по словам", captions.state(self.project)["on"], True)])
         self.look_bar = Bar(self, lambda: [("zones", "cut:zones", "", "Что закроет приложение, G", self.view.guides, True), ("magnet", "cut:magnet", "", "Магнит, N", self.magnet, True),
-                                           ("zout", "cut:zout", "", "Мельче", False, True), ("fit", "cut:fit", "", "Весь ролик", False, True), ("zin", "plus", "", "Крупнее", False, True)])
+                                           ("zout", "cut:zout", "", "Мельче", False, True), ("fit", "cut:fit", "", "Весь ролик", False, True), ("zin", "cut:plus", "", "Крупнее", False, True)])
         for bar in (self.back_bar, self.play_bar, self.edit_bar, self.smart_bar, self.look_bar):
             bar.pressed.connect(self.act)
         self.grips = {k: Grip(self, k) for k in "lrh"}
@@ -765,10 +763,10 @@ class CutPage(FullPage):
     def material_menu(self, paths, at):
         path, many = paths[0], len(paths) > 1
         sign = lambda name: lambda p, box, ink: art.sign(p, name, box, ink)
-        rows = [("Вставить у головки", lambda: self.insert_many(paths), sign("plus"))]
+        rows = [("Вставить у головки", lambda: self.insert_many(paths), sign("cut:plus"))]
         if not many and self.library[path]["kind"] != "audio":
-            rows.append(("Положить поверх", lambda: self.put(path, "over", self.engine.t), sign("image")))
-        rows.append(("Убрать из материалов", lambda: self.throw(paths), sign("bin")))
+            rows.append(("Положить поверх", lambda: self.put(path, "over", self.engine.t), sign("cut:image")))
+        rows.append(("Убрать из материалов", lambda: self.throw(paths), sign("cut:bin")))
         self.menu = menu(self, rows)
         self.menu.popup(at)
 
@@ -1343,11 +1341,11 @@ class CutPage(FullPage):
         if not self.project.clips:
             return self.say("На ленте пусто")
         sign = lambda name: lambda p, box, ink: art.sign(p, name, box, ink)
-        rows = [("Видео, высокое качество", lambda: self.export("high"), sign("play")), ("Видео, обычное", lambda: self.export("normal"), sign("play")), ("Видео, лёгкий файл", lambda: self.export("small"), sign("down")),
-                ("Во всех форматах разом", lambda: self.export("normal", True), sign("grid"))]
+        rows = [("Видео, высокое качество", lambda: self.export("high"), sign("cut:play")), ("Видео, обычное", lambda: self.export("normal"), sign("cut:play")), ("Видео, лёгкий файл", lambda: self.export("small"), sign("cut:export")),
+                ("Во всех форматах разом", lambda: self.export("normal", True), sign("cut:grid"))]
         if self.project.words():
             rows.append(("Субтитры файлом SRT", self.export_srt, sign("cut:caps")))
-        rows.append(("Проект файлом", self.export_project, sign("save")))
+        rows.append(("Проект файлом", self.export_project, sign("cut:save")))
         self.menu = menu(self, rows)
         self.menu.popup(self.save.mapToGlobal(QPoint(self.save.width() - self.menu.sizeHint().width(), self.save.height() + 6)))
 
@@ -1420,12 +1418,12 @@ class CutPage(FullPage):
     def clip_menu(self, ident, at):
         clip = self.project.get(ident)
         sign = lambda name: lambda p, box, ink: art.sign(p, name, box, ink)
-        rows = [("Разрезать у головки", self.do_split, sign("scissors")), ("Копия рядом", self.do_copy, sign("copy"))]
+        rows = [("Разрезать у головки", self.do_split, sign("cut:split")), ("Копия рядом", self.do_copy, sign("cut:copy"))]
         if clip.kind == "video" and clip.sound:
             rows.append(("Звук отдельной дорожкой", lambda: self.detach(ident), sign("vol")))
         if clip.track == "main":
-            rows.append(("Поверх других", lambda: self.lift(ident), sign("image")))
-        rows.append(("Удалить и сомкнуть" if clip.track == "main" else "Удалить", self.do_delete, sign("bin")))
+            rows.append(("Поверх других", lambda: self.lift(ident), sign("cut:image")))
+        rows.append(("Удалить и сомкнуть" if clip.track == "main" else "Удалить", self.do_delete, sign("cut:bin")))
         self.menu = menu(self, rows)
         self.menu.popup(at)
 
@@ -1443,7 +1441,7 @@ class CutPage(FullPage):
 
     def format_menu(self, at):
         sign = lambda name: lambda p, box, ink: art.sign(p, name, box, ink)
-        rows = [(f"{name}, {FORMATS[key][0]}×{FORMATS[key][1]}", lambda key=key: self.set_format(key), sign("ok" if key == self.project.fmt else "crop")) for key, name, _ in FRAMES]
+        rows = [(f"{name}, {FORMATS[key][0]}×{FORMATS[key][1]}", lambda key=key: self.set_format(key), sign("ok" if key == self.project.fmt else "cut:crop")) for key, name, _ in FRAMES]
         mine = own_size(self.project.fmt)
         rows.append(("Свой размер" + (", {}×{}".format(*mine) if mine else "…"), self.own_format, sign("ok" if mine else "edit")))
         rows.append(("Переименовать", self.rename, sign("edit")))
