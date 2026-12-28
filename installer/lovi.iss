@@ -61,6 +61,8 @@ Name: "{autoprograms}\Восстановить LOVI"; Filename: "{app}\LOVI-Upda
 [Registry]
 ; отдельный обновлятор: после входа в систему проверяет, запускается ли LOVI (installer/rescue.cs)
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "LOVI-Update"; ValueData: """{app}\LOVI-Update.exe"" --auto"; Flags: uninsdeletevalue
+; автозапуск включают в самой программе: при удалении убираем и его
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "LOVI"; Flags: dontcreatekey uninsdeletevalue
 ; меню по правой кнопке и «Открыть с помощью»; строки собирает lovi/shellmenu.py (registry_lines)
 Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.3gp\shell\LOVI.Convert"; ValueType: string; ValueData: "Конвертировать в LOVI"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.3gp\shell\LOVI.Convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
@@ -927,6 +929,8 @@ Root: HKCU; Subkey: "Software\Classes\Local Settings\Software\Microsoft\Windows\
 Filename: "{sys}\taskkill.exe"; Parameters: "/f /im LOVI-Update.exe"; Flags: runhidden waituntilterminated; RunOnceId: "rescue"
 ; то, что работает без окна LOVI (Dock, виджеты), закрываем и возвращаем панель задач
 Filename: "{app}\LOVI.exe"; Parameters: "--alone-stop"; Flags: runhidden waituntilterminated; RunOnceId: "alone"
+; открытое окно LOVI тоже: иначе часть файлов останется на диске
+Filename: "{sys}\taskkill.exe"; Parameters: "/f /im LOVI.exe /im LOVI-Background.exe"; Flags: runhidden waituntilterminated; RunOnceId: "main"
 
 [Run]
 ; обычная установка: галочка «Запустить»

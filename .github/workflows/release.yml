@@ -243,6 +243,50 @@ jobs:
           "launcher ok: $($run[0].CommandLine)"
           Stop-Process -Name LOVI -Force
 
+      # Установщик при уже стоящей LOVI: меню, починка, удаление с данными и без
+      - name: Installer menu
+        shell: pwsh
+        timeout-minutes: 15
+        run: |
+          $dir = "$env:LOCALAPPDATA\Programs\LOVI"
+          $data = "$env:APPDATA\LOVI"
+          $local = "$env:LOCALAPPDATA\LOVI"
+          $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{7B3E0C52-9A41-4E6F-B0D8-2C5A91F4E7A3}_is1'
+          function Half($n) {
+            $p = Start-Process release/LOVI-Setup.exe -ArgumentList "/HALFTEST=$n" -PassThru
+            if (-not $p.WaitForExit(240000)) { Get-Process LOVI* | Stop-Process -Force; throw "menu $n timeout" } }
+          function Shot($name) { $f = "$data\half-$name.png"; if (-not (Test-Path $f)) { throw "no screen: $name" }
+            "SHOT$name " + [Convert]::ToBase64String([IO.File]::ReadAllBytes($f)); Remove-Item $f }
+          New-Item -ItemType Directory -Force $data, $local | Out-Null
+          Set-Content "$data\keep.txt" 1; Set-Content "$local\keep.txt" 1
+          Half 4; Shot manage; Shot remove
+          Half 8; Shot older
+          # починка: программа открыта, один из файлов пропал
+          Start-Process "$dir\LOVI.exe" -ArgumentList '--tray'; Start-Sleep 20
+          $old = @(Get-Process LOVI); if (-not $old) { throw 'LOVI did not start' }
+          Remove-Item "$dir\LOVI-Dock.exe" -Force
+          Half 5; Shot repaired
+          if (-not (Test-Path "$dir\LOVI-Dock.exe")) { throw 'repair did not restore the file' }
+          if ($old | Where-Object { -not $_.HasExited }) { throw 'repair left the old LOVI running' }
+          if (-not (Test-Path "$data\keep.txt")) { throw 'repair removed data' }
+          # удаление при открытой программе: данные остаются
+          Start-Process "$dir\LOVI.exe" -ArgumentList '--tray'; Start-Sleep 20
+          Set-ItemProperty $run -Name LOVI -Value "`"$dir\LOVI.exe`" --tray"
+          Half 6; Shot gone
+          if (Test-Path "$dir\LOVI.exe") { throw 'still installed' }
+          if (Test-Path $key) { throw 'uninstall entry left' }
+          if ((Get-ItemProperty $run).LOVI) { throw 'autostart left' }
+          if (Get-Process LOVI -ErrorAction SilentlyContinue) { throw 'LOVI still running' }
+          if (-not ((Test-Path "$data\keep.txt") -and (Test-Path "$local\keep.txt"))) { throw 'data was removed without the tick' }
+          # удаление с галочкой: данные тоже уходят
+          $setup = Start-Process release/LOVI-Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/NORUN=1' -Wait -PassThru
+          if ($setup.ExitCode) { throw "setup: $($setup.ExitCode)" }
+          Half 7; Shot gone
+          if (Test-Path "$dir\LOVI.exe") { throw 'still installed' }
+          if ((Test-Path "$data\keep.txt") -or (Test-Path $local)) { throw 'data left after the tick' }
+          "installer menu ok"
+
       - uses: actions/upload-artifact@v4
         with:
           name: windows
@@ -333,29 +377,8 @@ jobs:
           VERSION=$(python3 -c "import lovi; print(lovi.__version__)")
           if gh release view "v$VERSION" >/dev/null 2>&1; then echo "v$VERSION уже вышла"; exit 0; fi
           printf '%s\n' "LOVI Studio $VERSION" "" \
-            "Исправлено:" \
-            "- Windows: LOVI не открывалась, если включён тумблер «Оставлять Dock»." \
-            "- QWERTY: в CapCut ничего не исправляет и не читает, чтобы он не зависал." \
-            "- QWERTY: там, где живую анимацию показать нельзя, появляется капля." \
-            "" \
             "Стало лучше:" \
-            "- QWERTY: ловит заметно больше опечаток." \
-            "- Запуск: Dock, виджеты и персонаж появляются по очереди, без рывка на старте." \
-            "- Удалённое управление: выключенный или спящий компьютер больше не числится «в сети»." \
-            "- Персонаж из картинки: перетащи рисунок или фото, и он оживёт на столе почти один в один. Руки, ноги и голова двигаются." \
-            "- Свой персонаж в «Полной свободе» с ChatGPT: попроси картинку, скопируй, и LOVI обведёт её сама." \
-            "- «AI Модели»: три набора по задачам, каждый качается одной кнопкой." \
-            "- Тумблеры и карточка версии переключаются плавно." \
-            "- Камера: новый экран телефона, плавный QR и плашка, когда картинка пропала." \
-            "- Сетка при создании виджета и персонажа тает по краям и медленно плывёт." \
-            "- Dock: три новые темы — «Капсула», «Бегунок» и «Контур»." \
-            "- Cut: значки в одном стиле." \
-            "- Cut: новое окно проекта — формат и разрешение до 4K, 24–60 кадров в секунду, частота звука, фон и название." \
-            "- Cut: выделение нескольких клипов с копированием и вставкой, обрезка краёв, прозрачность, ключевые кадры." \
-            "- Cut: экспорт отрезка, замок и скрытие дорожек, замена файла у клипа." \
-            "- Cut: «Поверх других» больше не теряет настройки клипа и не удаляет титры." \
-            "- Меньше памяти и нагрузки: модель речи грузится по нажатию, персонаж на паузе при программе на весь экран, Dock там дремлет, нейросети оставляют компьютеру ядро." \
-            "- Windows: отдельный обновлятор чинит LOVI, даже если она не открывается (в «Пуске» — «Восстановить LOVI»)." \
+            "- Windows: скачанный установщик видит уже стоящую LOVI и предлагает обновить, починить, переустановить или удалить. Настройки и модели остаются, пока сам не отметишь удалить их." \
             "" \
             "Windows: LOVI-Setup.exe" \
             "Mac (Apple Silicon): LOVI-mac.dmg, как открыть в первый раз написано внутри образа." > notes.md
