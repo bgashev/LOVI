@@ -766,7 +766,7 @@ extern "C" __declspec(dllexport) int __stdcall HalfShow(const wchar_t* setup, co
     GdiplusStartupInput in; ULONG_PTR token = 0; if (GdiplusStartup(&token, &in, 0) != Ok) return 1;
     HRESULT com = CoInitializeEx(0, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE); int out = 1;
     {
-        App app; A = &app; app.setup = setup; app.version = version; app.dir = dir; app.data = data; app.need = need; app.update = update; app.have = have; app.remover = remover; app.light = system_light(); BOOL moves = TRUE; SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &moves, 0); app.still = !moves;
+        App app; A = &app; app.setup = setup; app.version = version; app.dir = dir; app.data = data; app.need = need; app.update = update; app.have = have ? have : L""; app.remover = remover ? remover : L"";      // пустую строку Inno передаёт как «ничего» app.light = system_light(); BOOL moves = TRUE; SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &moves, 0); app.still = !moves;
         build(); load_fonts();
         WNDCLASSW c = {}; c.lpfnWndProc = proc; c.hInstance = g_dll; c.lpszClassName = L"LOVISetupHalf"; c.hIcon = LoadIconW(GetModuleHandleW(0), L"MAINICON"); RegisterClassW(&c);
         POINT mouse; GetCursorPos(&mouse); HMONITOR mon = MonitorFromPoint(mouse, MONITOR_DEFAULTTOPRIMARY); MONITORINFO mi = {sizeof mi}; GetMonitorInfoW(mon, &mi);
