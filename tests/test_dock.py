@@ -647,6 +647,8 @@ class Live(unittest.TestCase):
             now[0] = "big"
             self.assertEqual(min(go(on, 2)), 1.0)                                # окно развернулось, а мышь на доке: ждёт, пока уйдёт
             self.assertEqual(go(self.AWAY, 2)[-1], 0.0)
+            self.assertEqual(go(self.edge(b, 20), 2)[-1], 0.0)                   # спрятан режимом: мышь у края его не зовёт
+            now[0] = "desk"
             go(self.edge(b, 20), 1)
             now[0] = "full"
             self.assertEqual(go(self.edge(b, 20), 2)[-1], 0.0)
