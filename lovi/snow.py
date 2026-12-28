@@ -48,6 +48,34 @@ def switch(on):
             pass
 
 
+def leave(window, then) -> bool:
+    """Окно сворачивают: если на поле лежит сугроб, он сначала свалится, потом вызовем then().
+    False — сваливать нечего, сворачивайте сразу."""
+    if getattr(window, "_snow_leaving", False):
+        return True
+    drifts = [d for d in _live if isinstance(d, Drift) and d.window() is window and d.isVisible()
+              and d.shed is None and d.heights]
+    if not active() or not drifts:
+        return False
+    window._snow_leaving = True
+    for drift in drifts:
+        drift.slide_off()
+
+    def done():
+        window._snow_leaving = False
+        then()
+
+    QTimer.singleShot(520, window, done)
+    return True
+
+
+def is_minimize(message) -> bool:
+    """Windows: это команда «свернуть» (значок на панели задач, меню окна)?"""
+    from ctypes import wintypes
+    one = wintypes.MSG.from_address(int(message))
+    return one.message == 0x0112 and (one.wParam or 0) & 0xFFF0 == 0xF020
+
+
 def night() -> bool:
     return QColor(T["bg"]).lightness() < 128
 
@@ -108,7 +136,11 @@ class Snowfall(QWidget):
 
     def eventFilter(self, _, event):
         if event.type() == QEvent.Resize:
+            was = self.width()
             self.setGeometry(self.parentWidget().rect())
+            if was > 0 and was != self.width():
+                for flake in self.flakes:
+                    flake.x *= self.width() / was
         return False
 
     def wake(self):
@@ -141,7 +173,7 @@ class Snowfall(QWidget):
             self.clear()
             self.clock.setInterval(400)
             return
-        if self.window().isMinimized() or pace.stretching():
+        if self.window().isMinimized():
             return
         self.clock.setInterval(66 if self.busy is not None and self.busy() else 33)
         self.step(gap)
@@ -244,7 +276,6 @@ class Flight(QWidget):
         self.last = time.monotonic()
         self.was = QRegion()
         self.clock = QTimer(self)
-        pace.steady(self.clock)
         self.clock.timeout.connect(self.tick)
         _live.add(self)
         self.hide()
@@ -266,7 +297,7 @@ class Flight(QWidget):
         self.raise_()
         if not self.clock.isActive():
             self.last = time.monotonic()
-            self.clock.start()
+            pace.tune(self.clock).start()     # брошенный снег: 60 кадров в секунду, на быстром мониторе 120
 
     def hold(self, at, r, angle):
         self.held = [QPointF(at), r, angle]
@@ -323,10 +354,12 @@ class Flight(QWidget):
                     self.balls.remove(ball)
                     break
         for bit in self.bits:
+            bit[5] += gap
+            if bit[5] < 0:
+                continue
             bit[3] += self.GRAVITY * .6 * gap
             bit[0] += bit[2] * gap
             bit[1] += bit[3] * gap
-            bit[5] += gap
         self.bits = [b for b in self.bits if b[5] < b[6] and b[1] < high + 10]
         for mark in self.splats:
             mark["t"] += gap
@@ -411,7 +444,7 @@ class Flight(QWidget):
         p.setOpacity(1.0)
         for x, y, _, _, size, age, life in self.bits:
             p.setPen(Qt.NoPen)
-            p.setBrush(white(int(235 * max(0.0, 1 - (age / life) ** 2))))
+            p.setBrush(white(int(235 * max(0.0, 1 - (max(0.0, age) / life) ** 2))))
             p.drawEllipse(QPointF(x, y), size, size)
         for ball in self.balls:
             draw_ball(p, ball["x"], ball["y"], ball["r"], ball["a"])
@@ -438,7 +471,7 @@ class Flight(QWidget):
 
 
 # --- сугроб ---------------------------------------------------------------------------------
-STEP = 4              # ширина столбика сугроба
+COLS = 220            # столбиков в сугробе при любой ширине поля: растянули окно, а рисунок тот же
 DEEP = 15.0           # выше этого не растёт
 END = .3              # доля радиуса угла: дальше по скруглению снег не спускается
 HEAD = 44             # запас над полем внутри виджета: под сугроб и лежащие снежки
@@ -467,6 +500,8 @@ class Drift(QWidget):
         self.trail = []              # (время, точка окна) — из них скорость броска
         self.hover = None            # (время, x, y): смахивание быстрым движением
         self.masked = QRegion()
+        self.fitted = 0              # под какую ширину посчитаны пределы высоты
+        self.shed = None             # снег, свалившийся при сворачивании окна: вернётся, когда развернут
         self.clock = QTimer(self)
         self.clock.timeout.connect(self.tick)
         self.grown = time.monotonic()
@@ -479,7 +514,9 @@ class Drift(QWidget):
 
     # --- место и форма ----------------------------------------------------------------
     def eventFilter(self, _, event):
-        if event.type() in (QEvent.Resize, QEvent.Move, QEvent.Show, QEvent.Hide):
+        if event.type() in (QEvent.Resize, QEvent.Move):
+            self.place()                 # в том же кадре, что и поле: иначе снег догоняет его рывками
+        elif event.type() in (QEvent.Show, QEvent.Hide):
             QTimer.singleShot(0, self, self.place)
         return False
 
@@ -495,14 +532,19 @@ class Drift(QWidget):
         dx = r - x if x < r else x - (wide - r) if x > wide - r else 0.0
         return r - math.sqrt(max(0.0, r * r - min(r, dx) ** 2))
 
+    def span(self):
+        """Ширина столбика."""
+        return self.dock.width() / COLS
+
     def shape(self, wide):
         """Предел высоты по столбикам: пологие бугры, чуть выше к краям, к углам плавно сходит на нет."""
         rnd = random.Random(7)
-        knots = [rnd.uniform(.45, 1.0) for _ in range(wide // 80 + 3)]
+        knots = [rnd.uniform(.45, 1.0) for _ in range(11)]
         limit = []
-        for i in range(max(1, wide // STEP)):
-            x = i * STEP + STEP / 2
-            k, f = int(x // 80), (x % 80) / 80
+        for i in range(COLS):
+            x = (i + .5) * wide / COLS
+            u = (i + .5) / COLS * 9
+            k, f = int(u), u % 1
             f = f * f * (3 - 2 * f)
             bump = knots[k] * (1 - f) + knots[k + 1] * f
             near = math.exp(-((x - 48) / 40) ** 2) + math.exp(-((wide - x - 48) / 40) ** 2)
@@ -512,15 +554,17 @@ class Drift(QWidget):
 
     def fit(self):
         wide = self.dock.width()
-        limit = self.shape(wide)
-        if len(limit) == len(self.limit):
+        if wide == self.fitted:
             return
-        old = self.heights
-        self.limit = limit
-        if old:
-            self.heights = [min(limit[i], old[int(i * len(old) / len(limit))]) for i in range(len(limit))]
-        else:
-            self.heights = [h * .6 for h in limit]      # не с пустого: сугроб видно сразу
+        if self.fitted:                  # лежащие снежки едут вместе с краем поля
+            for ball in self.resting:
+                ball[0] *= wide / self.fitted
+        self.fitted, self.limit = wide, self.shape(wide)
+        if not self.heights:
+            self.heights = [h * .6 for h in self.limit]      # не с пустого: сугроб видно сразу
+
+    def level(self, i):
+        return min(self.heights[i], self.limit[i])
 
     def place(self):
         parent = self.parentWidget()
@@ -540,22 +584,24 @@ class Drift(QWidget):
 
     def surface(self, x):
         """y верха снега под x в координатах виджета."""
-        i = min(len(self.heights) - 1, max(0, int(x // STEP)))
-        return HEAD + self.base(x) - (self.heights[i] if self.heights else 0.0)
+        if not self.heights:
+            return HEAD + self.base(x)
+        return HEAD + self.base(x) - self.level(min(COLS - 1, max(0, int(x / self.span()))))
 
     def depth(self, x):
-        i = int(x // STEP)
-        return self.heights[i] if 0 <= i < len(self.heights) else 0.0
+        i = int(x // self.span())
+        return self.level(i) if 0 <= i < len(self.heights) else 0.0
 
     def remask(self):
-        region = QRegion()
-        for i, h in enumerate(self.heights):
+        region, span = QRegion(), self.span()
+        for i in range(len(self.heights)):
+            h = self.level(i)
             if h > .35:
-                x = i * STEP
-                bases = self.base(x), self.base(x + STEP)
+                x = i * span
+                bases = self.base(x), self.base(x + span)
                 # с запасом во все стороны: маска режет и рисование, впритык она давала ступеньки на углах
                 top, bottom = int(HEAD + min(bases) - h - 9), int(HEAD + max(bases) + 9)
-                region += QRect(x - 8, top, STEP + 16, bottom - top)
+                region += QRect(int(x) - 8, top, int(span) + 18, bottom - top)
         for x, r, _ in self.resting:
             y = HEAD + self.base(x) - r
             region += QRegion(QRect(int(x - r - 3), int(y - r - 3), int(r * 2 + 6), int(r * 2 + 8)), QRegion.Ellipse)
@@ -571,7 +617,7 @@ class Drift(QWidget):
 
     # --- рост ----------------------------------------------------------------------------
     def add(self, x, amount, spread=4):
-        mid = int(x // STEP)
+        mid = int(x // self.span())
         for i in range(mid - spread, mid + spread + 1):
             if 0 <= i < len(self.heights):
                 share = 1 - abs(i - mid) / (spread + 1)
@@ -593,6 +639,8 @@ class Drift(QWidget):
 
     def tick(self):
         self.place()
+        if self.shed is not None:
+            return self.settle()
         if not self.isVisible():
             self.clock.setInterval(400)
             if self.ball and not active():
@@ -607,18 +655,59 @@ class Drift(QWidget):
         for _ in range(3):
             self.add(random.uniform(8, self.width() - 8), random.uniform(.4, 1.1), random.randint(3, 7))
         if getattr(self.page, "net_down", False):       # в левой части кромки надпись «нет сети»
-            for i in range(min(len(self.heights), 200 // STEP)):
+            for i in range(min(len(self.heights), int(200 / self.span()))):
                 self.heights[i] = min(self.heights[i], 1.0)
         if abs(sum(self.heights) - before) > .5:
             self.changed()
+
+    # --- окно свернули ------------------------------------------------------------------
+    def slide_off(self):
+        """Сугроб и лежащие снежки срываются с поля и падают: сначала у краёв, потом к середине."""
+        flight, origin, wide = self.flight(), self.origin(), self.width()
+        span = self.span()
+        x = END * self.radius() + 4
+        while x < wide - END * self.radius() - 4:
+            h = self.level(min(COLS - 1, int(x / span)))
+            if h > 1:
+                side = (x - wide / 2) / (wide / 2)               # -1 у левого края, 1 у правого
+                delay = (1 - abs(side)) * .16 + random.uniform(0, .05)
+                top = origin.y() + HEAD + self.base(x) - h * .5
+                for _ in range(2):
+                    flight.bits.append([origin.x() + x + random.uniform(-4, 4), top + random.uniform(-2, 2),
+                                        side * 90 + random.uniform(-20, 20), random.uniform(40, 140),
+                                        max(1.8, h * random.uniform(.35, .65)), -delay, random.uniform(.8, 1.1)])
+            x += 6
+        for bx, r, angle in self.resting:
+            flight.throw(origin + QPointF(bx, HEAD + self.base(bx) - r), (bx - wide / 2) * .8, -60, r, angle)
+        self.shed = {"heights": self.heights, "resting": self.resting, "since": time.monotonic(), "back": None}
+        self.heights, self.resting, self.ball = [0.0] * COLS, [], None
+        flight.start()
+        self.changed()
+        self.clock.setInterval(100)
+
+    def settle(self):
+        """После разворачивания окна снег за секунду ложится обратно."""
+        shed, now = self.shed, time.monotonic()
+        if self.window().isMinimized() or now - shed["since"] < 1.0:
+            return
+        if shed["back"] is None:
+            shed["back"] = now
+            self.clock.setInterval(16)
+        share = smooth((now - shed["back"]) / 1.1)
+        self.heights = [h * share for h in shed["heights"]]
+        if share >= 1:
+            self.resting, self.shed = shed["resting"] + self.resting, None
+            self.clock.setInterval(100)
+        self.changed()
 
     # --- рисование -------------------------------------------------------------------
     def outline(self):
         """Куски сугроба: (точки верха, точки низа). Снег лежит по нормали к кромке поля, поэтому на
         скруглениях не свисает наружу, а края сходят в тонкий клин."""
-        heights, wide, r = self.heights, self.width(), self.radius()
-        if not heights:
+        wide, r, span = self.width(), self.radius(), self.span()
+        if not self.heights:
             return []
+        heights = [min(h, top) for h, top in zip(self.heights, self.limit)]
         last = len(heights) - 1
         for _ in range(4):                  # следы мыши и мелкие наросты приглаживаем только на картинке
             heights = [(heights[max(0, i - 1)] + 2 * h + heights[min(last, i + 1)]) / 4 for i, h in enumerate(heights)]
@@ -626,7 +715,7 @@ class Drift(QWidget):
         pieces, tops, bottoms = [], [], []
         x = start
         while x <= stop:
-            at = min(last, max(0.0, x / STEP - .5))
+            at = min(last, max(0.0, x / span - .5))
             i = int(at)
             h = heights[i] + (heights[min(last, i + 1)] - heights[i]) * (at - i)
             h *= smooth(min(x - start, stop - x) / 10)
@@ -723,7 +812,7 @@ class Drift(QWidget):
 
     def brush(self, x, dx):
         """Смахнули: снег осыпается вниз и в сторону движения."""
-        mid, fallen = int(x // STEP), 0.0
+        mid, fallen = int(x // self.span()), 0.0
         for i in range(mid - 4, mid + 5):
             if 0 <= i < len(self.heights) and self.heights[i] > .3:
                 take = self.heights[i] * .75
@@ -749,13 +838,13 @@ class Drift(QWidget):
         angle += dx / max(5, r)
         if rolling:
             eaten = 0.0
-            reach = max(1, int(r * .8 // STEP))
-            mid = int(x // STEP)
+            reach = max(1, int(r * .8 // self.span()))
+            mid = int(x // self.span())
             for i in range(mid - reach, mid + reach + 1):
                 if 0 <= i < len(self.heights) and self.heights[i] > 1.0:
                     take = (self.heights[i] - 1.0) * .85
                     self.heights[i] -= take
-                    eaten += take * STEP
+                    eaten += take * self.span()
             r = min(BALL_MAX, math.sqrt(r * r + eaten * .05 + min(40.0, abs(dx)) * .12))
             at = self.origin() + QPointF(x, HEAD + self.base(x) - r + 1)
             if eaten > 20:
