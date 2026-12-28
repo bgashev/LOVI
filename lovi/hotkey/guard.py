@@ -153,6 +153,7 @@ class Guard(QObject):
     ENDS = {0x20: " ", 0x0D: "\n", 0x09: "\t"}
     TAIL = 4                            # короче этого набранное после щелчка или стирания само не правим: вдруг это конец слова
     LONG = .7                           # дольше этого клавиши не держим ни при каких обстоятельствах
+    REHOOK = 30                         # раз во столько секунд ставим перехват клавиш заново
     LOCKS = (0x10, 0xA0, 0xA1, 0x14)    # Shift и Caps слово не рвут
     RUDE = (0x11, 0x12, 0x5B, 0x5C, 0xA2, 0xA3, 0xA4, 0xA5)
 
@@ -168,6 +169,7 @@ class Guard(QObject):
         self.apps, self.mode, self.seen = {}, "", {}               # программа → off или calm; незнакомые слова только в памяти
         self.undone, self.again = set(), False      # что уже раз вернули; пишут ли заново уже сосчитанное слово
         self.choose, self.tapped, self.clean = None, 0.0, False    # кто перевернёт выделенное; когда отпустили Shift; был ли он один
+        self.pressed = 0.0          # когда в последний раз слышали клавишу
         self.jobs = queue.Queue()
         self.layout, self.short, self.expand = True, [], None       # чинить ли раскладку; сокращения и кто их вставляет
         self.veil = None                # накладка с анимацией: снимает слово до и после правки
@@ -346,13 +348,31 @@ class Guard(QObject):
                 self.known, self.clean = None, False
             return user.CallNextHookEx(None, code, w, l)
         self.kept = kind(key), kind(mouse)
-        hooks = [user.SetWindowsHookExW(13, self.kept[0], None, 0), user.SetWindowsHookExW(14, self.kept[1], None, 0)]
+        hooks = self.hook(user)
+        user.SetTimer(None, 0, self.REHOOK * 1000, None)
         message = wintypes.MSG()
         while self.on and user.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
-            pass
+            if message.message == 0x0113 and not self.hold:        # таймер
+                hooks = self.rehook(user, hooks)
         for hook in hooks:
             if hook:
                 user.UnhookWindowsHookEx(hook)
+
+    def hook(self, user):
+        """Встать на клавиатуру и мышь."""
+        return [user.SetWindowsHookExW(13, self.kept[0], None, 0), user.SetWindowsHookExW(14, self.kept[1], None, 0)]
+
+    def rehook(self, user, old):
+        """Windows молча снимает перехват, если тот однажды ответил с опозданием (компьютер подвис), и правка замолкает до перезапуска.
+        Поэтому время от времени встаём заново: сначала новый, потом убираем старый, чтобы не пропустить ни одной клавиши."""
+        new = self.hook(user)
+        keep, drop = (new, old) if all(new) else (old, new)
+        for one in drop:
+            if one:
+                user.UnhookWindowsHookEx(one)
+        if self.word and time.monotonic() - self.pressed > self.REHOOK:     # недописанное слово давно молчит: ему больше не верим
+            self.forget()
+        return keep
 
     def lifted(self, vk):
         """Клавишу отпустили. Нажатие придержали — и отпускание не пропускаем."""
@@ -375,7 +395,7 @@ class Guard(QObject):
         if vk in self.LOCKS:
             self.clean = vk != 0x14
             return False
-        self.clean, self.tapped = False, 0.0
+        self.clean, self.tapped, self.pressed = False, 0.0, time.monotonic()
         if vk == 0x13 and self.flipkey == "pause" and self.layout and not any(board.down(k) for k in (0x11, 0x12, 0x5B, 0x5C)):
             self.eaten.add(vk)
             self.ask_flip()

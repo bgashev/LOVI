@@ -64,6 +64,10 @@ def data():
 KNOWN = 1.4                  # «частота» слова, которое есть в языке, но встречается редко
 QUIET = 2.4                  # ниже этого слово редкое: мешать правке может, а сам повод для неё слабый
 SLIP = 3.0                   # насколько частое слово своего языка должно быть чаще чужого редкого, чтобы набранное счесть опечаткой в нём
+# что бывает после апострофа. «э» на английской клавиатуре это «'», и без этой проверки «флэшку» превращалась в «ak'ire»
+TAILS = {"s", "t", "re", "ve", "ll", "d", "m"}
+# словечки из переписки: по частоте они до порога не дотягивают, а набранное латиницей ничего не значит
+CHAT = {"cgc": "спс", "rhx": "крч", "kjk": "лол", "byaf": "инфа"}
 
 
 @functools.lru_cache(maxsize=8192)
@@ -89,7 +93,7 @@ def often(word, lang):
     if found:
         return found
     parts = [q for q in re.split(r"['-]", word) if q]
-    if len(parts) > 1:
+    if len(parts) > 1 and all(tail in TAILS for piece in word.strip("'").split("-") for tail in piece.split("'")[1:]):
         got = [table.get(q, 0.0) for q in parts]
         return min(got) if all(got) else 0.0
     if lang == "ru" and "ё" in word:
@@ -275,6 +279,11 @@ def judge(word, kazakh=False, before=""):
 def caps(word):
     """«пРИВЕТ» → «Привет»: забыли выключить Caps Lock."""
     core = word.strip(EDGE)
+    if len(core) >= 4 and core.isalpha() and core[:2].isupper() and core[2:].islower():      # «ПРивет»: Shift отпустили поздно
+        low = core.lower()
+        if any(made.lower() == low for made in lexicon.cased()) or not any(data()[q].get(low, 0.0) >= 3.5 for q in ("ru", "en", "kk")):   # «ИИшка» не трогаем: сленга в этих словарях нет
+            return None
+        return word.replace(core, core.capitalize())
     if len(core) < 4 or not core.isalpha() or not core[0].islower() or not core[1:].isupper():
         return None
     low = core.lower()
@@ -286,6 +295,10 @@ def correct(word, kazakh=False, before="", calm=0.0):
     """Всё сразу: раскладка и Caps Lock. (исправленное, выключить ли Caps) или None. calm — сколько уверенности просить сверху."""
     if plain(word) in UNITS:                                           # «шт» само по себе не станет «in»; рядом с чужой раскладкой его починит look_back
         return None
+    chat = CHAT.get(plain(word))
+    if chat and not calm and not settled(before, word) and word.strip(EDGE)[1:].islower():
+        core = word.strip(EDGE)
+        return word.replace(core, chat.capitalize() if core[0].isupper() else chat), False
     calm, known = calm + (.9 if settled(before, word) else 0), plain(word) in LATIN and settled(before, word)
     found = None if known else weigh(word, kazakh)
     if found and found[1] >= calm:
