@@ -8,7 +8,7 @@ import os
 import time
 
 from PySide6.QtCore import QPointF, QRect, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QFontMetricsF, QLinearGradient, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFontMetricsF, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
 from . import pace
@@ -20,7 +20,7 @@ from .parts import font
 from .widgets import T, reduced_motion
 from .toolparts import draw_icon, painter
 
-WIDE, ROW, HEAD, FOOT, SPLIT = 410, 64, 8, 64, 30
+WIDE, ROW, HEAD, FOOT, SPLIT = 410, 56, 8, 58, 30
 SLIM = 46                                  # строка без дел: только имя и файл
 LOOK, SHOW = 330, .16                      # окошко с экраном инструмента: ширина и сколько подождать под мышью
 PATIENCE = .8    # короткие дела не мелькают
@@ -28,6 +28,8 @@ LINGER = 600.0   # готовое ждёт в списке, пока не отк
 TOAST = 3.2
 MOST = 5
 CELL, TALL, CHEV, PAD = 34, 32, 26, 4      # капсула: значок, высота, стрелка, поля
+ROUND = 18                                 # углы панели
+GOING = "#3FB37F"                          # точка «работает само»
 SLOW = .30       # с: появиться и пропасть
 LEAVE = .46           # секунд уходит закрытая строка
 
@@ -188,7 +190,7 @@ def ease(t):
     return t * t * (3 - 2 * t)
 
 
-# свой цвет и белый значок у каждого инструмента: в списке их находят по цвету, не читая
+# свой цвет и значок у каждого инструмента: в списке их находят по цвету, не читая
 LOOKS = {"qwerty": ("#6D70E8", "M5 6h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2M7 10h.1M11 10h.1M15 10h.1M8 14h8"),
          "clicker": ("#E0628F", "M5 4h10a2 2 0 0 1 2 2v4M3 12V6a2 2 0 0 1 2-2M3 12a2 2 0 0 0 2 2h4M13 11l8 3-4 2-2 4z"),
          "dock": ("#2FA8B8", "M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2M8 15h.1M12 15h.1M16 15h.1"),
@@ -198,7 +200,7 @@ TONES = ("#5A7BFF", "#8A5CF0", "#E5604D", "#2FA8B8", "#3FB37F", "#E9A23B")
 
 
 def look_of(icon):
-    """(цвет, белый значок или None — тогда рисуем картинку инструмента)."""
+    """(цвет, свой значок или None — тогда рисуем картинку инструмента)."""
     colour, path = LOOKS.get(icon, (TONES[sum(map(ord, str(icon))) % len(TONES)], None))
     if path:
         from .hotkey import art as art_
@@ -206,19 +208,60 @@ def look_of(icon):
     return QColor(colour), ("task:" + icon if path else None)
 
 
+def services(host):
+    return (getattr(host, name, None) for name in ("hotkey", "dock", "desk"))
+
+
+def icons(dock):
+    return sum(i["k"] != "gap" for i in dock.state["items"])
+
+
+def saved_widgets(desk):
+    return len(desk.state.get("all") or ())
+
+
+def pet_out(desk):
+    return bool(desk.state.get("pet", {}).get("on"))
+
+
 def background(host, key):
     """Что инструмент делает, пока на него не смотрят. Пусто — просто открыт."""
-    hotkey, dock, desk = (getattr(host, name, None) for name in ("hotkey", "dock", "desk"))
+    hotkey, dock, desk = services(host)
     if key == "qwerty" and hotkey is not None and hotkey.guarding:
-        return "Следит за раскладкой"
+        day, whole = hotkey.counted()
+        return f"Исправлено сегодня: {day} · всего: {whole}"
     if key == "hotkey" and hotkey is not None:
         on = sum(one["on"] for one in hotkey.all)
-        return f"Сценариев включено: {on}" if on else ""
+        return f"Сценариев включено: {on} из {len(hotkey.all)}" if on else ""
     if key == "dock" and dock is not None and dock.state["on"]:
-        return f"На экране · значков: {sum(i['k'] != 'gap' for i in dock.state['items'])}"
-    if key == "widget" and desk is not None and desk.state["on"] and desk.tiles:
-        return f"На столе · виджетов: {len(desk.tiles)}"
+        side = {"l": "слева", "t": "сверху", "r": "справа"}.get(dock.state.get("pos"), "снизу")
+        hides = " · сам прячется" if dock.state.get("hide") else ""
+        return f"На экране {side} · значков: {icons(dock)}{hides}"
+    if key == "widget" and desk is not None:
+        words = []
+        if desk.state["on"] and desk.tiles:
+            words.append(f"На столе виджетов: {len(desk.tiles)}")
+        if pet_out(desk):
+            words.append("персонаж на столе" if words else "Персонаж на столе")
+        return " · ".join(words)
     return ""
+
+
+def idle(host, key):
+    """Что сказать об открытом инструменте, который сейчас ничего не делает."""
+    hotkey, dock, desk = services(host)
+    if key == "qwerty" and hotkey is not None:
+        return f"Слежение выключено · исправлено всего: {hotkey.counted()[1]}"
+    if key == "hotkey" and hotkey is not None:
+        return f"Все сценарии выключены: {len(hotkey.all)}" if hotkey.all else "Сценариев пока нет"
+    if key == "dock" and dock is not None:
+        return f"Выключен · значков: {icons(dock)}"
+    if key == "widget" and desk is not None:
+        saved = saved_widgets(desk)
+        if saved and not desk.state["on"]:
+            return f"Виджеты скрыты · сохранено: {saved}"
+        return f"Сохранено виджетов: {saved}" if saved else "На столе пусто"
+    return "Открыт, ничего не делает"
 
 
 class Entry:
@@ -583,7 +626,7 @@ class TaskDock(QWidget):
             if share is not None and "%" not in note:
                 note = " · ".join(q for q in (note, f"{share * 100:.0f}%") if q)
             running = "" if state.busy or share is not None else background(self.host, key)
-            note = running or note
+            note = running or note or idle(self.host, key)
             out.append(Entry(("tool", key), "tool", icon, self.kept.name(key), note, share, state.unsaved or state.draft, state.busy,
                              lambda key=key: self.kept.go(key), lambda key=key: self.kept.close(key),
                              "Остановить?" if state.busy else "Без сохранения?" if state.unsaved else ""))
@@ -763,8 +806,7 @@ class TaskDock(QWidget):
         self.glance(now, passed)
         self.adapt()
         self.update()
-        dancing = not reduced_motion() and any(one.entry.live for one in self.living)
-        if not self.busy() and not (self.opened and (self.glancing() or dancing)) and not (self.opened and any(r.state == "run" for r in self.rows.values())):
+        if not self.busy() and not (self.opened and self.glancing()) and not (self.opened and any(r.state == "run" for r in self.rows.values())):
             self.frames.stop()
 
     # --- действия ---
@@ -938,10 +980,10 @@ class TaskDock(QWidget):
         p.setPen(Qt.NoPen)
         for spread, alpha in ((12, 8), (7, 12), (3, 16)):   # мягкая тень
             p.setBrush(QColor(0, 0, 0, alpha))
-            p.drawRoundedRect(body.adjusted(-spread, -spread + 6, spread, spread + 6), 26 + spread, 26 + spread)
+            p.drawRoundedRect(body.adjusted(-spread, -spread + 6, spread, spread + 6), ROUND + spread, ROUND + spread)
         p.setBrush(QColor(T["card"]))
         p.setPen(QPen(QColor(T["line"]), 1))
-        p.drawRoundedRect(body, 26, 26)
+        p.drawRoundedRect(body, ROUND, ROUND)
         self.hits = []
         area = QRectF(body.left(), body.top() + HEAD, body.width(), body.height() - HEAD - FOOT)
         p.save()
@@ -1031,44 +1073,37 @@ class TaskDock(QWidget):
             words = entry.name
             if words == "Открыто":
                 words += f": {sum(o.entry.sort == 'tool' and bool(o.goal) for o in self.living)}"
-            p.drawText(box.adjusted(12, 5, 0, 0), Qt.AlignLeft | Qt.AlignVCenter, words)
+            head = box.adjusted(12, 4, -12, 0)
+            p.drawText(head, Qt.AlignLeft | Qt.AlignVCenter, words)
             if one is next((o for o in self.living if o.entry.sort == "title"), None):
                 alive = sum(bool(o.entry.live and o.goal) for o in self.living)
                 if alive:                                       # справа от первого заголовка: сколько трудится само
-                    p.drawText(box.adjusted(12, 0, -12, -4), Qt.AlignRight | Qt.AlignBottom, f"в фоне: {alive}")
+                    p.drawText(head, Qt.AlignRight | Qt.AlignVCenter, f"в фоне: {alive}")
             return
         action, key = self.hot or (None, None)
         lit = key == entry.key
         big = whole > SLIM
-        plate = box.adjusted(0, 3, 0, -3) if big else box.adjusted(0, 2, 0, -2)
+        plate = box.adjusted(0, 2, 0, -2)
         tone, mark = look_of(entry.icon)
+        here = entry.key == self.here
         p.setPen(Qt.NoPen)
-        if big:                                                 # лента своего цвета, тает к правому краю
+        if lit or here:
             p.setBrush(voiceparts.cool())
-            p.drawRoundedRect(plate, 20, 20)
-            wash = QLinearGradient(plate.left(), 0, plate.left() + plate.width() * .7, 0)
-            for at, alpha in ((0, 1.0), (1, 0.0)):
-                c = QColor(tone)
-                c.setAlphaF(alpha * (.38 if lit or entry.key == self.here else .17))
-                wash.setColorAt(at, c)
-            p.setBrush(wash)
-            p.drawRoundedRect(plate, 20, 20)
-        elif lit or entry.key == self.here:
-            p.setBrush(voiceparts.cool() if lit else voiceparts.fill())
-            p.drawRoundedRect(plate, 15, 15)
-        side = 40 if big else 24
+            p.drawRoundedRect(plate, 10, 10)
+        if here:                                                # открытый сейчас — короткая черта у края
+            p.setBrush(QColor(T["ac"]))
+            p.drawRoundedRect(QRectF(plate.left(), plate.center().y() - 9, 3, 18), 1.5, 1.5)
+        side = 34 if big else 24
         spot = QRectF(box.left() + 29 - side / 2, box.center().y() - side / 2, side, side)
-        if big and mark:
-            p.setBrush(tone)
-            p.drawRoundedRect(spot, 13, 13)
-            from .hotkey import art as art_
-            art_.sign(p, mark, spot.adjusted(9, 9, -9, -9), "#FFFFFF", 1.9)
-        elif big:
-            soft_tone = QColor(tone)
-            soft_tone.setAlphaF(.3)
-            p.setBrush(soft_tone)
-            p.drawRoundedRect(spot, 13, 13)
-            draw_thing(p, entry.icon, spot.adjusted(5, 5, -5, -5))
+        if big:                                                 # цвет инструмента остаётся только в самом значке
+            p.setPen(QPen(QColor(T["line"]), 1))
+            p.setBrush(QColor(T["soft"]))
+            p.drawRoundedRect(spot, 9, 9)
+            if mark:
+                from .hotkey import art as art_
+                art_.sign(p, mark, spot.adjusted(8, 8, -8, -8), (tone.lighter(125) if dark_theme() else tone.darker(115)).name(), 1.8)
+            else:
+                draw_thing(p, entry.icon, spot.adjusted(5, 5, -5, -5))
         else:
             draw_thing(p, entry.icon, spot)
         asked = self.ask == entry.key
@@ -1094,14 +1129,20 @@ class TaskDock(QWidget):
         left = box.left() + (60 if big else 54)
         room = cross.left() - 10 - left
         line = entry.share is not None
-        if entry.live and big and not asked:                    # идёт в фоне: полоски пляшут
-            room -= 30
-            beat = 0.0 if reduced_motion() else time.monotonic() * 5.2
+        if entry.live and big and not asked:                    # работает само: тихая метка справа
+            words = "идёт" if entry.share is not None or entry.busy else "в фоне"
+            p.setFont(font(11, False))
+            wide = p.fontMetrics().horizontalAdvance(words) + 28
+            tag = QRectF(cross.left() - 4 - wide, box.center().y() - 11, wide, 22)
+            p.setPen(QPen(QColor(T["line"]), 1))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(tag, 11, 11)
             p.setPen(Qt.NoPen)
-            p.setBrush(tone.lighter(125) if dark_theme() else tone)
-            for n, phase in enumerate((0.0, 1.9, 4.1, 2.8)):
-                high = 7 + 13 * abs(math.sin(beat * (.8 + n * .13) + phase))
-                p.drawRoundedRect(QRectF(cross.left() - 30 + n * 7, box.center().y() + 10 - high, 4, high), 2, 2)
+            p.setBrush(QColor(GOING))
+            p.drawEllipse(QPointF(tag.left() + 11, tag.center().y()), 3, 3)
+            p.setPen(QColor(T["mu"]))
+            p.drawText(tag.adjusted(19, 0, -6, 0), Qt.AlignLeft | Qt.AlignVCenter, words)
+            room = tag.left() - 8 - left
         p.setPen(QColor(T["fg"]))
         p.setFont(font(13))
         metrics, middle = p.fontMetrics(), box.center().y()
@@ -1132,26 +1173,30 @@ class TaskDock(QWidget):
             self.hits.append((plate & area, "go", entry))
 
     def foot(self, p, body):
-        line = QRectF(body.left() + 20, body.bottom() - FOOT, body.width() - 40, FOOT)
-        p.setPen(QColor(T["mu"]))
-        p.setFont(font(12, False))
+        line = QRectF(body.left() + 22, body.bottom() - FOOT, body.width() - 44, FOOT)
+        p.setPen(QPen(QColor(T["line"]), 1))
+        p.drawLine(QPointF(body.left() + 1, line.top() + 1), QPointF(body.right() - 1, line.top() + 1))
         if self.weight:
             size = self.weight / 2 ** 20
             words = f"{size / 1024:.1f} ГБ".replace(".", ",") if size >= 1000 else f"{size:.0f} МБ"
-            p.setPen(QColor(T["fg"]))
-            p.setFont(font(17))
-            p.drawText(line.adjusted(0, 6, 0, -line.height() / 2 + 2), Qt.AlignLeft | Qt.AlignVCenter, words)
             p.setPen(QColor(T["mu"]))
-            p.setFont(font(11, False))
-            p.drawText(line.adjusted(0, line.height() / 2 + 2, 0, -6), Qt.AlignLeft | Qt.AlignVCenter, "память программы")
-        if self.spare():
-            p.setFont(font(12))
-            wide = p.fontMetrics().horizontalAdvance("Закрыть лишние") + 32
-            box = QRectF(body.right() - 12 - wide, line.center().y() - 17, wide, 34)
-            p.setPen(Qt.NoPen)
-            hot = bool(self.hot) and self.hot[0] == "spare"
-            p.setBrush(QColor(T["soft"]) if hot else voiceparts.cool())
-            p.drawRoundedRect(box, 17, 17)
+            p.setFont(font(12, False))
+            label = "Память "
+            p.drawText(line, Qt.AlignLeft | Qt.AlignVCenter, label)
+            used = p.fontMetrics().horizontalAdvance(label)
             p.setPen(QColor(T["fg"]))
-            p.drawText(box, Qt.AlignCenter, "Закрыть лишние")
+            p.setFont(font(13))
+            p.drawText(line.adjusted(used, 0, 0, 0), Qt.AlignLeft | Qt.AlignVCenter, words)
+        spare = self.spare()
+        if spare:
+            p.setFont(font(12))
+            text = f"Закрыть лишние · {len(spare)}"
+            wide = p.fontMetrics().horizontalAdvance(text) + 28
+            box = QRectF(body.right() - 14 - wide, line.center().y() - 16, wide, 32)
+            hot = bool(self.hot) and self.hot[0] == "spare"
+            p.setPen(QPen(QColor(T["line"]), 1))
+            p.setBrush(QColor(T["soft"]) if hot else Qt.NoBrush)
+            p.drawRoundedRect(box, 9, 9)
+            p.setPen(QColor(T["fg"]))
+            p.drawText(box, Qt.AlignCenter, text)
             self.hits.append((box, "spare", None))
