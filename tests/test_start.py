@@ -12,10 +12,12 @@ tempfile.tempdir = None
 from PySide6.QtCore import QCoreApplication, Qt
 
 QCoreApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 app = QApplication.instance() or QApplication([])
 from lovi import alone, background, store, terms, ui
+from lovi.widget import desk, shelf as deskshelf
 
 
 @unittest.skipIf(sys.platform == "darwin", "на Mac работы без окна пока нет")
@@ -31,6 +33,27 @@ class Start(unittest.TestCase):
         for part in background.PARTS:
             alone.working(part, window)
         window.alone_card.sync()
+
+    def test_desk_comes_one_by_one(self):
+        state = deskshelf.load()
+        state["on"], state["pet"]["on"] = True, True
+        state["all"] = [deskshelf.new("clock", "S", None) | {"id": str(n), "screen": "", "x": n * 3, "y": 0} for n in range(3)]
+        deskshelf.save(state)
+        host = background.Host(store.load_settings(), background.PARTS, start=lambda ask: True)
+        self.addCleanup(host.deleteLater)
+        table = desk.Desk(host, gently=True)
+        self.assertEqual((len(table.tiles), table.pet), (1, None))
+        for _ in range(200):
+            if table.pet is not None:
+                break
+            QTest.qWait(30)
+        self.assertEqual((len(table.tiles), table.pet is not None), (3, True))
+        table.shutdown()
+
+        table = desk.Desk(host, gently=True)      # убрали сразу: ничего не всплывает вдогонку
+        table.shutdown()
+        QTest.qWait(1200)
+        self.assertEqual((table.tiles, table.pet), ({}, None))
 
 
 if __name__ == "__main__":

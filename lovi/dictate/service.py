@@ -234,12 +234,12 @@ class Service(QObject):
         kind, detail = problems.classify_download(error or "модель скачалась не целиком")
         self.problem(kind, detail=detail)
 
-    def start(self):
-        """Включить, если так сохранено; True, если клавиша слушается."""
+    def start(self, later=0):
+        """Включить, если так сохранено; True, если клавиша слушается. later — через сколько мс грузить модель речи."""
         self.hotkey.choose(self.get("dictate_key"))
         if not self.get("dictate_on"):
             return False
-        self.warm()
+        QTimer.singleShot(later, self, self.warm) if later else self.warm()
         working = self.hotkey.start()
         if not working:   # человек нажмёт клавишу, и ничего не будет: скажем сразу, но не в первую секунду
             QTimer.singleShot(2500, self, self.key_trouble)

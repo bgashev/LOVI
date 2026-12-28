@@ -3637,16 +3637,19 @@ class Window(QWidget):
         if self.intro or self.late_done:
             return
         self.late_done = True
-        QTimer.singleShot(0, self.dictate.start)
-        QTimer.singleShot(3000, warmup.start)    # инструменты читаются с диска, пока человек осматривается
+        seen = self.isVisible()                  # в трее (запуск с компьютером) тяжёлое ждёт: система и так занята
+        QTimer.singleShot(0, lambda: self.dictate.start(0 if seen else 45000))
+        QTimer.singleShot(3000 if seen else 60000, warmup.start)    # инструменты читаются с диска, пока человек осматривается
         from .firstwish import Wish
         self.wish = Wish(self)                   # умные функции, отмеченные в установщике
         from .dock import service as dock
         from .hotkey import service as hotkey
         from .widget import desk
         quick = background.takeover(self)        # Dock и виджеты жили без нас: поднимаем сразу, без дыры на экране
-        for after, part in ((250, hotkey), (1500, desk), (1900, dock)):
-            QTimer.singleShot(0 if quick else after, lambda part=part: part.wake(self))
+        # по очереди, а не разом: клавиши, потом Dock, потом виджеты и персонаж
+        for after, soon, wake in ((250, 0, lambda: hotkey.wake(self)), (1200, 0, lambda: dock.wake(self)),
+                                  (2400, 800, lambda: desk.wake(self, gently=True))):
+            QTimer.singleShot(soon if quick else after, wake)
         if self.settings.get("nearby_always", True):
             QTimer.singleShot(400, self.radar.wake)
         QTimer.singleShot(800, self.spot.refresh)

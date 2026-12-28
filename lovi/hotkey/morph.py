@@ -505,6 +505,7 @@ class Veil(Over):
         super().__init__()
         self.settings, self.finder, self.up = settings, threading.local(), threading.Event()
         self.old = self.new = self.show_ = None
+        self.unseen = True
         self.origin, self.k, self.began, self.looked, self.told = (0, 0), 1.0, None, 0.0, ""
         self.ready = False
         if system.WINDOWS:
@@ -548,7 +549,8 @@ class Veil(Over):
             return None
         self.up.clear()
         self.cover_.emit(box, (pixels, glyphs))
-        self.up.wait(.05)
+        if self.up.wait(.05) and not self.unseen:       # эту Windows накладку от снимков не спрячешь: тогда капля
+            return None
         self.told = f"{(time.monotonic() - began) * 1000:.0f} мс"
         return box, pixels
 
@@ -559,13 +561,14 @@ class Veil(Over):
             box = self.where(words)
             if box or time.monotonic() > end:
                 return box
-            time.sleep(.005)
+            time.sleep(.015)                            # не долбить чужую программу вопросами
 
     def after(self, shot, words, box):
         """Клавиши человека уже отпущены: снять новое слово и пустить анимацию."""
         (x, y, w, h), old = shot
         if box is None or abs(box[1] - y) > h * .3 or abs(box[0] - x) > h:           # слово переехало на другую строку
-            return self.drop_.emit()
+            self.drop_.emit()
+            return False
         end, pixels = time.monotonic() + .16, None
         while time.monotonic() < end:
             time.sleep(.012)
@@ -577,7 +580,11 @@ class Veil(Over):
                 break                                   # перерисовалось и устоялось
             pixels = None if same else got
         glyphs = cut(pixels, words) if pixels is not None else None
-        self.open_.emit(box, pixels, glyphs) if glyphs is not None else self.drop_.emit()
+        if glyphs is None:
+            self.drop_.emit()
+            return False
+        self.open_.emit(box, pixels, glyphs)
+        return True
 
     # в потоке окна
     def cover(self, box, shot):
