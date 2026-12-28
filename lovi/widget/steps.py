@@ -66,6 +66,7 @@ class Steps:
         self.asked, self.waiting = "", False        # какой чат открыли; ждём ли исправленный ответ
         self.ready = Flat("Уже есть код? Вставить", "code", slot=self.have_code, high=34)
         self.ready.setParent(self)
+        self.drift = 0.0                                   # сколько секунд уже плывёт сетка
         self.drawn, self.clockwork = 0.0, QTimer(self)
         self.clockwork.setInterval(33)
         self.clockwork.timeout.connect(self.tock)
@@ -161,17 +162,34 @@ class Steps:
         self.sync()
 
     def keep_time(self):
-        """Из sync(): набросок и подсказка живут, пока открыт второй шаг."""
-        if self.step == 1:
+        """Из sync(): на первых двух шагах плывёт сетка, на втором ещё живут набросок и подсказка."""
+        if self.step != 1:
+            self.drawn = 0.0
+        if self.step < 2 and (self.step == 1 or not reduced_motion()):
             if not self.clockwork.isActive():
                 self.clockwork.start()
         else:
             self.clockwork.stop()
-            self.drawn = 0.0
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if hasattr(self, "step"):
+            self.keep_time()
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        if hasattr(self, "clockwork"):
+            self.clockwork.stop()                           # не видно — не рисуем
 
     def tock(self):
         if not self.isVisible() or self.window().isMinimized():
             return
+        if self.window().isActiveWindow() and not reduced_motion():
+            self.drift += self.clockwork.interval() / 1000
+        elif self.step != 1:
+            return
+        if self.step != 1:
+            return self.update(0, 0, round(self.left) + 4, self.height())
         goal = 1.0 if self.has_answer() and not self.waiting else .33 if self.phase == "paste" else .7
         self.drawn = goal if reduced_motion() else self.drawn + (goal - self.drawn) * .12
         self.update(0, 0, round(self.left) + 4, self.height())
@@ -221,7 +239,7 @@ class Steps:
         if n != self.step or box.height() <= 0:
             return
         if n < 2:
-            satellite.grid(p, QRectF(0, 0, self.left, self.height()))
+            satellite.grid(p, QRectF(0, 0, self.left, self.height()), self.drift)
         if n == 1:                                          # только спутник, без карточки
             return self.companion(p)
         if n == 0:

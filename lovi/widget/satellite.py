@@ -4,7 +4,7 @@ import re
 import sys
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QBrush, QColor, QPainterPath, QPen, QRadialGradient
+from PySide6.QtGui import QBrush, QColor, QPainter, QPainterPath, QPen, QRadialGradient, QTransform
 
 from ..hotkey import art
 from ..studio import text
@@ -133,23 +133,24 @@ def bubble(p, box, phase, note, t):
         text(p, QRectF(box.left() + 10, top + 52 + n * 19, box.width() - 20, 18), words, 12.5, T["mu"], 600, elide=True)
 
 
-def grid(p, box):
-    """Едва заметная сетка под левой колонкой, к краям сходит на нет."""
-    ink, clear = QColor(T["fg"]), QColor(T["fg"])
-    ink.setAlphaF(.075)
-    clear.setAlphaF(0)
-    fade = QRadialGradient(box.center(), max(box.width(), box.height()) * .6)
-    fade.setColorAt(0, ink)
-    fade.setColorAt(.45, ink)
-    fade.setColorAt(1, clear)
+def grid(p, box, drift=0.0):
+    """Едва заметная сетка под левой колонкой: к краям плавно тает и очень медленно плывёт. drift — сколько секунд она уже плывёт."""
+    fade = QRadialGradient(QPointF(0, 0), 1.0)                  # овал по размеру колонки: у всех четырёх краёв ровно ноль
+    for at, alpha in ((0, .085), (.3, .078), (.55, .048), (.75, .018), (.9, .004), (1, 0)):
+        ink = QColor(T["fg"])
+        ink.setAlphaF(alpha)
+        fade.setColorAt(at, ink)
+    brush = QBrush(fade)
+    brush.setTransform(QTransform().translate(box.center().x(), box.center().y()).scale(box.width() / 2, box.height() / 2))
     p.save()
-    p.setPen(QPen(QBrush(fade), 1))
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setPen(QPen(brush, 1))
     cell = 28
-    x = box.left() + box.width() / 2 % cell + .5
+    x = box.left() + (box.width() / 2 + drift * 4.0) % cell + .5        # 4 точки в секунду вбок и 2,5 вниз
     while x < box.right():
         p.drawLine(QPointF(x, box.top()), QPointF(x, box.bottom()))
         x += cell
-    y = box.top() + box.height() / 2 % cell + .5
+    y = box.top() + (box.height() / 2 + drift * 2.5) % cell + .5
     while y < box.bottom():
         p.drawLine(QPointF(box.left(), y), QPointF(box.right(), y))
         y += cell
