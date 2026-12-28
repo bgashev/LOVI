@@ -1,9 +1,9 @@
-"""Плашка «Создать»: в покое мерцает редко, под мышью рисует, спрятанная не тратит ни кадра."""
+"""Плашка «Создать»: отзывается на мышь и замирает, спрятанная не тратит ни кадра, слова помещаются."""
 import os
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6.QtCore import QRectF
+from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QFontMetricsF, QImage, QPainter
 from PySide6.QtWidgets import QApplication, QWidget
 
@@ -18,13 +18,15 @@ class Card(unittest.TestCase):
         self.host.resize(400, 300)
         self.one = create.Sketch(self.host, lambda: QRectF(0, 0, 356, 262), lambda: self.on)
 
-    def test_finishes_and_stops(self):
-        self.one.step(.5, True)
+    def test_answers_the_mouse_and_stops(self):
+        self.on = True
+        self.one.step(.05, True)
         self.assertTrue(self.one.busy())
-        for _ in range(200):
+        self.on = False
+        for _ in range(100):
             self.one.step(.05, False)
-        self.assertFalse(self.one.busy())                      # увели мышь: дорисовала и замерла на готовой вещи
-        self.assertEqual((self.one.turn, self.one.t, self.one.hot), (1, 0.0, 0.0))
+        self.assertFalse(self.one.busy())
+        self.assertEqual(self.one.hot, 0.0)
 
     def test_hidden_is_free(self):
         self.one.run(True)
@@ -34,21 +36,18 @@ class Card(unittest.TestCase):
         self.assertFalse(self.one.timer.isActive())
 
     def test_words_fit(self):
-        for wide in (142, 152, 192):                           # самые узкие плашки персонажей
-            room = wide - 14 - 2 * min(16, (wide - 14) / 9) - 9
-            self.assertLess(max(QFontMetricsF(face(17, 800)).horizontalAdvance("Создать"), QFontMetricsF(face(13, 700)).horizontalAdvance("персонажа")), room - 12)
+        for word in create.WORDS["pet"][0].split():                   # самые узкие плашки персонажей
+            self.assertLess(QFontMetricsF(face(16, 800)).horizontalAdvance(word), 142 - 26, word)
 
-    def test_draws_every_thing(self):
+    def test_draws_both(self):
         for kind, box in (("widget", QRectF(0, 0, 294, 262)), ("pet", QRectF(0, 0, 142, 178))):
-            for n in range(3):
-                for t in (0, .25, .5, .9):
-                    shot = QImage(300, 270, QImage.Format_ARGB32_Premultiplied)
-                    shot.fill(0)
-                    p = QPainter(shot)
-                    create.draw(p, box, kind, .5, n, t, 3.0)
-                    self.assertEqual(p.opacity(), 1.0)
-                    p.end()
-                    self.assertGreater(shot.pixelColor(int(box.center().x()), int(box.bottom()) - 12).alpha(), 250)
+            for hot in (0, .5, 1):
+                shot = QImage(300, 270, QImage.Format_ARGB32_Premultiplied)
+                shot.fill(Qt.transparent)
+                p = QPainter(shot)
+                create.draw(p, box, kind, hot)
+                p.end()
+                self.assertGreater(shot.pixelColor(int(box.center().x()), 6).alpha(), 250)
 
 
 if __name__ == "__main__":

@@ -14,6 +14,7 @@ from ..studio import face, text
 from ..toolparts import painter
 from ..voiceparts import cool
 from ..widgets import T, reduced_motion
+from ..widget import folds
 from ..widget.create import Sketch
 from . import builds, faces, body, looks, own, roam, signs  # noqa: F401  signs раздаёт значки
 
@@ -44,6 +45,7 @@ class Cast(QWidget):
     def __init__(self, room):
         super().__init__(room)
         self.room, self.hot, self.still = room, None, {}
+        self.over = ""                       # над какой кнопкой «Скрыть/Показать» мышь
         self.sketch = Sketch(self, lambda: self.cell(0), lambda: bool(self.hot) and self.hot[0] < 0)       # плашка «Создать» живёт сама
         self.setMouseTracking(True)
         self.setAccessibleName("Персонажи")
@@ -54,20 +56,47 @@ class Cast(QWidget):
     def hideEvent(self, _):
         self.sketch.run(False)
 
+    def shown(self, group):
+        return folds.shown(self.room.desk.state, "pet", group)
+
     def order(self):
-        """Что в клетках: -1 — «Создать», дальше номера: сначала свои, потом готовые."""
-        return [-1, *range(body.READY, len(body.HEROES)), *range(body.READY)]
+        """Что в клетках: -1 — «Создать», дальше номера: сначала свои, потом встроенные; скрытый раздел не даётся."""
+        own_ = range(body.READY, len(body.HEROES)) if self.shown("mine") else ()
+        return [-1, *own_, *(range(body.READY) if self.shown("built") else ())]
+
+    def first(self):
+        """Сколько клеток в первом разделе."""
+        return 1 + (len(body.HEROES) - body.READY if self.shown("mine") else 0)
+
+    def counts(self):
+        return {"mine": len(body.HEROES) - body.READY, "built": body.READY}
+
+    def head(self, group):
+        y = 0.0 if group == "mine" else folds.HEAD + -(-self.first() // self.columns()) * (self.HIGH + GAP)
+        return QRectF(0, y, self.width(), folds.HEAD)
+
+    def fold_at(self, at):
+        return next((g for g, many in self.counts().items() if many and folds.button(self.head(g), self.shown(g)).contains(at)), "")
+
+    def fold(self, group, on):
+        folds.set_shown(self.room.desk.state, "pet", group, on)
+        self.hot = None
+        self.fit()
 
     def columns(self):
         return max(3, min(6, self.width() // 150))
 
     def cell(self, n):
-        c = self.columns()
+        c, first, top = self.columns(), self.first(), folds.HEAD
         w = (self.width() - (c - 1) * GAP) / c
-        return QRectF(n % c * (w + GAP), n // c * (self.HIGH + GAP), w, self.HIGH)
+        if n >= first:
+            top, n = 2 * folds.HEAD + -(-first // c) * (self.HIGH + GAP), n - first
+        return QRectF(n % c * (w + GAP), top + n // c * (self.HIGH + GAP), w, self.HIGH)
 
     def fit(self):
-        self.setFixedHeight(-(-len(self.order()) // self.columns()) * (self.HIGH + GAP) + 4)
+        c, built = self.columns(), body.READY if self.shown("built") else 0
+        rows = -(-self.first() // c) + -(-built // c)
+        self.setFixedHeight(2 * folds.HEAD + rows * (self.HIGH + GAP) + 4)
         self.update()
 
     def resizeEvent(self, _):
@@ -86,19 +115,27 @@ class Cast(QWidget):
         return None
 
     def mouseMoveEvent(self, event):
+        over = self.fold_at(event.position())
+        if over != self.over:
+            self.over = over
+            self.setCursor(Qt.PointingHandCursor if over else Qt.ArrowCursor)
+            self.update()
         hot = self.hit(event.position())
         if hot != self.hot:
             self.hot = hot
             self.sketch.wake()
-            self.setCursor(Qt.PointingHandCursor if hot else Qt.ArrowCursor)
+            self.setCursor(Qt.PointingHandCursor if hot or self.over else Qt.ArrowCursor)
             self.setToolTip("Опиши словами, ИИ нарисует" if hot and hot[0] < 0 else {"edit": "Изменить", "gone": "Удалить"}.get(hot[1], "") if hot else "")
             self.update()
 
     def leaveEvent(self, _):
-        self.hot = None
+        self.hot, self.over = None, ""
         self.update()
 
     def mousePressEvent(self, event):
+        group = self.fold_at(event.position())
+        if group and event.button() == Qt.LeftButton:
+            return self.fold(group, not self.shown(group))
         found = self.hit(event.position())
         if not found or event.button() != Qt.LeftButton:
             return
@@ -132,6 +169,10 @@ class Cast(QWidget):
 
     def paintEvent(self, event):
         p, seen, paper = painter(self), QRectF(event.rect()), self.room.page.clear_paper()
+        for group, many in self.counts().items():
+            row = self.head(group)
+            if row.intersects(seen):
+                folds.paint(p, row, group, many, self.shown(group), float(self.over == group))
         for place, n in enumerate(self.order()):
             box = self.cell(place)
             if box.intersects(seen):
@@ -280,7 +321,9 @@ class Room(QWidget):
     def arrived(self, key):
         """Готов: выходит на стол, карточка уже выбрана."""
         self.swap(False)
+        folds.set_shown(self.desk.state, "pet", "mine", True)
         self.cast.still.clear()
+        self.cast.fit()
         self.act = -1
         self.desk.pet_set(who=key, on=True)
         self.area.verticalScrollBar().setValue(0)
@@ -300,6 +343,7 @@ class Room(QWidget):
         was = self.kept["who"]
         own.drop(key)
         self.cast.still.clear()
+        self.cast.fit()
         self.act = -1
         self.desk.pet_set(who=body.HEROES[0].key if was == key else was)
 
