@@ -20,6 +20,29 @@ def video(length=10.0, **extra):
 
 
 class Model(unittest.TestCase):
+    def test_frame_rate_keeps_joints(self):
+        """Другая частота кадров: стыки встают на новые кадры, без щелей и наездов, и это переживает сохранение."""
+        p = Project()
+        clip = p.add(video(60))
+        for cut in (1.1, 2.3, 3.7, 5.9, 7.1):
+            clip = p.split(clip.id, cut)
+        for fps in (24, 60, 25, 50, 30):
+            p.set_fps(fps)
+            clips = p.on("main")
+            self.assertTrue(all(one.end == two.start for one, two in zip(clips, clips[1:])), fps)
+            self.assertTrue(all(abs(c.start * fps - round(c.start * fps)) < 1e-4 for c in clips), fps)
+        p.set_fps(24)
+        p.rate, p.back = 44100, "white"
+        again = Project.from_json(p.to_json())
+        self.assertEqual((again.fps, again.rate, again.back), (24, 44100, "white"))
+        old = json.loads(p.to_json())
+        for key in ("fps", "rate", "back"):
+            del old[key]
+        old = Project.from_json(json.dumps(old))
+        self.assertEqual((old.fps, old.rate, old.back), (30, 48000, "black"))
+        with self.assertRaises(ValueError):
+            Project.from_json(json.dumps({**json.loads(p.to_json()), "fps": 7}))
+
     def test_add_goes_to_end_and_never_overlaps(self):
         p = Project()
         a, b = p.add(video()), p.add(video())
@@ -191,6 +214,26 @@ class Export(unittest.TestCase):
                          ("video", 640, True))
         self.assertEqual((self.music["kind"], self.logo["kind"]), ("audio", "image"))
         self.assertGreater(max(media.peaks(self.music["path"])), .05)
+
+    def test_chosen_settings_reach_the_file(self):
+        """Кадры в секунду, частота звука и фон из окна проекта доходят до готового MP4."""
+        for fps, rate in ((60, 44100), (24, 48000)):
+            p = Project("640x360")
+            p.fps, p.rate, p.back = fps, rate, "white"
+            p.add(self.blue, at=1, dur=1)            # 0…1 пауза: виден фон
+            clip = p.add(self.red, at=2, dur=1)
+            clip.anim_in = "fade"                    # анимированный кусок идёт другой дорогой
+            out = os.path.join(self.folder, f"set{fps}.mp4")
+            export.render(p, out, "small")
+            seen = json.loads(subprocess.run(
+                [shutil.which("ffprobe"), "-v", "error", "-count_frames", "-show_entries",
+                 "stream=codec_type,r_frame_rate,nb_read_frames,sample_rate", "-of", "json", out],
+                capture_output=True, check=True).stdout)["streams"]
+            picture_, sound = (next(s for s in seen if s["codec_type"] == kind) for kind in ("video", "audio"))
+            self.assertEqual((picture_["r_frame_rate"], int(picture_["nb_read_frames"]), sound["sample_rate"]),
+                             (f"{fps}/1", 3 * fps, str(rate)))
+            self.assertTrue(near(picture(out, .5).getpixel((320, 180)), (255, 255, 255)))
+            self.assertTrue(near(picture(out, 1.5).getpixel((320, 180)), (0, 0, 255)))
 
     def test_full_render(self):
         p = Project("16:9")

@@ -10,7 +10,7 @@ from ..studio import text
 from ..toolparts import painter
 from ..widgets import T
 from . import anim, captions, colour
-from .model import LAYERS, place
+from .model import BACKS, LAYERS, place
 
 SAFE = {"top": .11, "bottom": .20, "right": .145, "left": .05}       # что закрывают Reels, TikTok и Shorts, в долях кадра
 HEART, SAY, SEND = "M12 20C5 15.500 3 12 3 8.800A4.600 4.600 0 0 1 12 7a4.600 4.600 0 0 1 9 1.800C21 12 19 15.500 12 20z", "M20 11.500a8 7.500 0 0 1-11.500 6.700L4 20l1.300-4.300A8 7.500 0 1 1 20 11.500z", "M20 4L10 14M20 4l-6 16-4-6-6-4z"
@@ -119,7 +119,7 @@ class View(QWidget):
         r = self.radius if canvas.width() > self.width() - 4 or canvas.height() > self.height() - 4 else 14
         shape.addRoundedRect(canvas, r, r)
         p.setClipPath(shape)
-        p.fillRect(canvas, QColor("#000000"))
+        p.fillRect(canvas, QColor(BACKS[self.page.project.back]))
         t, total = engine.t, project.duration()
         if total and t >= total - 1e-6:
             t = total - 1 / 60
@@ -179,7 +179,7 @@ class View(QWidget):
 
     def paint_guides(self, p, c):
         w, h = c.width(), c.height()
-        if self.page.project.fmt != "9:16":
+        if self.page.project.size[0] * 16 != self.page.project.size[1] * 9:
             p.setBrush(Qt.NoBrush)
             p.setPen(QPen(QColor(255, 255, 255, 170), 1, Qt.DashLine))
             return p.drawRect(c.adjusted(w * .05, h * .05, -w * .05, -h * .05))

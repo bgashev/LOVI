@@ -5,12 +5,12 @@ import subprocess
 import tempfile
 
 from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QImage, QPainter
+from PySide6.QtGui import QColor, QImage, QPainter
 
 from .. import convert, pdfmaker
 from ..convert import Failed
 from . import anim
-from .model import FPS, place
+from .model import BACKS, place
 
 
 def _exactly(stream, count):
@@ -32,7 +32,7 @@ def render(project, clip, length, source, writer, progress=lambda *_: None,
     wide, high = project.size
     w, h, left, top = place(clip, wide, high)
     box, canvas_box = QRectF(left, top, w, h), QRectF(0, 0, wide, high)
-    total = round(length * FPS)
+    total = round(length * project.fps)
     errors = tempfile.TemporaryFile()
     hidden = dict(creationflags=convert.NO_WINDOW, stderr=errors)
     reader = subprocess.Popen(source, stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, **hidden)
@@ -48,10 +48,10 @@ def render(project, clip, length, source, writer, progress=lambda *_: None,
             if data is None:
                 raise Failed("не прочитать кадры: " + clip.name)
             frame = QImage(data, w, h, w * 4, QImage.Format_ARGB32)
-            canvas.fill(Qt.black if background else Qt.transparent)
-            came, stays = anim.progress(clip, clip.start + number / FPS)
+            canvas.fill(QColor(BACKS[project.back]) if background else Qt.transparent)
+            came, stays = anim.progress(clip, clip.start + number / project.fps)
             painter = QPainter(canvas)
-            passed = anim.joined(clip, clip.start + number / FPS)
+            passed = anim.joined(clip, clip.start + number / project.fps)
             if not ground.isNull() and passed < 1:
                 painter.drawImage(canvas_box, ground)          # прошлый клип ещё виден под новым
             anim.enter(painter, canvas_box, box, frame, clip, came, stays, passed if not ground.isNull() else 1.0)

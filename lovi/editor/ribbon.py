@@ -12,7 +12,7 @@ from ..toolparts import painter
 from ..voiceparts import cool
 from ..widgets import T
 from . import glyphs  # noqa: F401 — значки Cut
-from .model import FPS, TRACKS, Project, sort
+from .model import TRACKS, Project, sort
 
 LEFT = Qt.AlignLeft | Qt.AlignVCenter
 SIGNS = {"text": "cut:text", "over": "cut:image", "main": "cut:film", "sound": "cut:music"}
@@ -448,7 +448,7 @@ class Ribbon(QWidget):
         p.drawRoundedRect(QRectF(x - 1.2, bar.top() - 2, 2.4, bar.height() + 4), 1.2, 1.2)
 
     def paint_ruler(self, p, total, lanes):
-        step = next((s for s in (1 / FPS * 5, .5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600) if s * self.scale >= 62), 1200)
+        step = next((s for s in (5 / self.page.project.fps, .5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600) if s * self.scale >= 62), 1200)
         n, top = max(0, math.floor(self.offset / step)), (18 if self.over_bar else 4) + 2
         while True:
             t = n * step

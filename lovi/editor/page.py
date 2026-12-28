@@ -4,8 +4,8 @@ import threading
 import time
 
 from PySide6.QtCore import QEasingCurve, QObject, QPoint, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFontMetricsF, QImage, QIntValidator, QPainterPath, QPen
-from PySide6.QtWidgets import QApplication, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QVBoxLayout, QWidget
+from PySide6.QtGui import QColor, QFontMetricsF, QImage, QPainterPath, QPen
+from PySide6.QtWidgets import QApplication, QFileDialog, QWidget
 
 from .. import convert, haze, pdfmaker, stats, toolwork, voiceparts
 from ..hotkey import art
@@ -16,10 +16,10 @@ from ..studio import TOP, FullPage, face, menu, text
 from ..toolparts import painter
 from ..voiceparts import cool, header, place_header
 from ..widgets import T, animate, reduced_motion
-from . import captions, colour, export, glyphs, media, shelfstore, titles
+from . import captions, colour, export, glyphs, media, newproject, shelfstore, titles
 from .bin import Bin
 from .keys import letter
-from .model import FPS, FORMATS, LAYERS, SIDE_MAX, SIDE_MIN, History, Project, own_key, own_size, q, sort
+from .model import FORMATS, LAYERS, History, Project, own_size, sort
 from .playback import Engine
 from .ribbon import Ribbon, ghost, tall_time
 from .side import Grid, Props, Shelf, scenery
@@ -227,11 +227,7 @@ class Start(QWidget):
             if key == "o:":
                 return self.asked.emit()
             if key == "s:":
-                made = ask_size(self, self.page.box.host.settings.get("cut_custom"))
-                if made:
-                    self.page.box.host.set_option("cut_custom", made)
-                    self.born.emit(made)
-                return
+                return self.born.emit(self.page.box.host.settings.get("cut_custom") or "16:9")
             (self.dropped if cross else self.opened if key[0] == "p" else self.born).emit(key[2:])
 
     def line(self, p, box, key, icon, name, hint, tail, v):
@@ -310,42 +306,6 @@ class Start(QWidget):
                 art.sign(p, "cut:bin", spot.adjusted(6.5, 6.5, -6.5, -6.5), "#FFFFFF")
 
 
-def ask_size(parent, last=None):
-    """Плашка «Свой размер»: ширина и высота рядом. → ключ «1920x540» или None."""
-    from ..viewers import sheet
-    wide, high = own_size(last) or (1920, 1080)
-    row = QWidget()
-    across = QHBoxLayout(row)
-    across.setContentsMargins(0, 4, 0, 4)
-    across.setSpacing(10)
-    fields = []
-    for words, value in (("Ширина", wide), ("Высота", high)):
-        if fields:
-            times = QLabel("×")
-            times.setStyleSheet(f"color: {T['mu']}; font-size: 20px; padding-top: 18px;")
-            across.addWidget(times)
-        column = QVBoxLayout()
-        column.setSpacing(4)
-        name = QLabel(words)
-        name.setStyleSheet(f"color: {T['fg']}; font-size: 14px; font-weight: 600;")
-        field = QLineEdit(str(value))
-        field.setValidator(QIntValidator(1, 99999, field))
-        field.setAlignment(Qt.AlignCenter)
-        field.setAccessibleName(words)
-        field.setStyleSheet("font-size: 20px; font-weight: 700; min-height: 36px;")
-        column.addWidget(name)
-        column.addWidget(field)
-        across.addLayout(column, 1)
-        fields.append(field)
-    QTimer.singleShot(0, lambda: (fields[0].setFocus(), fields[0].selectAll()))
-    if not sheet._run(parent, "Свой размер", f"В пикселях, от {SIDE_MIN} до {SIDE_MAX}. Нечётное округлю до чётного", row, "Создать", "Отмена", art="ask"):
-        return None
-    try:
-        return own_key(*(f.text() for f in fields))
-    except ValueError:          # поле оставили пустым
-        return None
-
-
 def ago(when):
     days = (time.time() - when) / 86400
     if days < 1 and time.localtime(when).tm_mday == time.localtime().tm_mday:
@@ -396,7 +356,7 @@ class CutPage(FullPage):
             bar.pressed.connect(self.act)
         self.grips = {k: Grip(self, k) for k in "lrh"}
         self.start = Start(self)
-        self.start.born.connect(self.new)
+        self.start.born.connect(self.ask_new)
         self.start.opened.connect(self.open)
         self.start.dropped.connect(self.forget)
         self.start.asked.connect(self.choose_files)
@@ -536,7 +496,7 @@ class CutPage(FullPage):
             return f"{words}, {round(share * 100)}%"
         if self.starting:
             return "Проекты сохраняются сами"
-        return f"{self.one['name'] or shelfstore.title(self.one)}, {FORMATS[self.project.fmt][0]}×{FORMATS[self.project.fmt][1]}, сохранено"
+        return f"{self.one['name'] or shelfstore.title(self.one)}, {FORMATS[self.project.fmt][0]}×{FORMATS[self.project.fmt][1]}, {self.project.fps} к/с, сохранено"
 
     def say(self, words):
         self.message = words
@@ -605,9 +565,29 @@ class CutPage(FullPage):
         if gone:
             self.say("Не нашёл файлы: " + ", ".join(os.path.basename(g) for g in gone[:3]))
 
-    def new(self, fmt):
-        self.use(shelfstore.fresh(fmt))
-        if fmt == "9:16" and self.mode != "reel" and "cut_mode" not in self.box.host.settings:
+    def ask_new(self, fmt):
+        """Щелчок по формату на старте: то же окно проекта, формат уже выбран."""
+        if not own_size(fmt) and fmt not in FORMATS:
+            fmt = "16:9"
+        made = newproject.ask(self, newproject.remembered(self.box.host.settings, fmt))
+        if made:
+            self.keep_setup(made)
+            self.new(made["fmt"], made)
+
+    def keep_setup(self, made):
+        host = self.box.host
+        host.set_option("cut_new", {key: made[key] for key in ("fps", "rate", "back")})
+        if own_size(made["fmt"]):
+            host.set_option("cut_custom", made["fmt"])
+
+    def new(self, fmt, setup=None):
+        setup = setup or newproject.remembered(self.box.host.settings, fmt)
+        one = shelfstore.fresh(fmt)
+        one["name"] = setup["name"]
+        for key in ("fps", "rate", "back"):
+            setattr(one["project"], key, setup[key])
+        self.use(one)
+        if self.project.size[0] * 16 == self.project.size[1] * 9 and self.mode != "reel" and "cut_mode" not in self.box.host.settings:
             self.modes.select("reel")
 
     def open(self, ident):
@@ -816,13 +796,13 @@ class CutPage(FullPage):
         first, total = not self.project.clips, self.project.duration()
         if info["kind"] == "audio":
             track = track if sort(track) == "sound" else "sound"
-            free = next((name for name in (track, "sound", "sound2") if self.project.free_start(name, t, min(1.0, info["length"])) == q(t)), track)
+            free = next((name for name in (track, "sound", "sound2") if self.project.free_start(name, t, min(1.0, info["length"])) == self.project.q(t)), track)
             clip = self.project.add(info, free, t)
             if total and clip.end > total:                      # музыка не длиннее ролика и мягко затихает
-                clip.dur = q(max(1.0, total - clip.start))
+                clip.dur = self.project.q(max(1.0, total - clip.start))
                 clip.fade_out = min(1.5, clip.dur / 3)
         elif sort(track) == "over":
-            free = next((name for name in (track, "over", "over2") if self.project.free_start(name, t, 1.0) == q(t)), track)
+            free = next((name for name in (track, "over", "over2") if self.project.free_start(name, t, 1.0) == self.project.q(t)), track)
             clip = self.project.add(info, free, t, dur=min(5.0, info["length"] or 4.0))
         else:
             clip = self.project.insert(info, t)
@@ -908,10 +888,10 @@ class CutPage(FullPage):
         self.scrub(self.project.duration())
 
     def do_prev(self):
-        self.scrub(self.engine.t - 1 / FPS)
+        self.scrub(self.engine.t - 1 / self.project.fps)
 
     def do_next(self):
-        self.scrub(self.engine.t + 1 / FPS)
+        self.scrub(self.engine.t + 1 / self.project.fps)
 
     def do_undo(self):
         self.step(self.history.undo)
@@ -976,7 +956,7 @@ class CutPage(FullPage):
             if self.project.get(clip.id) is None:
                 return
             for other in [c for c in self.project.clips if c.track != "main" and not self.project.music(c) and c.start >= t - 1e-6]:
-                other.start = q(other.start + 2.0)
+                other.start = self.project.q(other.start + 2.0)
             frozen = self.project.freeze(t, still)
             if frozen:
                 self.library[still["path"]] = still
@@ -1039,10 +1019,10 @@ class CutPage(FullPage):
         clip = self.project.get(ident)
         end, main = clip.end, clip.track == "main"
         if self.project.set_speed(ident, speed):
-            shift = q(clip.end - end)
+            shift = self.project.q(clip.end - end)
             for other in self.project.clips if main else ():
                 if other.track in LAYERS and other.start >= end - 1e-6:
-                    other.start = q(max(0.0, other.start + shift))
+                    other.start = self.project.q(max(0.0, other.start + shift))
             self.commit()
 
     def set_anim(self, ident, side, key):
@@ -1148,7 +1128,7 @@ class CutPage(FullPage):
         except OSError as error:
             return self.say(str(error))
         t = min(self.engine.t, max(0.0, self.project.duration() - .5))
-        track = next((name for name in ("text", "text2") if self.project.free_start(name, t, 3.0) == q(t)), "text")
+        track = next((name for name in ("text", "text2") if self.project.free_start(name, t, 3.0) == self.project.q(t)), "text")
         clip = self.project.add(info, track, t, dur=3.0)
         clip.text, clip.look, clip.y = "Твой текст", look, next(p[3] for p in titles.PRESETS if p[0] == preset)
         clip.anim_in, clip.anim_out, clip.anim_in_dur, clip.anim_out_dur = "pop", "fade", .45, .25
@@ -1443,7 +1423,7 @@ class CutPage(FullPage):
         sign = lambda name: lambda p, box, ink: art.sign(p, name, box, ink)
         rows = [(f"{name}, {FORMATS[key][0]}×{FORMATS[key][1]}", lambda key=key: self.set_format(key), sign("ok" if key == self.project.fmt else "cut:crop")) for key, name, _ in FRAMES]
         mine = own_size(self.project.fmt)
-        rows.append(("Свой размер" + (", {}×{}".format(*mine) if mine else "…"), self.own_format, sign("ok" if mine else "edit")))
+        rows.append(("Параметры ролика…" + (" {}×{}".format(*mine) if mine else ""), self.settings_window, sign("ok" if mine else "edit")))
         rows.append(("Переименовать", self.rename, sign("edit")))
         self.menu = menu(self, rows)
         self.menu.popup(at)
@@ -1456,11 +1436,27 @@ class CutPage(FullPage):
             self.saver.start()
             self.update()
 
-    def own_format(self):
-        made = ask_size(self, self.project.fmt if own_size(self.project.fmt) else self.box.host.settings.get("cut_custom"))
+    def settings_window(self):
+        """Параметры открытого ролика: то же окно, что и при создании."""
+        now = self.project
+        made = newproject.ask(self, {"name": self.one["name"], "fmt": now.fmt, "fps": now.fps, "rate": now.rate, "back": now.back}, False)
         if made:
-            self.box.host.set_option("cut_custom", made)
-            self.set_format(made)
+            self.apply_setup(made)
+
+    def apply_setup(self, made):
+        self.keep_setup(made)
+        self.engine.pause()
+        self.one["name"] = made["name"]
+        self.project.set_fps(made["fps"])
+        self.project.rate, self.project.back = made["rate"], made["back"]
+        resized, self.project.fmt = made["fmt"] != self.project.fmt, made["fmt"]
+        if resized:
+            self.refresh_titles()
+        self.engine.t = self.project.q(self.engine.t)
+        self.commit()
+        self.lay()
+        self.view.update()
+        self.update()
 
     def set_format(self, key):
         if key != self.project.fmt:
@@ -1492,7 +1488,7 @@ class CutPage(FullPage):
         elif code in (Qt.Key_Delete, Qt.Key_Backspace):
             action = self.do_delete
         elif code in (Qt.Key_Left, Qt.Key_Right):
-            action = lambda: self.scrub(self.engine.t + (1.0 if shift else 1 / FPS) * (1 if code == Qt.Key_Right else -1))
+            action = lambda: self.scrub(self.engine.t + (1.0 if shift else 1 / self.project.fps) * (1 if code == Qt.Key_Right else -1))
         elif code in (Qt.Key_Up, Qt.Key_Down):
             action = lambda: self.jump(1 if code == Qt.Key_Down else -1)
         elif code == Qt.Key_Home:
@@ -1512,7 +1508,7 @@ class CutPage(FullPage):
 
     def jump(self, way):
         t = self.engine.t
-        points = [p for p in {*self.project.joints(), *(m[0] for m in self.project.markers)} if (p - t) * way > .5 / FPS]
+        points = [p for p in {*self.project.joints(), *(m[0] for m in self.project.markers)} if (p - t) * way > .5 / self.project.fps]
         if points:
             self.scrub(min(points) if way > 0 else max(points))
 
