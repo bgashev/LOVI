@@ -104,8 +104,6 @@ ICONS = {
                      (12, 3)),)),
     "stats": _path((((5, 20), (5, 12)), ((12, 20), (12, 5)), ((19, 20), (19, 14)))),
     "zoom": _path((((10, 4), (4, 4), (4, 10)), ((14, 20), (20, 20), (20, 14)), ((4, 4), (10, 10)), ((20, 20), (14, 14)))),
-    "snow": _path((((12, 3), (12, 21)), ((4.2, 7.5), (19.8, 16.5)), ((4.2, 16.5), (19.8, 7.5)),
-                   ((9.5, 4.5), (12, 6.8), (14.5, 4.5)), ((9.5, 19.5), (12, 17.2), (14.5, 19.5)))),
     "moon": _path((((19, 14.5), (16, 15.6), (12.5, 15), (9.6, 12.8), (8.4, 9.4), (8.9, 6.2),
                     (9.5, 5), (6.5, 6.6), (4.6, 9.6), (4.5, 13.4), (6.2, 16.8), (9.4, 19),
                     (13.2, 19.4), (16.6, 17.8), (19, 14.5)),)),
@@ -320,7 +318,8 @@ class SwitchRow(clip.Toggle):
         room = self.width() - 44 - 64
         p.setPen(QColor(T["fg"]))
         p.setFont(font(14))
-        p.drawText(QPointF(44, 27), QFontMetricsF(p.font()).elidedText(self.text(), Qt.ElideRight, room))
+        p.drawText(QPointF(44, 27 if self.note else 35),       # без подписи название по центру строки
+                   QFontMetricsF(p.font()).elidedText(self.text(), Qt.ElideRight, room))
         p.setPen(QColor(T["mu"]))
         p.setFont(font(12, False))
         p.drawText(QPointF(44, 45),

@@ -97,7 +97,9 @@ def load():
             continue
     mine = [{"id": str(m.get("id", "")), "name": str(m.get("name", ""))[:60], "code": m["code"], "fit": m["fit"], "part": m.get("part"), "s": m["s"], "shot": str(m.get("shot", ""))}
             for m in (body.get("mine") if isinstance(body.get("mine"), list) else []) if isinstance(m, dict) and isinstance(m.get("code"), str) and isinstance(m.get("fit"), dict) and m.get("s") in SIZES]
-    return {"cell": body.get("cell"), "mine": mine, "pet": pet(body.get("pet")), "look": body.get("look") if body.get("look") in dict(LOOKS) else "glass", "style": body.get("style") if body.get("style") in dict(STYLES) else "thing", "tone": body.get("tone") if body.get("tone") in [t[0] for t in TONES] else "lovi", "on": bool(body.get("on", True)), "all": kept}
+    hide = body.get("hide") if isinstance(body.get("hide"), dict) else {}
+    hide = {tab: [g for g in ("built", "mine") if isinstance(hide.get(tab), list) and g in hide[tab]] for tab in ("wid", "pet")}
+    return {"cell": body.get("cell"), "hide": hide, "mine": mine, "pet": pet(body.get("pet")), "look": body.get("look") if body.get("look") in dict(LOOKS) else "glass", "style": body.get("style") if body.get("style") in dict(STYLES) else "thing", "tone": body.get("tone") if body.get("tone") in [t[0] for t in TONES] else "lovi", "on": bool(body.get("on", True)), "all": kept}
 
 
 def save(state):

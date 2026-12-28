@@ -532,7 +532,7 @@ class Window(QWidget):
         self.build_settings()
         self.build_logins()
         self.edge = Edge(self)
-        self.drops = Drops(self, self.showMinimized, self.toggle_max, self.close)
+        self.drops = Drops(self, self.minimize, self.toggle_max, self.close)
         self.grips = make_grips(self)
         self.apply_theme(False)
         self.bolt_shown = 1.0 if self.settings.get("smart") else 0.0
@@ -3958,6 +3958,20 @@ class Window(QWidget):
         if self.tools.drop_line.isVisible():
             self.tools.drop_line.settle()
 
+    def minimize(self):
+        if not snow.leave(self, self.showMinimized):     # сугроб сначала свалится за край
+            self.showMinimized()
+
+    if sys.platform == "win32":
+        def nativeEvent(self, kind, message):
+            try:        # свернули с панели задач: даём снегу свалиться и сворачиваемся сами
+                if bytes(kind) == b"windows_generic_MSG" and snow.is_minimize(message) \
+                        and snow.leave(self, self.showMinimized):
+                    return True, 0
+            except (OSError, ValueError, RuntimeError):
+                pass
+            return super().nativeEvent(kind, message)
+
     def changeEvent(self, event):
         if event.type() == event.Type.WindowStateChange and hasattr(self, "grips"):
             full = is_full(self)
@@ -4057,11 +4071,12 @@ class Window(QWidget):
         card.add(self.theme_pick)
         card.gap(10)
         page.addWidget(card)
-        card = prefs.Card("snow", "Сезонные оформления", "Появляются сами, когда приходит сезон", tone)
-        self.season_switch = prefs.SwitchRow("snow", "Новогодний снег", "В LOVI AI и «Инструментах»",
+        card = prefs.Card("spark", "", tone=tone, header=False)
+        self.season_switch = prefs.SwitchRow("spark", "Сезонное оформление", "",
                                              bool(self.settings.get("season", True)), top=False)
         self.season_switch.toggled.connect(self.set_season)
         card.add(self.season_switch)
+        card.gap(6)
         page.addWidget(card)
         hue = accent.clean(self.settings.get("hue"))
         card = prefs.Card("drop", "Цвет программы", accent.name(hue), tone)

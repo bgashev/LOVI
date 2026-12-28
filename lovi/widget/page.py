@@ -20,6 +20,7 @@ from ..widgets import T, animate, reduced_motion
 from . import ask, shelf
 from ..pet import signs  # noqa: F401  значки вкладок и стилей
 from .desk import plate, shared
+from . import folds
 from .create import Sketch
 from .kinds import KINDS, Look
 from .shop import Shop, scene
@@ -43,6 +44,7 @@ class Gallery(QWidget):
         self.warm, self.phases = {}, {}      # насколько отозвались карточка (n) и кнопка (n, имя), 0…1; {n: ход рисунка, с}
         self.frozen, self.until, self.beat = None, 0.0, 0.0
         self.hole = None                     # (место удалённой карточки, 0…1): соседи съезжаются к нему
+        self.over = ""                       # над какой кнопкой «Скрыть/Показать» мышь
         self.alive = QTimer(self)            # карточка под мышью живёт, остальные стоят
         tune(self.alive)
         self.alive.timeout.connect(self.live)
@@ -56,15 +58,35 @@ class Gallery(QWidget):
     def hideEvent(self, _):
         self.sketch.run(False)
 
+    def shown(self, group):
+        return folds.shown(self.page.desk.state, "wid", group)
+
     def items(self):
-        return [("new", None)] + [("mine", m) for m in self.page.desk.state["mine"]] + [("kind", KINDS[k]) for k in KINDS]
+        """«Мои» (с плашкой «Создать» впереди) и «Встроенные»; скрытый раздел своих карточек не даёт."""
+        mine = [("mine", m) for m in self.page.desk.state["mine"]] if self.shown("mine") else []
+        return [("new", None), *mine, *([("kind", KINDS[k]) for k in KINDS] if self.shown("built") else [])]
+
+    def first(self):
+        """Сколько клеток в первом разделе."""
+        return 1 + (len(self.page.desk.state["mine"]) if self.shown("mine") else 0)
 
     def columns(self):
         return max(2, min(4, self.width() // 300))
 
+    def head(self, group):
+        """Строка заголовка раздела; у второго она под всеми рядами первого."""
+        y = 0.0
+        if group == "built":
+            c = self.columns()
+            y = folds.HEAD + -(-self.first() // c) * (self.HIGH + GAP)
+            if self.hole:                   # ряд первого раздела пустеет плавно
+                y += (-(-(self.first() + 1) // c) - -(-self.first() // c)) * (self.HIGH + GAP) * (1 - self.hole[1])
+        return QRectF(0, y, self.width(), folds.HEAD)
+
     def fit(self):
-        n, c = len(self.items()) + bool(self.hole), self.columns()
-        self.setFixedHeight(-(-n // c) * (self.HIGH + GAP) + 6)
+        c, built = self.columns(), len(KINDS) if self.shown("built") else 0
+        rows = -(-(self.first() + bool(self.hole)) // c) + -(-built // c)
+        self.setFixedHeight(2 * folds.HEAD + rows * (self.HIGH + GAP) + 6)
         self.update()
 
     def resizeEvent(self, _):
@@ -72,7 +94,7 @@ class Gallery(QWidget):
 
     def cell(self, n):
         if self.hole and n >= self.hole[0]:
-            a, b, t = self.seat(n + 1), self.seat(n), self.hole[1]
+            a, b, t = self.seat(n + 1, 1), self.seat(n), self.hole[1]
             return b.translated((a.topLeft() - b.topLeft()) * (1 - t))
         return self.seat(n)
 
@@ -102,10 +124,13 @@ class Gallery(QWidget):
         self.hole = None
         self.fit()
 
-    def seat(self, n):
-        c = self.columns()
+    def seat(self, n, extra=0):
+        """Место клетки; extra — раскладка до удаления, когда в первом разделе было на одну больше."""
+        c, first, top = self.columns(), self.first() + extra, folds.HEAD
         w = (self.width() - (c - 1) * GAP) / c
-        return QRectF(n % c * (w + GAP), n // c * (self.HIGH + GAP), w, self.HIGH)
+        if n >= first:
+            top, n = 2 * folds.HEAD + -(-first // c) * (self.HIGH + GAP), n - first
+        return QRectF(n % c * (w + GAP), top + n // c * (self.HIGH + GAP), w, self.HIGH)
 
     def size_of(self, item):
         sort, one = item
@@ -135,18 +160,34 @@ class Gallery(QWidget):
                 return n, next((k for k, b in self.zones(n, item).items() if b.contains(at)), "")
         return None
 
+    def counts(self):
+        return {"mine": len(self.page.desk.state["mine"]), "built": len(KINDS)}
+
+    def fold_at(self, at):
+        return next((g for g, many in self.counts().items() if many and folds.button(self.head(g), self.shown(g)).contains(at)), "")
+
+    def fold(self, group, on):
+        folds.set_shown(self.page.desk.state, "wid", group, on)
+        self.hot, self.warm, self.phases = None, {}, {}
+        self.fit()
+
     def mouseMoveEvent(self, event):
+        over = self.fold_at(event.position())
+        if over != self.over:
+            self.over = over
+            self.setCursor(Qt.PointingHandCursor if over else Qt.ArrowCursor)
+            self.update()
         hot = self.hit(event.position())
         if hot != self.hot:
             self.hot = hot
             self.sketch.wake()
             self.stir()
-            self.setCursor(Qt.PointingHandCursor if hot else Qt.ArrowCursor)
+            self.setCursor(Qt.PointingHandCursor if hot or self.over else Qt.ArrowCursor)
             self.setToolTip({"add": "Поставить на стол", "gone": "Удалить из своих"}.get(hot[1], "") if hot else "")
             self.update()
 
     def leaveEvent(self, _):
-        self.hot = None
+        self.hot, self.over = None, ""
         self.stir()
         self.update()
 
@@ -185,6 +226,9 @@ class Gallery(QWidget):
             self.update()
 
     def mouseReleaseEvent(self, event):
+        group = self.fold_at(event.position())
+        if group and event.button() == Qt.LeftButton:
+            return self.fold(group, not self.shown(group))
         found = self.hit(event.position())
         if not found or event.button() != Qt.LeftButton:
             return
@@ -237,6 +281,10 @@ class Gallery(QWidget):
 
     def draw(self, p, area):
         look_name, paper, clear, tones = self.page.desk.state["look"], self.page.paper(), self.page.clear_paper(), self.page.desk.tones()
+        for group, many in self.counts().items():
+            row = self.head(group)
+            if row.intersects(QRectF(area)):
+                folds.paint(p, row, group, many, self.shown(group), float(self.over == group))
         for n, item in enumerate(self.items()):
             box = self.cell(n)
             if not box.intersects(QRectF(area)):
@@ -557,6 +605,7 @@ class WidgetPage(FullPage):
             self.desk.rewrite(old, one)
             self.turn("ready")
             return
+        folds.set_shown(self.desk.state, "wid", "mine", True)     # новый не должен родиться в скрытом разделе
         self.desk.state["mine"].insert(0, one)
         del self.desk.state["mine"][40:]
         shelf.save(self.desk.state)
