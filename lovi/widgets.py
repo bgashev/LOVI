@@ -226,6 +226,32 @@ def animate(parent, start, end, ms, on_value, curve=QEasingCurve.OutCubic, done=
     return anim
 
 
+class Knobs:
+    """Ручки тумблеров, нарисованных прямо в списке: каждая доезжает до нового положения, а не прыгает."""
+
+    def __init__(self, owner):
+        self.owner, self.now, self.goal, self.run = owner, {}, {}, {}
+
+    def at(self, key, on):
+        """Где ручка сейчас: 0 — выключено, 1 — включено."""
+        goal = 1.0 if on else 0.0
+        if key not in self.goal or reduced_motion():       # впервые на экране — сразу на месте
+            self.goal[key] = self.now[key] = goal
+        elif self.goal[key] != goal:
+            self.goal[key] = goal
+            if key in self.run:
+                try:
+                    self.run[key].stop()
+                except RuntimeError:                       # уже доиграла и удалена
+                    pass
+            self.run[key] = animate(self.owner, self.now[key], goal, 300, lambda v, k=key: self.put(k, v), QEasingCurve.InOutCubic)
+        return self.now[key]
+
+    def put(self, key, value):
+        self.now[key] = value
+        self.owner.update()
+
+
 _still = None
 
 

@@ -229,6 +229,11 @@ class Typing(unittest.TestCase):
         twice(one, board)
         self.assertEqual(asked, [1])
 
+    def test_doubtful_words_and_capcut(self):
+        for was, want in {"будте": "будьте", "досвидания": "до свидания", "картника": "картинка", "diferent": "different", "helol": "hello", "зделай": "сделай"}.items():
+            self.assertEqual(spell.typo(was), want, was)
+        self.assertIn("capcut", guard.SKIP)
+
     def test_typos(self):
         for word, wanted in (("првиет", "привет"), ("Превет,", "Привет,"), ("зделать", "сделать"), ("незнаю", "не знаю"), ("recieve", "receive"), ("дизаин", "дизайн")):
             self.assertEqual(spell.typo(word), wanted, word)

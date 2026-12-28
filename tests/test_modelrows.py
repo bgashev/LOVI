@@ -60,7 +60,8 @@ class Page(unittest.TestCase):
         self.page.build()
         self.page.show()
         self.rows = self.page.rows
-        spin(.4)
+        self.rows.toggle("photo")                            # набор «Фото» закрыт, пока не нажали
+        spin(.6)
         self.addCleanup(self.page.close)
 
     def forget(self, key):
@@ -137,14 +138,14 @@ class Page(unittest.TestCase):
         self.assertEqual(self.state("d"), "wait")
         spin(5, lambda: self.state("d") == "have")
         self.assertEqual((self.state("c"), self.state("d")), ("have", "have"))
-        self.assertIsNone(self.rows.main())
+        self.assertEqual(self.rows.button("photo")[3], "")   # всё скачано: «Готово», нажимать нечего
 
     def test_stop_all(self):
         self.slow["c"] = .05
-        self.rows.whole()
+        self.click(self.rows.button("photo")[0])
         self.assertEqual((self.state("c"), self.state("d")), ("load", "wait"))
         spin(.2)
-        self.rows.whole()
+        self.click(self.rows.button("photo")[0])
         spin(2, lambda: not self.page.now)
         self.assertEqual((self.state("c"), self.state("d")), ("no", "no"))
 
@@ -161,11 +162,37 @@ class Page(unittest.TestCase):
 
     def test_keyboard(self):
         self.rows.setFocus()
-        for key in (Qt.Key_Down, Qt.Key_Down, Qt.Key_Delete):
+        for key in (Qt.Key_Down, Qt.Key_Down, Qt.Key_Down, Qt.Key_Down, Qt.Key_Delete):
             QTest.keyClick(self.rows, key)
         self.assertEqual(self.rows.ask, "a")
         QTest.keyClick(self.rows, Qt.Key_Escape)
         self.assertEqual(self.rows.ask, "")
+
+    def test_sets_open_and_close(self):
+        box = self.rows.box(self.rows.find("a"))
+        self.rows.toggle("photo")
+        spin(.6)
+        self.assertNotEqual(self.rows.hit(box.center()), ("row", "a"))     # в закрытом наборе строк не нажать
+        self.click(self.rows.button("photo")[0])                          # кнопка набора сама его раскрывает
+        self.assertTrue(self.rows.opened["photo"])
+        spin(5, lambda: self.state("d") == "have")
+        self.rows.grab()
+
+    def test_keep_ready_lives_in_the_ai_set(self):
+        kept = {"on": False}
+        page = models.ModelsPage(lambda: "", None, self.forget, None,
+                                 (lambda: kept["on"], lambda: "подпись", lambda on: kept.update(on=on)))
+        self.addCleanup(page.close)
+        page.resize(620, 900)
+        page.build()
+        page.show()
+        spin(.3)
+        rows = page.rows
+        QTest.mouseClick(rows, Qt.LeftButton, pos=rows.keep_box.center().toPoint())
+        self.assertEqual((kept["on"], rows.keep), (True, (True, "подпись")))
+        spin(.5)
+        self.assertEqual(rows.knobs.at("keep", True), 1.0)
+        rows.grab()
 
 
 if __name__ == "__main__":

@@ -10,7 +10,8 @@ from ..studio import text
 from ..toolparts import painter
 from ..widgets import T
 from . import anim, captions, colour
-from .model import LAYERS, place
+from .playback import cropped
+from .model import BACKS, LAYERS, place
 
 SAFE = {"top": .11, "bottom": .20, "right": .145, "left": .05}       # что закрывают Reels, TikTok и Shorts, в долях кадра
 HEART, SAY, SEND = "M12 20C5 15.500 3 12 3 8.800A4.600 4.600 0 0 1 12 7a4.600 4.600 0 0 1 9 1.800C21 12 19 15.500 12 20z", "M20 11.500a8 7.500 0 0 1-11.500 6.700L4 20l1.300-4.300A8 7.500 0 1 1 20 11.500z", "M20 4L10 14M20 4l-6 16-4-6-6-4z"
@@ -35,10 +36,14 @@ class View(QWidget):
         k = min(self.width() / wide, self.height() / high)
         return QRectF((self.width() - wide * k) / 2, (self.height() - high * k) / 2, wide * k, high * k), k
 
-    def box(self, clip):
+    def box(self, clip, t=None):
         canvas, k = self.canvas()
-        w, h, left, top = place(clip, *self.page.project.size)
+        w, h, left, top = place(clip.posed(self.page.engine.t if t is None else t), *self.page.project.size)
         return QRectF(canvas.x() + left * k, canvas.y() + top * k, w * k, h * k)
+
+    def free(self, clip):
+        """Можно ли брать клип рукой: дорожка не заперта и видна."""
+        return not (self.page.project.locked(clip) or self.page.project.flag(clip.track, "hide"))
 
     # --- рука ---
     def layer_at(self, at):
@@ -46,7 +51,7 @@ class View(QWidget):
         t = self.page.engine.t
         for track in reversed(LAYERS):
             clip = self.page.project.at(track, t)
-            if clip and self.box(clip).adjusted(-3, -3, 3, 3).contains(at):
+            if clip and self.free(clip) and self.box(clip).adjusted(-3, -3, 3, 3).contains(at):
                 return clip
         return None
 
@@ -58,17 +63,18 @@ class View(QWidget):
         at, own = event.position(), self.page.project.get(self.page.ribbon.selected)
         if event.button() != Qt.LeftButton:
             return
-        if own and own.covers(self.page.engine.t) and own.track in LAYERS and self.corner(own).contains(at):
+        if own and own.covers(self.page.engine.t) and own.track in LAYERS and self.free(own) and self.corner(own).contains(at):
             self.page.engine.pause()
             c = self.box(own).center()
-            self.hold = {"mode": "size", "clip": own.id, "far": max(8.0, math.hypot(at.x() - c.x(), at.y() - c.y())), "scale": own.scale, "moved": False}
+            self.hold = {"mode": "size", "clip": own.id, "far": max(8.0, math.hypot(at.x() - c.x(), at.y() - c.y())), "scale": own.pose(self.page.engine.t)["scale"], "moved": False}
             return
         clip = self.layer_at(at)
         if clip is None:
             return self.clicked.emit()
         self.page.engine.pause()
         self.picked.emit(clip.id)
-        self.hold = {"mode": "move", "clip": clip.id, "at": at, "x": clip.x, "y": clip.y, "moved": False}
+        now = clip.pose(self.page.engine.t)
+        self.hold = {"mode": "move", "clip": clip.id, "at": at, "x": now["x"], "y": now["y"], "moved": False}
 
     def mouseMoveEvent(self, event):
         at, hold = event.position(), self.hold
@@ -81,9 +87,10 @@ class View(QWidget):
             return
         canvas, _ = self.canvas()
         hold["moved"] = True
+        t, fps = self.page.engine.t, self.page.project.fps
         if hold["mode"] == "size":
             c = self.box(clip).center()
-            clip.scale = round(max(.05, min(6.0, hold["scale"] * math.hypot(at.x() - c.x(), at.y() - c.y()) / hold["far"])), 3)
+            clip.set_pose(t, "scale", round(max(.05, min(6.0, hold["scale"] * math.hypot(at.x() - c.x(), at.y() - c.y()) / hold["far"])), 3), fps)
         else:
             shift, lines = at - hold["at"], []
             x, y = hold["x"] + shift.x() / canvas.width(), hold["y"] + shift.y() / canvas.height()
@@ -91,7 +98,9 @@ class View(QWidget):
                 x, lines = 0.0, [*lines, "v"]
             if abs(y) < .012:
                 y, lines = 0.0, [*lines, "h"]
-            clip.x, clip.y, self.lines = max(-1.0, min(1.0, x)), max(-1.0, min(1.0, y)), tuple(lines)
+            clip.set_pose(t, "x", max(-1.0, min(1.0, x)), fps)
+            clip.set_pose(t, "y", max(-1.0, min(1.0, y)), fps)
+            self.lines = tuple(lines)
         self.moved.emit()
         self.update()
 
@@ -103,8 +112,9 @@ class View(QWidget):
 
     def wheelEvent(self, event):
         own = self.page.project.get(self.page.ribbon.selected)
-        if own and own.kind != "audio" and own.covers(self.page.engine.t) and event.modifiers() & Qt.ControlModifier:
-            own.scale = round(max(.05, min(6.0, own.scale * 1.0012 ** event.angleDelta().y())), 3)
+        if own and own.kind != "audio" and own.covers(self.page.engine.t) and self.free(own) and event.modifiers() & Qt.ControlModifier:
+            t = self.page.engine.t
+            own.set_pose(t, "scale", round(max(.05, min(6.0, own.pose(t)["scale"] * 1.0012 ** event.angleDelta().y())), 3), self.page.project.fps)
             self.moved.emit()
             self.placed.emit()
 
@@ -119,14 +129,14 @@ class View(QWidget):
         r = self.radius if canvas.width() > self.width() - 4 or canvas.height() > self.height() - 4 else 14
         shape.addRoundedRect(canvas, r, r)
         p.setClipPath(shape)
-        p.fillRect(canvas, QColor("#000000"))
+        p.fillRect(canvas, QColor(BACKS[self.page.project.back]))
         t, total = engine.t, project.duration()
         if total and t >= total - 1e-6:
             t = total - 1 / 60
         side = round(max(canvas.width(), canvas.height()) * self.devicePixelRatioF())
         for track in ("main", *LAYERS):
             clip = project.at(track, t)
-            if not clip:
+            if not clip or project.flag(track, "hide"):
                 continue
             image = engine.ready(clip, side)
             if image.isNull():
@@ -135,7 +145,9 @@ class View(QWidget):
             passed = anim.joined(clip, t)
             if passed < 1:
                 passed = self.under(p, project, engine, clip, canvas, side, passed)
-            anim.enter(p, canvas, self.box(clip), image, clip, came, stays, passed)
+            p.setOpacity(clip.pose(t)["opacity"])
+            anim.enter(p, canvas, self.box(clip, t), image, clip, came, stays, passed)
+            p.setOpacity(1)
         captions.paint(p, canvas, project, t)
         if not project.clips:
             text(p, canvas, "Здесь будет твой ролик", 14, "#8D857B", 600)
@@ -143,7 +155,7 @@ class View(QWidget):
             self.paint_guides(p, canvas)
         own = project.get(self.page.ribbon.selected)
         p.setClipping(False)
-        if own and own.track in LAYERS and own.covers(t) and not engine.playing:
+        if own and own.track in LAYERS and own.covers(t) and self.free(own) and not engine.playing:
             box = self.box(own)
             p.setBrush(Qt.NoBrush)
             p.setPen(QPen(QColor(T["ac"]), 2))
@@ -173,13 +185,15 @@ class View(QWidget):
                 image = thumbs[max(0, min(len(thumbs) - 1, int((before.src + before.dur * before.speed) / max(.1, before.length) * len(thumbs) - .5)))]
             if before.rotate:
                 image = image.transformed(QTransform().rotate(before.rotate))
-            image = colour.apply(image.mirrored(True, False) if before.mirror else image, before)
-        p.drawImage(self.box(before), image)
+            image = colour.apply(cropped(image.mirrored(True, False) if before.mirror else image, before), before)
+        p.setOpacity(before.pose(before.end)["opacity"])
+        p.drawImage(self.box(before, before.end), image)
+        p.setOpacity(1)
         return passed
 
     def paint_guides(self, p, c):
         w, h = c.width(), c.height()
-        if self.page.project.fmt != "9:16":
+        if self.page.project.size[0] * 16 != self.page.project.size[1] * 9:
             p.setBrush(Qt.NoBrush)
             p.setPen(QPen(QColor(255, 255, 255, 170), 1, Qt.DashLine))
             return p.drawRect(c.adjusted(w * .05, h * .05, -w * .05, -h * .05))

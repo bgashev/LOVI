@@ -862,7 +862,7 @@ class Page(unittest.TestCase):
         grid = page.body_.findChildren(looks.Wilds)[1]
         grid.mouseMoveEvent(QMouseEvent(QMouseEvent.MouseMove, grid.cell(2).center(), grid.cell(2).center(), Qt.NoButton, Qt.NoButton, Qt.NoModifier))
         QTest.mouseClick(grid, Qt.LeftButton, Qt.NoModifier, grid.cell(2).center().toPoint())
-        self.assertEqual(page.dock.state["wild"], "lens")
+        self.assertEqual(page.dock.state["wild"], grid.names[2])
         spin(.3)
         page.turn("move")
         self.assertFalse(page.looks.isVisible())

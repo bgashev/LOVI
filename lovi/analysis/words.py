@@ -11,7 +11,7 @@ import tempfile
 import textwrap
 from pathlib import Path
 
-import numpy as np
+from ..lazynp import np
 
 from .. import convert
 from ..llm import hear

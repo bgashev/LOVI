@@ -441,7 +441,8 @@ class Life(QObject):
             dock.wake(self.host)
         if "widgets" in parts or "pet" in parts:
             from .widget import desk
-            desk.wake(self.host)
+            table = lambda: desk.wake(self.host, gently=True)
+            QTimer.singleShot(800, self.host, table) if "dock" in parts else table()       # после Dock, не вместе
         if "hotkey" in parts:
             from .hotkey import service as hotkey
             hotkey.wake(self.host)

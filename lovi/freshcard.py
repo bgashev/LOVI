@@ -1,9 +1,12 @@
-"""Карточка версии в «Свежести»: крупный номер слева, справа круглая кнопка с кольцом хода."""
+"""Карточка версии в «Свежести»: крупный номер слева, справа круглая кнопка с кольцом хода.
+
+Ничего не переключается рывком: цвет, кольцо, значок, строка под номером, свет и отклик на мышь доезжают из того
+положения, где были, в любое новое — даже если оно сменилось на полпути."""
 import math
 import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPainterPath, QPen, QRadialGradient
+from PySide6.QtGui import QColor, QFontMetricsF, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
 from PySide6.QtWidgets import QAbstractButton
 
 from .brand import NAME
@@ -17,10 +20,23 @@ BUTTON = {"offer": "Скачать обновление", "load": "Качаю…
 HEADS = {"offer": "Вышла", "load": "Качаю обновление", "ready": "Всё скачано",
          "install": "Перезапускаюсь", "error": "Не получилось"}
 ROLL, PROUD = .9, 2.4       # сколько крутятся цифры и сколько держится зелёная галочка
+SWAP = .42                  # за сколько сменяются значок и строка
+HOME = QPointF(WIDE - 56, LOW / 2)      # где лежит свет, когда мыши на карточке нет
 
 
 def out(t):
     return 1 - (1 - max(0.0, min(1.0, t))) ** 4
+
+
+def mix(a, b, t):
+    a, b = QColor(a), QColor(b)
+    return QColor(*(round(x + (y - x) * t) for x, y in zip((a.red(), a.green(), a.blue()), (b.red(), b.green(), b.blue()))))
+
+
+def thin(colour, alpha):
+    colour = QColor(colour)
+    colour.setAlpha(max(0, min(255, round(alpha))))
+    return colour
 
 
 class VersionCard(QAbstractButton):
@@ -31,7 +47,15 @@ class VersionCard(QAbstractButton):
         self.shown = 0.0            # кольцо догоняет загрузку плавно
         self.number, self.was = current, current
         self.rolled = self.proud = -10.0
-        self.light = QPointF(WIDE - 50, 36)
+        self.light = QPointF(HOME)
+        self.near = QPointF(HOME)   # куда свет едет
+        # то, что видно сейчас и доезжает до нужного
+        self.hover = self.press = self.ok = self.calm = self.bad = self.wave = 0.0
+        self.spin, self.speed = 0.0, 0.0                  # поворот стрелки и его скорость, градусы
+        self.start, self.span, self.ring = 90.0, 0.0, 0.0  # кольцо: начало, длина, видимость
+        self.faces = [("check", -10.0), ("check", -10.0)]  # значок до и значок сейчас: (какой, когда пришёл)
+        self.lines = None                                  # строка до и сейчас: [(что это, текст), когда сменилась]
+        self.ticked = time.monotonic()
         self.setFixedSize(WIDE, LOW)
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.TabFocus)
@@ -55,8 +79,7 @@ class VersionCard(QAbstractButton):
         self.note, self.busy = note, busy
         if not self.stage:
             self.name_it()
-        self.animate_frames()
-        self.update()
+        self.wake()
 
     def offer(self, stage, version, note="", progress=0.0):
         if stage == "load" and self.stage != "load":
@@ -66,14 +89,97 @@ class VersionCard(QAbstractButton):
         self.roll(version or self.current)
         self.setEnabled(stage not in ("load", "install"))
         self.name_it()
-        self.animate_frames()
-        self.update()
+        self.wake()
 
     def roll(self, number):
         if number != self.number:
             self.was, self.number, self.rolled = self.number, number, time.monotonic()
 
-    def moving(self):
+    # --- движение ---
+    def fresh(self, now):
+        return not self.stage and not self.busy and now - self.proud < PROUD
+
+    def sign(self, now):
+        if self.stage in ("offer", "load"):
+            return "down"
+        if self.fresh(now) or self.stage == "ready":
+            return "done"
+        return "check"
+
+    def goals(self, now):
+        """Куда всё должно приехать: {имя: значение}."""
+        hover = float(self.underMouse() and self.isEnabled())
+        ringed = self.busy or self.stage in ("load", "ready", "install") or self.fresh(now)
+        quiet = not self.stage and not self.busy
+        return {"hover": hover, "press": float(self.isDown()), "ring": float(ringed),
+                "ok": float(self.fresh(now)),                                                  # кнопка зелёная, пока горит галочка
+                "calm": float(self.fresh(now) or (quiet and self.note.endswith("самая свежая"))),   # точка — пока ответ в силе
+                "bad": float(self.stage == "error"), "wave": float(self.stage == "offer")}
+
+    def settle(self, dt):
+        """Один шаг к цели. True — ещё не доехали."""
+        now, still = time.monotonic(), reduced_motion()
+        k = 1.0 if still else 1 - math.exp(-dt * 12)
+        moving = False
+        for name, goal in self.goals(now).items():
+            have = getattr(self, name)
+            left = goal - have
+            setattr(self, name, goal if abs(left) < .004 else have + left * k)
+            moving |= abs(left) >= .004
+        gap = self.near - self.light
+        if gap.manhattanLength() > .5:
+            self.light += gap * (1.0 if still else 1 - math.exp(-dt * 9))
+            moving = True
+        else:
+            self.light = QPointF(self.near)
+        self.shown += (self.progress - self.shown) * k
+        moving |= abs(self.progress - self.shown) > .002
+
+        want = 440.0 if self.busy and not still else 0.0                  # стрелка разгоняется и докручивает до конца
+        self.speed += (want - self.speed) * (1.0 if still else 1 - math.exp(-dt * 6))
+        if self.busy:
+            self.spin = (self.spin + self.speed * dt) % 360
+        else:
+            self.speed = 0.0
+            rest = 0.0 if self.spin == 0 else 360.0
+            left = rest - self.spin
+            self.spin = 0.0 if abs(left) < 1 or still else self.spin + left * (1 - math.exp(-dt * 7))
+            moving |= self.spin != 0
+
+        if self.busy:                                                     # дуга бежит, дышит и потом дорастает в кольцо
+            if not still:
+                self.start = (self.start - 330 * dt) % 360
+            self.span += (70 + 50 * math.sin(now * 4) - self.span) * k
+        elif self.stage in ("load", "ready", "install") or self.fresh(now):
+            share = max(0.0, min(1.0, self.shown)) if self.stage == "load" else 1.0
+            turn = (90 - self.start + 180) % 360 - 180 if self.stage else 0.0
+            self.start = (self.start + turn * k) % 360
+            self.span += (360 * share - self.span) * k
+            moving |= abs(360 * share - self.span) > .5
+        elif self.ring == 0:
+            self.start, self.span = 90.0, 0.0
+
+        sign = self.sign(now)
+        if sign != self.faces[1][0]:
+            self.faces = [self.faces[1], (sign, now)]
+        self.note_line(now)
+        moving |= now - self.faces[1][1] < SWAP or now - self.lines[1][2] < SWAP
+        return moving
+
+    def note_line(self, now):
+        """Строка под номером: новая выезжает снизу, прежняя тает. Проценты загрузки меняются на месте."""
+        kind, words = (self.stage, self.busy), self.words()
+        if not self.stage:
+            kind = (self.stage, self.busy, words)
+        if self.lines is None:
+            self.lines = [(kind, words, -10.0), (kind, words, -10.0)]
+        elif kind != self.lines[1][0]:
+            self.lines = [self.lines[1], (kind, words, now)]
+        else:
+            self.lines[1] = (kind, words, self.lines[1][2])
+
+    def lively(self):
+        """То, что движется само по себе, без цели."""
         now = time.monotonic()
         if self.busy or self.stage in ("load", "install"):
             return True
@@ -82,27 +188,71 @@ class VersionCard(QAbstractButton):
         return self.stage == "offer" or now - self.rolled < ROLL + .4 or now - self.proud < PROUD
 
     def tick(self):
-        self.shown += (self.progress - self.shown) * .0917
+        now = time.monotonic()
+        dt, self.ticked = min(.05, now - self.ticked), now
+        moving = self.settle(dt)
         self.update()
-        if not self.moving():
+        if not moving and not self.lively():
             self.frames.stop()
 
-    def animate_frames(self):
-        if self.isVisible() and self.moving():
+    def wake(self):
+        if not self.isVisible():
+            self.rest()
+        elif not self.frames.isActive():
+            self.ticked = time.monotonic()
+            self.note_line(self.ticked)
             self.frames.start(16)
-        else:
-            self.frames.stop()
+        self.update()
+
+    def rest(self):
+        """Невидимая карточка встаёт в конечное положение сразу."""
+        now = time.monotonic()
+        for name, goal in self.goals(now).items():
+            setattr(self, name, goal)
+        self.light, self.near, self.shown = QPointF(HOME), QPointF(HOME), self.progress
+        self.spin = self.speed = 0.0
+        if self.stage in ("load", "ready", "install") or self.fresh(now):
+            self.start, self.span = 90.0, 360 * (self.progress if self.stage == "load" else 1.0)
+        self.faces = [(self.sign(now), -10.0), (self.sign(now), -10.0)]
+        self.lines = None
+        self.note_line(now)
 
     def showEvent(self, _):
-        self.animate_frames()
+        self.rest()
+        self.wake()
 
     def hideEvent(self, _):
         self.frames.stop()
 
+    def enterEvent(self, event):
+        self.wake()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self.near = QPointF(HOME)
+        self.wake()
+        super().leaveEvent(event)
+
     def mouseMoveEvent(self, event):
-        self.light = event.position()
-        self.update()
+        self.near = event.position()
+        self.wake()
         super().mouseMoveEvent(event)
+
+    def mousePressEvent(self, event):
+        super().mousePressEvent(event)
+        self.wake()
+
+    def mouseReleaseEvent(self, event):
+        super().mouseReleaseEvent(event)
+        self.wake()
+
+    def keyPressEvent(self, event):
+        super().keyPressEvent(event)
+        self.wake()
+
+    def keyReleaseEvent(self, event):
+        super().keyReleaseEvent(event)
+        self.wake()
 
     def words(self):
         """Строка под номером."""
@@ -120,27 +270,33 @@ class VersionCard(QAbstractButton):
         return said[:1].upper() + said[1:]
 
     # --- рисование ---
+    def tone(self):
+        """Цвет кнопки и точки: фирменный, зелёный, когда свежо, красный при ошибке."""
+        return mix(mix(T["ac"], T["ok"], self.ok), T["bad"], self.bad)
+
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
         now = time.monotonic()
+        if self.lines is None:
+            self.note_line(now)
         body = QRectF(self.rect()).adjusted(1, 1, -1, -1)
         shape = QPainterPath()
         shape.addRoundedRect(body, 28, 28)
         p.fillPath(shape, QColor(T["card"]))
-        spot = self.light if self.underMouse() else QPointF(body.right() - 56, body.center().y())
-        shine = QRadialGradient(spot, 190)
-        for at, alpha in ((0, 34), (1, 0)):
-            tint = QColor(T["ac"])
-            tint.setAlpha(alpha)
-            shine.setColorAt(at, tint)
+        orb = QRectF(body.right() - 88, body.center().y() - 34, 68, 68)
+        shine = QRadialGradient(self.light, 190)
+        shine.setColorAt(0, thin(self.tone(), 30 + 16 * self.hover))
+        shine.setColorAt(1, thin(self.tone(), 0))
         p.fillPath(shape, shine)
-        p.setPen(QPen(QColor(T["fg"] if self.hasFocus() else T["soft"]), 1))
+        edge = QLinearGradient(body.topLeft(), body.bottomLeft())      # свет сверху: кромка объёмнее
+        top = QColor(T["fg"] if self.hasFocus() else T["soft"])
+        edge.setColorAt(0, mix(top, self.tone(), .22 * self.hover))
+        edge.setColorAt(1, QColor(T["fg"]) if self.hasFocus() else thin(T["soft"], 140))
+        p.setPen(QPen(edge, 1))
         p.setBrush(Qt.NoBrush)
         p.drawPath(shape)
 
-        fresh = not self.stage and not self.busy and now - self.proud < PROUD
-        orb = QRectF(body.right() - 88, body.center().y() - 34, 68, 68)
         caps = font(10)
         caps.setLetterSpacing(caps.SpacingType.AbsoluteSpacing, 1.6)
         p.setFont(caps)
@@ -148,16 +304,18 @@ class VersionCard(QAbstractButton):
         p.drawText(QPointF(24, 27), NAME.upper())
         self.paint_number(p, now)
 
-        quiet = not self.stage and not self.busy
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["ok"] if quiet and self.note.endswith("самая свежая") else
-                          T["bad"] if self.stage == "error" else T["ac"]))
+        p.setBrush(mix(mix(T["ac"], T["ok"], self.calm), T["bad"], self.bad))
         p.drawEllipse(QPointF(28, 98), 3.5, 3.5)
         p.setFont(font(12, False))
-        p.setPen(QColor(T["mu"]))
-        p.drawText(QPointF(39, 102), QFontMetricsF(p.font()).elidedText(
-            self.words(), Qt.ElideRight, orb.left() - 50))
-        self.paint_orb(p, orb, now, fresh)
+        t = 1.0 if reduced_motion() else out((now - self.lines[1][2]) / SWAP)
+        for (_, words, _), seen, lift in ((self.lines[0], 1 - t, -9 * t), (self.lines[1], t, 9 * (1 - t))):
+            if seen > .01:
+                p.setOpacity(seen)
+                p.setPen(QColor(T["mu"]))
+                p.drawText(QPointF(39, 102 + lift), QFontMetricsF(p.font()).elidedText(words, Qt.ElideRight, orb.left() - 50))
+        p.setOpacity(1)
+        self.paint_orb(p, orb, now)
 
     def paint_number(self, p, now):
         """Номер версии: меняющиеся цифры прокручиваются, как на счётчике."""
@@ -181,59 +339,64 @@ class VersionCard(QAbstractButton):
             x += wide
         p.restore()
 
-    def paint_orb(self, p, orb, now, fresh):
-        accent = QColor(T["ok"] if fresh else T["ac"])
+    def paint_orb(self, p, orb, now):
+        accent = self.tone()
+        core = orb.adjusted(8, 8, -8, -8)
+        grow = 1.6 * self.hover * (1 - self.press) - 2.5 * self.press
+        core = core.adjusted(-grow, -grow, grow, grow)
+
+        halo = QRadialGradient(orb.center(), 50 + 6 * self.hover)      # мягкое свечение под кнопкой
+        halo.setColorAt(.45, thin(accent, 46 + 40 * self.hover))
+        halo.setColorAt(1, thin(accent, 0))
+        p.setPen(Qt.NoPen)
+        p.setBrush(halo)
+        p.drawEllipse(orb.center(), 56, 56)
+
+        ring = orb.adjusted(2, 2, -2, -2)
         p.setBrush(Qt.NoBrush)
         p.setPen(QPen(QColor(T["soft"]), 2))
-        p.drawEllipse(orb.adjusted(2, 2, -2, -2))
-        p.setPen(QPen(accent, 2.6, Qt.SolidLine, Qt.RoundCap))
-        ring = orb.adjusted(2, 2, -2, -2)
-        if self.busy:                       # дуга бежит по кругу и дышит
-            span = 70 + 50 * math.sin(now * 4)
-            p.drawArc(ring, int(-now * 330 % 360 * 16), int(-span * 16))
-        elif self.stage in ("load", "ready", "install"):
-            share = self.shown if self.stage == "load" else 1.0
-            p.drawArc(ring, 90 * 16, int(-360 * 16 * min(1.0, share)))
-        elif fresh:
-            share = 1.0 if reduced_motion() else out((now - self.proud) / .6)
-            p.drawArc(ring, 90 * 16, int(-360 * 16 * share))
+        p.drawEllipse(ring)
+        if self.ring > .01 and self.span > .5:
+            p.setPen(QPen(thin(accent, 255 * self.ring), 2.6, Qt.SolidLine, Qt.RoundCap))
+            p.drawArc(ring, int(self.start * 16), int(-min(360.0, self.span) * 16))
 
-        core = orb.adjusted(8, 8, -8, -8)
         p.setPen(Qt.NoPen)
-        if self.stage == "offer" and not reduced_motion():     # волна: есть что скачать
-            wave = now % 1.6 / 1.6
-            halo = QColor(accent)
-            halo.setAlpha(int(110 * (1 - wave)))
-            p.setBrush(halo)
-            p.drawEllipse(core.adjusted(-12 * wave, -12 * wave, 12 * wave, 12 * wave))
-        if self.isDown():
-            core = core.adjusted(2.5, 2.5, -2.5, -2.5)
-        elif self.underMouse() and self.isEnabled():
-            core = core.adjusted(-1.5, -1.5, 1.5, 1.5)
-        p.setBrush(accent)
+        if self.wave > .01 and not reduced_motion():     # волна: есть что скачать
+            run = now % 1.6 / 1.6
+            p.setBrush(thin(accent, 110 * (1 - run) * self.wave))
+            p.drawEllipse(core.adjusted(-12 * run, -12 * run, 12 * run, 12 * run))
+        face = QLinearGradient(core.topLeft(), core.bottomLeft())
+        face.setColorAt(0, mix(accent, "#FFFFFF", .16 + .08 * self.hover))
+        face.setColorAt(1, accent)
+        p.setBrush(face)
         p.drawEllipse(core)
-        self.paint_sign(p, orb.center(), now, fresh)
 
-    def paint_sign(self, p, centre, now, fresh):
-        """Значок в круге: проверить, галочка, скачать или повторить."""
+        t = 1.0 if reduced_motion() else out((now - self.faces[1][1]) / SWAP)
+        for (name, _), seen, size, turn in ((self.faces[0], 1 - t, 1 - .45 * t, 70 * t), (self.faces[1], t, .55 + .45 * t, -70 * (1 - t))):
+            if seen > .01:
+                self.paint_sign(p, orb.center(), now, name, seen, size, turn)
+        p.setOpacity(1)
+
+    def paint_sign(self, p, centre, now, name, seen, size, turn):
+        """Значок в круге: проверить, галочка или скачать."""
         p.save()
+        p.setOpacity(seen)
         p.translate(centre)
+        p.scale(size, size)
+        p.rotate(turn)
         p.setPen(QPen(QColor(T["on"]), 2.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         p.setBrush(Qt.NoBrush)
-        if self.stage in ("offer", "load"):
+        if name == "down":
             if self.stage == "load" and not reduced_motion():     # стрелка падает снова и снова
                 step = now % 1.1 / 1.1
                 p.translate(0, -6 + 11 * step * step)
-                p.setOpacity(min(1.0, step / .35, (1 - step) / .3))
+                p.setOpacity(seen * max(0.0, min(1.0, step / .35, (1 - step) / .3)))
             p.drawLine(QPointF(0, -9), QPointF(0, 8))
             p.drawPolyline([QPointF(-7, 1), QPointF(0, 8), QPointF(7, 1)])
-        elif fresh or self.stage == "ready":
+        elif name == "done":
             p.drawPolyline([QPointF(-9, 0), QPointF(-3, 6), QPointF(9, -7)])
         else:
-            if self.busy:
-                p.rotate(now * 440 % 360)
-            elif self.underMouse():
-                p.rotate(60)
+            p.rotate(self.spin + 60 * self.hover)
             round_ = QRectF(-9, -9, 18, 18)
             arrow = QPainterPath()
             arrow.arcMoveTo(round_, 0)

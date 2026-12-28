@@ -161,6 +161,19 @@ class Remote(unittest.TestCase):
     def wait(self, seconds):
         QTest.qWait(int(seconds * 1000))
 
+    def test_sleep_and_shutdown_are_told_at_once(self):
+        self.work.hello()                                     # «Работа» уже знает о «Доме»
+        power = service.Power(self.work)
+        power.heard(0x218, 4)                                 # сон
+        self.assertTrue(self.server.rows[self.work.ident]["off"])
+        power.heard(0x218, 0x12)                              # проснулись
+        self.assertFalse(self.work.dozing)
+        self.work.hello()
+        power.heard(0x16, 1)                                  # выключают компьютер
+        self.assertTrue(self.server.rows[self.work.ident]["off"])
+        self.home.hello()
+        self.assertFalse(self.home.devices[self.work.ident].mail_on)
+
     # --- PIN ---
     def test_nothing_without_pin(self):
         self.assertEqual((self.home.line.live, self.work.line.live), (False, False))       # ни одного соединения

@@ -9,9 +9,9 @@ import struct
 import zipfile
 from collections import OrderedDict
 
-import numpy as np
+from ..lazynp import np
 
-DTYPES = {"FloatStorage": np.float32, "HalfStorage": np.float16}
+DTYPES = {"FloatStorage": "float32", "HalfStorage": "float16"}
 
 
 class _Weights(pickle.Unpickler):

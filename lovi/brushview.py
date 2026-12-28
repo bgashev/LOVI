@@ -1,5 +1,5 @@
 """Холст кисти: результат на фоне, бледный «призрак» стёртого, зум колесом и кружок кисти."""
-import numpy
+from .lazynp import np as numpy
 from PIL import Image, ImageOps
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QPainterPath, QPen, QPixmap

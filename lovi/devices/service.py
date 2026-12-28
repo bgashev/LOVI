@@ -14,7 +14,7 @@ import threading
 import time
 from collections import deque
 
-from PySide6.QtCore import QObject, QTimer, QUrl, Signal
+from PySide6.QtCore import QAbstractNativeEventFilter, QObject, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 
 from .. import __version__, nearby, store
@@ -86,6 +86,29 @@ def tell_apart(devices):
         seen[d.name] = seen.get(d.name, 0) + 1
         if seen[d.name] > 1:
             d.name = f"{d.name} {seen[d.name]}"
+
+
+class Power(QAbstractNativeEventFilter):
+    """Windows: сон, пробуждение и выключение. Без этого выключенный компьютер ещё два часа числился «в сети»."""
+
+    def __init__(self, service):
+        super().__init__()
+        self.service = service
+
+    def nativeEventFilter(self, kind, message):
+        if bytes(kind) == b"windows_generic_MSG":
+            from ctypes import wintypes
+            one = wintypes.MSG.from_address(int(message))
+            if one.message in (0x16, 0x218):
+                self.heard(one.message, one.wParam or 0)
+        return False, 0
+
+    def heard(self, message, what):
+        ending, power = message == 0x16, message == 0x218        # WM_ENDSESSION, WM_POWERBROADCAST
+        if power and what == 4 or ending and what:               # засыпаем или выключаемся
+            self.service.asleep()
+        elif power and what in (7, 0x12) or ending:              # проснулись или выключение отменили
+            self.service.awake()
 
 
 class Device:
@@ -198,6 +221,12 @@ class Service(QObject):
         self.gate, self.key, self.key_at = "", "", 0.0       # след ключа с сервера; сам ключ даёт только верный PIN
         self.asked_at = -1e9
         self.past, self.torrents = self.recall()
+        self.dozing, self.retries = False, 0
+        if sys.platform == "win32":
+            self.power = Power(self)
+            app = QGuiApplication.instance()
+            app.installNativeEventFilter(self.power)
+            app.commitDataRequest.connect(lambda _: self.asleep())      # выключают компьютер
 
     # --- кто я --------------------------------------------------------------------
     @property
@@ -248,7 +277,7 @@ class Service(QObject):
             self.hello()
 
     def hello(self):
-        if self.over or self.busy or not session.signed_in():
+        if self.over or self.dozing or self.busy or not session.signed_in():
             if not session.signed_in():
                 self.forget_all()
             return
@@ -265,7 +294,13 @@ class Service(QObject):
         self.busy = False
         self.asked_at = time.monotonic()
         if error or not isinstance(answer, dict) or not answer.get("secret"):
+            if self.retries:                        # после сна сети ещё нет: переспросить
+                self.retries -= 1
+                QTimer.singleShot(30_000, self, self.hello)
             return
+        self.retries = 0
+        if self.dozing:                             # ответ опоздал: уже засыпаем
+            return self.gone()
         if self.seal is None or self.seal.secret != answer["secret"]:
             self.seal = Seal(answer["secret"])
             self.seal.secret = answer["secret"]
@@ -915,20 +950,46 @@ class Service(QObject):
         self.paper = Note(text, self.host)
         self.paper.appear()
 
+    def gone(self):
+        """Одна строка на сервере: этот компьютер выключается. Ждём недолго, чтобы успеть до отключения."""
+        if not (self.others() and session.signed_in()):
+            return
+
+        def tell():
+            try:
+                api.call("POST", "/rest/v1/rpc/lovi_bye", {"p_id": self.ident}, session.token())
+            except api.Failure:
+                pass
+        last = threading.Thread(target=tell, daemon=True)
+        last.start()
+        last.join(1.5)
+
+    def asleep(self):
+        """Система засыпает или выключается: сказать сейчас, потом будет некогда."""
+        if self.over or self.dozing:
+            return
+        self.dozing = True
+        self.say({"t": "bye", "sleep": True})
+        self.gone()
+        for timer in (self.round, self.pulse, self.look):
+            timer.stop()
+        if self.line.socket is not None:
+            self.line.socket.flush()
+
+    def awake(self):
+        if self.over or not self.dozing:
+            return
+        self.dozing, self.retries = False, 4
+        self.pulse.start()
+        self.round.start(ALONE)
+        QTimer.singleShot(8000, self, self.hello)          # сети после сна нужно время
+
     def shutdown(self):
         if self.over:
             return
         self.say({"t": "bye", **({"again": True} if self.renewing else {})})
         self.over = True
-        if self.others() and session.signed_in():       # одна строка: этот компьютер выключается
-            def gone():
-                try:
-                    api.call("POST", "/rest/v1/rpc/lovi_bye", {"p_id": self.ident}, session.token())
-                except api.Failure:
-                    pass
-            last = threading.Thread(target=gone, daemon=True)
-            last.start()
-            last.join(1.5)
+        self.gone()
         for timer in (self.round, self.pulse, self.look):
             timer.stop()
         if self.line.socket is not None:

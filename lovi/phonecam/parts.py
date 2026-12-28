@@ -1,4 +1,7 @@
 """Детали «Видоискателя»: картинка на карточке, зум поверх неё, экран ожидания и кнопка записи."""
+import math
+import time
+
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QVBoxLayout, QWidget
@@ -12,7 +15,7 @@ from ..toolparts import painter
 from ..touchpad.page import Code
 from ..typeface import DISPLAY
 from ..viewers.sheet import pill
-from ..widgets import T
+from ..widgets import T, reduced_motion
 
 ZOOMS = (.5, 1.0, 2.0, 5.0)
 FRAMES = {1: 9 / 16, 2: 1.0}  # рамка для будущей обрезки: 9:16 и квадрат
@@ -255,7 +258,61 @@ class View(QWidget):
         self.chip, self.recording, self.grid, self.frame = "", "", False, 0
         self.waiting = Waiting(self, answer, power, guide)
         self.zoom = ZoomBar(self)
+        self.stale, self.veil, self.soft = False, 0.0, None     # картинка пропала: насколько размыта и чем
+        self.gone, self.stepped = False, 0.0                    # телефон ушёл совсем: предлагаем код заново
+        self.back = pill("Показать QR-код", lambda: self.waiting.reconnect(), "go")
+        self.back.setParent(self)
+        self.back.hide()
         self.setAccessibleName("Картинка с телефона")
+
+    def fade(self, stale, gone=False):
+        """Плавно размыть кадр, когда телефон замолчал, и так же плавно вернуть."""
+        now = time.monotonic()
+        dt, self.stepped = min(.05, now - self.stepped) if now - self.stepped < .2 else .016, now
+        self.stale, self.gone = stale, gone
+        goal = float(stale)
+        if self.veil == goal:
+            return
+        self.veil = goal if reduced_motion() or abs(goal - self.veil) < .01 else self.veil + (goal - self.veil) * min(1.0, dt * 7)
+        self.back.setVisible(gone and self.veil > .6)
+        self.update()
+
+    def blurred(self):
+        """Размытая копия последнего кадра: сжали в мелкую и растянули обратно."""
+        if self.soft is None or self.soft[0] is not self.image:
+            small = self.image
+            for side in (240, 72, 28):
+                small = small.scaled(side, side, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            self.soft = self.image, small.scaled(112, 112, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        return self.soft[1]
+
+    def silent(self, p, box):
+        """Плашка «Камера не отвечает»: выплывает вместе с размытием."""
+        t = self.veil * self.veil * (3 - 2 * self.veil)
+        p.setOpacity(t)
+        p.fillRect(box, QColor(12, 11, 10, 110))
+        title, note = "Камера не отвечает", "Ждём подключения"
+        wide = max(QFontMetrics(font(14)).horizontalAdvance(title), QFontMetrics(font(12, False)).horizontalAdvance(note)) + 88
+        plate = QRectF(box.center().x() - wide / 2, box.center().y() - 32 + (1 - t) * 12, wide, 64)
+        p.setPen(QPen(QColor(255, 255, 255, 40), 1))
+        p.setBrush(QColor(22, 20, 19, 178))
+        p.drawRoundedRect(plate, 32, 32)
+        beat = .5 if reduced_motion() else .5 + .5 * math.sin(time.monotonic() * 3.4)
+        dot = QPointF(plate.left() + 33, plate.center().y())
+        ink = QColor(T["ac"])
+        ink.setAlpha(round(70 * (1 - beat)))
+        p.setPen(Qt.NoPen)
+        p.setBrush(ink)
+        p.drawEllipse(dot, 7 + 7 * beat, 7 + 7 * beat)
+        p.setBrush(QColor(T["ac"]))
+        p.drawEllipse(dot, 5, 5)
+        p.setFont(font(14))
+        p.setPen(QColor("#FFFFFF"))
+        p.drawText(QRectF(plate.left() + 58, plate.top() + 13, wide - 70, 20), Qt.AlignVCenter, title)
+        p.setFont(font(12, False))
+        p.setPen(QColor(255, 255, 255, 170))
+        p.drawText(QRectF(plate.left() + 58, plate.top() + 33, wide - 70, 18), Qt.AlignVCenter, note)
+        p.setOpacity(1.0)
 
     def inner(self):
         return QRectF(self.rect()).adjusted(EDGE + 8, EDGE + 8, -EDGE - 8, -EDGE - 8)
@@ -265,6 +322,8 @@ class View(QWidget):
         box = self.inner()
         self.zoom.move(round(box.center().x() - self.zoom.width() / 2),
                        round(box.bottom() - self.zoom.height() - 14))
+        self.back.adjustSize()
+        self.back.move(round(box.center().x() - self.back.width() / 2), round(box.center().y() + 50))
 
     def resizeEvent(self, _):
         self.place()
@@ -293,6 +352,11 @@ class View(QWidget):
                 p.setBrush(colour)
                 radius = 36 * (1 + (k - 1) * min(1.0, self.level * 2.5))
                 p.drawEllipse(box.center(), radius, radius)
+        if self.veil > 0 and self.image is not None and not self.sound_only:
+            p.setOpacity(self.veil)
+            p.drawImage(fit(self.image, box), self.blurred())
+            p.setOpacity(1.0)
+            self.silent(p, box)
         p.restore()
         if self.chip:
             self.badge(p, box.left() + 14, box.top() + 14, self.chip, "ok")

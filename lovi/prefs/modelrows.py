@@ -1,4 +1,5 @@
-"""Список моделей «Строки»: сама строка — полоса загрузки, одна круглая кнопка меняется по ходу дела,
+"""Модели «По задачам»: три набора — LOVI AI, Фото, Звук. Набор раскрывается по нажатию и качается одной кнопкой.
+Внутри строки: сама строка — полоса загрузки, одна круглая кнопка меняется по ходу дела,
 «Точно удалить?» спрашиваем прямо в строке, а удалённая строка рассыпается в пыль."""
 import math
 import time
@@ -13,11 +14,17 @@ from ..hotkey import art
 from ..studio import face, rounded, text
 from ..toolparts import blend
 from ..voiceparts import cool
-from ..widgets import T, reduced_motion
+from ..widgets import Knobs, T, reduced_motion
+from .kit import glass_switch
 
 LEFT = Qt.AlignLeft | Qt.AlignVCenter
 RIGHT = Qt.AlignRight | Qt.AlignVCenter
-HIGH, GAP, TOP = 58, 4, 118          # строка, просвет, высота шапки с полосой диска
+HIGH, GAP = 58, 4                    # строка и просвет
+HEAD, KEEP, APART = 86, 66, 12       # шапка набора, строка «держать готовым», просвет между наборами
+SHELVES = (("ai", "LOVI AI", "Чат и ответы без интернета", "ai"),
+           ("photo", "Фото", "Убрать фон, стереть лишнее, увеличить", "image"),
+           ("sound", "Звук", "Убрать голос, найти аккорды и ноты", "music"))
+SOUND = ("vox", "anal")
 ERASE = Dust.whole                   # секунд рассыпается строка
 VIOLET = "#8D6BD8"
 
@@ -44,6 +51,7 @@ class Row:
         self.asks, self.hot, self.pop = 0.0, 0.0, 0.0
         self.high = 1.0                   # строка ушедшей модели схлопывается
         self.erased, self.leaving = 0.0, False
+        self.shelf = "ai" if group == "ai" else "sound" if key in SOUND else "photo"
 
 
 class Rows(QWidget):
@@ -51,12 +59,17 @@ class Rows(QWidget):
     halt = Signal(str)        # остановить: ключ или "" — всё
     erase = Signal(str)       # строка стёрлась: удалить файлы
     asked = Signal(str)       # человек подтвердил удаление
+    keeping = Signal(bool)    # «Держать LOVI AI готовым»
 
     def __init__(self):
         super().__init__()
         self.rows, self.problem, self.free = [], "", 0
-        self.shown, self.weights = 0.0, {}
-        self.hover, self.ask, self.at = None, "", -1          # (вид, ключ) под мышью; о ком спрашиваем; строка с клавиатуры
+        self.shown = 0.0
+        self.hover, self.ask, self.at = None, "", -1          # (вид, ключ) под мышью; о ком спрашиваем; место с клавиатуры
+        self.opened = {"ai": True, "photo": False, "sound": False}
+        self.unfold = {name: float(on) for name, on in self.opened.items()}
+        self.keep = None                                      # (включено, подпись): строка есть, только если есть чем управлять
+        self.knobs = Knobs(self)
         self.speed, self.mark, self.dust = 0.0, None, []
         self.last = time.monotonic()
         self.setMouseTracking(True)
@@ -95,7 +108,6 @@ class Rows(QWidget):
             for row in fresh:
                 row.full, row.pop = float(row.state in ("have", "load")), 0.0
             self.shown = self.total()
-            self.weights = {r.key: self.weight(r) for r in fresh}
         self.fit()
         self.wake()
 
@@ -124,25 +136,43 @@ class Rows(QWidget):
         self.wake()
 
     # --- разметка ---
+    def mine(self, shelf):
+        return [r for r in self.rows if r.shelf == shelf]
+
+    def body(self, shelf):
+        """Высота раскрытого набора."""
+        high = sum((HIGH + GAP) * r.high for r in self.mine(shelf))
+        if shelf == "ai":
+            high += (KEEP if self.keep else 0) + (0 if self.mine(shelf) else 34)
+        return high + 14
+
     def fit(self):
-        y = TOP
-        self.spots, self.heads = {}, []
-        for group, name in (("ai", "LOVI AI"), ("tool", "Инструменты")):
-            self.heads.append((name, y))
-            y += 30
-            mine = [r for r in self.rows if r.group == group]
+        y = 0.0
+        self.spots, self.cards, self.keep_box = {}, {}, None
+        for shelf, *_ in SHELVES:
+            mine = self.mine(shelf)
+            if not mine and shelf != "ai":
+                continue
+            inner = y + HEAD + 7
+            if shelf == "ai" and self.keep:
+                self.keep_box = QRectF(8, inner, self.width() - 16, KEEP - 8)
+                inner += KEEP
             for row in mine:
-                self.spots[row.key] = y
-                y += (HIGH + GAP) * row.high
-            if not mine and group == "ai":
-                self.heads.append(("", y))
-                y += 34
-            y += 14
+                self.spots[row.key] = inner
+                inner += (HIGH + GAP) * row.high
+            seen = self.body(shelf) * self.unfold[shelf]
+            self.cards[shelf] = QRectF(0, y, self.width(), HEAD + seen)
+            y += HEAD + seen + APART
         self.foot = y
-        self.setFixedHeight(math.ceil(y + (46 if self.problem else 4)))
+        self.setFixedHeight(math.ceil(y + 26 + (46 if self.problem else 0)))
 
     def box(self, row):
-        return QRectF(0, self.spots[row.key], self.width(), HIGH)
+        return QRectF(8, self.spots[row.key], self.width() - 16, HIGH)
+
+    def inside(self, shelf):
+        """Видимая часть набора под шапкой."""
+        card = self.cards[shelf]
+        return QRectF(card.left(), card.top() + HEAD, card.width(), card.height() - HEAD)
 
     def round_(self, row):
         box = self.box(row)
@@ -152,17 +182,21 @@ class Rows(QWidget):
         box, wide = self.box(row), QFontMetricsF(face(13, 700)).horizontalAdvance("Удалить") + 46
         return QRectF(box.right() - 54 - wide, box.center().y() - 17, wide, 34)
 
-    def main(self):
-        """Кнопка в шапке: (прямоугольник, слова, значок, главная) или None."""
-        if any(r.state == "load" for r in self.rows):
-            words, sign, hot = "Остановить", "stop", False
+    def button(self, shelf):
+        """Кнопка в шапке набора: (прямоугольник, слова, значок, что делает) или None."""
+        mine = self.mine(shelf)
+        rest = sum(r.size for r in mine if r.group == "tool" and r.state == "no")
+        if any(r.state in ("load", "wait") for r in mine):
+            words, sign, act = "Остановить", "stop", "stop"
+        elif rest:
+            words, sign, act = size_text(rest), "down", "take"
+        elif any(r.state == "have" for r in mine):
+            words, sign, act = "Готово", "ok", ""
         else:
-            rest = sum(r.size for r in self.rows if r.group == "tool" and r.state == "no")
-            if not rest:
-                return None
-            words, sign, hot = f"Скачать всё · {size_text(rest)}", "down", True
-        wide = QFontMetricsF(face(13, 700)).horizontalAdvance(words) + 50
-        return QRectF(self.width() - wide, 6, wide, 40), words, sign, hot
+            return None
+        wide = QFontMetricsF(face(13, 700)).horizontalAdvance(words) + 54
+        top = self.cards[shelf].top()
+        return QRectF(self.width() - wide - 52, top + (HEAD - 40) / 2, wide, 40), words, sign, act
 
     def resizeEvent(self, _):
         self.fit()
@@ -175,8 +209,10 @@ class Rows(QWidget):
     def hideEvent(self, _):
         self.timer.stop()
         self.ask = ""
+        self.unfold = {name: float(on) for name, on in self.opened.items()}
         for row in self.rows:
             row.asks = 0.0
+        self.fit()
 
     def wake(self):
         self.update()
@@ -195,6 +231,11 @@ class Rows(QWidget):
                 return goal
             busy = True
             return value + (goal - value) * min(1.0, d * fast)
+        moved = False
+        for name, on in self.opened.items():                  # наборы раскрываются и складываются плавно
+            was = self.unfold[name]
+            self.unfold[name] = go(was, float(on), 12)
+            moved |= was != self.unfold[name]
         for row in list(self.rows):
             row.full = go(row.full, float(row.state in ("have", "load")) * (1 - row.erased), 9)
             row.hot = go(row.hot, float(self.hover is not None and self.hover[1] == row.key), 16)
@@ -211,15 +252,12 @@ class Rows(QWidget):
                 row.high = go(row.high, 0.0, 13)
                 if row.high < .02:
                     self.rows.remove(row)
-                self.fit()
+                moved = True
+        if moved:
+            self.fit()
         goal = self.total()
         self.shown = goal if still or abs(goal - self.shown) < 1 << 18 else self.shown + (goal - self.shown) * min(1.0, d * 8)
         busy = busy or self.shown != goal
-        for row in self.rows:
-            aim = self.weight(row)
-            was = self.weights.get(row.key, 0.0)
-            self.weights[row.key] = aim if still or abs(aim - was) < 1 << 18 else was + (aim - was) * min(1.0, d * 9)
-            busy = busy or self.weights[row.key] != aim
         for one in self.dust:
             one.step(d)
         self.dust = [one for one in self.dust if not one.done]
@@ -251,17 +289,26 @@ class Rows(QWidget):
 
     # --- мышь и клавиши ---
     def hit(self, at):
-        main = self.main()
-        if main and main[0].contains(at):
-            return "main", ""
-        for row in self.rows:
-            if row.leaving or not self.box(row).contains(at):
+        for shelf, card in self.cards.items():
+            if not card.contains(at):
                 continue
-            if row.state == "erase":
-                return "row", row.key
-            if self.ask == row.key:
-                return ("yes" if self.yes(row).contains(at) else "no" if self.round_(row).contains(at) else "row"), row.key
-            return ("key" if self.round_(row).contains(at) else "row"), row.key
+            if at.y() < card.top() + HEAD:
+                button = self.button(shelf)
+                if button and button[3] and button[0].contains(at):
+                    return button[3], shelf
+                return "head", shelf
+            if not self.inside(shelf).contains(at):
+                return None
+            if shelf == "ai" and self.keep_box and self.keep_box.contains(at):
+                return "keep", "keep"
+            for row in self.mine(shelf):
+                if row.leaving or not self.box(row).contains(at):
+                    continue
+                if row.state == "erase":
+                    return "row", row.key
+                if self.ask == row.key:
+                    return ("yes" if self.yes(row).contains(at) else "no" if self.round_(row).contains(at) else "row"), row.key
+                return ("key" if self.round_(row).contains(at) else "row"), row.key
         return None
 
     def mouseMoveEvent(self, event):
@@ -285,8 +332,14 @@ class Rows(QWidget):
         found = self.hit(event.position()) if event.button() == Qt.LeftButton else None
         self.at = -1
         kind, key = found or ("", "")
-        if kind == "main":
-            self.whole()
+        if kind == "head":
+            self.toggle(key)
+        elif kind in ("take", "stop"):
+            self.ask = ""
+            self.whole(key)
+        elif kind == "keep":
+            self.ask = ""
+            self.flip_keep()
         elif kind == "key":
             self.press(key)
         elif kind == "yes":
@@ -294,10 +347,37 @@ class Rows(QWidget):
         elif self.ask and (kind != "row" or key != self.ask):
             self.question("")
 
-    def whole(self):
-        if any(r.state == "load" for r in self.rows):
-            return self.halt.emit("")
-        self.fetch.emit([r.key for r in self.rows if r.group == "tool" and r.state == "no"])
+    def toggle(self, shelf):
+        self.opened[shelf] = not self.opened[shelf]
+        self.ask = ""
+        if reduced_motion() or not self.isVisible():
+            self.unfold[shelf] = float(self.opened[shelf])
+            self.fit()
+        self.wake()
+
+    def whole(self, shelf):
+        """Кнопка набора: докачать всё, чего в нём нет, или остановить его загрузки."""
+        busy = [r.key for r in self.mine(shelf) if r.state in ("load", "wait")]
+        if busy:
+            for key in reversed(busy):                       # сначала очередь, потом то, что качается
+                self.halt.emit(key)
+            return
+        if not self.opened[shelf]:
+            self.toggle(shelf)                               # чтобы ход загрузки был виден
+        self.fetch.emit([r.key for r in self.mine(shelf) if r.group == "tool" and r.state == "no"])
+
+    def set_keep(self, on, note):
+        had = self.keep is None
+        self.keep = bool(on), note
+        if had:
+            self.fit()
+        self.wake()
+
+    def flip_keep(self):
+        on, note = self.keep
+        self.keep = not on, note
+        self.keeping.emit(not on)
+        self.wake()
 
     def press(self, key):
         row = self.find(key)
@@ -324,14 +404,32 @@ class Rows(QWidget):
         self.asked.emit(key)
         self.wake()
 
+    def places(self):
+        """Всё, по чему ходят стрелки: шапки наборов и то, что в раскрытых."""
+        found = []
+        for shelf in self.cards:
+            found.append(("head", shelf))
+            if self.opened[shelf]:
+                if shelf == "ai" and self.keep:
+                    found.append(("keep", "keep"))
+                found += [("row", r.key) for r in self.mine(shelf) if not r.leaving]
+        return found
+
     def keyPressEvent(self, event):
-        key, row = event.key(), self.rows[self.at] if 0 <= self.at < len(self.rows) else None
-        if key in (Qt.Key_Down, Qt.Key_Up) and self.rows:
-            self.at = max(0, min(len(self.rows) - 1, self.at + (1 if key == Qt.Key_Down else -1)))
+        key, places = event.key(), self.places()
+        kind, name = places[self.at] if 0 <= self.at < len(places) else ("", "")
+        row = self.find(name) if kind == "row" else None
+        go = key in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space)
+        if key in (Qt.Key_Down, Qt.Key_Up) and places:
+            self.at = max(0, min(len(places) - 1, self.at + (1 if key == Qt.Key_Down else -1)))
             self.ask = ""
         elif key == Qt.Key_Escape and self.ask:
             self.ask = ""
-        elif key in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space) and row:
+        elif go and kind == "head":
+            self.toggle(name)
+        elif go and kind == "keep":
+            self.flip_keep()
+        elif go and row:
             self.confirm(row.key) if self.ask == row.key else self.press(row.key)
         elif key == Qt.Key_Delete and row and row.state == "have":
             self.ask = row.key
@@ -343,61 +441,108 @@ class Rows(QWidget):
     def paintEvent(self, event):
         p, seen = QPainter(self), QRectF(event.rect())
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing | QPainter.SmoothPixmapTransform)
-        self.top(p)
-        for name, y in self.heads:
-            if name:
-                text(p, QRectF(2, y, 300, 24), name, 13, T["mu"], 700, align=LEFT)
-            else:
-                text(p, QRectF(2, y, self.width(), 26), "Пока пусто. Скачать можно в LOVI AI", 13, T["mu"], 500, align=LEFT)
-        for n, row in enumerate(self.rows):
-            if self.box(row).intersects(seen):
-                self.line(p, row, n == self.at and self.hasFocus())
+        places = self.places() if self.hasFocus() else []
+        focus = places[self.at] if 0 <= self.at < len(places) else None
+        for shelf, title, about, sign in SHELVES:
+            card = self.cards.get(shelf)
+            if card is not None and card.intersects(seen):
+                self.shelf(p, shelf, title, about, sign, card, focus)
         for one in self.dust:
             if one.rect().intersects(seen):
                 one.paint(p)
-        p.setPen(Qt.NoPen)
+        free = f" · свободно {size_text(self.free)}" if self.free else ""
+        have = size_text(self.shown) if self.shown > 1 else "0 МБ"
+        text(p, QRectF(8, self.foot - APART + 6, self.width() - 16, 20), f"Всего на диске {have}{free}", 12.5, T["mu"], 500, align=LEFT, elide=True)
         if self.problem:
-            box = QRectF(0, self.foot, self.width(), 40)
+            box = QRectF(0, self.foot + 24, self.width(), 40)
+            p.setPen(Qt.NoPen)
             p.setBrush(blend(T["bg"], T["bad"], .14))
             p.drawRoundedRect(box, 15, 15)
             art.sign(p, "ask", QRectF(14, box.center().y() - 9, 18, 18), T["bad"], 2)
             text(p, box.adjusted(44, 0, -12, 0), self.problem, 13, T["fg"], 500, align=LEFT, elide=True)
 
-    def top(self, p):
-        have = sum(r.state == "have" for r in self.rows)
-        text(p, QRectF(0, 0, 300, 40), size_text(self.shown) if self.shown > 1 else "0 МБ", 31, T["fg"], 800, True, LEFT)
-        free = f" · свободно {size_text(self.free)}" if self.free else ""
-        text(p, QRectF(1, 42, self.width(), 20), f"{have} из {len(self.rows)} на диске{free}", 13, T["mu"], 500, align=LEFT)
-        main = self.main()
-        if main:
-            box, words, sign, hot = main
-            over = self.hover == ("main", "")
-            p.setPen(Qt.NoPen)
-            p.setBrush(blend(T["ac"], T["fg"], .12 if over else 0) if hot else blend(cool(), T["fg"], .08 if over else 0))
-            p.drawRoundedRect(box, 20, 20)
-            ink = "#FFFFFF" if hot else T["fg"]
-            art.sign(p, sign, QRectF(box.left() + 16, box.center().y() - 8.5, 17, 17), ink, 2.1)
-            text(p, box.adjusted(39, 0, 0, 0), words, 13, ink, 700, align=LEFT)
-            live = next((r for r in self.rows if r.state == "load"), None)
-            if live and self.speed > 1 << 16:
-                rest = live.size * (1 - live.share) + sum(r.size for r in self.rows if r.state == "wait")
-                text(p, QRectF(box.left() - 262, box.top(), 250, box.height()), f"{self.speed / (1 << 20):.0f} МБ/с · {left_text(rest / self.speed)}", 12.5, T["mu"], 500, align=RIGHT)
-        # полоса диска: по куску на модель
-        track = QRectF(0, 78, self.width(), 10)
-        p.save()
-        p.setClipPath(rounded(track, 5))
-        p.fillRect(track, QColor(T["card"]))
-        whole = max(sum(r.size for r in self.rows), 1)
-        x = 0.0
+    def shelf(self, p, shelf, title, about, sign, card, focus):
+        """Набор: шапка со значком, точками и одной кнопкой; под ней — то, что раскрыто."""
+        lit = self.hover is not None and self.hover[1] == shelf
+        p.setPen(QPen(QColor(T["line"]), 1))
+        p.setBrush(blend(T["card"], T["fg"], .025 if lit else 0))
+        p.drawRoundedRect(card.adjusted(.5, .5, -.5, -.5), 26, 26)
+        head = QRectF(card.left(), card.top(), card.width(), HEAD)
+        if focus == ("head", shelf):
+            p.setPen(QPen(QColor(T["ac"]), 1.6))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(head.adjusted(3, 3, -3, -3), 23, 23)
+        spot = QRectF(0, 0, 50, 50)
+        spot.moveCenter(QPointF(card.left() + 40, head.center().y() - 1))
+        p.drawImage(spot, voiceparts.badge("art:" + sign, VIOLET if shelf == "ai" else None))
+        mine = self.mine(shelf)
+        button = self.button(shelf)
+        right = button[0].left() if button else self.width() - 52
+        load = next((r for r in mine if r.state == "load"), None)
+        side = ""
+        if load is not None and self.speed > 1 << 16:
+            rest = load.size * (1 - load.share) + sum(r.size for r in mine if r.state == "wait")
+            side = f"{self.speed / (1 << 20):.0f} МБ/с · {left_text(rest / self.speed)}"
+        elif any(r.state == "have" for r in mine):
+            side = size_text(sum(r.size for r in mine if r.state == "have"))
+        elif not mine:
+            side = "Пусто"
+        wide = QFontMetricsF(face(12.5, 500)).horizontalAdvance(side) + 14 if self.width() > 520 else 0
+        if wide:
+            text(p, QRectF(right - wide - 6, head.top(), wide, HEAD), side, 12.5, T["mu"], 500, align=RIGHT)
+        room = right - wide - (card.left() + 78) - 14
+        text(p, QRectF(card.left() + 78, head.top() + 17, room, 22), title, 16, T["fg"], 800, align=LEFT, elide=True)
+        text(p, QRectF(card.left() + 78, head.top() + 40, room, 18), about, 12.5, T["mu"], 500, align=LEFT, elide=True)
         p.setPen(Qt.NoPen)
-        for row in self.rows:
-            wide = self.weights.get(row.key, 0.0) / whole * track.width()
-            if wide < .3:
-                continue
-            p.setBrush(QColor(VIOLET if row.group == "ai" else T["ac"]))
-            p.drawRoundedRect(QRectF(x, track.top(), max(2.0, wide - 2), track.height()), 2.5, 2.5)
-            x += max(4.0, wide)
+        for n, row in enumerate(mine):                        # точка на каждую модель: залита, если скачана
+            x = card.left() + 78 + n * 22
+            if x + 18 > card.left() + 78 + room:
+                break
+            ink = VIOLET if shelf == "ai" else T["ac"]
+            p.setBrush(blend(T["soft"], ink, row.share if row.state == "load" else row.full))
+            p.drawRoundedRect(QRectF(x, head.top() + 64, 18, 5), 2.5, 2.5)
+        if button:
+            box, words, mark, act = button
+            over = self.hover == (act, shelf) and bool(act)
+            p.setPen(Qt.NoPen)
+            p.setBrush(blend(cool(), T["fg"], .1 if over else 0))
+            p.drawRoundedRect(box, 20, 20)
+            ink = T["ok"] if not act else T["fg"]
+            art.sign(p, mark, QRectF(box.left() + 17, box.center().y() - 8.5, 17, 17), ink, 2.1)
+            text(p, box.adjusted(42, 0, 0, 0), words, 13, ink, 700, align=LEFT)
+        p.save()
+        p.translate(card.right() - 28, head.center().y())
+        p.rotate(180 * self.unfold[shelf])
+        art.sign(p, "down1", QRectF(-7, -7, 14, 14), T["fg"] if lit else T["mu"], 2.2)
         p.restore()
+        if self.unfold[shelf] <= 0:
+            return
+        p.save()
+        p.setClipRect(self.inside(shelf))
+        p.fillRect(QRectF(card.left() + 16, card.top() + HEAD, card.width() - 32, 1), QColor(T["line"]))
+        if shelf == "ai" and self.keep_box:
+            self.keep_row(p, self.keep_box, focus == ("keep", "keep"))
+        for row in mine:
+            self.line(p, row, focus == ("row", row.key))
+        if shelf == "ai" and not mine:
+            y = card.top() + HEAD + 8 + (KEEP if self.keep else 0)
+            text(p, QRectF(card.left() + 20, y, card.width() - 40, 26), "Пока пусто. Скачать можно в LOVI AI", 13, T["mu"], 500, align=LEFT, elide=True)
+        p.restore()
+
+    def keep_row(self, p, box, focus):
+        """«Держать LOVI AI готовым»: значок, что это значит сейчас, тумблер."""
+        on, note = self.keep
+        p.setPen(QPen(QColor(T["ac"]), 1.6) if focus else Qt.NoPen)
+        p.setBrush(blend(T["card"], T["soft"], .75 if self.hover == ("keep", "keep") else 0))
+        p.drawRoundedRect(box, 18, 18)
+        spot = QRectF(0, 0, 50, 50)
+        spot.moveCenter(QPointF(box.left() + 33, box.center().y() - 1))
+        p.drawImage(spot, voiceparts.badge("art:clock", None))
+        room = box.width() - 68 - 74
+        text(p, QRectF(box.left() + 68, box.top() + 10, room, 20), "Держать LOVI AI готовым", 14, T["fg"], 700, align=LEFT, elide=True)
+        text(p, QRectF(box.left() + 68, box.top() + 30, room, 18), note, 12.5, T["mu"], 500, align=LEFT, elide=True)
+        glass_switch(p, QRectF(box.right() - 60, box.center().y() - 14, 48, 28), self.knobs.at("keep", on))
+        p.fillRect(QRectF(box.left() + 8, box.bottom() + 3, box.width() - 16, 1), QColor(T["line"]))
 
     def line(self, p, row, focus):
         box = self.box(row)
@@ -408,7 +553,7 @@ class Rows(QWidget):
         ground = 0.0 if row.state == "erase" else max(row.hot, row.asks, float(row.state == "load"))
         if ground > 0:
             p.setPen(Qt.NoPen)
-            p.setBrush(blend(blend(T["bg"], T["card"], ground), T["bad"], .10 * row.asks))
+            p.setBrush(blend(blend(T["card"], T["soft"], ground * .75), T["bad"], .10 * row.asks))
             p.drawRoundedRect(box, 18, 18)
         if focus:
             p.setBrush(Qt.NoBrush)
@@ -417,7 +562,7 @@ class Rows(QWidget):
         if row.state == "load":                      # сама строка наливается
             wide = max(4.0, box.width() * row.share)
             p.save()
-            p.setClipPath(rounded(box, 18))
+            p.setClipPath(rounded(box, 18), Qt.IntersectClip)
             fill = QLinearGradient(box.left(), 0, box.left() + wide, 0)
             a, b = QColor(T["ac"]), QColor(T["ac"])
             a.setAlpha(8)
@@ -454,7 +599,7 @@ class Rows(QWidget):
             p.setOpacity(base * full)
             p.drawImage(spot, voiceparts.badge(glyph, VIOLET if row.group == "ai" else None))
             p.setOpacity(base)
-        room = self.width() - 70 - 130 - 150 * row.asks
+        room = box.width() - 70 - 130 - 150 * row.asks
         text(p, QRectF(box.left() + 68, box.top() + 10, room, 20), row.name, 14, blend(T["mu"], T["fg"], full), 700, align=LEFT, elide=True)
         text(p, QRectF(box.left() + 68, box.top() + 30, room, 18), role, 12.5, T["mu"], 500, align=LEFT, elide=True)
         if row.asks < 1:

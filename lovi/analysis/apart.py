@@ -16,7 +16,7 @@ import threading
 import time
 import wave
 
-import numpy as np
+from ..lazynp import np
 
 from .. import roles, toolwork
 from ..neural import device

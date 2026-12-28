@@ -2,6 +2,7 @@
 import json
 
 START, TWEAK, MEND = "You are a character designer and animator", "Revise this desktop character", "Repair this desktop character"
+PICTURE = "Draw one picture of a character for a desktop pet."
 LOOK = ("You drew this character without seeing it. This picture is a real screenshot of your JSON. Judge it as a strict art director:",
         "1) Is it clear at once who this is, on the light and on the dark background? Is the face charming, is nothing covering the eyes or ears?",
         "2) Is anything floating, crooked, misplaced, cut off or too small? Do hands really hold the things they use?",
@@ -41,6 +42,8 @@ ACT = {"name": "Жарит зефир", "icon": "M4 20L15 9M14 6h5v5h-5z", "loop
 FREE = """FREE ART (the user switched off the app's own drawing style: likeness is everything)
 - The user wants their exact object or character: the same silhouette, proportions, colours, details and drawing style as described or shown in the attached picture. Do not make it cuter, rounder, chubbier or simpler, do not give it a big head it does not have.
 - Draw everything yourself in "parts". Never send "figure". The app adds no style, face or body shape of its own.
+- Make every limb its own part, so the app can move it: the head (id exactly "head", role "head", "at" = the neck), each arm (role "arm", "side", "at" = the shoulder), each leg (role "leg", "side", "at" = the hip). Draw legs as such parts and do NOT send "legs". Overlap each limb a little with the body, so no gap shows when it turns. In the acts move arms, legs and head by these ids.
+- Likeness first: before answering, compare your drawing with the original trait by trait (proportions, silhouette, hair, face, clothes, colours, marks) and redraw every part that differs.
 - Use "eyes", "mouth", "cheeks" only if the app's simple ones match the original exactly (the app then blinks and changes mood). Otherwise leave them out and draw them as parts with "clean": true. A thing without a face gets no face.
 - Add "free": true at the top level of the JSON.
 
@@ -177,6 +180,23 @@ When I ask for changes later, send the whole JSON again, not a fragment."""
     return adapt(text) if free else text
 
 
+def picture(idea):
+    """Свободный режим с тем, кто умеет рисовать картинки: просим саму картинку, а LOVI обведёт её один в один."""
+    return f"""{PICTURE} Generate an IMAGE with your image tool. Not code, not a description.
+
+THE USER'S REQUEST (their own words, any language)
+<<<
+{idea.strip()}
+>>>
+
+- If a reference picture is attached, it is THE original: keep exactly the same character, with its proportions, silhouette, face, hair, colours, clothes and details.
+- Otherwise draw it exactly as described.
+- One character only, the whole body from head to feet, facing the viewer, standing straight.
+- Arms held clearly away from the body and legs apart with a visible gap between them: the app cuts them out and moves them.
+- Plain pure white background. No shadow, no floor, no text, no frame, no other objects.
+- Flat clean colours with a clear dark outline, no heavy gradients or textures."""
+
+
 def pack(data):
     data = {k: v for k, v in data.items() if not k.startswith("_")}
     if data.get("figure"):                          # готовую фигуру программа дорисует сама: ИИ видит только своё
@@ -198,4 +218,4 @@ def mend(words, faults, free=False):
 
 
 def ours(words):
-    return words.lstrip().startswith((START, TWEAK, MEND))
+    return words.lstrip().startswith((START, TWEAK, MEND, PICTURE))

@@ -22,6 +22,7 @@ from .styles import inks
 WINDOWS, MAC = sys.platform == "win32", sys.platform == "darwin"
 ROUND = 28
 BEAT = 1000
+STEP, PET = 350, 1200       # мс между виджетами при запуске и пауза перед персонажем
 
 
 def desktop_level(widget):
@@ -645,9 +646,11 @@ class Desk(QObject):
     """Все виджеты сразу. Живёт, даже когда окно LOVI закрыто."""
     changed = Signal()
 
-    def __init__(self, host):
+    def __init__(self, host, gently=False):
         super().__init__(host)
         self.host, self.state, self.tiles, self.paper, self.pet = host, shelf.load(), {}, PAPER, None
+        self.coming = QTimer(self)          # при запуске программы: что ещё появится, по одному
+        self.coming.timeout.connect(self.come)
         self.parts = getattr(host, "parts", None)       # без LOVI: что из стола человек оставил
         self.wanted = None                 # какой свой виджет просят изменить
         self.field = None                  # сетка появляется с первым переносом
@@ -664,9 +667,12 @@ class Desk(QObject):
         app.screenRemoved.connect(lambda _: QTimer.singleShot(600, self, self.gather))
         app.screenAdded.connect(lambda _: QTimer.singleShot(600, self, self.gather))
         QGuiApplication.styleHints().colorSchemeChanged.connect(self.system_changed)
-        self.show_all()
-        if self.wants("pet"):
-            self.pet_sync()
+        if gently:
+            self.come()
+        else:
+            self.show_all()
+            if self.wants("pet"):
+                self.pet_sync()
         self.ruler, self.queue = None, []
         QTimer.singleShot(6000, self, self.refit)
 
@@ -770,14 +776,37 @@ class Desk(QObject):
         return self.origin(self.screen(one)) + QPoint(one["x"] * shelf.CELL, one["y"] * shelf.CELL)
 
     # --- показать и спрятать ---
+    def missing(self):
+        """Виджеты, которым пора быть на столе, но их там ещё нет."""
+        if not self.state["on"] or not self.wants("widgets"):
+            return []
+        return [one for one in self.state["all"]
+                if one["id"] not in self.tiles and (one["k"] in KINDS or one["k"] == "html" and one["data"].get("code") and one["data"].get("fit"))]
+
     def show_all(self):
         if not self.state["on"] or not self.wants("widgets"):
             return
-        for one in list(self.state["all"]):
-            if one["id"] not in self.tiles and (one["k"] in KINDS or one["k"] == "html" and one["data"].get("code") and one["data"].get("fit")):
-                self.raise_tile(one)
+        for one in self.missing():
+            self.raise_tile(one)
         self.pulse.start() if self.tiles else self.pulse.stop()
         self.beat()
+
+    def come(self):
+        """Запуск без рывка: по одному виджету, персонаж — последним и чуть погодя."""
+        left = self.missing()
+        if left:
+            self.raise_tile(left[0])
+            self.pulse.start()
+            self.beat()
+        pet = self.state["pet"]["on"] and self.wants("pet") and self.pet is None
+        if len(left) > 1:
+            self.coming.start(STEP)
+        elif left and pet:
+            self.coming.start(PET)
+        else:
+            self.coming.stop()
+            if pet:
+                self.pet_sync()
 
     def raise_tile(self, one):
         tile = self.tiles[one["id"]] = Tile(self, one)
@@ -1100,6 +1129,7 @@ class Desk(QObject):
         if self.later.isActive():
             shelf.save(self.state)
         self.pulse.stop()
+        self.coming.stop()
         if self.effect is not None:
             self.effect.finish()
         if self.pet is not None:
@@ -1115,15 +1145,15 @@ class Desk(QObject):
         self.tiles = {}
 
 
-def shared(host):
+def shared(host, gently=False):
     if getattr(host, "desk", None) is None:
         background.takeover(host)
-        host.desk = Desk(host)
+        host.desk = Desk(host, gently)
     return host.desk
 
 
-def wake(host):
+def wake(host, gently=False):
     """При запуске программы: поднимаем стол, только если на нём что-то стоит."""
     state = shelf.load()
     if state["on"] and state["all"] or state["pet"]["on"]:
-        shared(host)
+        shared(host, gently)

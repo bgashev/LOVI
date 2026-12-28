@@ -11,10 +11,11 @@ from ..studio import face, text
 from ..toolparts import painter
 from ..voiceparts import cool
 from ..widgets import T
-from .model import FPS, TRACKS, Project, sort
+from . import glyphs  # noqa: F401 — значки Cut
+from .model import TRACKS, Project, sort
 
 LEFT = Qt.AlignLeft | Qt.AlignVCenter
-SIGNS = {"text": "text", "over": "image", "main": "wins", "sound": "music"}
+SIGNS = {"text": "cut:text", "over": "cut:image", "main": "cut:film", "sound": "cut:music"}
 SHARE = {"text": 26, "over": 34, "main": 54, "sound": 30}
 TONES = {"text": "#C2553C", "sound": "#2F8F78", "sound2": "#4C7FB5"}
 MIME = "application/x-lovi-cut"
@@ -33,6 +34,20 @@ class Ribbon(QWidget):
     asked = Signal(int, object)        # правый клик по клипу
     joined = Signal(int)               # нажали стык: номер клипа, в который переход
     dropped = Signal(object, str, float)   # материал (путь или файлы), дорожка, секунда
+    lane = Signal(str, object)             # нажали значок дорожки или пустое место на ней
+
+    # Выбранный клип один (его свойства справа), а в group — все выделенные вместе с ним.
+    @property
+    def selected(self):
+        return self._selected
+
+    @selected.setter
+    def selected(self, ident):
+        self._selected = ident
+        self.group = set() if ident is None else {ident}
+
+    def chosen_ids(self):
+        return [c.id for c in self.project.clips if c.id in self.group]
 
     def __init__(self, page):
         super().__init__(page)
@@ -61,7 +76,7 @@ class Ribbon(QWidget):
         used = {c.track for c in self.project.clips}
         held = self.project.get(self.hold["id"]) if self.hold and "id" in self.hold else None
         kinds = {sort(held.track)} if held and held.track != "main" else {self.coming["kind"]} if self.coming and self.coming["kind"] != "main" else set()
-        shown = [t for t in TRACKS if t in ("text", "over", "main", "sound") or t in used or sort(t) in kinds]
+        shown = [t for t in TRACKS if t in ("text", "over", "main", "sound") or t in used or t in self.project.tracks or sort(t) in kinds]
         top = (18 if self.over_bar else 4) + 22
         room = self.height() - top - 8 - 4 * (len(shown) - 1)
         whole, out, y = sum(SHARE[sort(t)] for t in shown), {}, float(top)
@@ -179,24 +194,62 @@ class Ribbon(QWidget):
             self.hold = {"mode": "bar", "grip": grip, "x": at.x(), "span": (a, b)}
             self.setCursor(Qt.SizeHorCursor if grip in ("a", "b") else Qt.ClosedHandCursor)
             return self.update()
+        if self.icon_lane(at):
+            return self.lane.emit(self.icon_lane(at), event.globalPosition().toPoint())
         joint = self.joint_at(at)
         if joint is not None:
             return self.joined.emit(joint.id)
-        clip = self.clip_at(at)
+        clip, mods = self.clip_at(at), event.modifiers()
+        ctrl, shift = bool(mods & Qt.ControlModifier), bool(mods & Qt.ShiftModifier)
         if clip is None:
+            if ctrl or shift:                               # рамка: обвести несколько клипов
+                self.hold = {"mode": "band", "at": at, "to": at, "base": set(self.group)}
+                return
             self.pick(None)
             self.hold = {"mode": "seek"}
             return self.mouseMoveEvent(event)
+        if ctrl:
+            return self.choose(self.group ^ {clip.id}, clip.id)
+        if shift:
+            return self.choose(self.group | self.between(clip), clip.id)
         self.pick(clip.id)
+        if self.project.locked(clip):
+            self.hold = {"mode": "locked", "id": clip.id, "at": at}
+            return
         box, edge = self.box(clip), min(10.0, self.box(clip).width() / 4)
         mode = "a" if at.x() < box.left() + edge else "b" if at.x() > box.right() - edge else "move"
         self.hold = {"mode": mode, "id": clip.id, "at": at, "from": self.project.to_json(), "start": clip.start, "end": clip.end, "moved": False, "track": clip.track}
 
     def pick(self, ident):
-        if ident != self.selected:
+        if ident != self.selected or len(self.group) > 1:
             self.selected = ident
             self.picked.emit(ident)
         self.update()
+
+    def choose(self, idents, lead=None):
+        """Выделить несколько. lead — кто главный, если он среди выделенных."""
+        idents = set(idents)
+        if lead not in idents:
+            lead = self._selected if self._selected in idents else next((c.id for c in self.project.clips if c.id in idents), None)
+        if idents == self.group and lead == self._selected:
+            return
+        self._selected, self.group = lead, idents
+        self.picked.emit(lead)
+        self.update()
+
+    def between(self, clip):
+        """Клипы той же дорожки от главного выбранного до clip."""
+        lead = self.project.get(self._selected)
+        if lead is None or lead.track != clip.track:
+            return {clip.id}
+        a, b = sorted((lead.start, clip.start))
+        return {c.id for c in self.project.on(clip.track) if a - 1e-6 <= c.start <= b + 1e-6}
+
+    def icon_lane(self, at):
+        """Дорожка, по чьему значку слева щёлкнули."""
+        if self.side <= 30 or not 0 <= at.x() < self.side - 4 or self.over_bar and at.y() < 22:
+            return None
+        return self.track_at(at.y())
 
     def snap(self, t, skip=None, tail=0.0):
         if not self.page.magnet:
@@ -217,6 +270,15 @@ class Ribbon(QWidget):
             return self.pull_pane(at)
         if hold["mode"] == "seek":
             return self.seeked.emit(self.snap(self.time(at.x())))
+        if hold["mode"] == "locked":
+            return
+        if hold["mode"] == "band":
+            hold["to"] = at
+            area = QRectF(hold["at"], at).normalized()
+            lanes = self.lanes()
+            inside = {c.id for c in self.project.clips if c.track in lanes and self.box(c).intersects(area)}
+            self.choose(hold["base"] | inside)
+            return self.update()
         if not hold["moved"] and (at - hold["at"]).manhattanLength() < 5:
             return
         hold["moved"] = True
@@ -244,6 +306,15 @@ class Ribbon(QWidget):
         self.update()
 
     def hover(self, at):
+        track = self.icon_lane(at)
+        if track or self.hot and self.hot[0] == "lane":
+            if (self.hot != ("lane", track)) if track else True:
+                self.hot = ("lane", track) if track else None
+                self.setCursor(Qt.PointingHandCursor if track else Qt.ArrowCursor)
+                self.setToolTip("Дорожка: без звука, скрыть, запереть" if track else "")
+                self.update()
+            if track:
+                return
         grip = self.grip(at)
         if grip is not None or self.hot and self.hot[0] == "bar":
             hot = ("bar", grip) if grip else None
@@ -288,8 +359,16 @@ class Ribbon(QWidget):
     def contextMenuEvent(self, event):
         clip = self.clip_at(QPointF(event.pos()))
         if clip is not None:
-            self.pick(clip.id)
-            self.asked.emit(clip.id, event.globalPos())
+            if clip.id in self.group:
+                self._selected = clip.id
+                self.picked.emit(clip.id)
+                self.update()
+            else:
+                self.pick(clip.id)
+            return self.asked.emit(clip.id, event.globalPos())
+        track = self.track_at(event.pos().y())
+        if track:
+            self.lane.emit(track, event.globalPos())
 
     def wheelEvent(self, event):
         delta = event.angleDelta()
@@ -375,8 +454,17 @@ class Ribbon(QWidget):
             if clip.track in lanes and not (held and clip.id == held["id"]):
                 box = self.box(clip)
                 if box.right() > self.side - 4 and box.left() < wide:
+                    p.setOpacity(.35 if project.flag(clip.track, "hide") else 1.0)
                     self.paint_clip(p, clip, box)
+                    p.setOpacity(1)
         self.paint_joins(p, lanes)
+        self.paint_span(p, lanes)
+        if self.hold and self.hold["mode"] == "band":
+            tone = QColor(T["ac"])
+            p.setPen(QPen(tone, 1.2, Qt.DashLine))
+            tone.setAlpha(40)
+            p.setBrush(tone)
+            p.drawRoundedRect(QRectF(self.hold["at"], self.hold["to"]).normalized(), 4, 4)
         if held:
             clip = project.get(held["id"])
             at = min((j for j in project.joints() if not clip.start + 1e-6 < j < clip.end - 1e-6), key=lambda j: abs(j - held["goal"]))
@@ -404,9 +492,41 @@ class Ribbon(QWidget):
         p.restore()
         if self.side > 30:
             for track, (top, high) in lanes.items():
-                art.sign(p, "mic" if track == "sound2" else SIGNS[sort(track)], QRectF(self.side / 2 - 8, top + high / 2 - 7.5, 15, 15), T["mu"])
+                flags = [sign for name, sign in (("lock", "cut:lock"), ("hide", "cut:hidden"), ("mute", "cut:mute")) if project.flag(track, name)]
+                if not flags:
+                    art.sign(p, "mic" if track == "sound2" else SIGNS[sort(track)], QRectF(self.side / 2 - 8, top + high / 2 - 7.5, 15, 15), T["mu"])
+                    continue
+                each = 13
+                left = self.side / 2 - len(flags) * each / 2 - .5
+                for n, sign in enumerate(flags):              # включённое на дорожке видно вместо её значка
+                    art.sign(p, sign, QRectF(left + n * each, top + high / 2 - 6.5, 12.5, 12.5), T["ac"], 2.2)
         if not project.clips:
             text(p, QRectF(self.side, lanes["main"][0], wide - self.side - 10, lanes["main"][1]), "Перетащи сюда видео, фото или музыку", 13, T["mu"], 600)
+
+    def paint_span(self, p, lanes):
+        """Отметки отрезка для экспорта: всё за ними приглушено."""
+        project = self.project
+        if project.in_point is None and project.out_point is None:
+            return
+        top = min(y for y, _ in lanes.values()) - 4
+        low = self.height() - 6
+        tone = QColor(T["card"])
+        tone.setAlpha(165)
+        for t, side in ((project.in_point, "a"), (project.out_point, "b")):
+            if t is None:
+                continue
+            x = self.x(t)
+            p.setPen(Qt.NoPen)
+            p.setBrush(tone)
+            if side == "a" and x > self.side:
+                p.drawRect(QRectF(self.side, top, x - self.side, low - top))
+            if side == "b" and x < self.width() - 10:
+                p.drawRect(QRectF(x, top, self.width() - 10 - x, low - top))
+            p.setPen(QPen(QColor("#FFC531"), 2))
+            p.drawLine(QPointF(x, top), QPointF(x, low))
+            foot = 6 if side == "a" else -6
+            p.drawLine(QPointF(x, top), QPointF(x + foot, top))
+            p.drawLine(QPointF(x, low), QPointF(x + foot, low))
 
     def paint_slot(self, p, t, lane):
         x = self.x(t)
@@ -447,7 +567,7 @@ class Ribbon(QWidget):
         p.drawRoundedRect(QRectF(x - 1.2, bar.top() - 2, 2.4, bar.height() + 4), 1.2, 1.2)
 
     def paint_ruler(self, p, total, lanes):
-        step = next((s for s in (1 / FPS * 5, .5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600) if s * self.scale >= 62), 1200)
+        step = next((s for s in (5 / self.page.project.fps, .5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600) if s * self.scale >= 62), 1200)
         n, top = max(0, math.floor(self.offset / step)), (18 if self.over_bar else 4) + 2
         while True:
             t = n * step
@@ -475,10 +595,10 @@ class Ribbon(QWidget):
             p.setBrush(QColor(T["ac"]) if clip.join else QColor("#FFFFFF"))
             p.drawEllipse(c, r, r)
             if r > 6:
-                art.sign(p, "swap" if clip.join else "plus", QRectF(c.x() - 5, c.y() - 5, 10, 10), "#FFFFFF" if clip.join else "#1B1917", 2.4)
+                art.sign(p, "swap" if clip.join else "cut:plus", QRectF(c.x() - 5, c.y() - 5, 10, 10), "#FFFFFF" if clip.join else "#1B1917", 2.4)
 
     def paint_clip(self, p, clip, box):
-        on, kind = clip.id == self.selected, sort(clip.track)
+        on, kind = clip.id in self.group, sort(clip.track)
         body = box.adjusted(.6, 0, -.6, 0)
         r = min(8.0, body.width() / 3)
         path = QPainterPath()
@@ -515,7 +635,17 @@ class Ribbon(QWidget):
                 p.setBrush(QColor(0, 0, 0, 130))
                 p.drawRoundedRect(tag, 6, 6)
             text(p, tag.adjusted(6, 0, 0, 0), words, 11, "#FFFFFF" if kind != "text" or QColor(T["bg"]).lightness() < 128 else "#5A1E10", 700, align=LEFT)
+        if clip.path in self.page.gone and clip.kind != "text":
+            p.fillRect(body, QColor(190, 40, 30, 150))
+            if body.width() > 60:
+                text(p, body.adjusted(4, 0, -4, 0), "нет файла", 11, "#FFFFFF", 800)
         p.restore()
+        for t in clip.key_times():                            # ключевые кадры: ромбы у нижнего края
+            x, y = self.x(t), body.bottom() - 6
+            x = max(body.left() + 4, min(body.right() - 4, x))
+            p.setPen(QPen(QColor(0, 0, 0, 150), 1))
+            p.setBrush(QColor("#FFC531"))
+            p.drawPolygon([QPointF(x, y - 4.5), QPointF(x + 4.5, y), QPointF(x, y + 4.5), QPointF(x - 4.5, y)])
         if on:
             p.setPen(QPen(QColor(T["ac"]), 2.4))
             p.setBrush(Qt.NoBrush)
@@ -557,6 +687,6 @@ def ghost(kind):
     fill.setColorAt(0, QColor(a))
     fill.setColorAt(1, QColor(b))
     p.fillRect(image.rect(), fill)
-    art.sign(p, {"audio": "music", "image": "image"}.get(kind, "play"), QRectF(50, 22, 28, 28), "#FFFFFF", 1.8)
+    art.sign(p, {"audio": "cut:music", "image": "cut:image"}.get(kind, "cut:play"), QRectF(50, 22, 28, 28), "#FFFFFF", 1.8)
     p.end()
     return image

@@ -16,6 +16,7 @@ import urllib.request
 from pathlib import Path
 
 from . import template
+from .. import cores
 from ..toolwork import Cancelled, Failed
 
 CONTEXT = 8192        # память модели, если не знаем размера модели и компьютера
@@ -31,6 +32,10 @@ WAYS = {"card": ([], QUIET),
         "processor": (["--device", "none", "-ngl", "0", "-fit", "off"],
                       {**QUIET, "VK_LOADER_DRIVERS_DISABLE": "*"})}
 LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # мимо прокси
+# свой кэш прочитанных разговоров движок сам растит до 8 ГБ памяти — нам столько не нужно
+LEAN = ["--cache-ram", "768"]
+# память разговора в 8 битах вместо 16 — вдвое меньше; не всякая карта и модель так умеют
+COMPACT = ["--flash-attn", "on", "--cache-type-k", "q8_0", "--cache-type-v", "q8_0"]
 
 
 def server_path():
@@ -262,6 +267,7 @@ class Server:
         self.heat = None  # заранее идущая загрузка: (отмена, поток, модель)
         self.gentle = False   # идущая загрузка — тихий прогрев в фоне, человек её не ждёт
         self.ctx = CONTEXT * 2
+        self.compact = True   # сжимать память разговора; движок с ней не встал — больше не пробуем
         self.wire = None  # соединение идущего ответа: его можно оборвать из другого потока
         self.wire_lock = threading.Lock()
         self.cleared = False  # брошенный прошлым запуском движок убираем один раз
@@ -323,6 +329,7 @@ class Server:
                 clear_stray()
             eyes = ["--mmproj", mmproj] if mmproj and os.path.isfile(mmproj) else []
             reason, code, first = "", None, True
+            doubt = None   # запуск, который повторяем без сжатой памяти
             ways = list(WAYS)
             known = self.way or known_way()
             if known in ways:       # прошлый раз встал так: с падений не начинаем
@@ -336,7 +343,8 @@ class Server:
                 if not ways:
                     time.sleep(1.2)
                 extra, env = WAYS[way]
-                if self._try(binary, model, [*extra, *eyes], progress, cancelled, gentle, env):
+                if self._try(binary, model, [*extra, *eyes, *(COMPACT if self.compact else [])],
+                             progress, cancelled, gentle, env):
                     self.model, self.eyes = model, mmproj
                     if way != known:
                         remember_way(way if not reason else "")
@@ -346,8 +354,15 @@ class Server:
                     return
                 said, code = self.tail(), self.code
                 self.keep_log(way, first)
-                first, reason = False, said or reason
+                first = False
                 self.stop()
+                if self.compact:   # может, дело в сжатой памяти: тот же запуск ещё раз без неё
+                    self.compact, doubt = False, way
+                    ways.insert(0, way)
+                    continue
+                if doubt == way:   # и без сжатия не встал: она ни при чём
+                    self.compact, doubt = True, None
+                reason = said or reason
             raise Failed(failure(reason, code))
 
     def uses(self, folder):
@@ -461,7 +476,7 @@ class Server:
         self.ctx = context_for(model)
         self.log = tempfile.TemporaryFile()
         command = [binary, "-m", model, "--host", "127.0.0.1", "--port", str(self.port),
-                   "-c", str(self.ctx), "-np", "1", "--jinja", *extra]
+                   "-c", str(self.ctx), "-np", "1", "--jinja", "-t", str(cores.calm()), *LEAN, *extra]
         calm = template.fixed(model, str(_pid_file().parent))       # модель, которая не умеет «не думать»
         if calm:
             command += ["--chat-template-file", calm]

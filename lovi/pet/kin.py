@@ -25,7 +25,7 @@ CHANNELS = ("turn", "x", "y", "grow", "wide", "tall", "show", "front")
 USUAL = {"turn": 0.0, "x": 0.0, "y": 0.0, "grow": 1.0, "wide": 1.0, "tall": 1.0, "show": 1.0}
 LIMITS = {"turn": 3600, "x": 90, "y": 90, "grow": 6, "wide": 6, "tall": 6, "show": 1, "front": 1}
 MOST = {"parts": 40, "props": 24, "draw": 40, "keys": 64}
-LETTERS = re.compile(r"[MmLlHhVvCcSsQqTtAaZz0-9eE\s,.+\-]{2,4000}")
+LETTERS = re.compile(r"[MmLlHhVvCcSsQqTtAaZz0-9eE\s,.+\-]{2,16000}")    # длинные пути бывают у обведённых с картинки
 PAINT = re.compile(r"#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})")
 
 
@@ -302,6 +302,8 @@ def check(raw):
         out["figure"] = raw["figure"]
     if free:
         out["free"] = True
+        if raw.get("traced") is True:                   # обведён с картинки: менять через ИИ там нечего
+            out["traced"] = True
     if raw.get("story"):                                # занятия — маленькие истории: с начала и до конца
         out["story"] = True
     if raw.get("sway"):
@@ -594,6 +596,33 @@ def common(one, o, t, act, sway=0.0):
     return -side * (3 + sin(t * 1.8) * 3)
 
 
+def joints(one, o, t):
+    """Руки, ноги и голова у своих, нарисованных как есть: (сдвиги, поворот) или None — пусть решает common().
+    Плюс поворота — по часовой стрелке; side −1 — левая."""
+    role, side, st = one["role"], -1 if one["side"] == "l" else 1, o.st
+    half = 0.0 if side < 0 else 3.1416                                  # правая и левая идут в противофазе
+    if role == "leg":
+        if st in ("walk", "push"):
+            return {"y": -max(0.0, cos(o.ph + half)) * 3}, sin(o.ph + half) * 24
+        if st == "dance":
+            step_ = max(0.0, sin(t * 6.5 + half))
+            return {"y": -step_ * 3}, -side * step_ * 16
+        if st == "air":
+            return {}, -side * 6 if o.par > .2 else -side * 16 + sin(t * 14 + half) * 14       # под парашютом висят, в прыжке болтаются
+        if st == "held":
+            return {}, sin(t * 11 + half) * 24
+        if st == "ball" and side > 0:
+            return {}, -abs(cos(t * 1.45 % 1 * 3.1416)) ** 6 * 42       # удар по мячу
+        return {}, 0.0
+    if role == "arm" and st == "walk":
+        return {}, -side * 5 + sin(o.ph) * 22
+    if one["id"] == "head":                                             # только сама голова: уши и шляпы держатся за неё
+        turn = {"walk": sin(o.ph * 2) * 2.5, "sit": sin(t * .9) * 2.2 + (o.gz[0] * 2 if o.look else 0), "sleep": 12 + sin(t * 2) * 1.5,
+                "dance": sin(t * 6.5 + 1.57) * 9, "held": sin(t * 7 + 1) * 9, "air": -5.0, "ball": sin(t * 9.1) * 6}.get(st)
+        return None if turn is None else ({}, turn)
+    return None
+
+
 # --- рисунок ---
 def ink(x, figs):
     for f in figs:
@@ -669,6 +698,11 @@ def pet(x, h, o, t, shade):
     born = getattr(o, "born", 1.0)
     poses = {q["id"]: ({**state(q.get("always"), t, 3.0), **(state(act["parts"].get(q["id"]), clock, loop) if act else {})}, common(q, o, t, bool(act and q["id"] in act["parts"]), d.get("sway", 0))) for q in d["parts"]}
     by = {q["id"]: q for q in d["parts"]}
+    if d.get("free"):
+        for q in d["parts"]:
+            moved = None if act and q["id"] in act["parts"] else joints(q, o, t)
+            if moved:
+                poses[q["id"]] = ({**poses[q["id"]][0], **moved[0]}, moved[1])
     dx, dy = glance(o, act) if getattr(o, "born", 1.0) >= 1 else (0, 0)
     for one in d["parts"]:                      # клюв и маска поворачиваются за взглядом
         if one.get("near"):

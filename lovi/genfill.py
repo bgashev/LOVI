@@ -4,7 +4,7 @@ import math
 import os
 import random
 
-import numpy as np
+from .lazynp import np
 from PIL import Image, ImageFilter
 from PySide6.QtCore import QEasingCurve, QObject, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (QBitmap, QColor, QConicalGradient, QFontMetricsF, QImage, QLinearGradient,

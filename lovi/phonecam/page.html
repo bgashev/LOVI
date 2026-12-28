@@ -1,56 +1,87 @@
 <!doctype html>
 <html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
-<meta name="theme-color" content="#161514" media="(prefers-color-scheme: dark)"><meta name="theme-color" content="#f3efe8" media="(prefers-color-scheme: light)"><title>Камера</title>
+<meta name="theme-color" content="#0d0c0b"><title>Камера</title>
+<meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="LOVI Камера">
 <style>
-*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-:root{--ac:__AC__;--bg:#161514;--card:#232120;--soft:#2e2b29;--fg:#f4f0ea;--mu:#9d968d;--line:rgba(255,255,255,.08);--glass:rgba(58,54,50,.55);--edge:rgba(255,255,255,.2)}
-@media (prefers-color-scheme:light){:root{--bg:#f3efe8;--card:#fbf8f3;--soft:#ece7de;--fg:#1d1a17;--mu:#857d73;--line:rgba(29,20,10,.08);--glass:rgba(255,255,255,.55);--edge:rgba(255,255,255,.9)}}
-html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:15px/1.4 -apple-system,system-ui,sans-serif}
-body{display:flex;flex-direction:column;gap:12px;padding:env(safe-area-inset-top) 14px calc(env(safe-area-inset-bottom) + 14px);background:radial-gradient(120% 55% at 50% 108%,color-mix(in srgb,var(--ac) 24%,transparent),transparent 70%),var(--bg)}
-header{display:flex;align-items:center;gap:10px;padding:12px 0 0}
-.art{position:relative;flex:none;width:44px;height:44px}
-.art b{position:absolute;right:0;top:0;width:60%;height:60%;border-radius:50%;background:var(--ac)}
-.art i{position:absolute;left:5%;bottom:7%;width:80%;height:72%;border-radius:30%;background:var(--glass);border:1px solid var(--edge);-webkit-backdrop-filter:blur(7px);backdrop-filter:blur(7px);box-shadow:0 5px 12px rgba(0,0,0,.18);display:grid;place-items:center}
-.art svg{width:52%;height:52%}
-h1{margin:0;font-size:18px;font-weight:800;flex:1;white-space:nowrap}
-#pill{display:flex;align-items:center;gap:7px;min-width:0;padding:7px 12px;border-radius:99px;background:var(--card);border:1px solid var(--line);font-size:12px;font-weight:600;color:var(--mu)}
-#pill::before{content:"";flex:none;width:7px;height:7px;border-radius:50%;background:var(--mu);transition:background .3s}
-#pill.live{color:var(--fg)}
-#pill.live::before{background:var(--ac);animation:beat 1.6s ease-out infinite}
-@keyframes beat{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--ac) 70%,transparent)}100%{box-shadow:0 0 0 8px transparent}}
-main{flex:1;position:relative;border-radius:30px;overflow:hidden;background:var(--card);border:1px solid var(--line);min-height:0;box-shadow:0 14px 34px rgba(0,0,0,.16)}
-video{width:100%;height:100%;object-fit:contain}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none}
+:root{--ac:__AC__;--ink:#0d0c0b;--fg:#f6f2ec;--mu:rgba(246,242,236,.62);--soft:cubic-bezier(.22,.8,.24,1)}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--ink);color:var(--fg);font:600 15px/1.35 -apple-system,system-ui,sans-serif;overscroll-behavior:none}
+svg{fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;display:block}
+button{border:0;font:inherit;color:inherit;background:none;padding:0;cursor:pointer}
+/* картинка во весь экран, кнопки на одной матовой подложке — как у сканера */
+video{position:fixed;inset:0;width:100%;height:100%;object-fit:contain;opacity:0;transition:opacity .7s .1s}
 video.me{transform:scaleX(-1)}
-#cover{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:24px;text-align:center;background:var(--card)}
-#cover .art{width:132px;height:132px;animation:float 4s ease-in-out infinite}
-@keyframes float{50%{transform:translateY(-7px)}}
-#why{color:var(--mu);font-size:13px;max-width:270px}
-#start{border:0;border-radius:99px;background:var(--ac);color:#fff;padding:17px 46px;font:800 17px system-ui,sans-serif;box-shadow:0 10px 24px color-mix(in srgb,var(--ac) 40%,transparent)}
-#level{display:flex;align-items:center;gap:12px;padding:12px 16px;border-radius:99px;background:var(--card);border:1px solid var(--line)}
-#level svg{flex:none;width:18px;height:18px}
-#meter{flex:1;height:8px;border-radius:4px;background:var(--soft);overflow:hidden}
-#meter i{display:block;height:100%;width:100%;transform:scaleX(0);transform-origin:left;border-radius:4px;background:linear-gradient(90deg,color-mix(in srgb,var(--ac) 45%,transparent),var(--ac));transition:transform .09s linear}
-nav{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
-nav button{display:flex;flex-direction:column;align-items:center;gap:8px;border:1px solid var(--line);border-radius:24px;padding:14px 6px 12px;background:var(--card);color:inherit;font:600 12px system-ui,sans-serif;transition:transform .15s,background .25s,color .25s}
-nav button em{display:grid;place-items:center;width:44px;height:44px;border-radius:50%;background:var(--soft);transition:background .25s,color .25s}
-nav button svg{width:22px;height:22px}
-nav button.on em{background:var(--ac);color:#fff}
-button:active{transform:scale(.95)}
-svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-header,main,#level,nav{transition:opacity .4s}
+.live video{opacity:1}
+.bar{position:fixed;display:flex;align-items:center;opacity:0;transition:opacity .5s .1s;pointer-events:none}
+.live .bar{opacity:1;pointer-events:auto}
+#shade{position:fixed;left:0;right:0;top:0;height:calc(env(safe-area-inset-top) + 96px);pointer-events:none;background:linear-gradient(rgba(13,12,11,.6),rgba(13,12,11,0))}
+#top{left:14px;right:14px;top:calc(env(safe-area-inset-top) + 10px);justify-content:center}
+#pill{display:flex;align-items:center;gap:8px;max-width:100%;height:36px;padding:0 16px;border-radius:18px;background:rgba(22,20,19,.74);font-weight:500;font-size:15px;white-space:nowrap;overflow:hidden}
+#pill::before{content:"";flex:none;width:7px;height:7px;border-radius:50%;box-shadow:inset 0 0 0 1.5px currentColor;transition:background .25s,box-shadow .25s}
+#pill.live::before{background:var(--ac);box-shadow:none;animation:beat 1.6s ease-out infinite}
+@keyframes beat{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--ac) 70%,transparent)}100%{box-shadow:0 0 0 8px transparent}}
+#dock{left:14px;right:14px;bottom:calc(env(safe-area-inset-bottom) + 12px);height:80px;padding:0 20px;border-radius:40px;display:grid;grid-template-columns:1fr 64px 1fr;background:rgba(22,20,19,.6);-webkit-backdrop-filter:blur(22px) saturate(1.5);backdrop-filter:blur(22px) saturate(1.5);box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.14)}
+.key{display:grid;justify-items:center;gap:4px;min-width:64px;font-size:12px;font-weight:500;transition:opacity .25s}
+.key svg{width:24px;height:24px}
+.key:active{opacity:.5}
+#flip{justify-self:start}
+#dim{justify-self:end}
+#mute{position:relative;width:64px;height:64px;border-radius:50%;border:1.5px solid #fff;padding:5px;transition:transform .16s}
+#mute:active{transform:scale(.94)}
+#mute em{display:grid;place-items:center;height:100%;border-radius:50%;background:#fff;color:var(--ink);transition:background .25s,color .25s}
+#mute em svg{width:24px;height:24px;stroke-width:1.9}
+#mute .cut{stroke-dasharray:26;stroke-dashoffset:26;transition:stroke-dashoffset .3s var(--soft)}
+#mute.on em{background:rgba(255,255,255,.16);color:#fff}
+#mute.on .cut{stroke-dashoffset:0}
+#ring{position:absolute;inset:-1.5px;width:64px;height:64px;transform:rotate(-90deg);overflow:visible}
+#ring circle{stroke:var(--ac);stroke-width:4;stroke-dasharray:1;stroke-dashoffset:1;transition:stroke-dashoffset .09s linear,opacity .2s;opacity:0}
+#hint{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 104px);translate:-50% 0;height:36px;line-height:36px;padding:0 16px;border-radius:18px;background:rgba(22,20,19,.74);font-weight:500;white-space:nowrap;opacity:0;transform:translateY(8px);transition:opacity .28s,transform .42s var(--soft);pointer-events:none}
+#hint.on{opacity:1;transform:none}
+#black{position:fixed;inset:0;background:#000;display:grid;place-items:end center;padding-bottom:calc(env(safe-area-inset-bottom) + 30px);color:rgba(255,255,255,.22);font-weight:400;font-size:13px;opacity:0;pointer-events:none;transition:opacity .5s;z-index:5}
+#black.on{opacity:.97;pointer-events:auto}
+/* начало и конец */
+#hello,#over{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:28px;text-align:center;background:var(--ink)}
+#hello{transition:opacity .45s,transform .7s var(--soft);z-index:6}
+.live #hello{opacity:0;transform:scale(1.08);pointer-events:none}
+h1{margin:14px 0 0;font-size:24px;font-weight:600;letter-spacing:-.015em}
+p{margin:0;color:var(--mu);font-weight:400;font-size:16px;max-width:300px}
+#start{margin-top:18px;height:54px;padding:0 42px;border-radius:27px;background:#fff;color:var(--ink);font-size:17px;font-weight:600;transition:transform .16s,opacity .2s}
+#start:active{transform:scale(.96)}
+#tip{display:none;font-size:13px;max-width:280px}
+#art{width:190px;height:190px;color:var(--fg)}
+#art .n{opacity:.3;animation:glow 5.2s infinite}
+@keyframes glow{0%,100%{opacity:.3}30%,62%{opacity:1}}
+#beam{animation:scan 2.6s cubic-bezier(.5,0,.5,1) infinite alternate}
+@keyframes scan{from{transform:translateY(0)}to{transform:translateY(112px)}}
+#over{display:none;z-index:7;gap:10px}
+#over svg{width:44px;height:44px;margin-bottom:6px}
+.dead #over{display:flex;animation:come .5s}
+@keyframes come{from{opacity:0}}
+@media (prefers-reduced-motion:reduce){#beam,#art .n,#pill.live::before{animation:none}}
 </style></head><body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
-<symbol id="cam" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="3.5"/><path d="M8 7l1.5-3h5L16 7"/><circle cx="12" cy="13.5" r="3.2"/></symbol>
 <symbol id="turn" viewBox="0 0 24 24"><path d="M4.5 11a7.5 7.5 0 0 1 13-4.2L19.5 9M19.5 4v5h-5M19.5 13a7.5 7.5 0 0 1-13 4.2L4.5 15M4.5 20v-5h5"/></symbol>
-<symbol id="micro" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></symbol>
 <symbol id="moon" viewBox="0 0 24 24"><path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z"/></symbol>
+<symbol id="off" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="3.5"/><path d="M8 7l1.5-3h5L16 7M4 4l16 17"/></symbol>
 </svg>
-<header><span class="art"><b></b><i><svg><use href="#cam"/></svg></i></span><h1>Камера</h1><span id="pill"><span id="state">Нажми «Начать»</span></span></header>
-<main><video id="view" playsinline muted autoplay></video>
-<div id="cover"><span class="art"><b></b><i><svg><use href="#cam"/></svg></i></span><button id="start">Начать</button><div id="why">Браузер спросит доступ к камере и микрофону.<br>Всё идёт только по твоей сети.</div></div></main>
-<div id="level"><svg><use href="#micro"/></svg><div id="meter"><i></i></div></div>
-<nav><button id="flip"><em><svg><use href="#turn"/></svg></em><span>Сменить камеру</span></button><button id="mute"><em><svg><use href="#micro"/></svg></em><span>Микрофон вкл</span></button><button id="dim"><em><svg><use href="#moon"/></svg></em><span>Погасить</span></button></nav>
+<video id="view" playsinline muted autoplay></video><div id="shade"></div>
+<div id="top" class="bar"><div id="pill"><span id="state">Нажми «Начать»</span></div></div>
+<div id="hint">Микрофон выключен</div>
+<div id="dock" class="bar">
+<button id="flip" class="key" aria-label="Сменить камеру"><svg><use href="#turn"/></svg><span>Камера</span></button>
+<button id="mute" aria-label="Микрофон включён"><em><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/><path class="cut" d="M5 4l14 16"/></svg></em><svg id="ring" viewBox="0 0 72 72"><circle cx="36" cy="36" r="34.2" pathLength="1"/></svg></button>
+<button id="dim" class="key" aria-label="Погасить экран"><svg><use href="#moon"/></svg><span>Погасить</span></button></div>
+<div id="black">Коснись, чтобы вернуть</div>
+<div id="hello"><svg id="art" viewBox="0 0 190 190"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="__AC__" stop-opacity="0"/><stop offset="1" stop-color="__AC__" stop-opacity=".55"/></linearGradient><clipPath id="c"><rect x="14" y="30" width="162" height="130" rx="22"/></clipPath></defs>
+<rect x="14" y="30" width="162" height="130" rx="22" fill="rgba(255,255,255,.06)" stroke="rgba(255,255,255,.22)" stroke-width="1.5"/>
+<g stroke-width="2.4"><path class="n" d="M32 62V52a8 8 0 0 1 8-8h10"/><path class="n" style="animation-delay:.15s" d="M140 44h10a8 8 0 0 1 8 8v10"/><path class="n" style="animation-delay:.3s" d="M158 128v10a8 8 0 0 1-8 8h-10"/><path class="n" style="animation-delay:.45s" d="M50 146H40a8 8 0 0 1-8-8v-10"/></g>
+<g stroke="rgba(255,255,255,.55)" stroke-width="2"><circle cx="95" cy="84" r="19"/><path d="M62 146c3-22 17-33 33-33s30 11 33 33"/></g>
+<circle class="n" style="animation-delay:.8s" cx="148" cy="30" r="12" fill="__AC__" stroke="none"/>
+<g clip-path="url(#c)"><g id="beam"><rect x="14" y="6" width="162" height="40" fill="url(#g)" stroke="none"/><path d="M14 46h162" stroke="__AC__" stroke-width="2.5"/></g></g></svg>
+<h1>Камера</h1><p id="why">Телефон станет веб-камерой и микрофоном компьютера. Всё идёт только по твоей сети.</p><button id="start">Начать</button>
+<p id="tip">Без панелей Safari: «Поделиться» → «На экран „Домой“», потом открывай камеру с этой иконки.</p></div>
+<div id="over"><svg viewBox="0 0 24 24"><use href="#off"/></svg><h1 id="overt"></h1><p>Открой «Камеру» на компьютере и наведи телефон на код.</p></div>
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
@@ -63,6 +94,10 @@ let stream = null, audioCtx = null, node = null, source = null, ws = null, audio
 let posting = false, allowed = false, dead = false, muted = false, inflight = 0, encoding = false;
 let due = 0, levelAt = 0, pingAt = 0, rtt = 0, soundQueue = [], soundBusy = false, capturing = 0, lock = null;
 const say = t => { $("state").textContent = t; $("pill").classList.toggle("live", t.startsWith("Идёт передача")); };
+const ring = $("ring").firstElementChild;
+// Android и iPad убирают панели браузера по нажатию. iPhone так не умеет: там только запуск с экрана «Домой».
+const full = () => { const root = document.documentElement; if (root.requestFullscreen && !document.fullscreenElement) root.requestFullscreen({navigationUI:"hide"}).catch(() => {}); };
+if (window.LOVI && /iPhone|iPod/.test(navigator.userAgent) && !navigator.standalone) $("tip").style.display = "block";
 
 async function camera() {
   const mine = ++capturing;
@@ -142,7 +177,7 @@ function sound(buffer) {
   const v = new Int16Array(buffer);
   let top = 0; for (let k = 0; k < v.length; k += 8) top = Math.max(top, Math.abs(v[k]));
   const at = performance.now();
-  if (at - levelAt > 50) { levelAt = at; $("meter").firstChild.style.transform = "scaleX(" + (muted ? 0 : Math.min(1, top / 20000)) + ")"; }
+  if (at - levelAt > 50) { levelAt = at; const loud = muted ? 0 : Math.min(1, top / 20000); ring.style.strokeDashoffset = 1 - loud; ring.style.opacity = loud > .02 ? 1 : 0; }
   if (!allowed || muted) return;
   if (!posting) {
     if (audioWs && audioWs.readyState === 1 && audioWs.bufferedAmount < 16000) audioWs.send(packet(2, buffer));
@@ -214,6 +249,7 @@ function got(m) {
 
 function stop(text) {
   dead = true; allowed = false; say(text);
+  $("overt").textContent = text; document.body.classList.add("dead");
   if (ws) ws.close();
   if (audioWs) audioWs.close();
 }
@@ -258,18 +294,19 @@ setInterval(() => {
 
 function fail(e) {
   say("Нет доступа");
-  $("cover").style.display = "flex";
+  document.body.classList.remove("live");
   $("why").textContent = e && e.name === "NotAllowedError" ? "Разреши камеру и микрофон в настройках браузера и обнови страницу." : "Камера не открылась: " + (e && e.message || e);
 }
 
 const awake = async () => { try { lock = await navigator.wakeLock.request("screen"); } catch (e) {} };
 
 $("start").onclick = async () => {
+  full();
   if (!navigator.mediaDevices) return fail({message:"браузер не даёт камеру. Открой адрес, начинающийся с https"});
   audioCtx = audioCtx || new AudioContext({sampleRate:48000, latencyHint:"interactive"});
   audioCtx.resume();
   try { await camera(); } catch (e) { return fail(e); }
-  $("cover").style.display = "none";
+  document.body.classList.add("live");
   say("Подключаюсь…"); awake(); connect(); requestAnimationFrame(grab);
 };
 $("flip").onclick = () => {
@@ -281,12 +318,11 @@ $("flip").onclick = () => {
 $("mute").onclick = () => {
   muted = !muted;
   $("mute").classList.toggle("on", muted);
-  $("mute").lastElementChild.textContent = muted ? "Микрофон выкл" : "Микрофон вкл";
+  $("mute").setAttribute("aria-label", muted ? "Микрофон выключен" : "Микрофон включён");
+  $("hint").classList.toggle("on", muted);
 };
-let dimmed = false;
-$("dim").onclick = () => { dimmed = true; document.querySelectorAll("header,main,#level,nav").forEach(e => e.style.opacity = ".04"); };
-document.addEventListener("click", e => {
-  if (dimmed && !e.target.closest("#dim")) { dimmed = false; document.querySelectorAll("header,main,#level,nav").forEach(x => x.style.opacity = ""); }
-});
+$("pill").onclick = full;
+$("dim").onclick = () => $("black").classList.add("on");
+$("black").onclick = () => $("black").classList.remove("on");
 document.addEventListener("visibilitychange", () => { if (!document.hidden && stream) { awake(); audioCtx.resume(); } });
 </script></body></html>

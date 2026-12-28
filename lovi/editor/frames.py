@@ -3,14 +3,15 @@
 Рисует тот же anim.draw, что и предпросмотр: расходиться им негде."""
 import subprocess
 import tempfile
+from dataclasses import replace
 
 from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QImage, QPainter
+from PySide6.QtGui import QColor, QImage, QPainter
 
 from .. import convert, pdfmaker
 from ..convert import Failed
 from . import anim
-from .model import FPS, place
+from .model import BACKS, place
 
 
 def _exactly(stream, count):
@@ -23,6 +24,18 @@ def _exactly(stream, count):
     return bytes(data)
 
 
+def reading(project, clip):
+    """Какого размера читать кадры клипа: с ключами — под самый крупный масштаб, но не больше двух холстов."""
+    wide, high = project.size
+    if clip.keys:
+        clip = replace(clip, scale=max(key[3] for key in clip.keys), keys=[])
+    w, h, _, _ = place(clip, wide, high)
+    if clip.keys or w > 2 * wide or h > 2 * high:
+        k = min(1.0, 2 * wide / w, 2 * high / h)
+        w, h = max(2, round(w * k / 2) * 2), max(2, round(h * k / 2) * 2)
+    return w, h
+
+
 def render(project, clip, length, source, writer, progress=lambda *_: None,
            cancelled=lambda: False, background=True, under=None):
     """source: команда, отдающая кадры клипа bgra в stdout; writer: команда, берущая кадры
@@ -30,9 +43,9 @@ def render(project, clip, length, source, writer, progress=lambda *_: None,
     if under and not background:
         under = None
     wide, high = project.size
-    w, h, left, top = place(clip, wide, high)
-    box, canvas_box = QRectF(left, top, w, h), QRectF(0, 0, wide, high)
-    total = round(length * FPS)
+    w, h = reading(project, clip)
+    canvas_box = QRectF(0, 0, wide, high)
+    total = round(length * project.fps)
     errors = tempfile.TemporaryFile()
     hidden = dict(creationflags=convert.NO_WINDOW, stderr=errors)
     reader = subprocess.Popen(source, stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, **hidden)
@@ -48,12 +61,17 @@ def render(project, clip, length, source, writer, progress=lambda *_: None,
             if data is None:
                 raise Failed("не прочитать кадры: " + clip.name)
             frame = QImage(data, w, h, w * 4, QImage.Format_ARGB32)
-            canvas.fill(Qt.black if background else Qt.transparent)
-            came, stays = anim.progress(clip, clip.start + number / FPS)
+            canvas.fill(QColor(BACKS[project.back]) if background else Qt.transparent)
+            t = clip.start + number / project.fps
+            came, stays = anim.progress(clip, t)
+            now = clip.posed(t)
+            bw, bh, left, top = place(now, wide, high)
+            box = QRectF(left, top, bw, bh)
             painter = QPainter(canvas)
-            passed = anim.joined(clip, clip.start + number / FPS)
+            passed = anim.joined(clip, t)
             if not ground.isNull() and passed < 1:
                 painter.drawImage(canvas_box, ground)          # прошлый клип ещё виден под новым
+            painter.setOpacity(now.opacity)
             anim.enter(painter, canvas_box, box, frame, clip, came, stays, passed if not ground.isNull() else 1.0)
             painter.end()
             # прозрачный холст отдаём с обычной (не умноженной) прозрачностью

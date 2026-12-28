@@ -7,7 +7,7 @@ puff() — просто растворить кусок экрана, когда
 поэтому подмена живого снимком не видна."""
 import time
 
-import numpy as np
+from .lazynp import np
 from PySide6.QtCore import QEasingCurve, QPoint, QRect, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QImage, QPainter, QRegion, QPixmap
 from PySide6.QtWidgets import QAbstractScrollArea, QWidget

@@ -996,9 +996,145 @@ class Focus(Scene):
         return out
 
 
-SCENES = {"focus": Focus, "lava": Lava, "rope": Rope, "water": Water, "space": Space, "neon": Neon,
+def under(v):
+    """Значок под мышью: ближайший по горизонтали, пока мышь в доке."""
+    if v.mouse is None or v.hot <= .2 or not v.keys:
+        return None
+    return min(v.keys, key=lambda k: abs(v.x[k] - v.mouse[0]))
+
+
+class Capsule(Scene):
+    """Капсула: пока не нужна, это маленькая чёрная пилюля с точками. Подведи мышь, и она раскрывается в значки."""
+    tall, zoom = 1.6, 0.0
+
+    def middle(self, v):
+        return v.size * .6 + 8
+
+    def paint(self, p, v):
+        s, out, n = v.size, {}, len(v.keys)
+        if not n:
+            return out
+        y, best = v.ground - self.middle(v), under(v)
+        raw = self.spring("*", "open", 1.0 if v.hot > .2 else 0.0, 170, 19, v.dt)      # с лёгким перелётом
+        open_ = soft(raw)
+        middle = v.wide / 2 + (v.left + v.right - v.wide) / 2
+        wide = mix(n * 14 + 26, v.right - v.left + s * .42, raw)
+        high = mix(s * .56, s * 1.2, open_)
+        pill = QRectF(middle - wide / 2, y - high / 2, wide, high)
+        p.setPen(Qt.NoPen)
+        p.setBrush(tone("#000000", .22))
+        p.drawRoundedRect(pill.adjusted(-1, 1, 1, 4), high / 2 + 1, high / 2 + 1)
+        p.setPen(QPen(tone("#FFFFFF", .13), 1))
+        p.setBrush(QColor("#0A0909"))
+        p.drawRoundedRect(pill, high / 2, high / 2)
+        for i, key in enumerate(v.keys):
+            u = clamp(self.spring(key, "u", 1.0 if key == best else 0.0, 220, 22, v.dt), 0, 1.15)
+            place = QPointF(mix(middle + (i - (n - 1) / 2) * 14, v.x[key], open_), y - u * s * .06 * open_ - leap(v.since(key), s * .22))
+            size = s * .78 * (1 + u * .16)
+            share = clamp((open_ - .25) * 1.6)
+            if share < 1:
+                p.setPen(Qt.NoPen)
+                p.setBrush(tone(self.tint(v, key), 1 - share))
+                p.drawEllipse(place, 3.2 + share * 5, 3.2 + share * 5)
+            if share > 0:
+                full = p.opacity()
+                p.setOpacity(full * share)
+                self.put(p, v, key, place, size * (.55 + .45 * share))
+                p.setOpacity(full)
+                if key in v.open:
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(tone(PAPER, share * .85))
+                    p.drawEllipse(QPointF(v.x[key], y + high / 2 - 4), 1.8, 1.8)
+            out[key] = place, max(size * open_, 12.0)
+        return out
+
+
+class Slider(Scene):
+    """Бегунок: тихие знаки на тёмном стекле, а цветная плашка переезжает за мышью."""
+    tall, zoom = 1.6, 0.0
+
+    def middle(self, v):
+        return v.size * .62 + 10
+
+    def paint(self, p, v):
+        s, out = v.size, {}
+        if not v.keys:
+            return out
+        y, best = v.ground - self.middle(v), under(v)
+        if best:
+            self.o["*", "last"] = best
+        last = self.o.get(("*", "last"))
+        if last not in v.x:
+            last = v.keys[0]
+        bar = QRectF(v.left - s * .2, y - s * .66, v.right - v.left + s * .4, s * 1.32)
+        p.setPen(Qt.NoPen)
+        p.setBrush(tone("#000000", .18))
+        p.drawRoundedRect(bar.adjusted(-1, 2, 1, 5), s * .46, s * .46)
+        p.setPen(QPen(tone("#FFFFFF", .14), 1))
+        p.setBrush(tone("#1C1917", .82))
+        p.drawRoundedRect(bar, s * .46, s * .46)
+        at = self.spring("*", "at", v.x[last], 210, 22, v.dt)
+        stretch = min(s * .5, abs(v.x[last] - at) * .35)                  # в пути плашка чуть тянется
+        ink = self.tint(v, last)
+        p.setPen(Qt.NoPen)
+        p.setBrush(ink)
+        side = s * 1.06
+        p.drawRoundedRect(QRectF(at - (side + stretch) / 2, y - side / 2, side + stretch, side), s * .34, s * .34)
+        for key in v.keys:
+            lit = clamp(1 - abs(at - v.x[key]) / (s * .8))
+            size = s * (.62 + lit * .08)
+            place = QPointF(v.x[key], y - leap(v.since(key), s * .2))
+            full = p.opacity()
+            p.setOpacity(full * mix(.58, 1.0, lit))
+            self.put(p, v, key, place, size, 0, "ink", "#FFFFFF" if lit > .4 else PAPER)
+            p.setOpacity(full)
+            if key in v.open:
+                p.setPen(Qt.NoPen)
+                p.setBrush(tone(PAPER, .75))
+                p.drawEllipse(QPointF(v.x[key], bar.bottom() - 4.5), 1.8, 1.8)
+            out[key] = place, s * .9
+        return out
+
+
+class Outline(Scene):
+    """Контур: тонкие круги. Под мышью обводка дорисовывается и круг заливается цветом значка."""
+    tall, zoom = 1.6, 0.0
+
+    def middle(self, v):
+        return v.size * .6 + 12
+
+    def paint(self, p, v):
+        s, out, best = v.size, {}, under(v)
+        y = v.ground - self.middle(v)
+        for key in v.keys:
+            u = clamp(self.spring(key, "u", 1.0 if key == best else 0.0, 120, 19, v.dt))
+            r, ink = s * .56, self.tint(v, key)
+            place = QPointF(v.x[key], y - leap(v.since(key), s * .24))
+            p.setPen(Qt.NoPen)
+            p.setBrush(tone("#14110F", .5))
+            p.drawEllipse(place, r, r)
+            fill = soft((u - .35) / .65)
+            if fill > 0:
+                p.setBrush(tone(ink, fill))
+                p.drawEllipse(place, r * mix(.6, .84, fill), r * mix(.6, .84, fill))
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(tone("#FFFFFF", .3), 1.3))
+            p.drawEllipse(place, r, r)
+            if u > .01:
+                p.setPen(QPen(ink, 2.4, Qt.SolidLine, Qt.RoundCap))
+                p.drawArc(QRectF(place.x() - r, place.y() - r, r * 2, r * 2), 90 * 16, int(-360 * 16 * soft(min(1.0, u * 1.25))))
+            self.put(p, v, key, place, s * mix(.6, .54, u), 0, "ink", "#FFFFFF")
+            if key in v.open:
+                p.setPen(Qt.NoPen)
+                p.setBrush(tone(PAPER, .8))
+                p.drawEllipse(QPointF(v.x[key], y + r + 6), 2, 2)
+            out[key] = place, r * 2
+        return out
+
+
+SCENES = {"capsule": Capsule, "slider": Slider, "outline": Outline, "focus": Focus, "lava": Lava, "rope": Rope, "water": Water, "space": Space, "neon": Neon,
           "horizon": Horizon, "dots": Dots, "lens": Lens, "string": String, "light": Light, "fold": Fold, "arc": Arc}
-QUIET = ("horizon", "dots", "lens", "string", "light", "fold", "arc", "focus")          # минималистичные
+QUIET = ("capsule", "slider", "outline", "horizon", "dots", "lens", "string", "light", "fold", "arc", "focus")          # минималистичные
 
 
 def block(key):

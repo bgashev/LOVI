@@ -102,7 +102,9 @@ jobs:
             --collect-submodules lovi --collect-binaries onnxruntime --collect-all vtracer --collect-all soundcard `
             --collect-all tesserocr --collect-all zxingcpp --collect-all py7zr --collect-all pyzipper --collect-all libtorrent --collect-all verovio --collect-all sherpa_onnx --collect-all sentencepiece `
             --exclude-module imageio_ffmpeg --exclude-module deno `
-            --add-binary "$deno;." --add-data "lovi/fonts;lovi/fonts" --add-data "lovi/touchpad/page.html;lovi/touchpad" --add-data "lovi/phonecam/page.html;lovi/phonecam" --add-data "lovi/phonecam/pipe.js;lovi/phonecam" --add-data "lovi/piano;lovi/piano" --add-data "lovi/strings;lovi/strings" --add-data "lovi/neural/redraw.zip;lovi/neural" --add-data "lovi/neural/erase.zip;lovi/neural" --add-data "lovi/omr/camera.html;lovi/omr" --add-data "lovi/hotkey/spell.bin;lovi/hotkey" --add-data "lovi/dock/signs.bin;lovi/dock" --add-data "lovi/dock/LICENSE-signs.txt;lovi/dock" --add-data "lovi/omr/leaf.onnx;lovi/omr" --add-data "lovi/omr/revive.onnx;lovi/omr" --add-data "lovi/omr/leaf.bin;lovi/omr" --add-data "lovi/omr/reader/meta.json;lovi/omr/reader" --add-data "lovi/omr/reader/links.json;lovi/omr/reader" --add-data "lovi/omr/reader/instruments.json;lovi/omr/reader" --add-data "lovi/omr/reader/LICENSE;lovi/omr/reader" --add-data "lovi/omr/reader/NOTICE;lovi/omr/reader" --add-data "lovi/screentext/textspots.onnx;lovi/screentext" main.py
+            --add-binary "$deno;." --add-data "lovi/fonts;lovi/fonts" --add-data "lovi/touchpad/page.html;lovi/touchpad" --add-data "lovi/phonecam/page.html;lovi/phonecam" --add-data "lovi/phonecam/pipe.js;lovi/phonecam" --add-data "lovi/piano;lovi/piano" --add-data "lovi/strings;lovi/strings" --add-data "lovi/neural/redraw.zip;lovi/neural" --add-data "lovi/neural/erase.zip;lovi/neural" --add-data "lovi/omr/camera.html;lovi/omr" --add-data "lovi/hotkey/spell.bin;lovi/hotkey" --add-data "lovi/hotkey/shaky.bin;lovi/hotkey" --add-data "lovi/dock/signs.bin;lovi/dock" --add-data "lovi/dock/LICENSE-signs.txt;lovi/dock" --add-data "lovi/omr/leaf.onnx;lovi/omr" --add-data "lovi/omr/revive.onnx;lovi/omr" --add-data "lovi/omr/leaf.bin;lovi/omr" --add-data "lovi/omr/reader/meta.json;lovi/omr/reader" --add-data "lovi/omr/reader/links.json;lovi/omr/reader" --add-data "lovi/omr/reader/instruments.json;lovi/omr/reader" --add-data "lovi/omr/reader/LICENSE;lovi/omr/reader" --add-data "lovi/omr/reader/NOTICE;lovi/omr/reader" --add-data "lovi/screentext/textspots.onnx;lovi/screentext" main.py
+          if ($LASTEXITCODE) { exit 1 }
+          python installer/trim.py dist/LOVI
           if ($LASTEXITCODE) { exit 1 }
           python installer/launchers.py build $env:VERSION
           if ($LASTEXITCODE) { exit 1 }
@@ -191,6 +193,33 @@ jobs:
           Get-Content $report -Encoding utf8
           if ($test.ExitCode) { throw "selftest: $($test.ExitCode)" }
 
+      # Отдельный обновлятор: видит установленную версию, считает её рабочей и достаёт свежий выпуск с GitHub
+      - name: Rescue updater
+        shell: pwsh
+        run: |
+          $dir = "$env:LOCALAPPDATA\Programs\LOVI"
+          function Ask { $r = "$env:RUNNER_TEMP\rescue.txt"; Remove-Item $r -ErrorAction SilentlyContinue
+            $p = Start-Process "$dir\LOVI-Update.exe" -ArgumentList '--check', "`"$r`"" -PassThru
+            if (-not $p.WaitForExit(200000)) { $p.Kill(); throw 'rescue timeout' }
+            $said = Get-Content $r -Raw; Write-Host $said; if ($p.ExitCode) { throw "rescue: $($p.ExitCode)" }; return $said }
+          Remove-Item "$env:APPDATA\LOVI\starting.flag" -ErrorAction SilentlyContinue
+          $ok = Ask
+          if ($ok -notmatch 'broken=False' -or $ok -notmatch "installed=$([regex]::Escape($env:VERSION))" -or $ok -notmatch 'sum=[0-9a-f]{64}') { throw 'healthy check' }
+          $flag = New-Item "$env:APPDATA\LOVI\starting.flag" -ItemType File -Force
+          $flag.LastWriteTime = (Get-Date).AddMinutes(-5)
+          if ((Ask) -notmatch 'broken=True') { throw 'stale flag not seen' }
+          Remove-Item $flag
+          $run = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').'LOVI-Update'
+          if ($run -notlike '*LOVI-Update.exe* --auto') { throw "run key: $run" }
+          # само скачивание свежего выпуска с окном и проверкой суммы
+          $got = "$env:RUNNER_TEMP\fetched.txt"
+          $p = Start-Process "$dir\LOVI-Update.exe" -ArgumentList '--fetch', "`"$got`"" -PassThru
+          if (-not $p.WaitForExit(600000)) { $p.Kill(); throw 'fetch timeout' }
+          if ($p.ExitCode) { throw "fetch: $($p.ExitCode)" }
+          $file = Get-Content $got -Raw; "fetched $file"
+          if (-not (Test-Path $file)) { throw 'nothing fetched' }
+          Remove-Item $file
+
       # «Открыть с помощью»: имена программ, команды в реестре и запускатель на деле
       - name: Open with names
         shell: pwsh
@@ -200,8 +229,8 @@ jobs:
           $names
           $engine = (Get-Item "$dir\llm\llama-server.exe").VersionInfo.FileDescription
           $engine
-          # 7 — сама программа и просмотрщики, ещё 8 — помощники из lovi/roles.py
-          if ($names.Count -ne 15 -or $names -notcontains 'LOVI-Dock.exe=LOVI Dock: панель задач' -or $engine -ne 'LOVI AI: нейросеть' -or $names -notcontains 'LOVI.exe=LOVI Studio' -or $names -notcontains 'LOVI-Player.exe=LOVI Плеер') { throw 'names' }
+          # 7 — сама программа и просмотрщики, 8 помощников из lovi/roles.py и обновлятор LOVI-Update
+          if ($names.Count -ne 16 -or $names -notcontains 'LOVI-Dock.exe=LOVI Dock: панель задач' -or $engine -ne 'LOVI AI: нейросеть' -or $names -notcontains 'LOVI.exe=LOVI Studio' -or $names -notcontains 'LOVI-Player.exe=LOVI Плеер') { throw 'names' }
           $command = (Get-ItemProperty 'HKCU:\Software\Classes\LOVI.mp4\shell\open\command').'(default)'
           if ($command -notlike '*LOVI-Player.exe*') { throw "command: $command" }
           Add-Type -AssemblyName System.Drawing
@@ -304,20 +333,29 @@ jobs:
           VERSION=$(python3 -c "import lovi; print(lovi.__version__)")
           if gh release view "v$VERSION" >/dev/null 2>&1; then echo "v$VERSION уже вышла"; exit 0; fi
           printf '%s\n' "LOVI Studio $VERSION" "" \
-            "Новое:" \
-            "- Widget: у персонажа тумблер «Полная свобода ИИ»: рисует как в оригинале, без стиля LOVI." \
-            "- Widget: готовый код можно вставить сразу на первом шаге." \
-            "- Настройки «Система»: что продолжит работать после выхода из LOVI." \
+            "Исправлено:" \
+            "- Windows: LOVI не открывалась, если включён тумблер «Оставлять Dock»." \
+            "- QWERTY: в CapCut ничего не исправляет и не читает, чтобы он не зависал." \
+            "- QWERTY: там, где живую анимацию показать нельзя, появляется капля." \
             "" \
             "Стало лучше:" \
-            "- Widget: чат с ИИ открывается в твоём браузере, встроенное окно убрано." \
-            "- Widget: код чужих ИИ с анимацией появления больше не отклоняется; кнопки стали аккуратнее." \
-            "- Подсказки у тумблеров «Оставлять»: где, когда и зачем." \
-            "- Окно удаления старых моделей LOVI AI переделано." \
-            "- Widget: предметы (банка, кружка, техника) получаются похожими на себя, а не на зверька." \
-            "- Widget: прикреплённые фото ИИ теперь берёт за образец обязательно." \
-            "- LOVI AI: на «привет, как жизнь» отвечает по-человечески, без списка возможностей." \
-            "- Мелкая буква «а» больше не должна походить на «ә»." \
+            "- QWERTY: ловит заметно больше опечаток." \
+            "- Запуск: Dock, виджеты и персонаж появляются по очереди, без рывка на старте." \
+            "- Удалённое управление: выключенный или спящий компьютер больше не числится «в сети»." \
+            "- Персонаж из картинки: перетащи рисунок или фото, и он оживёт на столе почти один в один. Руки, ноги и голова двигаются." \
+            "- Свой персонаж в «Полной свободе» с ChatGPT: попроси картинку, скопируй, и LOVI обведёт её сама." \
+            "- «AI Модели»: три набора по задачам, каждый качается одной кнопкой." \
+            "- Тумблеры и карточка версии переключаются плавно." \
+            "- Камера: новый экран телефона, плавный QR и плашка, когда картинка пропала." \
+            "- Сетка при создании виджета и персонажа тает по краям и медленно плывёт." \
+            "- Dock: три новые темы — «Капсула», «Бегунок» и «Контур»." \
+            "- Cut: значки в одном стиле." \
+            "- Cut: новое окно проекта — формат и разрешение до 4K, 24–60 кадров в секунду, частота звука, фон и название." \
+            "- Cut: выделение нескольких клипов с копированием и вставкой, обрезка краёв, прозрачность, ключевые кадры." \
+            "- Cut: экспорт отрезка, замок и скрытие дорожек, замена файла у клипа." \
+            "- Cut: «Поверх других» больше не теряет настройки клипа и не удаляет титры." \
+            "- Меньше памяти и нагрузки: модель речи грузится по нажатию, персонаж на паузе при программе на весь экран, Dock там дремлет, нейросети оставляют компьютеру ядро." \
+            "- Windows: отдельный обновлятор чинит LOVI, даже если она не открывается (в «Пуске» — «Восстановить LOVI»)." \
             "" \
             "Windows: LOVI-Setup.exe" \
             "Mac (Apple Silicon): LOVI-mac.dmg, как открыть в первый раз написано внутри образа." > notes.md

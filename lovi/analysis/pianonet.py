@@ -4,7 +4,7 @@
 повторяют оригинал (transkun/ModelTransformer.py), здесь на numpy."""
 import math
 
-import numpy as np
+from ..lazynp import np
 
 from .. import toolwork
 

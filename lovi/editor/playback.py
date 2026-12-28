@@ -9,11 +9,20 @@ from PySide6.QtGui import QImage, QTransform
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QVideoSink
 
 from . import colour
-from .model import FPS, q
+from .model import CROP
 
 AHEAD = 1.5     # за сколько секунд до стыка открывать следующий клип
 DRIFT = .25     # насколько проигрывателю можно разойтись с часами
 SEEK_GAP = 45   # мс: не чаще перематываем, пока тянут за головку
+
+
+def cropped(image, clip):
+    """Картинка без отрезанных краёв (уже повёрнутая и отражённая)."""
+    if not clip.cropped:
+        return image
+    w, h = image.width(), image.height()
+    return image.copy(round(w * clip.crop_l), round(h * clip.crop_t),
+                      max(1, round(w * (1 - clip.crop_l - clip.crop_r))), max(1, round(h * (1 - clip.crop_t - clip.crop_b))))
 
 
 class Deck(QObject):
@@ -104,8 +113,9 @@ class Engine(QObject):
         self.t, self.playing, self.rate = 0.0, False, 1.0
         self.decks = {name: Deck(self) for name in ("main", "next", "over", "over2", "sound", "sound2")}
         for deck in self.decks.values():
-            deck.changed.connect(self.redraw)
+            deck.changed.connect(self.came)
             deck.broken.connect(self.broken)
+        self.shown = -1                                           # какой кадр проекта сейчас на экране
         self.stills, self.tinted, self.passed = {}, {}, None      # картинки; перекрашенные кадры; последний кадр прошлого клипа
         self.clock, self.since_seek = QElapsedTimer(), QElapsedTimer()
         self.since_seek.start()
@@ -120,7 +130,7 @@ class Engine(QObject):
         total = self.project.duration()
         if not total:
             return
-        if self.t >= total - 1 / FPS:
+        if self.t >= total - 1 / self.project.fps:
             self.t = 0.0
         self.rate, self.playing, self.base = rate, True, self.t
         self.clock.start()
@@ -132,7 +142,7 @@ class Engine(QObject):
         if not self.playing:
             return
         self.playing = False
-        self.t = q(self.t)
+        self.t = self.project.q(self.t)
         self.sync(seek=True)
         self.state.emit(False)
         self.moved.emit(self.t)
@@ -141,7 +151,7 @@ class Engine(QObject):
         self.pause() if self.playing else self.play()
 
     def seek(self, t):
-        self.t = q(min(max(t, 0.0), self.project.duration()))
+        self.t = self.project.q(min(max(t, 0.0), self.project.duration()))
         if self.playing:
             self.base = self.t
             self.clock.restart()
@@ -170,6 +180,11 @@ class Engine(QObject):
         self.tinted.clear()
 
     # --- ход ------------------------------------------------------------------
+    def came(self):
+        """Пришёл кадр из файла. Пока играем, кадр на экране меняется с частотой проекта, а не файла."""
+        if not self.playing:
+            self.redraw.emit()
+
     def tick(self):
         if self.playing:
             self.t = self.base + self.clock.elapsed() / 1000 * self.rate
@@ -181,7 +196,10 @@ class Engine(QObject):
             self.follow()
             self.sync()
             self.moved.emit(self.t)
-            self.redraw.emit()
+            frame = int(self.t * self.project.fps + 1e-6)
+            if frame != self.shown:
+                self.shown = frame
+                self.redraw.emit()
         elif self.pending:
             if self.since_seek.elapsed() >= SEEK_GAP:
                 self.pending = False
@@ -213,8 +231,8 @@ class Engine(QObject):
         deck = self.decks[track]
         clip = self.project.at(track, self.t)
         if not clip and track == "main" and self.t and not self.playing:
-            last = self.project.at(track, self.t - 1 / FPS)  # в самом конце держим кадр
-            clip = last if last and self.t >= self.project.duration() - 1 / FPS else None
+            last = self.project.at(track, self.t - 1 / self.project.fps)  # в самом конце держим кадр
+            clip = last if last and self.t >= self.project.duration() - 1 / self.project.fps else None
         if not clip or clip.still:
             deck.ident = None
             deck.roll(False)
@@ -249,6 +267,8 @@ class Engine(QObject):
             level *= min(1.0, (self.t - clip.start) / clip.fade_in)
         if clip.fade_out:
             level *= min(1.0, (clip.end - self.t) / clip.fade_out)
+        if self.project.flag(clip.track, "mute"):
+            level = 0.0
         deck.audio.setVolume(min(1.0, max(0.0, level)))  # громче 100% слышно только в файле
 
     def _prepare(self):
@@ -258,7 +278,7 @@ class Engine(QObject):
         if not ahead or ahead.kind != "video" or ahead.start - self.t > AHEAD:
             return
         if clip and clip.path == ahead.path and clip.speed == ahead.speed \
-                and abs(clip.src + clip.dur * clip.speed - ahead.src) < 2 / FPS \
+                and abs(clip.src + clip.dur * clip.speed - ahead.src) < 2 / self.project.fps \
                 and abs(clip.end - ahead.start) < 1e-6:
             return  # это просто разрез: играем дальше тем же проигрывателем
         standby = self.decks["next"]
@@ -281,7 +301,7 @@ class Engine(QObject):
         image = self.picture(clip)
         if image.isNull():
             return image
-        key = image.cacheKey(), clip.rotate, clip.mirror, clip.bright, clip.contrast, clip.sat, clip.warm, side
+        key = image.cacheKey(), clip.rotate, clip.mirror, clip.bright, clip.contrast, clip.sat, clip.warm, side, *(getattr(clip, n) for n in CROP)
         kept = self.tinted.get(clip.id)
         if kept and kept[0] == key:
             return kept[1]
@@ -291,7 +311,7 @@ class Engine(QObject):
             image = image.transformed(QTransform().rotate(clip.rotate))
         if clip.mirror:
             image = image.mirrored(True, False)
-        image = colour.apply(image, clip)
+        image = colour.apply(cropped(image, clip), clip)
         if len(self.tinted) > 24:
             self.tinted.clear()
         self.tinted[clip.id] = key, image

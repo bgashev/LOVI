@@ -23,6 +23,40 @@ def mac_certificates():
         os.environ.setdefault("SSL_CERT_FILE", certifi.where())
 
 
+def start_flag():
+    """Пометка «запуск не дошёл до окна» — для LOVI-Update.exe. Только стандартная библиотека: сама LOVI может быть сломана."""
+    base = os.environ.get("LOVI_DATA") or os.path.join(os.environ.get("APPDATA") or "", "LOVI")
+    return os.path.join(base, "starting.flag")
+
+
+def starting():
+    if sys.platform == "win32":
+        try:
+            os.makedirs(os.path.dirname(start_flag()), exist_ok=True)
+            with open(start_flag(), "w"):
+                pass
+        except OSError:
+            pass
+
+
+def started():
+    try:
+        os.remove(start_flag())
+    except OSError:
+        pass
+
+
+def crashed():
+    """LOVI упала на запуске: зовём отдельный обновлятор, вдруг уже вышло исправление."""
+    helper = os.path.join(os.path.dirname(sys.executable), "LOVI-Update.exe")
+    if sys.platform == "win32" and getattr(sys, "frozen", False) and os.path.isfile(helper):
+        try:
+            import subprocess
+            subprocess.Popen([helper, "--crash"], env=dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1"), close_fds=True)
+        except OSError:
+            pass
+
+
 def run_gallery_dl(args):
     attach_streams()
     sys.argv = ["gallery-dl", *args]
@@ -80,7 +114,6 @@ if __name__ == "__main__":
         attach_streams()
         from lovi.selftest import run_selftest
         sys.exit(run_selftest(sys.argv[2]))
-    from lovi import scale, store
     if len(sys.argv) > 1 and sys.argv[1] == "--alone-stop":        # удаление программы: убрать то, что живёт без неё
         from lovi import background
         background.retire(b"stop")
@@ -89,10 +122,20 @@ if __name__ == "__main__":
         from lovi import background
         background.spawn(True)
         sys.exit(0)
-    scale.early(store.load_settings())
     if len(sys.argv) > 1 and sys.argv[1] == "--light":             # LOVI закрыта, остались Dock, виджеты, персонаж
         attach_streams()
+        from lovi import scale, store
+        scale.early(store.load_settings())
         from lovi import background
         sys.exit(background.main())
-    from lovi.ui import run
-    sys.exit(run())
+    starting()
+    try:
+        from lovi import scale, store
+        scale.early(store.load_settings())
+        from lovi.ui import run
+        code = run()
+    except Exception:
+        crashed()
+        raise
+    started()
+    sys.exit(code)

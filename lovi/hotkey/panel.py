@@ -9,7 +9,7 @@ from ..dictate import keys
 from ..smart import halt
 from ..studio import drop_menu, face, text
 from ..voiceparts import Marked, cool
-from ..widgets import T, animate, reduced_motion
+from ..widgets import Knobs, T, animate, reduced_motion
 from . import art, programs, ready, steps as nodes, system
 from .board import blend
 from .hud import tinted
@@ -155,7 +155,14 @@ class Flip(QAbstractButton):
         self.setChecked(on)
         self.setFixedHeight(34)
         self.setCursor(Qt.PointingHandCursor)
-        self.toggled.connect(lambda value: (animate(self, self.t, float(value), 200, self.turn), slot(value)))
+        self.run = None
+        self.toggled.connect(lambda value: (self.glide(self.t), slot(value)))
+
+    def glide(self, start):
+        """Ручка доезжает от start до нынешнего положения."""
+        halt(self.run)
+        self.t = start
+        self.run = animate(self, start, float(self.isChecked()), 300, self.turn, QEasingCurve.InOutCubic)
 
     def turn(self, value):
         self.t = value
@@ -359,7 +366,8 @@ class Panel(QWidget):
         if one["note"]:
             self.label(one["note"])
         self.column.addSpacing(6)
-        self.put(Flip("Включён", one["on"], lambda v: self.set(one, "on", v)), 6)
+        self.on_flip = Flip("Включён", one["on"], lambda v: self.set(one, "on", v))
+        self.put(self.on_flip, 6)
         together = self.service.together
         cloud = together is not None and together.on and not one["local"]
         if together is not None:
@@ -612,6 +620,7 @@ class Shelf(QWidget):
     def __init__(self, service):
         super().__init__()
         self.service, self.now, self.over = service, None, None
+        self.knobs = Knobs(self)
         self.asks, self.ask_t, self.bin_t, self.at = None, 0.0, 0.0, ""       # у кого спрашиваем «Точно удалить?»
         self.ask_anim = self.bin_anim = None
         self.setMouseTracking(True)
@@ -793,7 +802,7 @@ class Shelf(QWidget):
             bad = mine and data["on"] and key in self.service.taken
             text(p, QRectF(box.left() + 46, box.center().y(), box.width() - (104 if mine else 86) - room, 17), "Клавиши заняты" if bad else note, 11, T["bad"] if bad else T["mu"], 500, align=LEFT, elide=True)
             if mine:
-                glass_switch(p, QRectF(box.right() - 48, box.center().y() - 11, 38, 22), float(data["on"]))
+                glass_switch(p, QRectF(box.right() - 48, box.center().y() - 11, 38, 22), self.knobs.at(key, data["on"]))
                 if bin_:
                     spot, near = self.parts(box)["bin"], self.at == "bin"
                     p.setOpacity(self.bin_t)

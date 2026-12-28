@@ -11,7 +11,7 @@ import threading
 import zipfile
 from pathlib import Path
 
-import numpy as np
+from ..lazynp import np
 
 from .. import modelload, store, toolwork
 from . import redraw

@@ -11,7 +11,7 @@ from .hotkey.art import trace
 from .prefs.kit import glass_switch
 from .studio import SIDE, TOP, face, text
 from .toolparts import painter
-from .widgets import T, animate, reduced_motion
+from .widgets import Knobs, T, animate, reduced_motion
 
 ICONS = {
     "dock": "M3 14h18v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM6 16.5h.1M10 16.5h4M5 6h4v4H5zM15 6h4v4h-4z",
@@ -60,7 +60,7 @@ def plate(p, box, colour, radius):
 
 def working(part, host):
     """Есть ли чему оставаться: выключенный док или пустой стол жить без LOVI не будут."""
-    if part == "dock" and host.dock is not None:
+    if part == "dock" and getattr(host, "dock", None) is not None:
         return bool(host.dock.state["on"])
     if part in ("widgets", "pet") and getattr(host, "desk", None) is not None:
         state = host.desk.state
@@ -110,6 +110,7 @@ class Chip(QAbstractButton):
     def __init__(self, page, part):
         super().__init__(page)
         self.page, self.part, self.card, self.at = page, part, None, QPointF()
+        self.knobs = Knobs(self)
         self.setCursor(Qt.PointingHandCursor)
         self.clicked.connect(self.press)
         self.fit()
@@ -190,7 +191,7 @@ class Chip(QAbstractButton):
             p.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 19, 19)
         icon(p, self.part, QRectF(14, 11, 18, 18), T["ac"] if on else T["mu"])
         text(p, QRectF(40, 0, self.width() - 92, self.height()), self.words(), 13, T["fg"], 700, align=Qt.AlignLeft | Qt.AlignVCenter)
-        glass_switch(p, self.switch_box(), 1.0 if on else 0.0)
+        glass_switch(p, self.switch_box(), self.knobs.at("on", on))
 
 
 class Card(QWidget):
@@ -200,6 +201,7 @@ class Card(QWidget):
     def __init__(self, chip):
         super().__init__(chip.page)
         self.chip, self.t, self.knob, self.spots, self.beat = chip, 1.0, 0.0, {}, 0.0
+        self.knobs = Knobs(self)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setMouseTracking(True)
         self.timer = QTimer(self)
@@ -363,7 +365,7 @@ class Card(QWidget):
         text(p, QRectF(boot.left() + 50, boot.top() + 30, w - 130, 17), "Только выбранное, без окна LOVI" if booting(host) else "Необязательно", 11, T["mu"], 500,
              align=Qt.AlignLeft | Qt.AlignVCenter)
         mini = QRectF(boot.right() - 62, boot.center().y() - 13, 46, 26)
-        glass_switch(p, mini, 1.0 if booting(host) else 0.0, enabled=able)
+        glass_switch(p, mini, self.knobs.at("boot", booting(host)), enabled=able)
         if able:
             self.spots["boot"] = mini.adjusted(-8, -8, 8, 8)
 

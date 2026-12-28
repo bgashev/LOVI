@@ -50,7 +50,10 @@ class _Beat(QObject):
 
 def refresh() -> float:
     """Частота монитора; у нескольких берём самый быстрый."""
-    return max((screen.refreshRate() for screen in QGuiApplication.screens()), default=60.0)
+    try:
+        return max((screen.refreshRate() for screen in QGuiApplication.screens()), default=60.0)
+    except RuntimeError:        # монитор отключили прямо под руками
+        return 60.0
 
 
 def tune(timer):

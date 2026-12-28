@@ -355,7 +355,7 @@ HABIT = dict(pair.split("=") for pair in """вообщем=в общем|воб�
 агенство=агентство|агенства=агентства|граммотно=грамотно|рассчет=расчет|рассчёт=расчёт|расчитать=рассчитать|расчитываю=рассчитываю|координально=кардинально|кординально=кардинально|конкурентноспособный=конкурентоспособный|компания=компания
 девченка=девчонка|девченки=девчонки|попробывать=попробовать|попробывал=попробовал|учавствовать=участвовать|учавствую=участвую|будующий=будущий|будующем=будущем|следущий=следующий|следующе=следующее|чтото=что-то|ктото=кто-то|гдето=где-то|какойто=какой-то|почемуто=почему-то|когданибудь=когда-нибудь|чтонибудь=что-нибудь|изза=из-за|изпод=из-под
 програма=программа|програмы=программы|колличество=количество|адресс=адрес|коментарий=комментарий|коментарии=комментарии|комерческий=коммерческий|рекламма=реклама|росписание=расписание|расспродажа=распродажа|скидачный=скидочный|дизаин=дизайн|дезайн=дизайн|макит=макет|оффициальный=официальный|офицальный=официальный|паралельно=параллельно|приемущество=преимущество|симпотичный=симпатичный|сообшение=сообщение|успеть=успеть
-сдравствуйте=здравствуйте|здраствуй=здравствуй|извеняюсь=извиняюсь|будующее=будущее|будующие=будущие|прецендент=прецедент|инцедент=инцидент|эсклюзивный=эксклюзивный|експерт=эксперт|нащет=насчет|нащёт=насчёт|помоему=по-моему|подчерк=почерк|ксожалению=к сожалению|врядле=вряд ли|серебрянный=серебряный|учереждение=учреждение|вообщемто=в общем-то|симпатишный=симпатичный|переодически=периодически|прийти=прийти
+ещо=еще|исчо=еще|зделай=сделай|зделали=сделали|зделано=сделано|вобще=вообще|вапще=вообще|вообщим=в общем|кароче=короче|чтоли=что ли|досвидания=до свидания|досвиданья=до свиданья|будте=будьте|нужон=нужен|пришол=пришел|нашол=нашел|ушол=ушел|знаиш=знаешь|непонимаю=не понимаю|неуверен=не уверен|зарание=заранее|придёться=придется|хочеться=хочется|нравиться мне=нравится мне|симпатично=симпатично|musci=music|taht=that|hte=the|adn=and|yuo=you|сдравствуйте=здравствуйте|здраствуй=здравствуй|извеняюсь=извиняюсь|будующее=будущее|будующие=будущие|прецендент=прецедент|инцедент=инцидент|эсклюзивный=эксклюзивный|експерт=эксперт|нащет=насчет|нащёт=насчёт|помоему=по-моему|подчерк=почерк|ксожалению=к сожалению|врядле=вряд ли|серебрянный=серебряный|учереждение=учреждение|вообщемто=в общем-то|симпатишный=симпатичный|переодически=периодически|прийти=прийти
 teh=the|accomodate=accommodate|acheive=achieve|arguement=argument|calender=calendar|embarass=embarrass|existance=existence|independant=independent|neccessary=necessary|noticable=noticeable|publically=publicly|succesful=successful|succesfull=successful|tounge=tongue|truely=truly|writting=writing|begining=beginning|belive=believe|foriegn=foreign|occassion=occasion|posession=possession|refered=referred|similer=similar|recieve=receive|recieved=received|definately=definitely|seperate=separate|occured=occurred|untill=until|wich=which|becuase=because|beleive=believe|adress=address|tommorow=tomorrow|tommorrow=tomorrow|alot=a lot|goverment=government|enviroment=environment|occurence=occurrence|thier=their|freind=friend|wierd=weird|dont=don't|doesnt=doesn't|cant=can't|wont=won't|didnt=didn't|isnt=isn't|im=I'm|ive=I've""".replace("\n", "|").split("|"))
 HABIT = {a: b for a, b in HABIT.items() if a != b and "\u0301" not in a}
 
@@ -389,6 +389,29 @@ def slips(word, lang):
     return out
 
 
+@functools.lru_cache(maxsize=1)
+def shaky():
+    """Редкие «слова», которых нет в настоящих словарях (tools/layout/shaky.py)."""
+    try:
+        return frozenset(lzma.decompress(Path(__file__).with_name("shaky.bin").read_bytes()).decode("utf-8").split("\n"))
+    except (OSError, lzma.LZMAError):
+        return frozenset()
+
+
+def twice(word, lang):
+    """Две промашки в длинном слове: вторая — только перестановка или лишняя буква, а ответ частый и единственный."""
+    if len(word) < 6:
+        return None
+    table, found = data()[lang], set()
+    for one in slips(word, lang):
+        for i in range(len(one)):
+            for made in (one[:i] + one[i + 1:], one[:i] + one[i + 1:i + 2] + one[i:i + 1] + one[i + 2:]):
+                if made != word and table.get(made, 0.0) >= 4.5 and made[0] == word[0]:
+                    found.add(made)
+    ranked = sorted(found, key=lambda w: -table[w])[:2]
+    return ranked[0] if ranked and (len(ranked) == 1 or table[ranked[0]] - table[ranked[1]] >= 1.5) else None
+
+
 def typo(word, kazakh=False, calm=0.0):
     """Слово с одной опечаткой → верное. None — слово настоящее, незнакомое или вариантов несколько."""
     core = word.strip(EDGE)
@@ -398,18 +421,30 @@ def typo(word, kazakh=False, calm=0.0):
         return None
     made = HABIT.get(low)
     if made is None:
-        if not 4 <= len(low) <= 24 or any(often(low, q) for q in (("ru", "kk") if lang == "ru" else ("en",))):
+        doubt = core == low and low in shaky()            # есть в частотах, но ни в одном словаре: часто это сама опечатка
+        known = often(low, lang) or lang == "ru" and (low in data()["kk"] or real(low, "kk"))
+        if not 4 <= len(low) <= 24 or not doubt and known:
             return None
+        guess = lang == "ru" and often(low, "kk")          # «карт|ника»: похоже на казахское только началом
         if re.search(r"(.)\1\1", low):                                # «даааа» пишут нарочно
             return None
         table, mine = data()[lang], ours(lang)
         ranked = sorted(((often(w, lang) - price * 1.7, w, price) for w, price in slips(low, lang).items() if w in table or len(w) > 5 and w in mine), reverse=True)[:2]
-        if not ranked:
-            return None
-        score, made, price = ranked[0]
         need = {4: 3.1, 5: 2.3, 6: 1.6}.get(len(low), 1.1) + calm + (1.2 if core != low else 0)         # с большой буквы чаще имя, чем ошибка
-        if score < need or len(ranked) > 1 and score - ranked[1][0] < .55:
-            return None
+        if not ranked:
+            made = twice(low, lang) if not doubt and not guess and core == low and not calm else None
+            if made is None:
+                return None
+        else:
+            score, made, price = ranked[0]
+            # переставленные буквы — самая явная промашка: соперник послабее ей не помеха
+            gap = .1 if price <= .6 and len(ranked) > 1 and ranked[1][2] >= .85 else .55
+            if score < need or len(ranked) > 1 and score - ranked[1][0] < gap:
+                return None
+            if guess and not (price <= .6 and often(made, lang) >= 4.0):      # тут верим только переставленным буквам
+                return None
+            if doubt and often(made, lang) - often(low, lang) < 2.0:      # редкое имя не меняем на чуть более частое
+                return None
     if core != low:
         made = made[0].upper() + made[1:]
     spot = word.index(core)

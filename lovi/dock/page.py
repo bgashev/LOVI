@@ -810,6 +810,7 @@ class DockPage(FullPage):
         self.place.setParent(self)
         self.place.picked.connect(self.move_to)
         self.body_, self.area, self.library, self.find, self.kept, self.apps = None, None, None, None, {}, None
+        self.lava_card = self.lava_anim = None
         self.listed.connect(self.arrived)
         self.dock.changed.connect(self.sync)
         self.dock.said.connect(self.tell)
@@ -935,7 +936,10 @@ class DockPage(FullPage):
             back.kind = "plain"
             back.setVisible(bool(self.dock.state["wild"]))
             cards[0].rows.insertWidget(0, back)
-            return [cards[0], Card("Цвет лавы", "d:style", self.tones("lava", looks.LAVAS, True)), cards[1]]
+            self.lava_card = Card("Цвет лавы", "d:style", self.tones("lava", looks.LAVAS, True))      # цвет есть только у «Лавы»
+            self.lava_card.wanted = self.dock.state["wild"] == "lava"
+            self.lava_card.setVisible(self.lava_card.wanted)
+            return [cards[0], self.lava_card, cards[1]]
         if self.where == "move":
             return [Card("Под мышью", "d:mouse", self.choice("hover"), self.slider("power", "Сила эффекта", "%")), Card("Запуск программы", "d:go", self.choice("launch")), Card("Что открыто", "d:open", self.choice("mark"))]
         if self.where == "act":
@@ -1001,6 +1005,7 @@ class DockPage(FullPage):
             area.hide()
             area.deleteLater()
         self.kept, self.area, self.library, self.find = {}, None, None, None
+        self.lava_card = None
         self.build()
 
     def turn(self, where):
@@ -1170,7 +1175,28 @@ class DockPage(FullPage):
         self.dock.set(on=on)
         self.album = self.dock.bar.album if self.dock.bar else faces.Album()
 
+    def show_lava(self):
+        """Ползунки цвета лавы выезжают, когда выбрана «Лава», и так же плавно убираются."""
+        card = self.lava_card
+        on = self.dock.state["wild"] == "lava"
+        if card is None or on == card.wanted:
+            return
+        card.wanted = on
+        halt(self.lava_anim)
+        start = card.height() if card.isVisible() else 0
+        full = card.sizeHint().height()
+
+        def done():
+            card.setMaximumHeight(16777215)
+            card.setVisible(card.wanted)
+        if reduced_motion() or not card.parentWidget().isVisible():
+            return done()
+        card.setMaximumHeight(start)
+        card.setVisible(True)
+        self.lava_anim = animate(card, start, full if on else 0, 320, card.setMaximumHeight, QEasingCurve.InOutCubic, done)
+
     def sync(self):
+        self.show_lava()
         if self.library is not None:
             self.library.update()
         self.fresh()

@@ -5,16 +5,39 @@
 переливает каналы телефона в тот же приёмник (server.Hub), что и раньше. Нет интернета или что-то не поднялось —
 state «off», и код показывает прежний адрес компьютера."""
 import json
+import os
+import re
 import secrets
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QTimer, QUrl, Signal
 
+from .. import store
 from ..account import api
 
 SITE = "https://lovi.voob.kz/phone/"
 KINDS = {"cam": "c", "notes": "n", "scan": "s"}
 WAIT = 6500                 # столько ждём, что дорога поднимется, потом показываем прежний адрес
+
+
+def pairing(kind):
+    """Постоянный секрет этого компьютера: адрес на телефоне не меняется, и значок на экране «Домой» работает и завтра.
+    Сам по себе он ничего не открывает: каждый телефон компьютер всё равно спрашивает «Разрешить»."""
+    path = store.data_dir() / "phonecam" / f"pair-{kind}.txt"
+    try:
+        kept = path.read_text(encoding="ascii").strip()
+        if re.fullmatch(r"[\w-]{16,64}", kept):
+            return kept
+    except (OSError, UnicodeError):
+        pass
+    made = secrets.token_urlsafe(16)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as file:
+            file.write(made)
+    except OSError:
+        pass                                   # не записали: в этот раз секрет разовый, как раньше
+    return made
 
 
 def signal_url():
@@ -34,7 +57,7 @@ class Pipe(QObject):
 
     def __init__(self, hub, ips, kind, parent=None, signal=None, site=SITE):
         super().__init__(parent)
-        self.state, self.view, self.secret = "wait", None, secrets.token_urlsafe(16)
+        self.state, self.view, self.secret = "wait", None, pairing(kind)
         self.url = f"{site}{KINDS[kind]}/#{self.secret}{hub.accent.lstrip('#')[:6]}"
         self.limit = QTimer(self)
         self.limit.setSingleShot(True)

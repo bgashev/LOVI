@@ -14,7 +14,8 @@ from . import spell, system
 from .short import match, typed
 from .spell import correct, flip, judge, look_back, often, plain, tongue, typo, worth  # noqa: F401  отсюда их берут страница и проверки
 
-SKIP = ("windowsterminal", "cmd", "powershell", "pwsh", "conhost", "code", "pycharm", "idea", "devenv", "sublime_text", "putty", "mstsc", "keepass", "bitwarden", "1password", "notepad++")
+HANGS = ("capcut", "jianyingpro")      # зависают, когда их читают и правят снаружи: не трогаем вовсе
+SKIP = (*HANGS, "windowsterminal", "cmd", "powershell", "pwsh", "conhost", "code", "pycharm", "idea", "devenv", "sublime_text", "putty", "mstsc", "keepass", "bitwarden", "1password", "notepad++")
 VAULTS = ("keepass", "bitwarden", "1password", "lastpass")    # здесь молчат и сокращения
 def field():
     """Поле под курсором: (пароль ли это, место ли это для текста). None — узнать не вышло."""
@@ -190,7 +191,7 @@ class Guard(QObject):
         self.thread = threading.Thread(target=self.listen, daemon=True)
         self.thread.start()
         threading.Thread(target=self.fix, daemon=True).start()
-        threading.Thread(target=spell.data, daemon=True).start()            # словари заранее, чтобы первое слово не ждало
+        threading.Thread(target=lambda: (spell.data(), spell.shaky()), daemon=True).start()      # словари заранее, чтобы первое слово не ждало
         return True
     def stop(self):
         self.on, self.word, self.last = False, "", None
@@ -476,7 +477,7 @@ class Guard(QObject):
             return not any(v in system.front_app() for v in VAULTS)
         if short:
             name = system.owner(window)
-            return bool(name) and not any(v in name for v in VAULTS) and not secret()
+            return bool(name) and not any(v in name for v in (*VAULTS, *HANGS)) and not secret()
         return self.look(window)[0]
 
     def look(self, window):
@@ -566,13 +567,12 @@ class Guard(QObject):
         if end == " " and len(self.line) >= many:
             self.line = [*self.line[:-many], *now.split()]
         alone = self.release(lang, caps)
-        if shot:
-            self.veil.after(shot, now, place)
+        missed = shot and self.veil.after(shot, now, place) is False    # новое слово не нашли: пусть будет хотя бы капля
         self.trail = []
         if alone and end == " ":
             self.last = was, now, end, time.monotonic()
         self.fixed.emit(was, now)
-        if not shot:
+        if not shot or missed:
             self.bare.emit(was, now)
 
     def release(self, lang, caps=False):

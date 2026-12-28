@@ -520,6 +520,7 @@ class Window(QWidget):
         self.strip.picked.connect(self.open_devices)
         self.strip.resized.connect(lambda: self.head.arrange() if hasattr(self, "head") else None)
         self.devices = self.devices_page = None
+        self.dock = self.desk = self.hotkey = None   # службы поднимает start_late, а настройки смотрят на них раньше
         self.spot = dropspot.Spot(self)
         self.late_done = False
         QTimer.singleShot(1500, self.start_late)
@@ -3636,16 +3637,19 @@ class Window(QWidget):
         if self.intro or self.late_done:
             return
         self.late_done = True
+        seen = self.isVisible()                  # в трее (запуск с компьютером) тяжёлое ждёт: система и так занята
         QTimer.singleShot(0, self.dictate.start)
-        QTimer.singleShot(3000, warmup.start)    # инструменты читаются с диска, пока человек осматривается
+        QTimer.singleShot(3000 if seen else 60000, warmup.start)    # инструменты читаются с диска, пока человек осматривается
         from .firstwish import Wish
         self.wish = Wish(self)                   # умные функции, отмеченные в установщике
         from .dock import service as dock
         from .hotkey import service as hotkey
         from .widget import desk
         quick = background.takeover(self)        # Dock и виджеты жили без нас: поднимаем сразу, без дыры на экране
-        for after, part in ((250, hotkey), (1500, desk), (1900, dock)):
-            QTimer.singleShot(0 if quick else after, lambda part=part: part.wake(self))
+        # по очереди, а не разом: клавиши, потом Dock, потом виджеты и персонаж
+        for after, soon, wake in ((250, 0, lambda: hotkey.wake(self)), (1200, 0, lambda: dock.wake(self)),
+                                  (2400, 800, lambda: desk.wake(self, gently=True))):
+            QTimer.singleShot(soon if quick else after, wake)
         if self.settings.get("nearby_always", True):
             QTimer.singleShot(400, self.radar.wake)
         QTimer.singleShot(800, self.spot.refresh)
@@ -4160,17 +4164,10 @@ class Window(QWidget):
         page.addWidget(card)
 
         page = sheet.add_page("AI Модели")
-        card = prefs.Card("spark", "LOVI AI наготове", "Отвечает сразу, без «Загружаю модель»",
-                          prefs.kit.TONES["box"])
-        self.ready_switch = prefs.SwitchRow(
-            "clock", "Держать LOVI AI готовым", llm_ready.note(self.ai_keeper.ram),
-            bool(self.settings.get(llm_ready.KEY, False)), top=False)
-        self.ready_switch.toggled.connect(self.set_ai_ready)
-        card.add(self.ready_switch)
-        card.gap(6)
-        page.addWidget(card)
         self.models_page = prefs.ModelsPage(self.llm_folder, self.confirm_in_settings,
-                                            self.forget_llm_model, self.llm_loading)
+                                            self.forget_llm_model, self.llm_loading,
+                                            (lambda: bool(self.settings.get(llm_ready.KEY, False)),
+                                             lambda: llm_ready.note(self.ai_keeper.ram), self.set_ai_ready))
         self.models_page.changed.connect(sheet.refresh)
         self.models_page.changed.connect(self.id_page.models_counted)
         page.addWidget(self.models_page)
@@ -5249,6 +5246,8 @@ def run():
         free = app.primaryScreen().availableGeometry()
         window.move(free.center() - window.rect().center())
         QShortcut(QKeySequence(QKeySequence.Close), window, activated=window.close)  # Cmd+W
+    # окно живо несколько секунд — запуск удался (пометку ставит main.py для LOVI-Update.exe)
+    QTimer.singleShot(8000, lambda: (store.data_dir() / "starting.flag").unlink(missing_ok=True))
     window.mark_account()
     asking = window.require_terms() or window.require_account()
     if not wanted:  # открыли файл из системы — стартовый экран не навязываем

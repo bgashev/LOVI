@@ -8,7 +8,7 @@ import json
 import threading
 from pathlib import Path
 
-import numpy as np
+from ..lazynp import np
 
 from ..toolwork import Failed
 
