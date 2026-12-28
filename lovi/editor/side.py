@@ -564,7 +564,8 @@ class Fold(QWidget):
         rows.setContentsMargins(0, 42, 0, 8 if open_ else 0)
         rows.setSpacing(8)
         for item in items if open_ else ():
-            rows.addWidget(item)
+            if item is not None:
+                rows.addWidget(item)
         self.setCursor(Qt.PointingHandCursor)
         if not open_:
             self.setFixedHeight(42)                # открытому высоту задаёт содержимое: иначе в низком окне ползунки наезжали на кнопки
@@ -650,7 +651,8 @@ class Props(QWidget):
         p.setBrush(QColor(T["card"]))
         p.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 24, 24)
         clip = self.page.project.get(self.clip)
-        text(p, QRectF(18, 14, self.width() - 60, 26), self.page.title_of(clip) or "Клип" if clip else "Ролик", 15, T["fg"], 800, True, LEFT, True)
+        many = len(self.page.ribbon.group) if clip else 0
+        text(p, QRectF(18, 14, self.width() - 60, 26), f"Выбрано клипов: {many}" if many > 1 else self.page.title_of(clip) or "Клип" if clip else "Ролик", 15, T["fg"], 800, True, LEFT, True)
         if clip and self.floating:
             art.sign(p, "x", QRectF(self.width() - 34, 19, 15, 15), T["mu"], 2.2)
         if clip is None:
@@ -696,10 +698,19 @@ class Props(QWidget):
         page, pc, out = self.page, lambda v: f"{v}%", []
         kind = sort(clip.track)
         ident = clip.id
+        if len(page.ribbon.group) > 1:
+            return [Heading("Настройки у каждого свои", "Щёлкни один клип, чтобы менять его"),
+                    wide(Flat("Копировать, Ctrl+C", "cut:copy", False, page.do_clip_copy, 36)), wide(Flat("Копии рядом, Ctrl+D", "cut:copy", False, page.do_copy, 36)),
+                    wide(Flat("Удалить", "cut:bin", False, page.do_delete, 36))]
+        if page.project.locked(clip):
+            return [Heading("Дорожка заперта", "Клип не двигается и не меняется"),
+                    wide(Flat("Отпереть дорожку", "cut:lock", False, lambda: page.turn_flag(clip.track, "lock"), 36))]
+        now = clip.pose(page.engine.t)                      # с ключами цифры берутся под головкой
+        see = self.slide("Прозрачность", 0, 100, (1 - now["opacity"]) * 100, pc, "opacity", lambda v: 1 - v / 100) if clip.kind != "audio" else None
         if clip.kind == "text":
             look = titles.clean(clip.look)
             out.append(self.fold("words", "cut:text", "Текст", "", Words(clip.text, lambda words: page.typed(ident, words)), self.presets(clip),
-                                 self.slide("Размер", 20, 300, clip.scale * 100, pc, "scale", lambda v: v / 100)))
+                                 self.slide("Размер", 20, 300, now["scale"] * 100, pc, "scale", lambda v: v / 100), see))
             tones, plate = Tones(look["color"]), Tones(look["plate_color"])
             tones.picked.connect(lambda c: page.set_look(ident, color=c))
             plate.picked.connect(lambda c: page.set_look(ident, plate_color=c, plate=True))
@@ -710,11 +721,21 @@ class Props(QWidget):
             fill = wide(Flat("Вписать целиком" if clip.fill else "Заполнить кадр", "cut:crop", False, lambda: page.toggle(ident, "fill"), 36))
             turn = wide(Flat("Повернуть", "cut:turn", False, lambda: page.rotate(ident), 36))
             flip = wide(Flat("Отразить", "cut:flip", False, lambda: page.toggle(ident, "mirror"), 36))
-            out.append(self.fold("frame", "cut:crop", "Кадр", pc(round(clip.scale * 100)), self.slide("Масштаб", 10, 300, clip.scale * 100, pc, "scale", lambda v: v / 100),
-                                 self.slide("Влево и вправо", -100, 100, clip.x * 100, pc, "x", lambda v: v / 100), self.slide("Вверх и вниз", -100, 100, clip.y * 100, pc, "y", lambda v: v / 100), fill, turn, flip))
+            out.append(self.fold("frame", "cut:crop", "Кадр", pc(round(now["scale"] * 100)), self.slide("Масштаб", 10, 300, now["scale"] * 100, pc, "scale", lambda v: v / 100),
+                                 self.slide("Влево и вправо", -100, 100, now["x"] * 100, pc, "x", lambda v: v / 100), self.slide("Вверх и вниз", -100, 100, now["y"] * 100, pc, "y", lambda v: v / 100), see, fill, turn, flip))
+            sides = [self.slide(name, 0, 90, getattr(clip, key) * 100, pc, key, lambda v: v / 100) for name, key in (("Слева", "crop_l"), ("Сверху", "crop_t"), ("Справа", "crop_r"), ("Снизу", "crop_b"))]
+            out.append(self.fold("crop", "cut:split", "Обрезка краёв", "есть" if clip.cropped else "нет", *sides, wide(Flat("Вернуть целиком", "cut:undo", False, lambda: page.uncrop(ident), 36))))
             out.append(self.fold("tone", "sun", "Цвет", "свой" if clip.tinted else "как снято", self.slide("Яркость", 40, 160, clip.bright * 100, pc, "bright", lambda v: v / 100), self.slide("Контраст", 40, 160, clip.contrast * 100, pc, "contrast", lambda v: v / 100),
                                  self.slide("Насыщенность", 0, 200, clip.sat * 100, pc, "sat", lambda v: v / 100), self.slide("Теплота", -100, 100, clip.warm * 100, lambda v: f"{v:+d}" if v else "0", "warm", lambda v: v / 100),
                                  wide(Flat("Как снято", "cut:undo", False, lambda: page.set_mood("", ident), 36))))
+        if clip.kind != "audio":
+            here = clip.key_near(page.engine.t, page.project.fps) is not None
+            moves = [wide(Flat("Убрать ключ здесь, D" if here else "Поставить ключ здесь, D", "cut:key", False, page.do_key, 36))]
+            if clip.keys:
+                moves += [wide(Flat("Предыдущий ключ", "cut:prev", False, lambda: page.key_jump(-1), 36)), wide(Flat("Следующий ключ", "cut:nxt", False, lambda: page.key_jump(1), 36)),
+                          wide(Flat("Убрать все ключи", "cut:bin", False, page.key_clear, 36))]
+            out.append(self.fold("keys", "cut:key", "Ключевые кадры", str(len(clip.keys)) if clip.keys else "нет",
+                                 Heading("Движение и проявление", "Ключ, потом сдвинь головку и измени"), *moves))
         if not clip.still:
             speeds = Speeds(clip.speed)
             speeds.picked.connect(lambda s: page.set_speed(ident, s))

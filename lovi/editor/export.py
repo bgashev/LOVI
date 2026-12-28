@@ -83,11 +83,20 @@ def _picture(clip, fps):
     chain = f"setpts=(PTS-STARTPTS)/{clip.speed:.4f}," if clip.speed != 1 else ""
     chain += f"fps={fps},{tonemap(clip.hdr)}"
     chain += {90: "transpose=1,", 180: "hflip,vflip,", 270: "transpose=2,"}.get(clip.rotate, "")
-    return chain + ("hflip," if clip.mirror else "") + colour.filters(clip)
+    chain += "hflip," if clip.mirror else ""
+    if clip.cropped:  # после поворота и отражения: режем то, что видно на экране
+        chain += (f"crop=iw*{1 - clip.crop_l - clip.crop_r:.4f}:ih*{1 - clip.crop_t - clip.crop_b:.4f}"
+                  f":iw*{clip.crop_l:.4f}:ih*{clip.crop_t:.4f},")
+    return chain + colour.filters(clip)
+
+
+def _faded(clip):
+    """Прозрачность клипа, с запятой в начале."""
+    return "" if clip.opacity >= 1 else f",format=rgba,colorchannelmixer=aa={clip.opacity:.4f}"
 
 
 def animated(clip):
-    return clip is not None and bool(clip.anim_in or clip.anim_out or clip.join and clip.track == "main")
+    return clip is not None and bool(clip.anim_in or clip.anim_out or clip.keys or clip.join and clip.track == "main")
 
 
 def frames_commands(project, clip, length, out, background):
@@ -95,7 +104,7 @@ def frames_commands(project, clip, length, out, background):
 
     background: клип главной дорожки (чёрный фон и звук), иначе прозрачный слой без звука."""
     wide, high = project.size
-    w, h, _, _ = place(clip, wide, high)
+    w, h = frames.reading(project, clip)
     fps, rate = project.fps, project.rate
     head = [convert.tool(), "-hide_banner", "-nostdin", "-v", "error"]
     source = [*head, *_input(clip, length, fps), "-an", "-vf",
@@ -126,7 +135,7 @@ def segment_command(project, clip, length, out):
     else:
         w, h, left, top = place(clip, wide, high)
         inputs = _input(clip, length, fps)
-        graph.append(f"[0:v]{_picture(clip, fps)}scale={w}:{h},setsar=1,"
+        graph.append(f"[0:v]{_picture(clip, fps)}scale={w}:{h},setsar=1{_faded(clip)},"
                      f"setpts=PTS-STARTPTS[pic]")
         graph.append(f"[bg][pic]overlay={left}:{top}:eof_action=repeat,format=yuv420p[v]")
         graph.append(f"[0:a:0]{_sound(clip, length, rate)}[a]" if clip.sound else silence)
@@ -162,7 +171,7 @@ def final_command(project, base, out, quality="normal", layers=None, subtitles=N
         else:
             inputs += _input(clip, clip.dur, fps)
             graph.append(f"[{number}:v]{_picture(clip, fps)}format=rgba,scale={w}:{h},"
-                         f"setsar=1,trim=0:{clip.dur:.6f},setpts=PTS-STARTPTS+{clip.start:.6f}/TB"
+                         f"setsar=1{_faded(clip)},trim=0:{clip.dur:.6f},setpts=PTS-STARTPTS+{clip.start:.6f}/TB"
                          f"[o{number}]")
         graph.append(f"[{video}][o{number}]overlay={left}:{top}:eof_action=pass:"
                      f"enable='between(t,{clip.start - .5 / fps:.6f},"
@@ -207,6 +216,7 @@ def render(project, target, quality="normal", progress=lambda *_: None,
     """Собрать ролик в target. Бросает Failed или convert.pdfmaker.Cancelled."""
     if not project.clips:
         raise Failed("на ленте пусто")
+    project = project.ready()  # скрытые и выключенные дорожки
     gone = project.missing()
     if gone:
         raise Failed("пропал файл: " + os.path.basename(gone[0]))

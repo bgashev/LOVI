@@ -19,7 +19,7 @@ from ..widgets import T, animate, reduced_motion
 from . import captions, colour, export, glyphs, media, newproject, shelfstore, titles
 from .bin import Bin
 from .keys import letter
-from .model import FORMATS, LAYERS, History, Project, own_size, sort
+from .model import FORMATS, LAYERS, POSE, History, Project, own_size, sort
 from .playback import Engine
 from .ribbon import Ribbon, ghost, tall_time
 from .side import Grid, Props, Shelf, scenery
@@ -327,6 +327,11 @@ class CutPage(FullPage):
         self.sizes = {m: {k: max(LIMITS[k][0], min(LIMITS[k][1], int(saved.get(m, {}).get(k, v)) if isinstance(saved.get(m), dict) and isinstance(saved[m].get(k, v), (int, float)) else v)) for k, v in table.items()} for m, table in SIZES.items()}
         self.one = shelfstore.fresh("9:16" if self.mode == "reel" else "16:9")
         self.arts, self.magnet, self.drawer = {}, True, False
+        self.clipboard, self.gone = None, set()             # скопированные клипы и файлы, которых нет на диске
+        self.keyed = QTimer(self)                           # головка встала: у клипа с ключами цифры справа другие
+        self.keyed.setSingleShot(True)
+        self.keyed.setInterval(140)
+        self.keyed.timeout.connect(self.follow_keys)
         self.busy_, self.message, self.typing = {}, "", None
         self.signals = Signals()
         self.signals.imported.connect(self.imported)
@@ -371,6 +376,7 @@ class CutPage(FullPage):
         self.ribbon.asked.connect(self.clip_menu)
         self.ribbon.joined.connect(self.join_asked)
         self.ribbon.dropped.connect(self.drop_on)
+        self.ribbon.lane.connect(self.lane_menu)
         self.engine.redraw.connect(self.view.update)
         self.engine.moved.connect(self.head_moved)
         self.engine.state.connect(lambda _: self.play_bar.update())
@@ -563,7 +569,7 @@ class CutPage(FullPage):
         self.setFocus()
         gone = self.project.missing()
         if gone:
-            self.say("Не нашёл файлы: " + ", ".join(os.path.basename(g) for g in gone[:3]))
+            self.say("Не нашёл файлы: " + ", ".join(os.path.basename(g) for g in gone[:3]) + ". Правый клик по клипу: «Найти файл»")
 
     def ask_new(self, fmt):
         """Щелчок по формату на старте: то же окно проекта, формат уже выбран."""
@@ -665,6 +671,8 @@ class CutPage(FullPage):
             self.draw_art(info)
         if where:
             clip = self.put(info["path"], *where)
+            if clip is None and isinstance(where, list):
+                where = None                                    # дорожка заперта: файл остаётся в материалах
             if clip is not None and isinstance(where, list) and clip.track == where[0]:
                 where[1] = clip.end                             # следующий из этой же пачки встанет за ним, а не перед ним
         if self.shelf.key == "film":
@@ -779,6 +787,8 @@ class CutPage(FullPage):
         for n, path in enumerate(paths):
             loud = self.library[path]["kind"] == "audio"
             clip = self.put(path, "sound" if loud and sort(track) != "sound" else track, sound if loud else t, n == len(paths) - 1)
+            if clip is None:                                    # заперто: то, что уже легло, остаётся одной правкой
+                return self.commit()
             if loud:
                 sound = clip.end
             else:
@@ -794,15 +804,19 @@ class CutPage(FullPage):
             return self.say("Файл пропал с диска")
         self.engine.pause()
         first, total = not self.project.clips, self.project.duration()
+        kind = "sound" if info["kind"] == "audio" else "over" if sort(track) == "over" else "main"
+        if kind == "main" and self.project.flag("main", "lock") or kind != "main" and self.project.open_track(kind) is None:
+            return self.say("Дорожка заперта")
         if info["kind"] == "audio":
-            track = track if sort(track) == "sound" else "sound"
-            free = next((name for name in (track, "sound", "sound2") if self.project.free_start(name, t, min(1.0, info["length"])) == self.project.q(t)), track)
+            track = self.project.open_track(track if sort(track) == "sound" else "sound")
+            free = next((name for name in (track, "sound", "sound2") if not self.project.flag(name, "lock") and self.project.free_start(name, t, min(1.0, info["length"])) == self.project.q(t)), track)
             clip = self.project.add(info, free, t)
             if total and clip.end > total:                      # музыка не длиннее ролика и мягко затихает
                 clip.dur = self.project.q(max(1.0, total - clip.start))
                 clip.fade_out = min(1.5, clip.dur / 3)
         elif sort(track) == "over":
-            free = next((name for name in (track, "over", "over2") if self.project.free_start(name, t, 1.0) == self.project.q(t)), track)
+            track = self.project.open_track(track)
+            free = next((name for name in (track, "over", "over2") if not self.project.flag(name, "lock") and self.project.free_start(name, t, 1.0) == self.project.q(t)), track)
             clip = self.project.add(info, free, t, dur=min(5.0, info["length"] or 4.0))
         else:
             clip = self.project.insert(info, t)
@@ -824,6 +838,7 @@ class CutPage(FullPage):
         self.after(rebuild, panels)
 
     def after(self, rebuild=True, panels=True):
+        self.gone = set(self.project.missing())
         if rebuild:
             self.engine.refresh()
         else:
@@ -869,6 +884,13 @@ class CutPage(FullPage):
         self.shelf.follow(t)
         self.update(self.clock_at.toAlignedRect().adjusted(-4, -4, 40, 4)) if hasattr(self, "clock_at") else None
         self.edit_bar.update()
+        clip = self.project.get(self.ribbon.selected)
+        if clip is not None and clip.keys and not self.engine.playing:
+            self.keyed.start()
+
+    def follow_keys(self):
+        if not self.engine.playing and not self.settle.isActive():
+            self.props.build(self.ribbon.selected)
 
     def chosen(self):
         return self.project.get(self.ribbon.selected) or self.project.at("main", self.engine.t)
@@ -913,25 +935,35 @@ class CutPage(FullPage):
             clip = self.project.at("main", t)
         right = clip and self.project.split(clip.id, t)
         if not right:
-            return self.say("Поставь головку внутрь клипа")
+            return self.say("Дорожка заперта" if clip and self.project.locked(clip) else "Поставь головку внутрь клипа")
         self.ribbon.selected = right.id
         self.commit()
 
+    def open_chosen(self):
+        """Выделенные клипы, кроме запертых. Пусто — уже сказали почему."""
+        idents = self.ribbon.chosen_ids()
+        free = [i for i in idents if not self.project.locked(self.project.get(i))]
+        if not free:
+            self.say("Дорожка заперта" if idents else "Выбери клип")
+        return free
+
     def do_delete(self):
-        clip = self.project.get(self.ribbon.selected)
-        if clip is None:
-            return self.say("Выбери клип")
-        if clip.track == "main":
-            self.project.ripple(clip.start, clip.end)
-        else:
-            self.project.delete(clip.id)
+        idents = self.open_chosen()
+        if not idents:
+            return
+        self.project.remove(idents)
         self.ribbon.selected = None
         self.commit()
 
     def do_copy(self):
-        clip = self.project.get(self.ribbon.selected)
-        if clip is None:
-            return self.say("Выбери клип")
+        idents = self.open_chosen()
+        if not idents:
+            return
+        clip = self.project.get(self.ribbon.selected if self.ribbon.selected in idents else idents[0])
+        if len(idents) > 1:                                     # копии рядом: сразу за самым правым из выделенных
+            rows = self.project.copy(idents)
+            made = self.project.paste(rows, max(self.project.get(i).end for i in idents))
+            return self.took(made)
         if clip.track == "main":
             from dataclasses import asdict
             from .model import Clip
@@ -945,17 +977,116 @@ class CutPage(FullPage):
         self.ribbon.selected = made.id
         self.commit()
 
+    def took(self, made):
+        """Новые клипы выделены все разом."""
+        if not made:
+            return self.say("Дорожка заперта")
+        self.refresh_titles()
+        self.commit()
+        self.ribbon.choose(made, made[0])
+
+    def do_clip_copy(self):
+        rows = self.project.copy(self.ribbon.chosen_ids())
+        if not rows:
+            return self.say("Выбери клип")
+        self.clipboard = rows, {r["path"]: self.library[r["path"]] for r in rows if r["path"] in self.library}
+        self.say("Скопировано" if len(rows) == 1 else f"Скопировано клипов: {len(rows)}")
+
+    def do_cut(self):
+        idents = self.open_chosen()
+        if idents:
+            self.ribbon.choose(idents)
+            self.do_clip_copy()
+            self.do_delete()
+
+    def do_paste(self):
+        if not self.clipboard:
+            return self.say("Сначала скопируй клип: Ctrl+C")
+        rows, files = self.clipboard
+        self.engine.pause()
+        for path, info in files.items():                        # из другого проекта: файл идёт в материалы вместе с клипом
+            if path not in self.library:
+                self.library[path] = info
+                self.draw_art(info)
+        self.took(self.project.paste(rows, self.engine.t))
+        if self.shelf.key == "film":
+            self.shelf.build()
+
+    def do_all(self):
+        self.ribbon.choose(c.id for c in self.project.clips)
+
+    # --- ключевые кадры -------------------------------------------------------------
+    def keyable(self):
+        clip = self.project.get(self.ribbon.selected)
+        if clip is None or clip.kind == "audio":
+            return self.say("Выбери видео, фото или титр")
+        if self.project.locked(clip):
+            return self.say("Дорожка заперта")
+        return clip
+
+    def do_key(self):
+        """Поставить ключ под головкой или убрать стоящий."""
+        clip = self.keyable()
+        if clip is None:
+            return
+        self.engine.pause()
+        t = self.engine.t
+        if not clip.start - 1e-6 <= t <= clip.end + 1e-6:
+            return self.say("Поставь головку внутрь клипа")
+        if not clip.drop_key(t, self.project.fps):
+            first = not clip.keys
+            clip.set_key(t, self.project.fps)
+            if first:
+                self.say("Теперь передвинь головку и измени место, размер или прозрачность")
+        self.props.open_ = "keys"
+        self.commit()
+
+    def key_jump(self, way):
+        clip = self.project.get(self.ribbon.selected)
+        points = [p for p in (clip.key_times() if clip else []) if (p - self.engine.t) * way > .5 / self.project.fps]
+        if points:
+            self.scrub(min(points) if way > 0 else max(points))
+            self.props.build(clip.id)
+
+    def key_clear(self):
+        clip = self.keyable()
+        if clip is not None and clip.keys:
+            clip.clear_keys(self.engine.t)
+            self.commit()
+
+    # --- отрезок для экспорта -------------------------------------------------------
+    def set_point(self, side):
+        if not self.project.clips:
+            return self.say("На ленте пусто")
+        self.engine.pause()
+        self.project.set_point(side, self.engine.t)
+        self.commit(False, False)
+        span = self.project.span()
+        self.say(f"Отрезок {tall_time(span[0], True)}–{tall_time(span[1], True)}: выбери его в «Сохранить»" if span else "Отметка стоит")
+
+    def do_in(self):
+        self.set_point("in")
+
+    def do_out(self):
+        self.set_point("out")
+
+    def clear_points(self):
+        self.project.in_point = self.project.out_point = None
+        self.commit(False, False)
+
     def do_freeze(self):
         clip = self.project.at("main", self.engine.t)
         if not clip or clip.kind != "video":
             return self.say("Стоп-кадр снимается с видео на главной дорожке")
+        if self.project.locked(clip):
+            return self.say("Дорожка заперта")
         self.engine.pause()
         t, second = self.engine.t, clip.source_at(self.engine.t)
 
         def ready(still):
             if self.project.get(clip.id) is None:
                 return
-            for other in [c for c in self.project.clips if c.track != "main" and not self.project.music(c) and c.start >= t - 1e-6]:
+            for other in [c for c in self.project.clips if c.track != "main" and not self.project.fixed(c) and c.start >= t - 1e-6]:
                 other.start = self.project.q(other.start + 2.0)
             frozen = self.project.freeze(t, still)
             if frozen:
@@ -996,9 +1127,18 @@ class CutPage(FullPage):
     def tweak(self, ident, key, value):
         """Ползунок под рукой: клип меняется сразу."""
         clip = self.project.get(ident)
-        if clip is None:
+        if clip is None or self.project.locked(clip):
             return
-        setattr(clip, key, round(value, 3) if isinstance(value, float) else value)
+        value = round(value, 3) if isinstance(value, float) else value
+        if key in POSE:
+            if clip.keys:
+                self.engine.pause()
+            clip.set_pose(self.engine.t, key, value, self.project.fps)
+        else:
+            if key.startswith("crop_"):                        # с двух краёв разом всё не отрезать
+                other = {"crop_l": "crop_r", "crop_r": "crop_l", "crop_t": "crop_b", "crop_b": "crop_t"}[key]
+                value = max(0.0, min(value, .9 - getattr(clip, other)))
+            setattr(clip, key, value)
         if key == "volume":
             self.engine.sync()
         self.touched()
@@ -1008,11 +1148,19 @@ class CutPage(FullPage):
     def toggle(self, ident, key):
         clip = self.project.get(ident)
         setattr(clip, key, not getattr(clip, key))
+        if key == "mirror":                                     # обрезанный край остаётся тем же местом картинки
+            clip.crop_l, clip.crop_r = clip.crop_r, clip.crop_l
         self.commit(False)
 
     def rotate(self, ident):
         clip = self.project.get(ident)
         clip.rotate = (clip.rotate + 90) % 360
+        clip.crop_t, clip.crop_r, clip.crop_b, clip.crop_l = clip.crop_l, clip.crop_t, clip.crop_r, clip.crop_b
+        self.commit(False)
+
+    def uncrop(self, ident):
+        clip = self.project.get(ident)
+        clip.crop_l = clip.crop_t = clip.crop_r = clip.crop_b = 0.0
         self.commit(False)
 
     def set_speed(self, ident, speed):
@@ -1021,7 +1169,7 @@ class CutPage(FullPage):
         if self.project.set_speed(ident, speed):
             shift = self.project.q(clip.end - end)
             for other in self.project.clips if main else ():
-                if other.track in LAYERS and other.start >= end - 1e-6:
+                if other.track in LAYERS and not self.project.locked(other) and other.start >= end - 1e-6:
                     other.start = self.project.q(max(0.0, other.start + shift))
             self.commit()
 
@@ -1052,6 +1200,8 @@ class CutPage(FullPage):
         clip = self.project.get(ident) if ident else self.tint_target()
         if clip is None:
             return self.say("Сначала положи клип на ленту")
+        if self.project.locked(clip):
+            return self.say("Дорожка заперта")
         clip.bright, clip.contrast, clip.sat, clip.warm = next(m[2] for m in colour.MOODS if m[0] == key)
         self.commit(False)
 
@@ -1060,7 +1210,7 @@ class CutPage(FullPage):
         if source is None:
             return self.say("Сначала положи клип на ленту")
         for clip in self.project.clips:
-            if clip.kind in ("video", "image"):
+            if clip.kind in ("video", "image") and not self.project.locked(clip):
                 clip.bright, clip.contrast, clip.sat, clip.warm = source.bright, source.contrast, source.sat, source.warm
         self.commit(False)
         self.say("Весь ролик в одном цвете")
@@ -1082,6 +1232,8 @@ class CutPage(FullPage):
         clip = self.join_target()
         if clip is None:
             return self.say("Нужны хотя бы два клипа на ленте")
+        if self.project.locked(clip):
+            return self.say("Дорожка заперта")
         clip.join = key
         if key:
             clip.anim_in = ""
@@ -1100,6 +1252,8 @@ class CutPage(FullPage):
 
     def join_all(self):
         source = self.join_target()
+        if source is None or self.project.locked(source):
+            return self.say("Дорожка заперта" if source else "Нужны хотя бы два клипа на ленте")
         for clip in self.project.on("main")[1:]:
             clip.join, clip.join_dur = source.join, source.join_dur
         self.commit(False)
@@ -1128,7 +1282,9 @@ class CutPage(FullPage):
         except OSError as error:
             return self.say(str(error))
         t = min(self.engine.t, max(0.0, self.project.duration() - .5))
-        track = next((name for name in ("text", "text2") if self.project.free_start(name, t, 3.0) == self.project.q(t)), "text")
+        if self.project.open_track("text") is None:
+            return self.say("Дорожки титров заперты")
+        track = next((name for name in ("text", "text2") if not self.project.flag(name, "lock") and self.project.free_start(name, t, 3.0) == self.project.q(t)), self.project.open_track("text"))
         clip = self.project.add(info, track, t, dur=3.0)
         clip.text, clip.look, clip.y = "Твой текст", look, next(p[3] for p in titles.PRESETS if p[0] == preset)
         clip.anim_in, clip.anim_out, clip.anim_in_dur, clip.anim_out_dur = "pop", "fade", .45, .25
@@ -1207,6 +1363,8 @@ class CutPage(FullPage):
         self.work_on("speech", "Слушаю речь", run, ready)
 
     def tighten(self):
+        if self.project.flag("main", "lock"):
+            return self.say("Главная дорожка заперта")
         places, seconds = self.project.tighten()
         if not places:
             return self.say("Пауз и «эм» больше нет")
@@ -1214,6 +1372,8 @@ class CutPage(FullPage):
         self.say(f"Убрал мест: {places}, ролик короче на {seconds:.1f} с".replace(".", ",", 1))
 
     def cut_words(self, a, b):
+        if self.project.flag("main", "lock"):
+            return self.say("Главная дорожка заперта")
         self.engine.pause()
         self.project.ripple(a, b)
         self.commit()
@@ -1256,7 +1416,7 @@ class CutPage(FullPage):
                 for clip in [c for c in self.project.clips if self.project.music(c) and c.covers(edge)]:
                     self.project.split(clip.id, edge)
             for clip in self.project.clips:
-                if self.project.music(clip) and clip.start >= a - .32 and clip.end <= b + .37 and clip.volume > .3:
+                if self.project.music(clip) and not self.project.locked(clip) and clip.start >= a - .32 and clip.end <= b + .37 and clip.volume > .3:
                     clip.volume = round(clip.volume * .3, 3)
                     count += 1
         self.commit()
@@ -1323,6 +1483,13 @@ class CutPage(FullPage):
         sign = lambda name: lambda p, box, ink: art.sign(p, name, box, ink)
         rows = [("Видео, высокое качество", lambda: self.export("high"), sign("cut:play")), ("Видео, обычное", lambda: self.export("normal"), sign("cut:play")), ("Видео, лёгкий файл", lambda: self.export("small"), sign("cut:export")),
                 ("Во всех форматах разом", lambda: self.export("normal", True), sign("cut:grid"))]
+        span = self.project.span()
+        if span:
+            words = f"{tall_time(span[0], True)}–{tall_time(span[1], True)}"
+            rows += [(f"Только отрезок {words}, высокое", lambda: self.export("high", part=span), sign("cut:split")), (f"Только отрезок {words}, обычное", lambda: self.export("normal", part=span), sign("cut:split"))]
+        rows += [("Начало отрезка у головки, I", self.do_in, sign("cut:home")), ("Конец отрезка у головки, O", self.do_out, sign("cut:end"))]
+        if self.project.in_point is not None or self.project.out_point is not None:
+            rows.append(("Убрать отметки отрезка", self.clear_points, sign("cut:undo")))
         if self.project.words():
             rows.append(("Субтитры файлом SRT", self.export_srt, sign("cut:caps")))
         rows.append(("Проект файлом", self.export_project, sign("cut:save")))
@@ -1333,21 +1500,22 @@ class CutPage(FullPage):
         name = "".join(c for c in (self.one["name"] or shelfstore.title(self.one)) if c.isalnum() or c in " ._-").strip()
         return name or "Ролик"
 
-    def export(self, quality, every=False):
+    def export(self, quality, every=False, part=None):
         if every:
             target = QFileDialog.getExistingDirectory(self, "Куда сложить ролики", self.home())
         else:
             target, _ = QFileDialog.getSaveFileName(self, "Куда сохранить ролик", convert.free_path(self.home(), self.file_name(), "mp4"), "Видео MP4 (*.mp4)")
         if target:
-            self.make(target, quality, every)
+            self.make(target, quality, every, part)
 
-    def make(self, target, quality="normal", every=False):
+    def make(self, target, quality="normal", every=False, part=None):
         """Собрать ролик. Пока он собирается, монтировать можно дальше."""
         self.engine.pause()
         self.settle.stop()
         self.commit(False, False)
         self.refresh_titles()
-        snapshot, name, cache = self.project.to_json(), self.file_name(), shelfstore.cache()
+        whole = self.project.slice(*part) if part else self.project
+        snapshot, name, cache = whole.to_json(), self.file_name(), shelfstore.cache()
 
         def run(say, stop):
             made, formats = [], [f for f, _, _ in FRAMES] if every else [None]
@@ -1398,25 +1566,107 @@ class CutPage(FullPage):
     def clip_menu(self, ident, at):
         clip = self.project.get(ident)
         sign = lambda name: lambda p, box, ink: art.sign(p, name, box, ink)
-        rows = [("Разрезать у головки", self.do_split, sign("cut:split")), ("Копия рядом", self.do_copy, sign("cut:copy"))]
-        if clip.kind == "video" and clip.sound:
-            rows.append(("Звук отдельной дорожкой", lambda: self.detach(ident), sign("vol")))
-        if clip.track == "main":
-            rows.append(("Поверх других", lambda: self.lift(ident), sign("cut:image")))
-        rows.append(("Удалить и сомкнуть" if clip.track == "main" else "Удалить", self.do_delete, sign("cut:bin")))
+        many = len(self.ribbon.chosen_ids())
+        paste = [("Вставить у головки, Ctrl+V", self.do_paste, sign("cut:plus"))] if self.clipboard else []
+        if many > 1:
+            rows = [(f"Копировать ({many}), Ctrl+C", self.do_clip_copy, sign("cut:copy")), ("Вырезать, Ctrl+X", self.do_cut, sign("cut:split")), *paste,
+                    ("Копии рядом, Ctrl+D", self.do_copy, sign("cut:copy")), (f"Удалить ({many})", self.do_delete, sign("cut:bin"))]
+        else:
+            rows = [("Разрезать у головки", self.do_split, sign("cut:split")), ("Копировать, Ctrl+C", self.do_clip_copy, sign("cut:copy")), *paste, ("Копия рядом", self.do_copy, sign("cut:copy"))]
+            if clip.kind != "audio":
+                rows.append(("Ключевой кадр, D", self.do_key, sign("cut:key")))
+            if clip.kind != "text":
+                rows.append(("Найти файл…" if clip.path in self.gone else "Заменить файл…", lambda: self.replace_file(ident), sign("cut:folder")))
+            if clip.kind == "video" and clip.sound:
+                rows.append(("Звук отдельной дорожкой", lambda: self.detach(ident), sign("vol")))
+            if clip.track == "main":
+                rows.append(("Поверх других", lambda: self.lift(ident), sign("cut:image")))
+            rows.append(("Удалить и сомкнуть" if clip.track == "main" else "Удалить", self.do_delete, sign("cut:bin")))
         self.menu = menu(self, rows)
         self.menu.popup(at)
 
+    def lane_menu(self, track, at):
+        sign = lambda name: lambda p, box, ink: art.sign(p, name, box, ink)
+        flag = lambda name: self.project.flag(track, name)
+
+        def row(name, on, off, icon):
+            return off if flag(name) else on, lambda: self.turn_flag(track, name), sign("ok" if flag(name) else icon)
+        rows = []
+        if sort(track) != "text":
+            rows.append(row("mute", "Выключить звук дорожки", "Звук выключен, вернуть", "cut:mute"))
+        if sort(track) != "sound":
+            rows.append(row("hide", "Скрыть дорожку", "Дорожка скрыта, показать", "cut:hidden"))
+        rows.append(row("lock", "Запереть дорожку", "Заперта, отпереть", "cut:lock"))
+        if self.clipboard:
+            rows.append(("Вставить у головки, Ctrl+V", self.do_paste, sign("cut:plus")))
+        self.menu = menu(self, rows)
+        self.menu.popup(at)
+
+    def turn_flag(self, track, name):
+        self.engine.pause()
+        self.project.set_flag(track, name, not self.project.flag(track, name))
+        self.commit()
+
+    def replace_file(self, ident):
+        """Другой файл в тот же клип. Пропавший меняется сразу во всех клипах, соседи по папке находятся сами."""
+        clip = self.project.get(ident)
+        if clip is None or clip.kind == "text":
+            return
+        if self.project.locked(clip):
+            return self.say("Дорожка заперта")
+        lost = clip.path in self.gone
+        types = convert.AUDIO_TYPES if clip.kind == "audio" else [t for t in FILES if t not in convert.AUDIO_TYPES and t != shelfstore.EXT]
+        path, _ = QFileDialog.getOpenFileName(self, "Найти файл" if lost else "Заменить файл", self.home(), "Материалы (" + " ".join("*" + e for e in types) + ")")
+        if not path:
+            return
+        self.engine.pause()
+        old, cache, project = clip.path, shelfstore.cache(), self.project
+        others = [p for p in self.gone if p != old] if lost else []
+
+        def run(say, stop):
+            found = [(old, media.probe(path, cache))]
+            for other in others:
+                beside = os.path.join(os.path.dirname(path), os.path.basename(other))
+                if os.path.isfile(beside):
+                    try:
+                        found.append((other, media.probe(beside, cache)))
+                    except Exception:
+                        pass                                    # этот найдёт руками
+            return found
+
+        def ready(found):
+            if self.project is not project:
+                return
+            moved = 0
+            for was, info in found:
+                target = self.project.get(ident) if was == old else next((c for c in self.project.clips if c.path == was), None)
+                if target is None:
+                    continue
+                count = self.project.replace(target.id, info, lost)
+                if not count:
+                    self.say("Этот файл сюда не подходит" if not self.project.locked(target) else "Дорожка заперта")
+                    continue
+                moved += count
+                self.library[info["path"]] = info
+                if lost and not any(c.path == was for c in self.project.clips):
+                    self.library.pop(was, None)
+                self.draw_art(info)
+            if moved:
+                self.commit()
+                if self.shelf.key == "film":
+                    self.shelf.build()
+        self.work_on("replace", "Читаю файл", run, ready)
+
     def lift(self, ident):
         """С главной дорожки на слой поверх."""
-        clip = self.project.get(ident)
-        info = self.library.get(clip.path)
-        if info is None or len(self.project.on("main")) < 2:
+        if len(self.project.on("main")) < 2:
             return self.say("На главной дорожке должен остаться хотя бы один клип")
-        start, src, dur = clip.start, clip.src, clip.dur * clip.speed
-        self.project.ripple(clip.start, clip.end)
-        made = self.project.add(info, "over", start, src, dur)
-        self.ribbon.selected = made.id
+        clip = self.project.get(ident)
+        if self.project.locked(clip):
+            return self.say("Дорожка заперта")
+        if self.project.lift(ident) is None:
+            return self.say("На дорожках поверх в этом месте занято")
+        self.ribbon.selected = ident
         self.commit()
 
     def format_menu(self, at):
@@ -1478,7 +1728,8 @@ class CutPage(FullPage):
         key, code, mods = letter(event), event.key(), event.modifiers()
         shift, ctrl = bool(mods & Qt.ShiftModifier), bool(mods & Qt.ControlModifier)
         if ctrl:
-            action = {"Z": self.do_redo if shift else self.do_undo, "Y": self.do_redo, "D": self.do_copy, "E": self.export_clicked, "S": self.export_project}.get(key)
+            action = {"Z": self.do_redo if shift else self.do_undo, "Y": self.do_redo, "D": self.do_copy, "E": self.export_clicked, "S": self.export_project,
+                      "C": self.do_clip_copy, "X": self.do_cut, "V": self.do_paste, "A": self.do_all}.get(key)
         elif code == Qt.Key_Space or key == "K":
             action = self.do_play
         elif key == "L":
@@ -1498,7 +1749,8 @@ class CutPage(FullPage):
         elif code == Qt.Key_Escape and self.ribbon.selected is not None:
             action = lambda: self.pick(None)
         else:
-            action = {"S": self.do_split, "Q": lambda: self.trim_here("a"), "W": lambda: self.trim_here("b"), "M": self.marker, "F": self.do_freeze, "N": self.do_magnet, "G": self.do_zones, "T": self.add_title}.get(key)
+            action = {"S": self.do_split, "Q": lambda: self.trim_here("a"), "W": lambda: self.trim_here("b"), "M": self.marker, "F": self.do_freeze, "N": self.do_magnet, "G": self.do_zones, "T": self.add_title,
+                      "D": self.do_key, "I": self.do_in, "O": self.do_out}.get(key)
         if action:
             action()
             for bar in (self.look_bar, self.play_bar):
@@ -1517,6 +1769,8 @@ class CutPage(FullPage):
         clip, t = self.project.at("main", self.engine.t), self.engine.t
         if clip is None:
             return
+        if self.project.locked(clip):
+            return self.say("Главная дорожка заперта")
         self.project.ripple(clip.start, t) if edge == "a" else self.project.ripple(t, clip.end)
         self.commit()
         self.scrub(clip.start if edge == "a" else t)

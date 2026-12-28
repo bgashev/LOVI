@@ -9,10 +9,20 @@ from PySide6.QtGui import QImage, QTransform
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QVideoSink
 
 from . import colour
+from .model import CROP
 
 AHEAD = 1.5     # за сколько секунд до стыка открывать следующий клип
 DRIFT = .25     # насколько проигрывателю можно разойтись с часами
 SEEK_GAP = 45   # мс: не чаще перематываем, пока тянут за головку
+
+
+def cropped(image, clip):
+    """Картинка без отрезанных краёв (уже повёрнутая и отражённая)."""
+    if not clip.cropped:
+        return image
+    w, h = image.width(), image.height()
+    return image.copy(round(w * clip.crop_l), round(h * clip.crop_t),
+                      max(1, round(w * (1 - clip.crop_l - clip.crop_r))), max(1, round(h * (1 - clip.crop_t - clip.crop_b))))
 
 
 class Deck(QObject):
@@ -257,6 +267,8 @@ class Engine(QObject):
             level *= min(1.0, (self.t - clip.start) / clip.fade_in)
         if clip.fade_out:
             level *= min(1.0, (clip.end - self.t) / clip.fade_out)
+        if self.project.flag(clip.track, "mute"):
+            level = 0.0
         deck.audio.setVolume(min(1.0, max(0.0, level)))  # громче 100% слышно только в файле
 
     def _prepare(self):
@@ -289,7 +301,7 @@ class Engine(QObject):
         image = self.picture(clip)
         if image.isNull():
             return image
-        key = image.cacheKey(), clip.rotate, clip.mirror, clip.bright, clip.contrast, clip.sat, clip.warm, side
+        key = image.cacheKey(), clip.rotate, clip.mirror, clip.bright, clip.contrast, clip.sat, clip.warm, side, *(getattr(clip, n) for n in CROP)
         kept = self.tinted.get(clip.id)
         if kept and kept[0] == key:
             return kept[1]
@@ -299,7 +311,7 @@ class Engine(QObject):
             image = image.transformed(QTransform().rotate(clip.rotate))
         if clip.mirror:
             image = image.mirrored(True, False)
-        image = colour.apply(image, clip)
+        image = colour.apply(cropped(image, clip), clip)
         if len(self.tinted) > 24:
             self.tinted.clear()
         self.tinted[clip.id] = key, image
