@@ -1161,12 +1161,14 @@ class TaskDock(QWidget):
         if spare:
             p.setFont(font(12))
             text = f"Закрыть лишние · {len(spare)}"
-            wide = p.fontMetrics().horizontalAdvance(text) + 28
+            wide = p.fontMetrics().horizontalAdvance(text) + 48          # слева место под метлу
             box = QRectF(body.right() - 14 - wide, line.center().y() - 16, wide, 32)
             hot = bool(self.hot) and self.hot[0] == "spare"
             p.setPen(QPen(QColor(T["line"]), 1))
             p.setBrush(QColor(T["soft"]) if hot else Qt.NoBrush)
             p.drawRoundedRect(box, 9, 9)
+            from .hotkey import art as art_
+            art_.sign(p, "broom", QRectF(box.left() + 12, box.center().y() - 8, 16, 16), T["fg"], 1.7)
             p.setPen(QColor(T["fg"]))
-            p.drawText(box, Qt.AlignCenter, text)
+            p.drawText(box.adjusted(34, 0, -14, 0), Qt.AlignLeft | Qt.AlignVCenter, text)
             self.hits.append((box, "spare", None))
