@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (QLabel, QApplication, QFileDialog, QGraphicsOpaci
 from . import fileicons
 from . import (__version__, accent, alone, appupdate, background, comeback, components, cookiejar, engine, prober, quiet, store,
                trayicon, tips, upkeep, viewers)
-from . import caught, movemodels, pace, warmup
+from . import caught, movemodels, pace, snow, warmup
 from . import legal, scale, terms
 from .brand import NAME, Caption, icon_pixmap
 from .bridgepage import BridgePage, PhoneButton
@@ -413,6 +413,7 @@ class Window(QWidget):
         self.zoom = None
         self.settings = store.load_settings()
         store.share_settings(self.settings)
+        snow.switch(self.settings.get("season", True))
         swarm.choose(self.settings.get("sphere_form", "sphere"))
         self.ai_keeper = llm_ready.Keeper(self)   # LOVI AI заранее в памяти, без ожидания
         self.tasks = []
@@ -4056,6 +4057,12 @@ class Window(QWidget):
         card.add(self.theme_pick)
         card.gap(10)
         page.addWidget(card)
+        card = prefs.Card("snow", "Сезонные оформления", "Появляются сами, когда приходит сезон", tone)
+        self.season_switch = prefs.SwitchRow("snow", "Новогодний снег", "В LOVI AI и «Инструментах»",
+                                             bool(self.settings.get("season", True)), top=False)
+        self.season_switch.toggled.connect(self.set_season)
+        card.add(self.season_switch)
+        page.addWidget(card)
         hue = accent.clean(self.settings.get("hue"))
         card = prefs.Card("drop", "Цвет программы", accent.name(hue), tone)
         self.hue_name = card.note   # подпись карточки: название цвета
@@ -4532,6 +4539,10 @@ class Window(QWidget):
 
     def theme_dropped(self):
         self.theme_drop = None
+
+    def set_season(self, on):
+        self.set_option("season", bool(on))
+        snow.switch(on)
 
     def set_theme(self, mode):
         self.set_option("theme", mode)
