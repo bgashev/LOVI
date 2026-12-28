@@ -2,7 +2,9 @@
 import json
 
 START, TWEAK, MEND = "You are a character designer and animator", "Revise this desktop character", "Repair this desktop character"
-PICTURE = "Draw one picture of a character for a desktop pet."
+REFINE = "Compare this desktop character with its original"
+SIDE_BY_SIDE = ("The ORIGINAL reference next to your drawing as the app shows it.",
+                "Fix every difference, then send the WHOLE JSON again in one code block.")
 LOOK = ("You drew this character without seeing it. This picture is a real screenshot of your JSON. Judge it as a strict art director:",
         "1) Is it clear at once who this is, on the light and on the dark background? Is the face charming, is nothing covering the eyes or ears?",
         "2) Is anything floating, crooked, misplaced, cut off or too small? Do hands really hold the things they use?",
@@ -42,7 +44,21 @@ ACT = {"name": "Жарит зефир", "icon": "M4 20L15 9M14 6h5v5h-5z", "loop
 FREE = """FREE ART (the user switched off the app's own drawing style: likeness is everything)
 - The user wants their exact object or character: the same silhouette, proportions, colours, details and drawing style as described or shown in the attached picture. Do not make it cuter, rounder, chubbier or simpler, do not give it a big head it does not have.
 - Draw everything yourself in "parts". Never send "figure". The app adds no style, face or body shape of its own.
-- Make every limb its own part, so the app can move it: the head (id exactly "head", role "head", "at" = the neck), each arm (role "arm", "side", "at" = the shoulder), each leg (role "leg", "side", "at" = the hip). Draw legs as such parts and do NOT send "legs". Overlap each limb a little with the body, so no gap shows when it turns. In the acts move arms, legs and head by these ids.
+- REAL SKELETON, SEPARATE LAYERS (a program checks this and rejects the answer). You send the bones as separate parts, the app assembles them and bends the joints. Add at the top level "skeleton": "human" | "animal" (four legs) | "creature" (anything else that has limbs: a bird, a dragon, a monster) | "object" (a thing without limbs), and "view": "front" (facing the viewer, also three quarters) or "side" (profile, facing right).
+- Part ids are fixed. "at" is the exact pivot of the joint:
+  "body": the torso, down to the hips. "head": at = the neck. "tail": at = its root.
+  "armL", "armR": the UPPER arm, at = the shoulder. "foreL", "foreR": forearm with the hand, at = the elbow.
+  "legL", "legR": the thigh, at = the hip. "shinL", "shinR": lower leg with the foot, at = the knee.
+  "animal": armL/armR + foreL/foreR are the two FRONT legs (at = shoulder, then the front knee), legL/legR + shinL/shinR the two HIND legs. From the side, L is the far leg (add "back": true) and R the near one.
+  "L" is the one on the LEFT side of a front drawing, "R" on the right.
+  "human" needs all of body, head and the eight arm and leg parts. "animal" the same plus "tail" if it has one. "creature" needs body, head, arms (wings are arms) and legs; forearms and shins are welcome. "object" needs only "body": everything else is tied to it with "in", the app never bends a thing.
+- Draw in a neutral standing pose: arms straight down, slightly away from the body, legs straight with a small gap, even if the original poses differently. The app does the posing.
+- JOINTS MUST NOT SHOW A HOLE: both pieces that meet at a joint end in a rounded cap centred on the joint, its radius half the width of the limb there, and they overlap by that cap. Shoulders and hips go under or over the torso the same way.
+- Draw every layer WHOLE: from the joint to the fingertips or the sole of the shoe, including what is hidden behind the body, the hair or the clothes. Never crop, never leave a flat cut edge or a stub. Both legs end at y = 0 and are of equal length.
+- Trousers and sleeves belong to the bone they cover: two separate legs even in a jumpsuit.
+- Hair, hats, hands, shoes and held things are extra parts tied with "in" to the bone they move with. List every bone before the pieces tied to it.
+- Only if the original truly has no such part, list the absent ids at the top level, for example "without": ["legL", "legR"]. Never use it for a part that exists or is merely hidden.
+- In the acts move bones by these ids with "turn" only (the app ignores shifting and scaling a bone and limits every joint to its natural range): elbows and knees bend one way.
 - Likeness first: before answering, compare your drawing with the original trait by trait (proportions, silhouette, hair, face, clothes, colours, marks) and redraw every part that differs.
 - Use "eyes", "mouth", "cheeks" only if the app's simple ones match the original exactly (the app then blinks and changes mood). Otherwise leave them out and draw them as parts with "clean": true. A thing without a face gets no face.
 - Add "free": true at the top level of the JSON.
@@ -61,7 +77,19 @@ def adapt(text):
     return text.replace("DRAWING\n", "DRAWING\n- Standing height 38 to 50 units, centred on x = 0, the lowest point at y = 0. Keep the real proportions of the original. Outlines, shading and highlights are welcome when the original has them.\n", 1)
 
 
-def rules(idea, free=False):
+def seen(idea, views):
+    """Слова человека, а с референсом — ещё и где искать оригинал."""
+    idea = idea.strip()
+    if not views:
+        return idea
+    many = f" It shows {views} views of the same one, labelled REFERENCE 1 to {views}: combine them into one character." if views > 1 else ""
+    return (f"{idea or 'Exactly the character in the attached picture.'}\n"
+            f"The original is the picture attached to this message.{many}\n"
+            'If no picture is attached to this message, do not invent anything: reply only with {"no_picture": true}.')
+
+
+def rules(idea, free=False, views=0):
+    idea = seen(idea, views)
     act = json.dumps(ACT, ensure_ascii=False, separators=(",", ":"))
     figure = json.dumps(FIGURE, ensure_ascii=False, separators=(",", ":"))
     sample = json.dumps(SAMPLE, ensure_ascii=False, separators=(",", ":"))
@@ -180,23 +208,6 @@ When I ask for changes later, send the whole JSON again, not a fragment."""
     return adapt(text) if free else text
 
 
-def picture(idea):
-    """Свободный режим с тем, кто умеет рисовать картинки: просим саму картинку, а LOVI обведёт её один в один."""
-    return f"""{PICTURE} Generate an IMAGE with your image tool. Not code, not a description.
-
-THE USER'S REQUEST (their own words, any language)
-<<<
-{idea.strip()}
->>>
-
-- If a reference picture is attached, it is THE original: keep exactly the same character, with its proportions, silhouette, face, hair, colours, clothes and details.
-- Otherwise draw it exactly as described.
-- One character only, the whole body from head to feet, facing the viewer, standing straight.
-- Arms held clearly away from the body and legs apart with a visible gap between them: the app cuts them out and moves them.
-- Plain pure white background. No shadow, no floor, no text, no frame, no other objects.
-- Flat clean colours with a clear dark outline, no heavy gradients or textures."""
-
-
 def pack(data):
     data = {k: v for k, v in data.items() if not k.startswith("_")}
     if data.get("figure"):                          # готовую фигуру программа дорисует сама: ИИ видит только своё
@@ -217,5 +228,13 @@ def mend(words, faults, free=False):
             + rules("The same character as in the JSON at the end, repaired.", free) + "\n\nCURRENT JSON\n" + words[:200_000])
 
 
+def refine(data):
+    """Доводка: рядом с задачей идёт лист «оригинал и что получилось»."""
+    return (f"{REFINE}. The attached picture shows the ORIGINAL reference next to how your JSON looks in the app.\n"
+            "Compare them trait by trait: silhouette, proportions, head, hair, face, neck, clothes, arms, hands, legs, shoes, colours.\n"
+            "Fix every difference so that the drawing matches the original. Keep the separate whole layers head, body, armL, armR, legL, legR.\n\n"
+            + rules("The same character as in the JSON at the end, made to match the reference.", True) + "\n\nCURRENT JSON\n" + pack(data))
+
+
 def ours(words):
-    return words.lstrip().startswith((START, TWEAK, MEND, PICTURE))
+    return words.lstrip().startswith((START, TWEAK, MEND, REFINE))

@@ -271,10 +271,8 @@ class Steps:
             note = "Правка уже в буфере" if self.sent else "Снимок уже в буфере"
         elif self.KIND != "pet":
             note = "Потом скопируй ответ, подхвачу"
-        elif self.picturing():
-            note = "Скопируй картинку, обведу сам"
         else:
-            note = "Есть свой рисунок? Приложи его"
+            note = self.hint()
         satellite.bubble(p, self.bubble_box(), self.phase, note, t)
         text(p, self.back_spot(), "← Назад", 12.5, T["fg" if self.hot[:1] == "g" else "mu"], 700)
 

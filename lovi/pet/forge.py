@@ -1,13 +1,10 @@
 """Мастерская своего персонажа: идея, ответ ИИ, проявление, проверка всех состояний и «Выпустить на стол»."""
 import math
-import os
 import re
-import tempfile
-import threading
 import time
 
 from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFontMetricsF, QGuiApplication, QImage, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFontMetricsF, QGuiApplication, QImage, QKeySequence, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QFileDialog, QPlainTextEdit, QWidget
 
 from ..hotkey import art
@@ -26,7 +23,7 @@ from ..widget.steps import Half, Steps
 from ..widgets import T, animate, reduced_motion
 from .. import mirror, toolwork
 from ..clip import Toggle
-from . import body, builds, dream, faces, kin, looks, own, tell
+from . import body, builds, dream, faces, kin, looks, own, refs, tell
 
 GAP = 14
 STATES = (("walk", "Идёт", "mood:usual"), ("sit", "Стоит", "person"), ("dance", "Танцует", "music"), ("ball", "С мячом", "aim"), ("sleep", "Спит", "moon"), ("para", "Парашют", "chute"))
@@ -46,6 +43,52 @@ class Scene(QWidget):
         tune(self.timer)
         self.timer.timeout.connect(self.live)
         self.setAccessibleName("Предпросмотр персонажа")
+        self.setMouseTracking(True)
+        self.crosses = []                               # крестики на референсах: (место, номер)
+
+    def cross_at(self, at):
+        return next((n for box, n in self.crosses if box.contains(at)), None)
+
+    def mouseMoveEvent(self, event):
+        self.setCursor(Qt.PointingHandCursor if self.cross_at(event.position()) is not None else Qt.ArrowCursor)
+
+    def mousePressEvent(self, event):
+        n = self.cross_at(event.position())
+        if n is None:
+            return event.ignore()
+        self.forge.detach(n)
+
+    def picture(self, p, image, box):
+        """Референс целиком внутри box, со скруглёнными углами. Отдаёт, где он нарисован."""
+        k = min(box.width() / image.width(), box.height() / image.height())
+        spot = QRectF(0, 0, image.width() * k, image.height() * k)
+        spot.moveCenter(box.center())
+        clip = QPainterPath()
+        clip.addRoundedRect(spot, 12, 12)
+        p.save()
+        p.setClipPath(clip, Qt.IntersectClip)
+        p.fillRect(spot, QColor("#FFFFFF"))
+        p.drawImage(spot, image)
+        p.restore()
+        return spot
+
+    def references(self, p, box):
+        satellite.stage(p, box, "pet", "")
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["card"]))
+        p.drawRoundedRect(box, 22, 22)
+        many, gap = len(self.forge.refs), 14
+        wide = (box.width() - gap * (many + 1)) / many
+        for n, image in enumerate(self.forge.refs):
+            spot = self.picture(p, image, QRectF(box.left() + gap + n * (wide + gap), box.top() + 20, wide, max(40, box.height() - 72)))
+            cross = QRectF(spot.right() - 28, spot.top() + 6, 22, 22)
+            self.crosses.append((cross, n))
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(20, 18, 17, 205))
+            p.drawEllipse(cross)
+            art.sign(p, "x", cross.adjusted(5, 5, -5, -5), "#FFFFFF", 2.2)
+        words = "Можно до трёх: во весь рост, лицо крупно, сбоку" if many < refs.MOST else "Три референса, все пойдут в чат одной картинкой"
+        text(p, QRectF(box.left() + 12, box.bottom() - 40, box.width() - 24, 24), words, 12.5, T["mu"], 600, elide=True)
 
     def showEvent(self, _):
         self.timer.start()
@@ -91,6 +134,9 @@ class Scene(QWidget):
 
     def paintEvent(self, _):
         p, box, forge = painter(self), QRectF(self.rect()), self.forge
+        self.crosses = []
+        if forge.refs and forge.hero is None and forge.step == 0:
+            return self.references(p, box)
         if forge.hero is None and forge.step == 0 and not forge.bad:
             return satellite.stage(p, box, "pet", forge.idea.text())
         self.ground(p, box)
@@ -119,6 +165,9 @@ class Scene(QWidget):
         forge.someone(p, self.clock, forge.pose if self.birth is None else "sit", forge.look, k * self.devicePixelRatioF(),
                       1.0 if self.birth is None else max(0.0, (self.birth - .26) / .74))
         p.restore()
+        if forge.refs:                                     # оригинал рядом: есть с чем сверить
+            high = min(150.0, box.height() * .4)
+            self.picture(p, forge.refs[0], QRectF(box.left() + 12, box.bottom() - high - 12, high * .7, high))
         if self.birth is not None and self.birth < .42:
             satellite.caught(p, box, self.birth / .42)
 
@@ -178,13 +227,17 @@ class Idea(Wish):
         self.taken.emit()
         super().mousePressEvent(event)
 
+    def canInsertFromMimeData(self, source):            # сюда приходят и Ctrl+V, и перетаскивание в поле
+        return self.parent().step == 0 and refs.has(source) or super().canInsertFromMimeData(source)
+
+    def insertFromMimeData(self, source):
+        if not self.parent().attach(source):
+            super().insertFromMimeData(source)
+
 
 class Forge(Steps, QWidget):
     done = Signal(str)
     left_ = Signal()
-    traced = Signal(object, str)        # обвели картинку в фоне: (персонаж или None, что не так)
-    telling = Signal(str)               # что сейчас происходит с картинкой
-    PICTURES = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif")
     head = 52
     TITLE, KIND = ("Кого", "создаём?"), "pet"
 
@@ -195,6 +248,7 @@ class Forge(Steps, QWidget):
         self.edits, self.bad, self.faults, self.raw, self.sent, self.typing = "", "", [], "", "", None
         self.pose, self.look, self.ground, self.hot, self.fresh, self.glow, self.glow_anim, self.styles = "sit", room.kept["look"], "paper", "", False, 0.0, None, {}
         self.raw_open = False
+        self.refs, self.words, self.snapshot = [], "", None      # референсы; что просим у ИИ словами и картинкой
         self.start_steps()
         self.setMouseTracking(True)
         self.setAccessibleName("Мастерская своего персонажа")
@@ -207,16 +261,19 @@ class Forge(Steps, QWidget):
         self.make = Wide("Создать персонажа", "ai", True, self.copy_task)
         self.dream, self.writing = dream.Dream(), None
         self.muse = Muse(self.invent)
-        self.free = Toggle("Полная свобода ИИ", "Как в оригинале, без стиля LOVI")
+        self.free = Toggle("Один в один", "Как на референсе, без стиля LOVI")
         self.free.setParent(self)
         self.extra = self.free.height() + 10 + 48
-        self.pic = Wide("Из картинки, один в один", "image", False, self.pick_picture)
+        self.pic = Wide("", "image", False, self.pick_picture)
         self.pic.setParent(self)
-        self.pic.setToolTip("Обведу саму картинку и оживлю. Её можно и перетащить сюда. Нет картинки? Найди в интернете или попроси ИИ нарисовать героя на белом фоне")
-        self.tracing = False
-        self.traced.connect(self.trace_done)
-        self.telling.connect(self.pic.setText)
+        self.pic.setToolTip("Картинка того, кого хочешь оживить. Выбери файл, перетащи сюда или вставь из буфера. Можно до трёх")
+        self.name_pic()
         self.setAcceptDrops(True)
+        self.setFocusPolicy(Qt.ClickFocus)
+        self.snap = Half("1 · Картинка", "image", -1, self.copy_picture)
+        self.snap.setParent(self)
+        self.site = Half("Открыть чат", "ai", -1, lambda: self.browse(self.asked or self.ai))
+        self.site.setParent(self)
         self.again = Half("Задание ещё раз", "copy", -1, self.copy_again)
         self.again.setParent(self)
         self.hand = Half("Вставить вручную", "code", 1, self.flip_raw)
@@ -290,7 +347,7 @@ class Forge(Steps, QWidget):
         self.free.setFixedWidth(self.left - 36)
         self.free.move(18, self.idea.geometry().bottom() + 66)
         self.free.setVisible(self.step == 0)
-        self.make.move(18, self.make.y() - 48)          # под «Создать» — вторая дорога: из картинки
+        self.make.move(18, self.make.y() - 48)          # под «Создать» — референс
         self.ready.move(self.ready.x(), self.ready.y() - 48)
         self.pic.setGeometry(18, self.ready.geometry().bottom() + 7, self.left - 36, 40)
         self.pic.setVisible(self.step == 0)
@@ -347,8 +404,19 @@ class Forge(Steps, QWidget):
         self.lay_start()
         low = round(chat.bottom()) - 18
         self.lay_answer(low)
-        self.code.setGeometry(18, round(chat.top()) + 68, l - 36, max(40, low - round(chat.top()) - 172))
-        for item, on in ((self.paste, True), (self.again, True), (self.hand, True), (self.code, self.raw_open or bool(self.bad))):
+        two = self.snapshot is not None                  # в чат несут две вещи: картинку и промпт
+        self.code.setGeometry(18, round(chat.top()) + 68, l - 36, max(40, low - round(chat.top()) - (218 if two else 172)))
+        wide, half = l - 36, (l - 40) // 2
+        self.again.side = 1 if two else -1
+        self.again.setText("2 · Промпт" if two else "Задание ещё раз")
+        self.site.setText(f"Открыть {self.asked or self.ai}")
+        for item in (self.snap, self.site):
+            item.setFixedWidth(half)
+        if two:
+            self.snap.move(18, low - 140)
+            self.again.move(18 + wide - half, low - 140)
+            self.site.move(18, low - 94)
+        for item, on in ((self.paste, True), (self.again, True), (self.hand, True), (self.snap, two), (self.site, two), (self.code, self.raw_open or bool(self.bad))):
             put(item, self.step == 1 and on, chat)
         low = round(last.bottom()) - 18
         self.anew.move(l - 18 - self.anew.width(), round(last.top()) + 62)
@@ -361,6 +429,7 @@ class Forge(Steps, QWidget):
         self.go.setVisible(good)
         self.go.setText("Обновить на столе" if self.edits else "Выпустить на стол")
         self.fix.setVisible(bool(self.faults or self.bad and self.raw))
+        self.show_ai.setText("Сверить с референсом" if self.refs else "Показать ИИ")
         self.show_ai.setVisible(good and not theirs)
         x = round(self.right.right()) - 18
         for item in (self.go, self.fix, self.show_ai):
@@ -462,13 +531,29 @@ class Forge(Steps, QWidget):
 
     # --- задание и ответ ---
     def weigh(self, *_):
-        good = len(re.findall(r"\w{2,}", self.idea.text())) >= 2
+        good = bool(self.refs) or len(re.findall(r"\w{2,}", self.idea.text())) >= 2
         self.make.allow(good)
-        self.make.setToolTip("" if good else "Сначала опиши персонажа, хватит двух-трёх слов")
+        self.make.setToolTip("" if good else "Приложи референс или опиши персонажа двумя-тремя словами")
 
     def send(self, words):
+        self.words, self.snapshot = words, None
+        self.put(words)
+
+    def put(self, words):
         self.sent = words
         QGuiApplication.clipboard().setText(words)
+
+    def ask(self, words, picture):
+        """Картинка и промпт: в буфере сперва картинка, промпт — кнопкой «2»."""
+        self.words, self.snapshot = words, picture
+        self.copy_picture()
+
+    def copy_picture(self):
+        self.sent = ""
+        QGuiApplication.clipboard().setImage(self.snapshot)
+        if self.step == 1:
+            self.snap.setText("Скопировано")
+            QTimer.singleShot(1800, self.snap, lambda: self.snap.setText("1 · Картинка"))
 
     def have_code(self):
         """Ответ получен заранее: берём из буфера, а если там другое — открываем пустое поле."""
@@ -487,35 +572,24 @@ class Forge(Steps, QWidget):
         if not self.make.isEnabled():
             return self.idea.setFocus()
         self.edits, self.raw_open, self.bad = "", False, ""
-        self.send(self.task())
+        if self.refs:
+            self.ask(self.task(), refs.sheet(self.refs))
+        else:
+            self.send(self.task())
         self.open_step(1)
         self.show_chat(self.ai)
 
     def task(self):
-        """Задание для выбранного чата. ChatGPT в свободном режиме рисует саму картинку: её LOVI обведёт один в один."""
-        if self.picturing():
-            return tell.picture(self.idea.text())
-        return tell.rules(self.idea.text(), self.free.isChecked())
-
-    def picturing(self):
-        return self.free.isChecked() and self.ai == "ChatGPT"
-
-    def show_chat(self, name):
-        """Переключили чат на втором шаге: в буфере должно лежать его задание, а не прежнего."""
-        if self.data is None and not self.waiting and self.sent.startswith((tell.START, tell.PICTURE)):
-            self.ai = name
-            self.send(self.task())
-        usual = ("Вставить картинку", "image") if name == "ChatGPT" and self.free.isChecked() and self.data is None else ("Вставить ответ", "paste")
-        if not self.fresh:
-            self.paste.usual = usual
-            self.paste.say(*usual)
-        super().show_chat(name)
+        return tell.rules(self.idea.text(), self.free.isChecked(), len(self.refs))
 
     def copy_again(self):
-        self.send(self.task())
+        self.put(self.words or self.task())
         self.again.setText("Скопировано")
-        QTimer.singleShot(1800, self.again, lambda: (self.again.setText("Задание ещё раз"), self.sync()))
+        QTimer.singleShot(1800, self.again, lambda: (self.again.setText("2 · Промпт" if self.snapshot is not None else "Задание ещё раз"), self.sync()))
         self.sync()
+
+    def hint(self):
+        return "Сначала картинку, потом промпт" if self.snapshot is not None else "Есть референс? Приложи его"
 
     def flip_raw(self):
         self.raw_open = not self.raw_open
@@ -555,31 +629,52 @@ class Forge(Steps, QWidget):
         cells = [(f"{act['name']} {n + 1}/3", self.shot(f"own{i}", act["loop"] * at, light, 1.75)) for i, act in enumerate(acts) for n, at in enumerate((.18, .5, .8))]
         return mirror.sheet(tell.LOOK, rows + [cells[i:i + 6] for i in range(0, len(cells), 6)])
 
+    def likeness(self):
+        """Тот же рост, что у референса: крупно, чтобы сравнить черты."""
+        box, high = kin.bounds(self.data), 460
+        k = min((high - 40) / max(46.0, box.height()), 420 / max(30.0, box.width()))
+        image = QImage(460, high, QImage.Format_RGB32)
+        image.fill(QColor("#F1ECE4"))
+        p = QPainter(image)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.translate(230, high - 20)
+        p.scale(k, k)
+        self.someone(p, 2.0, "sit", "flat", k)
+        p.end()
+        return image
+
+    def compare(self):
+        originals = [(f"ORIGINAL {n}" if len(self.refs) > 1 else "ORIGINAL", ref.scaled(460, 460, Qt.KeepAspectRatio, Qt.SmoothTransformation)) for n, ref in enumerate(self.refs, 1)]
+        return mirror.sheet(tell.SIDE_BY_SIDE, [originals + [("YOUR DRAWING", self.likeness())]])
+
     def copy_shot(self):
-        """ИИ рисует вслепую: показываем ему, что вышло."""
-        self.sent, self.waiting = "", True
+        """ИИ рисует вслепую: показываем ему, что вышло, а с референсом — рядом с оригиналом."""
+        self.waiting = True
         worn = faces.chosen, builds.chosen                     # ИИ должен видеть то, что нарисовал сам, без выбранных лица и сложения
         faces.use("usual")
         builds.use("puffy")
         try:
-            QGuiApplication.clipboard().setImage(self.portrait())
+            if self.refs:
+                self.ask(tell.refine(self.data), self.compare())
+            else:
+                self.words, self.snapshot, self.sent = "", None, ""
+                QGuiApplication.clipboard().setImage(self.portrait())
         finally:
             faces.use(worn[0])
             builds.use(worn[1])
-        if self.asked:
+        if self.asked or self.refs:
             self.open_step(1)
-            self.show_chat(self.asked)
-        self.show_ai.setText("Снимок скопирован")
-        self.show_ai.icon_name = "ok"
-        QTimer.singleShot(2600, self.show_ai, lambda: (self.show_ai.setText("Показать ИИ"), setattr(self.show_ai, "icon_name", "image"), self.sync()))
+            self.show_chat(self.asked or self.ai)
+        if not self.refs:
+            self.show_ai.setText("Снимок скопирован")
+            self.show_ai.icon_name = "ok"
+            QTimer.singleShot(2600, self.show_ai, lambda: (self.show_ai.setText("Показать ИИ"), setattr(self.show_ai, "icon_name", "image"), self.sync()))
         self.sync()
 
     def sniff(self):
         try:
             words = QGuiApplication.clipboard().text()
         except RuntimeError:
-            return
-        if self.picturing() and self.step == 1 and self.data is None and not self.tracing and self.isVisible() and self.paste_picture():
             return
         good = words != self.sent and not tell.ours(words) and own.looks_like(words) and words != self.raw
         if good != self.fresh:
@@ -602,28 +697,7 @@ class Forge(Steps, QWidget):
         self.glow = value
         self.update()
 
-    def paste_picture(self):
-        """Картинка в буфере (скопирована в чате или как файл): обводим. False — картинки там нет."""
-        mime = QGuiApplication.clipboard().mimeData()
-        if mime is None or own.looks_like(mime.text()) and not tell.ours(mime.text()):     # там ответ кодом: он главнее
-            return False
-        path = next((u.toLocalFile() for u in mime.urls() if u.toLocalFile().lower().endswith(self.PICTURES)), "")
-        if not path:
-            if not mime.hasImage():
-                return False
-            image = QGuiApplication.clipboard().image()
-            if image.isNull() or min(image.width(), image.height()) < 120:      # значок или смайлик — не персонаж
-                return False
-            named = " ".join(re.findall(r"\w+", self.idea.text())[:2]).capitalize()[:24] or "Мой герой"
-            path = os.path.join(tempfile.mkdtemp(prefix="lovi-pet-"), named + ".png")
-            image.save(path)
-        self.waiting = False
-        self.from_picture(path)
-        return True
-
     def paste_code(self):
-        if self.paste_picture():
-            return
         words = QGuiApplication.clipboard().text()
         if not words.strip() or tell.ours(words):
             return self.paste.tell("Скопируй сначала ответ ИИ", "text")
@@ -676,6 +750,8 @@ class Forge(Steps, QWidget):
         """Готовый свой персонаж: открыть, чтобы поправить словами."""
         one = next(h for h in own.mine() if h.key == key)
         self.edits, self.bad = key, ""
+        self.refs, self.words, self.snapshot = [], "", None
+        self.name_pic()
         self.free.setChecked(bool(one.data.get("free")))
         self.raw = tell.pack(one.data)
         self.clock.stop()
@@ -694,71 +770,77 @@ class Forge(Steps, QWidget):
         self.code.clear()
         self.data = self.hero = None
         self.bad, self.faults, self.raw, self.asked, self.waiting, self.raw_open = "", [], "", "", False, False
+        self.refs, self.words, self.snapshot = [], "", None
+        self.name_pic()
+        self.weigh()
         self.open_step(0)
         self.sync()
 
-    # --- из картинки --------------------------------------------------------------
-    def pick_picture(self):
-        if self.tracing:
-            return
-        path, _ = QFileDialog.getOpenFileName(self, "Картинка с героем", "", "Картинки (" + " ".join("*" + e for e in self.PICTURES) + ")")
-        if path:
-            self.from_picture(path)
+    # --- референсы ----------------------------------------------------------------
+    def name_pic(self):
+        many = len(self.refs)
+        words = "Референс: файл, перетащи или Ctrl+V" if not many else f"Добавить ещё референс ({many} из {refs.MOST})" if many < refs.MOST else "Три референса, лишний убери крестиком"
+        self.pic.usual = words, "image"
+        self.pic.back.stop()
+        self.pic.say(words, "image")
+        self.pic.allow(many < refs.MOST)
 
-    def picture_in(self, event):
-        return next((u.toLocalFile() for u in event.mimeData().urls() if u.toLocalFile().lower().endswith(self.PICTURES)), "")
+    def pick_picture(self):
+        paths, _ = QFileDialog.getOpenFileNames(self, "Референс персонажа", "", "Картинки (" + " ".join("*" + e for e in refs.KINDS) + ")")
+        if paths:
+            self.add(paths)
+
+    def attach(self, mime):
+        """Картинка из буфера или перетаскивания. False — это не она, пусть вставляется как обычно."""
+        if self.step or not refs.has(mime):
+            return False
+        self.add(refs.taken(mime))
+        return True
+
+    def add(self, found):
+        wrong = ""
+        for one in found:
+            if len(self.refs) >= refs.MOST:
+                wrong = "Референсов может быть только три"
+                break
+            try:
+                image = refs.read(one) if isinstance(one, str) else refs.fit(one)
+            except toolwork.Failed:
+                wrong = "Эта картинка не читается, возьми PNG или JPG"
+                continue
+            if min(image.width(), image.height()) < 64:
+                wrong = "Картинка слишком мелкая"
+                continue
+            self.refs.append(image)
+        self.changed_refs()
+        if wrong:
+            self.pic.tell(wrong, "x")
+
+    def detach(self, n):
+        del self.refs[n]
+        self.changed_refs()
+
+    def changed_refs(self):
+        self.hush()
+        if self.refs:
+            self.free.setChecked(True)                  # с референсом нужен он, а не стиль LOVI
+        self.idea.setPlaceholderText("Что добавить к референсу? Можно не писать" if self.refs else "Опишите персонажа, желательно детально")
+        self.name_pic()
+        self.weigh()
+        self.sync()
+
+    def keyPressEvent(self, event):
+        if event.matches(QKeySequence.Paste) and self.attach(QGuiApplication.clipboard().mimeData()):
+            return
+        super().keyPressEvent(event)
 
     def dragEnterEvent(self, event):
-        if self.picture_in(event) and not self.tracing:
+        if not self.step and refs.has(event.mimeData()):
             event.acceptProposedAction()
 
     def dropEvent(self, event):
-        path = self.picture_in(event)
-        if path:
+        if self.attach(event.mimeData()):
             event.acceptProposedAction()
-            self.from_picture(path)
-
-    def from_picture(self, path):
-        if self.tracing:
-            return
-        self.hush()
-        self.tracing, self.bad = True, ""
-        self.pic.setText("Обвожу картинку…")
-
-        def work():
-            from . import trace
-            try:
-                try:
-                    data = trace.from_picture(path)
-                except trace.NeedNet:                    # фон пёстрый: один раз качаем ту же нейросеть, что в «Убрать фон»
-                    toolwork.fetch_model(lambda share, *_: self.telling.emit(f"Качаю нейросеть для фона: {int(share * 100)}%"))
-                    self.telling.emit("Обвожу картинку…")
-                    data = trace.from_picture(path)
-                self.traced.emit(data, "")
-            except Exception as error:
-                self.traced.emit(None, str(error) if isinstance(error, toolwork.Failed) else "не получилось обвести эту картинку")
-        threading.Thread(target=work, daemon=True).start()
-
-    def trace_done(self, data, wrong):
-        self.tracing = False
-        self.pic.setText("Из картинки, один в один")
-        if data is None:
-            self.bad, self.raw, self.data, self.hero = wrong, "", None, None
-            self.open_step(0)
-            return self.sync()
-        try:
-            data = kin.check(data)
-        except kin.Bad as error:
-            self.bad = str(error)
-            return self.sync()
-        self.edits, self.bad, self.raw_open = "", "", False
-        self.raw = tell.pack(data)
-        self.clock.stop()
-        self.code.blockSignals(True)
-        self.code.setPlainText(self.raw)
-        self.code.blockSignals(False)
-        self.open(data)
-        self.open_step(2)
 
     def finish(self):
         if not self.data:
@@ -788,6 +870,8 @@ class Forge(Steps, QWidget):
         if self.bad:
             return "Не получилось прочитать", self.bad, True
         if self.faults:
+            if self.data.get("free") and not self.data.get("traced") and kin.limbs(self.data):
+                return "Нужна переделка", (self.data["name"] + " " + ", ".join(self.faults)), True
             return "Можно лучше", (self.data["name"] + " " + ", ".join(self.faults)), True
         return self.data["name"], self.data["note"], False
 
@@ -817,7 +901,7 @@ class Forge(Steps, QWidget):
             art.sign(p, icon, QRectF(box.left() + 11, box.center().y() - 8, 16, 16), ink, 2)
             text(p, box.adjusted(33, 0, -8, 0), words, 12, ink, 600, align=LEFT, elide=True)
         x, y = self.right.left() + 24, self.height() - 60
-        if not self.data and not self.bad:
+        if not self.data and not self.bad or self.data and self.words_room - x < 150:
             return
         title, note, sad = self.verdict()
         spot = QRectF(x, y + 5, 34, 34)
@@ -839,8 +923,12 @@ class Forge(Steps, QWidget):
             return
         if self.data.get("free"):
             self.styles.clear()
-            text(p, QRectF(area.left(), area.top(), area.width(), 20), "Обведено с картинки" if self.data.get("traced") else "Нарисовано ИИ как есть", 13, T["fg"], 700, align=LEFT)
-            return text(p, QRectF(area.left(), area.top() + 22, area.width(), 18), "Стиль, лицо и сложение не меняются", 12, T["mu"], 500, align=LEFT, elide=True)
+            title = "Обведено с картинки" if self.data.get("traced") else "Что не так" if self.faults else "Нарисовано ИИ как есть"
+            text(p, QRectF(area.left(), area.top(), area.width(), 20), title, 13, T["fg"], 700, align=LEFT)
+            lines = self.faults or ["Стиль, лицо и сложение не меняются"]
+            for n, line in enumerate(lines[:max(1, int((area.height() - 22) // 18))]):
+                text(p, QRectF(area.left(), area.top() + 22 + 18 * n, area.width(), 18), line, 12, T["ac" if self.faults else "mu"], 500, align=LEFT, elide=True)
+            return
         many = len(looks.LOOKS)
         size = min((area.width() - 6 * (many - 1)) / many, area.height() - 20)
         self.styles.clear()

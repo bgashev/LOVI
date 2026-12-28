@@ -13,10 +13,10 @@ from math import cos, isfinite, sin, sqrt, tau
 from types import SimpleNamespace as Hero
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QPainterPath
+from PySide6.QtGui import QPainterPath, QPainterPathStroker
 
 from ..hotkey import art
-from . import faces, figure
+from . import bones, faces, figure
 
 GAITS = ("step", "waddle", "hop", "glide")
 ROLES = ("body", "head", "arm", "leg", "tail", "extra")
@@ -287,6 +287,8 @@ def check(raw):
     if not any(k in raw for k in keys):                                 # обёртка вида {"character": {…}}
         raw = next((v for v in raw.values() if isinstance(v, dict) and any(k in v for k in keys)), raw)
     raw = dict(raw)
+    if raw.get("no_picture"):
+        raise Bad("ИИ не увидел картинку: вставь в чат сначала её, потом промпт")
     for name, others in (("colors", ("colours", "palette")), ("acts", ("activities", "actions", "animations"))):
         if not raw.get(name):
             raw[name] = next((raw[k] for k in others if raw.get(k)), raw.get(name))
@@ -300,6 +302,16 @@ def check(raw):
            "gait": str(raw.get("gait")).lower() if str(raw.get("gait")).lower() in GAITS else "step"}
     if raw.get("figure"):
         out["figure"] = raw["figure"]
+    skeleton = str(raw.get("skeleton", "")).lower()
+    if skeleton in bones.KINDS and not raw.get("figure"):   # «один в один»: у кого какой скелет и с какой стороны нарисован
+        out["skeleton"], out["view"] = skeleton, "side" if str(raw.get("view", "")).lower() == "side" else "front"
+        if skeleton == "object":
+            out["gait"] = "glide" if out["gait"] == "glide" else "hop"
+        elif skeleton in ("human", "animal"):
+            out["gait"] = "step"
+    gone = [k for k in raw["without"] if k in bones.NAMES and k != "body"] if isinstance(raw.get("without"), list) else []
+    if gone:                                            # таких частей нет у самого оригинала (предмет, привидение)
+        out["without"] = gone
     if free:
         out["free"] = True
         if raw.get("traced") is True:                   # обведён с картинки: менять через ИИ там нечего
@@ -328,7 +340,7 @@ def check(raw):
         role = one.get("role") if one.get("role") in ROLES else role_of(key)
         at = soft(point, [0.0, -20.0], one.get("at", [0, -20]), "Деталь")
         side = one.get("side") if one.get("side") in ("l", "r") else ""
-        if role == "arm" and not side:
+        if role in ("arm", "leg") and not side:
             low = plain(key)
             side = "l" if low.startswith("left") or low.endswith("l") else "r" if low.startswith("right") or low.endswith("r") else "l" if at[0] < 0 else "r"
         draw = one.get("draw", one.get("shapes"))
@@ -345,6 +357,7 @@ def check(raw):
             made["always"] = always
         out["parts"].append(made)
         refs.append(one.get("in"))
+    frame = bones.bones(out["skeleton"]) if out.get("skeleton") else ()
     by = {p["id"]: p for p in out["parts"]}
     for made, ref in zip(out["parts"], refs):           # держится за деталь ниже по списку — можно, по кругу — нет
         target = find(ref, out["parts"]) if ref is not None else None
@@ -353,9 +366,25 @@ def check(raw):
             up = by[up]["in"]
         if target and not up:
             made["in"] = target
+    for made in out["parts"]:                           # кости крепим сами: ИИ тут путается, а от этого зависит всё движение
+        if made["id"] in frame:
+            owner = bones.holds(out["skeleton"], made["id"])
+            made["in"] = owner if owner in by else None
+            made["role"] = bones.role(made["id"])
+            made["side"] = made["id"][-1].lower() if made["id"][-1] in "LR" else ""
+    for made in out["parts"]:                           # и после этого никакого «по кругу»
+        seen_, up = set(), made
+        while up["in"]:
+            if up["id"] in seen_:
+                made["in"] = None
+                break
+            seen_.add(up["id"])
+            up = by[up["in"]]
     if not any(p["draw"] for p in out["parts"]):
         raise Bad("Нет ни одной детали: рисовать нечего. Попроси ИИ прислать персонажа целиком")
     legs = raw.get("legs")
+    if free and any(p["role"] == "leg" and p["draw"] for p in out["parts"]):
+        legs = None                                     # ноги нарисованы деталями: палочки поверх не нужны
     if isinstance(legs, dict):
         sizes = {name: soft(number, value, legs.get(name, value), low, high, "Ноги") for name, value, low, high in
                  (("x", 7.0, 2, 20), ("h", 7.0, 3, 24), ("wide", 4.6, 1, 12), ("size", 2.6, 1, 8))}
@@ -447,6 +476,8 @@ def check(raw):
 def flaws(data):
     """Что некрасиво, хотя и читается: понятные слова для человека и ИИ."""
     box, said = bounds(data), list(data.get("_gaps", ()))
+    if data.get("free") and not data.get("traced"):
+        said = limbs(data) + said
     if box.bottom() < -4 and not data.get("legs") and data["gait"] != "glide":
         said.append("висит над полом")
     if box.bottom() > 5:
@@ -466,6 +497,79 @@ def flaws(data):
             said.append("глаза вылезают за край головы")
         if len(eyes["x"]) == 2 and abs(sum(eyes["x"]) / 2 - solid.boundingRect().center().x()) > 6:
             said.append("лицо съехало набок")
+    return said
+
+
+# --- «один в один»: части должны быть целыми ---
+def area(f):
+    """Всё, что фигура закрашивает: и заливка, и толщина линии."""
+    path = outline(f)
+    if "line" not in f:
+        return path
+    pen = QPainterPathStroker()
+    pen.setWidth(f.get("wide", 2))
+    ring = pen.createStroke(path)
+    return ring.united(path) if "fill" in f else ring
+
+
+def box_of(shapes):
+    box = QRectF()
+    for one in shapes:
+        box = box.united(one.boundingRect())
+    return box
+
+
+def touch(one, two):
+    return any(a.intersects(b) for a in one for b in two)
+
+
+def limbs(data):
+    """Все ли кости присланы отдельно, целиком и держатся за тело. Пустой список — можно двигать."""
+    what = bones.kind(data)
+    if not what:
+        return ["не указан тип скелета: skeleton human, animal, creature или object"]
+    parts = data["parts"]
+    by = {p["id"]: p for p in parts}
+    frame = [b for b in bones.bones(what) if b in by]
+
+    def bone_of(one):
+        while one and one["id"] not in frame:
+            one = by.get(one["in"])
+        return one["id"] if one else "body"
+    own_, loose_ = {b: [] for b in bones.bones(what)}, []
+    for one in parts:
+        own_.get(bone_of(one), loose_).extend(area(f) for f in one["draw"])
+    names = bones.PAWS if what == "animal" else bones.NAMES
+    tall = max(1.0, bounds(data).height())
+    said, need = [], bones.required(what, data.get("without", ()))
+    for bone in bones.bones(what):
+        shapes, label = own_[bone], f"{names[bone]} ({bone})"
+        if not shapes:
+            if bone in need:
+                said.append(f"нет отдельной части: {label}")
+            continue
+        if bone == "body":
+            continue
+        box, owner = box_of(shapes), bones.holds(what, bone) or "body"
+        x, y = by[bone]["at"]
+        if bone in bones.LIMBS or bone in bones.LOWER:
+            whole = shapes + [a for low, up in bones.LOWER.items() if up == bone for a in own_.get(low, ())]
+            if max(box_of(whole).width(), box_of(whole).height()) < tall * (.08 if bone in bones.LOWER else .16):
+                said.append(f"{label}: обрубок, нужна целиком")
+                continue
+        if own_.get(owner) and not touch(shapes, own_[owner]):
+            said.append(f"{label}: не соединяется с {'телом' if owner == 'body' else 'верхней частью'}")
+        elif not box.adjusted(-4, -4, 4, 4).contains(QPointF(x, y)):
+            said.append(f"{label}: сустав at стоит мимо")
+    for one, two in (("armL", "armR"), ("legL", "legR")):
+        pair = [own_.get(b, []) + [a for low, up in bones.LOWER.items() if up == b for a in own_.get(low, ())] for b in (one, two)]
+        if all(pair) and (one == "legL" or what == "animal"):
+            short, long = sorted(box_of(p).height() for p in pair)
+            if short < long * .65:
+                said.append(f"{names[one]} и {names[two]} разной длины: одна обрезана")
+    feet = [box_of(own_[b]).bottom() for b in ("legL", "legR", "shinL", "shinR") if own_.get(b)]
+    if feet and data["gait"] != "glide" and max(feet) < -4:
+        said.append("ноги не достают до пола")
     return said
 
 
@@ -698,7 +802,15 @@ def pet(x, h, o, t, shade):
     born = getattr(o, "born", 1.0)
     poses = {q["id"]: ({**state(q.get("always"), t, 3.0), **(state(act["parts"].get(q["id"]), clock, loop) if act else {})}, common(q, o, t, bool(act and q["id"] in act["parts"]), d.get("sway", 0))) for q in d["parts"]}
     by = {q["id"]: q for q in d["parts"]}
-    if d.get("free"):
+    if d.get("skeleton"):                        # у своих со скелетом всё движение идёт по костям, с пределами суставов
+        frame = bones.bones(d["skeleton"])
+        for q in d["parts"]:
+            key, moved = q["id"], poses[q["id"]][0]
+            if key in frame and key != "body" or key == "body" and d["skeleton"] != "object":
+                poses[key] = bones.pose(d, key, o, t, moved)
+            else:
+                poses[key] = (moved, 0.0)
+    elif d.get("free"):
         for q in d["parts"]:
             moved = None if act and q["id"] in act["parts"] else joints(q, o, t)
             if moved:
