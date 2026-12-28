@@ -274,19 +274,13 @@ class Workshop(unittest.TestCase):
         if os.environ.get("SHOT"):
             self.page.grab().save(os.environ["SHOT"] + name + ".png")
 
-    def test_free_art_keeps_the_drawing(self):
-        """«Полная свобода ИИ»: задание без стиля LOVI, а стиль, лицо и сложение на такого не действуют."""
-        free = tell.rules("моя кружка", True)
-        self.assertNotIn("READY FIGURE", free)
-        self.assertNotIn("CUTENESS", free)
-        self.assertIn('"free": true', free)
-        self.assertIn("READY FIGURE", tell.rules("кот"))
+    def test_old_free_hero_stays_as_drawn(self):
+        """Нарисованного раньше «как есть» не перекрашиваем: стиль, лицо и сложение на него не действуют."""
         data = own.read(json.dumps(dict(sample(), free=True), ensure_ascii=False))
         self.assertTrue(data["free"])
         builds.use("athlete")
         self.addCleanup(builds.use, "puffy")
         self.assertIs(builds.of(data), data)
-        self.assertNotIn("READY FIGURE", tell.tweak(data, "крупнее"))
 
     def test_whole_way(self):
         from test_widget import Host

@@ -22,7 +22,7 @@ from ..widget.shop import Muse, Wide, Wish, scene
 from ..widget.steps import Half, Steps
 from ..widgets import T, animate, reduced_motion
 from .. import mirror
-from . import body, builds, dream, faces, kin, looks, own, rights, tell
+from . import body, builder, builds, dream, faces, kin, looks, own, rights, tell
 
 GAP = 14
 STATES = (("walk", "Идёт", "mood:usual"), ("sit", "Стоит", "person"), ("dance", "Танцует", "music"), ("ball", "С мячом", "aim"), ("sleep", "Спит", "moon"), ("para", "Парашют", "chute"))
@@ -192,12 +192,15 @@ class Forge(Steps, QWidget):
         self.setMouseTracking(True)
         self.setAccessibleName("Мастерская своего персонажа")
         self.idea = Idea(self)
-        self.idea.setPlaceholderText("Опишите персонажа, желательно детально")
+        self.idea.setPlaceholderText("Собери справа или опиши сам")
         self.idea.returnPressed.connect(self.copy_task)
         self.idea.typed.connect(self.weigh)
         self.idea.limit = 1500                              # подробное описание — точнее персонаж
         self.idea.typed.connect(self.stretch)
-        self.make = Wide("Создать персонажа", "ai", True, self.copy_task)
+        self.make = Wide("Скопировать промпт", "copy", True, self.copy_task)
+        self.build = builder.Builder(self)
+        self.build.changed.connect(self.built)
+        self.build.finished.connect(self.copy_task)
         self.dream, self.writing = dream.Dream(), None
         self.muse = Muse(self.invent)
         self.again = Half("Задание ещё раз", "copy", -1, self.copy_again)
@@ -254,6 +257,7 @@ class Forge(Steps, QWidget):
         base = cool().name()
         for field in (self.idea, self.wish):
             field.setStyleSheet(f"QPlainTextEdit {{ background: {base}; color: {T['fg']}; border: 1.5px solid {base}; border-radius: 16px; padding: 0; font-size: 13.5px; }} QPlainTextEdit:focus {{ border-color: {T['ac']}; }}")
+        self.build.own.setStyleSheet(f"QPlainTextEdit {{ background: {base}; color: {T['fg']}; border: 1.5px solid {base}; border-radius: 16px; padding: 4px 10px; font-size: 13px; }} QPlainTextEdit:focus {{ border-color: {T['ac']}; }}")
         self.code.setStyleSheet(f"QPlainTextEdit {{ background: {base}; color: {T['fg']}; border: 1.5px solid {base}; border-radius: 16px; padding: 10px 8px; font-family: Consolas, Menlo, monospace; font-size: 12px; }}"
                                 f"QPlainTextEdit:focus {{ border-color: {T['ac']}; }}")
 
@@ -345,9 +349,11 @@ class Forge(Steps, QWidget):
         chips = self.chips()
         bare = not self.data and not self.bad and self.step == 0        # никого нет: сцене отдана вся правая половина
         low = min((b.top() for b in chips.values()), default=self.right.bottom() - (-2 if bare else 98)) - 12
+        self.build.setGeometry(self.right.toRect())
+        self.build.setVisible(self.step == 0 and not self.data)
         self.scene.setGeometry(round(self.right.left()) + 10, self.top + 10, round(self.right.width()) - 20, max(120, round(low) - self.top - 10))
         self.fond.move(self.scene.x() + 12, self.scene.y() + 12)
-        self.scene.setVisible(True)
+        self.scene.setVisible(self.build.isHidden())
         self.fond.setVisible(self.data is not None)
         right = self.scene.x() + self.scene.width() - 12
         for item, name in ((self.faces, "face"), (self.builds, "build")):       # в углу предпросмотра: видно сразу, что изменилось
@@ -411,6 +417,11 @@ class Forge(Steps, QWidget):
         self.fond.update()
         self.scene.update()
 
+    def built(self, words):
+        """Конструктор поменял описание: кладём в поле, его можно и подправить руками."""
+        self.hush()
+        self.idea.setText(words)
+
     # --- придумать ---
     def invent(self):
         """Новая идея пишется в поле буква за буквой, прежняя уже не нужна."""
@@ -438,7 +449,7 @@ class Forge(Steps, QWidget):
         self.banned = rights.words(self.idea.text())
         good = not self.banned and len(re.findall(r"\w{2,}", self.idea.text())) >= 2
         self.make.allow(good)
-        self.make.say("Такого не делаем" if self.banned else "Создать персонажа", "x" if self.banned else "ai")
+        self.make.say("Такого не делаем" if self.banned else "Скопировать промпт", "x" if self.banned else "copy")
         self.make.setToolTip(self.banned or ("" if good else "Сначала опиши персонажа, хватит двух-трёх слов"))
         if hasattr(self, "scene"):
             self.scene.update()
@@ -625,6 +636,7 @@ class Forge(Steps, QWidget):
         """Начать с чистого листа."""
         self.edits = ""
         self.writing = None
+        self.build.reset()
         self.idea.setText("")
         self.wish.setText("")
         self.code.clear()
