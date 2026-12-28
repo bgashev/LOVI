@@ -22,6 +22,7 @@ HEADS = {"offer": "Вышла", "load": "Качаю обновление", "read
 ROLL, PROUD = .9, 2.4       # сколько крутятся цифры и сколько держится зелёная галочка
 SWAP = .42                  # за сколько сменяются значок и строка
 HOME = QPointF(WIDE - 56, LOW / 2)      # где лежит свет, когда мыши на карточке нет
+TAB = 104                               # длина плашки «Скачать», что выдвигается из-за кнопки
 
 
 def out(t):
@@ -50,7 +51,7 @@ class VersionCard(QAbstractButton):
         self.light = QPointF(HOME)
         self.near = QPointF(HOME)   # куда свет едет
         # то, что видно сейчас и доезжает до нужного
-        self.hover = self.press = self.ok = self.calm = self.bad = self.wave = 0.0
+        self.hover = self.press = self.ok = self.calm = self.bad = self.wave = self.tab = 0.0
         self.spin, self.speed = 0.0, 0.0                  # поворот стрелки и его скорость, градусы
         self.start, self.span, self.ring = 90.0, 0.0, 0.0  # кольцо: начало, длина, видимость
         self.faces = [("check", -10.0), ("check", -10.0)]  # значок до и значок сейчас: (какой, когда пришёл)
@@ -114,7 +115,7 @@ class VersionCard(QAbstractButton):
         return {"hover": hover, "press": float(self.isDown()), "ring": float(ringed),
                 "ok": float(self.fresh(now)),                                                  # кнопка зелёная, пока горит галочка
                 "calm": float(self.fresh(now) or (quiet and self.note.endswith("самая свежая"))),   # точка — пока ответ в силе
-                "bad": float(self.stage == "error"), "wave": float(self.stage == "offer")}
+                "bad": float(self.stage == "error"), "wave": float(self.stage == "offer"), "tab": float(self.stage == "offer")}
 
     def settle(self, dt):
         """Один шаг к цели. True — ещё не доехали."""
@@ -124,7 +125,8 @@ class VersionCard(QAbstractButton):
         for name, goal in self.goals(now).items():
             have = getattr(self, name)
             left = goal - have
-            setattr(self, name, goal if abs(left) < .004 else have + left * k)
+            step = k if name != "tab" or still else 1 - math.exp(-dt * 6)      # плашка выезжает не спеша
+            setattr(self, name, goal if abs(left) < .004 else have + left * step)
             moving |= abs(left) >= .004
         gap = self.near - self.light
         if gap.manhattanLength() > .5:
@@ -209,6 +211,8 @@ class VersionCard(QAbstractButton):
         now = time.monotonic()
         for name, goal in self.goals(now).items():
             setattr(self, name, goal)
+        if not reduced_motion():
+            self.tab = 0.0                  # плашка выезжает на глазах, а не стоит уже готовой
         self.light, self.near, self.shown = QPointF(HOME), QPointF(HOME), self.progress
         self.spin = self.speed = 0.0
         if self.stage in ("load", "ready", "install") or self.fresh(now):
@@ -257,7 +261,7 @@ class VersionCard(QAbstractButton):
     def words(self):
         """Строка под номером."""
         if self.stage == "offer":
-            return f"Вышла новая · у тебя {self.current}. Нажми, чтобы скачать"
+            return f"Вышла новая · у тебя {self.current}"
         if self.stage == "load":
             return " · ".join(filter(None, (f"Качаю {self.progress * 100:.0f}%", self.note)))
         if self.stage == "ready":
@@ -315,7 +319,24 @@ class VersionCard(QAbstractButton):
                 p.setPen(QColor(T["mu"]))
                 p.drawText(QPointF(39, 102 + lift), QFontMetricsF(p.font()).elidedText(words, Qt.ElideRight, orb.left() - 50))
         p.setOpacity(1)
+        self.paint_tab(p, orb)
         self.paint_orb(p, orb, now)
+
+    def paint_tab(self, p, orb):
+        """Вышла новая: из-за круглой кнопки выдвигается плашка «Скачать»."""
+        if self.tab < .01:
+            return
+        spot = QRectF(orb.left() - 4 - TAB, orb.center().y() - 20, TAB, 40).translated((TAB + 14) * (1 - self.tab), 0)
+        p.save()
+        p.setClipRect(QRectF(0, 0, orb.left() + 2, LOW))
+        p.setOpacity(min(1.0, self.tab * 1.5))
+        p.setPen(Qt.NoPen)
+        p.setBrush(mix(self.tone(), "#FFFFFF", .10 * self.hover))
+        p.drawRoundedRect(spot, 20, 20)
+        p.setPen(QColor(T["on"]))
+        p.setFont(font(14))
+        p.drawText(spot, Qt.AlignCenter, "Скачать")
+        p.restore()
 
     def paint_number(self, p, now):
         """Номер версии: меняющиеся цифры прокручиваются, как на счётчике."""
