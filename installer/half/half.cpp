@@ -419,7 +419,7 @@ struct Row { int deed; const float* sign; Str name, note; };
 static std::vector<Row> rows() {
     App& a = *A; std::vector<Row> out; int way = newer(a.version, a.have);
     if (way > 0) out.push_back({UPDATE, S_get, L"Обновить до " + a.version, L"Настройки и модели останутся"});
-    else if (!way) { out.push_back({REPAIR, S_again, L"Починить", L"Верну файлы программы, настройки не трону"});
+    else if (!way) { out.push_back({REPAIR, S_again, L"Починить", L"Верну файлы, настройки не трону"});
                      out.push_back({AGAIN, S_get, L"Переустановить", L"Заново: ярлык и умные функции"}); }
     else { out.push_back({KEEP, S_ok, L"Оставить как есть", L"Твоя версия новее этого файла"});
            out.push_back({OLDER, S_get, L"Поставить старую " + a.version, L"Понижение версии"}); }
