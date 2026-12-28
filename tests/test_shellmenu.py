@@ -15,7 +15,7 @@ class ShellMenu(unittest.TestCase):
         script = (ROOT / "installer" / "lovi.iss").read_text("utf-8-sig")
         for line in shellmenu.registry_lines():
             self.assertIn(line, script)
-        self.assertEqual(script.count("Root: HKCU"), len(shellmenu.registry_lines()))
+        self.assertEqual(script.count("Root: HKCU") - script.count("CurrentVersion\\Run"), len(shellmenu.registry_lines()))   # без автозапуска обновлятора
 
     def test_menu_offers_only_what_the_screen_takes(self):
         for ext in shellmenu.extensions("--convert"):
