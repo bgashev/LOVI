@@ -169,8 +169,8 @@ jobs:
           # своё окно установщика: проходит все экраны само и кладёт снимки; первый печатаем сюда, чтобы увидеть глазами
           $shots = "$env:APPDATA\LOVI"
           New-Item -ItemType Directory -Force $shots | Out-Null
-          $half = Start-Process release/LOVI-Setup.exe -ArgumentList '/HALFTEST=1' -PassThru
-          if (-not $half.WaitForExit(180000)) { Get-Process LOVI-Setup* | ForEach-Object { "$($_.Name) $($_.CPU) [$($_.MainWindowTitle)]" }; $half.Kill(); throw 'installer window timeout' }
+          $half = Start-Process release/LOVI-Setup.exe -ArgumentList '/HALFTEST=1',"/LOG=`"$env:RUNNER_TEMP\half.log`"" -PassThru
+          if (-not $half.WaitForExit(180000)) { Get-Process LOVI-Setup* | ForEach-Object { "$($_.Name) $($_.CPU) [$($_.MainWindowTitle)]" }; $half.Kill(); Select-String -Path "$env:RUNNER_TEMP\half.log" -Pattern 'half|exception' | ForEach-Object { $_.Line }; throw 'installer window timeout' }
           Get-ChildItem "$shots\half-*.png" | ForEach-Object { "$($_.Name) $($_.Length)" }
           if (-not (Test-Path "$shots\half-5.png")) { throw 'installer window did not show all screens' }
           foreach ($n in 1, 3) { "SHOT$n " + [Convert]::ToBase64String([IO.File]::ReadAllBytes("$shots\half-$n.png")) }
@@ -242,6 +242,50 @@ jobs:
           if (-not $run) { throw 'launcher did not start LOVI' }
           "launcher ok: $($run[0].CommandLine)"
           Stop-Process -Name LOVI -Force
+
+      # Установщик при уже стоящей LOVI: меню, починка, удаление с данными и без
+      - name: Installer menu
+        shell: pwsh
+        timeout-minutes: 15
+        run: |
+          $dir = "$env:LOCALAPPDATA\Programs\LOVI"
+          $data = "$env:APPDATA\LOVI"
+          $local = "$env:LOCALAPPDATA\LOVI"
+          $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{7B3E0C52-9A41-4E6F-B0D8-2C5A91F4E7A3}_is1'
+          function Half($n) {
+            $p = Start-Process release/LOVI-Setup.exe -ArgumentList "/HALFTEST=$n" -PassThru
+            if (-not $p.WaitForExit(240000)) { Get-Process LOVI* | Stop-Process -Force; throw "menu $n timeout" } }
+          function Shot($name) { $f = "$data\half-$name.png"; if (-not (Test-Path $f)) { throw "no screen: $name" }
+            "SHOT$name " + [Convert]::ToBase64String([IO.File]::ReadAllBytes($f)); Remove-Item $f }
+          New-Item -ItemType Directory -Force $data, $local | Out-Null
+          Set-Content "$data\keep.txt" 1; Set-Content "$local\keep.txt" 1
+          Half 4; Shot manage; Shot remove
+          Half 8; Shot older
+          # починка: программа открыта, один из файлов пропал
+          Start-Process "$dir\LOVI.exe" -ArgumentList '--tray'; Start-Sleep 20
+          $old = @(Get-Process LOVI); if (-not $old) { throw 'LOVI did not start' }
+          Remove-Item "$dir\LOVI-Dock.exe" -Force
+          Half 5; Shot repaired
+          if (-not (Test-Path "$dir\LOVI-Dock.exe")) { throw 'repair did not restore the file' }
+          if ($old | Where-Object { -not $_.HasExited }) { throw 'repair left the old LOVI running' }
+          if (-not (Test-Path "$data\keep.txt")) { throw 'repair removed data' }
+          # удаление при открытой программе: данные остаются
+          Start-Process "$dir\LOVI.exe" -ArgumentList '--tray'; Start-Sleep 20
+          Set-ItemProperty $run -Name LOVI -Value "`"$dir\LOVI.exe`" --tray"
+          Half 6; Shot gone
+          if (Test-Path "$dir\LOVI.exe") { throw 'still installed' }
+          if (Test-Path $key) { throw 'uninstall entry left' }
+          if ((Get-ItemProperty $run).LOVI) { throw 'autostart left' }
+          if (Get-Process LOVI -ErrorAction SilentlyContinue) { throw 'LOVI still running' }
+          if (-not ((Test-Path "$data\keep.txt") -and (Test-Path "$local\keep.txt"))) { throw 'data was removed without the tick' }
+          # удаление с галочкой: данные тоже уходят
+          $setup = Start-Process release/LOVI-Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/NORUN=1' -Wait -PassThru
+          if ($setup.ExitCode) { throw "setup: $($setup.ExitCode)" }
+          Half 7; Shot gone
+          if (Test-Path "$dir\LOVI.exe") { throw 'still installed' }
+          if ((Test-Path "$data\keep.txt") -or (Test-Path $local)) { throw 'data left after the tick' }
+          "installer menu ok"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -334,7 +378,14 @@ jobs:
           if gh release view "v$VERSION" >/dev/null 2>&1; then echo "v$VERSION уже вышла"; exit 0; fi
           printf '%s\n' "LOVI Studio $VERSION" "" \
             "Новое:" \
-            "- Новогодний снег в LOVI AI и «Инструментах». Сугроб на поле ввода можно смахнуть, скатать в снежок и швырнуть. Выключается в настройках: «Тема», «Сезонные оформления»." \
+            "- Новогодний снег в LOVI AI и «Инструментах», сам появляется с 1 декабря по 15 февраля. Сугроб на поле ввода можно смахнуть, скатать в снежок и швырнуть. Выключается в настройках: «Тема», «Сезонные оформления»." \
+            "- Свой персонаж: конструктор с вариантами, ползунками и помощником LOVI AI. Только новые герои в стиле LOVI, детальнее прежних." \
+            "- Windows: скачанный установщик видит уже стоящую LOVI и предлагает обновить, починить, переустановить или удалить. Настройки и модели остаются, пока сам не отметишь удалить их." \
+            "" \
+            "Стало лучше:" \
+            "- Dock: «Когда показывать» теперь главнее мыши у края, поверх развёрнутых окон он не лезет. Прежнее поведение вернёт тумблер «Звать мышью всегда»." \
+            "- Панель «Открыто»: строже, и у каждого инструмента видно состояние." \
+            "- QWERTY: слова с «э» больше не превращаются в набор знаков, «cgc» становится «спс», «ПРивет» становится «Привет», а на Windows перехват клавиш сам восстанавливается после подвисания." \
             "" \
             "Windows: LOVI-Setup.exe" \
             "Mac (Apple Silicon): LOVI-mac.dmg, как открыть в первый раз написано внутри образа." > notes.md
