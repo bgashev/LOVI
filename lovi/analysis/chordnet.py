@@ -2,10 +2,9 @@
 
 Подготовка звука повторяет оригинал: 22050 Гц, constant-Q 144 полосы по 24 на октаву,
 шаг 2048, кусками по 10 секунд (108 кадров), логарифм и общая нормировка."""
-import numpy as np
+from ..lazynp import np
 
 from .. import toolwork
-from . import harmony
 
 NAME = "btc_large_voca.onnx"
 URL = "https://huggingface.co/Andremi/audioweb-models/resolve/main/analysis/" + NAME + "?download=true"
@@ -30,6 +29,7 @@ def fetch(progress=toolwork._never, cancelled=toolwork._never, opener=None):
 
 def mapping():
     """(170, состояний + 1): куда складывается вероятность каждого вида нейросети."""
+    from . import harmony
     kinds = [kind for kind, _ in harmony.KINDS]
     table = np.zeros((CLASSES, len(harmony.CHORDS) + 1), np.float32)
     for i in range(CLASSES - 2):

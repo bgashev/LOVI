@@ -5,7 +5,7 @@
 import threading
 import time
 
-from .. import store
+from .. import cores, store
 
 PROVIDERS = (("DmlExecutionProvider", "DirectML"), ("CoreMLExecutionProvider", "CoreML"))
 verdicts = {}  # модель → "gpu" или "cpu": что оказалось быстрее
@@ -42,6 +42,7 @@ class Net:
 
     def _create(self, on_gpu):
         options = self.make_options()
+        options.intra_op_num_threads = cores.calm()
         if on_gpu:
             options.enable_mem_pattern = False  # так требует DirectML
         if self.new:

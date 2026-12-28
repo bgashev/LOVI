@@ -1,5 +1,5 @@
 """«Стереть объект»: нейросеть LaMa дорисовывает то, что было под выделением."""
-import numpy as np
+from ..lazynp import np
 
 from .. import toolwork
 from . import seamless

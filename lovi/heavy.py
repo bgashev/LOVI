@@ -5,7 +5,7 @@
 инструмент считает по-старому, у себя в потоке."""
 import os
 
-import numpy as np
+from .lazynp import np
 
 from .analysis import apart
 

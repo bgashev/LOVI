@@ -14,6 +14,7 @@ from . import capsule, keys, overlay, problems, typer
 
 DEFAULTS = {"dictate_on": False, "dictate_key": "ctrl_space", "dictate_mode": "hold",
             "dictate_view": "plaque", "dictate_appear": "swarm", "dictate_mic": ""}
+REST_MS = 10 * 60 * 1000   # столько без диктовки — и модель речи уходит из памяти
 STUCK_MS = 25000   # дольше распознавание фразы не идёт даже на слабом ПК
 SILENT = .002      # громче этого (RMS) шумит даже тихая комната; ниже — микрофон молчит
 MAC = sys.platform == "darwin"
@@ -71,6 +72,10 @@ class Service(QObject):
         self.pressed_before = 0.0   # когда начали прошлую диктовку
         self.words, self.demo_run, self.run = [], False, 0
         self.typed = 0   # сколько твёрдых слов уже напечатано по ходу диктовки
+        self.rest = QTimer(self)
+        self.rest.setSingleShot(True)
+        self.rest.setInterval(REST_MS)
+        self.rest.timeout.connect(self.doze)
 
     # --- настройки ----------------------------------------------------------------------
     def get(self, name):
@@ -234,12 +239,12 @@ class Service(QObject):
         kind, detail = problems.classify_download(error or "модель скачалась не целиком")
         self.problem(kind, detail=detail)
 
-    def start(self, later=0):
-        """Включить, если так сохранено; True, если клавиша слушается. later — через сколько мс грузить модель речи."""
+    def start(self):
+        """Включить, если так сохранено; True, если клавиша слушается.
+        Модель речи не грузим: она подгрузится по первому нажатию, запись при этом идёт сразу."""
         self.hotkey.choose(self.get("dictate_key"))
         if not self.get("dictate_on"):
             return False
-        QTimer.singleShot(later, self, self.warm) if later else self.warm()
         working = self.hotkey.start()
         if not working:   # человек нажмёт клавишу, и ничего не будет: скажем сразу, но не в первую секунду
             QTimer.singleShot(2500, self, self.key_trouble)
@@ -258,6 +263,13 @@ class Service(QObject):
         folder = self.folder()
         if folder:
             self.ears.warm(folder)
+            self.rest.start()
+
+    def doze(self):
+        """Давно не диктовали — отдаём память; занята (идёт запись) — вернёмся позже."""
+        if self.state != "idle" or any(item.busy or item.listening for item in ears.Ears._alive):
+            return self.rest.start()
+        self.ears.forget()
 
     def enable(self, on):
         self.put("dictate_on", bool(on))
@@ -330,6 +342,7 @@ class Service(QObject):
         self.apply()
         self.state, self.typed = "listen", 0
         self.peak, self.began, self.ended = 0.0, time.monotonic(), 0.0
+        self.rest.start()
         self.overlay().begin()   # до start: если микрофон не откроется, плашка сразу уйдёт
         self.ears.start(folder, self.microphone())
 
@@ -383,6 +396,7 @@ class Service(QObject):
 
     def on_text(self, text, error):
         self.ears.close_microphone()
+        self.rest.start()
         if self.where == "app" or self.state not in ("work", "listen"):
             return
         text = (text or "").strip()

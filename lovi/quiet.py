@@ -4,6 +4,7 @@
 за компьютером никого AWAY секунд и на экране нет игры, видео или презентации. Без окна LOVI
 (Dock, виджеты, персонаж) тем же занят лёгкий процесс: Light."""
 import ctypes
+import os
 import sys
 import threading
 import time
@@ -15,6 +16,7 @@ from . import __version__, appupdate
 KEY = "autoupdate"
 TRIED = "autoupdate_tried"      # «откуда>куда» уже ставили тихо и не вышло: второй раз только по кнопке
 AWAY = 10 * 60
+NAP = 5 * 60              # столько без мыши и клавиатуры — Dock и персонаж дремлют
 
 
 def on(settings) -> bool:
@@ -58,6 +60,13 @@ def idle_seconds() -> float:
     except Exception:
         pass
     return 0.0
+
+
+def resting() -> bool:
+    """Человека нет у компьютера: всё, что живёт на столе, может дремать. В проверках без экрана — никогда."""
+    if os.environ.get("QT_QPA_PLATFORM") == "offscreen":
+        return False
+    return idle_seconds() >= NAP
 
 
 def fullscreen() -> bool:

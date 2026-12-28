@@ -3,7 +3,7 @@ import os
 import threading
 import time
 
-import numpy as np
+from ..lazynp import np
 
 from .. import modelload, store, toolwork
 from . import onnxbuild, redraw

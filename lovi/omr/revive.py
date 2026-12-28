@@ -10,6 +10,8 @@ import numpy as np
 from PIL import Image
 from scipy import ndimage
 
+from .. import cores
+
 NET = Path(__file__).with_name("revive.onnx")
 LONG = 2200                                       # длинная сторона, на которой сеть училась
 STRIP, EDGE, STEP = 512, 96, 8
@@ -26,6 +28,7 @@ def net():
             options = onnxruntime.SessionOptions()
             options.log_severity_level = 3
             options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+            options.intra_op_num_threads = cores.calm()
             _net = onnxruntime.InferenceSession(str(NET), options, providers=["CPUExecutionProvider"])
         return _net
 

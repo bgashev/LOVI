@@ -15,7 +15,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from PySide6.QtGui import QImage
 
-from .. import store
+from .. import cores, store
 
 SOURCE = "https://raw.githubusercontent.com/tesseract-ocr/tessdata_best/4.1.0/"
 MODELS = {  # язык: (подпись, отпечаток файла)
@@ -126,7 +126,9 @@ def spotter():
     if _spots is None:
         try:
             import onnxruntime
-            _spots = onnxruntime.InferenceSession(str(SPOTS), providers=["CPUExecutionProvider"])
+            options = onnxruntime.SessionOptions()
+            options.intra_op_num_threads = cores.calm()
+            _spots = onnxruntime.InferenceSession(str(SPOTS), options, providers=["CPUExecutionProvider"])
         except Exception:
             _spots = False
     return _spots or None

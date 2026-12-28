@@ -11,7 +11,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import engine, songname, store, toolwork
+from . import cores, engine, songname, store, toolwork
 
 RATE = 44100
 NAME = "UVR-MDX-NET-Inst_HQ_3.onnx"
@@ -101,6 +101,7 @@ class BestNet:
         options.log_severity_level = 3
         if not gpu:
             options.enable_cpu_mem_arena = False
+            options.intra_op_num_threads = cores.calm()
             return onnxruntime.InferenceSession(self.path, options, providers=["CPUExecutionProvider"])
         options.enable_mem_pattern = False
         name = device.provider()[0]

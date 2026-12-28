@@ -217,7 +217,8 @@ def llm():
         problems.append("пустой ответ")
     if problems:
         raise RuntimeError("; ".join(problems))
-    return f"скачано за {loaded:.0f} с, ответ {text.strip()[:60]!r}, {speed:.0f} ток/с"
+    memory = "сжатая" if server.compact else "обычная (сжатая не завелась)"
+    return f"скачано за {loaded:.0f} с, ответ {text.strip()[:60]!r}, {speed:.0f} ток/с, память разговора {memory}"
 
 
 def mouse():

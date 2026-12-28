@@ -2,7 +2,7 @@
 import json
 import re
 
-import numpy as np
+from ..lazynp import np
 
 from .. import toolwork
 

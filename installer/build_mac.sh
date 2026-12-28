@@ -43,6 +43,7 @@ python -m PyInstaller --noconfirm --clean --windowed --name LOVI --icon lovi.icn
   main.py
 
 APP=dist/LOVI.app
+python installer/trim.py "$APP"          # до подписи: лишние языки и отладочные файлы браузера Qt
 PLIST="$APP/Contents/Info.plist"
 setkey() { /usr/libexec/PlistBuddy -c "Set :$1 $2" "$PLIST" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :$1 string $2" "$PLIST"; }
 setkey CFBundleShortVersionString "$VERSION"

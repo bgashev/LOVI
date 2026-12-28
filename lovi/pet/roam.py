@@ -8,7 +8,7 @@ from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QCursor, QGuiApplication, QPainter
 from PySide6.QtWidgets import QWidget
 
-from .. import pace
+from .. import pace, quiet
 from ..hotkey import art
 from ..studio import menu
 from . import body, builds, faces, looks, mind, own, props, scenes, signs, things  # noqa: F401  own добавляет своих
@@ -41,6 +41,7 @@ class Roam(QWidget):
         self.measure()
         self.boxes, self.asking, self.asked, self.checked = [], False, -99.0, 0.0
         self.held, self.trail, self.covered, self.leaving, self.slack = None, [], False, False, QPointF()
+        self.paused, self.put_away = "", False        # пауза: "here", "away" (программа на весь экран) или "idle"
         self.clock, self.last, self.point = 0.0, time.monotonic(), QCursor.pos()
         self.found.connect(self.placed)
         self.weighed.connect(self.learn)
@@ -216,19 +217,27 @@ class Roam(QWidget):
     # --- ход времени ---
     def tick(self):
         now = time.monotonic()
-        d, self.last = min(.05, now - self.last), now
+        slow = self.timer.interval() >= 60              # стоит или спит: шаг длиннее, ход времени тот же
+        d, self.last = min(.1 if slow else .05, now - self.last), now
         m = self.mind
-        if now - self.checked > .5:
+        if now - self.checked > (.4 if self.paused else .5):
             self.checked = now
-            self.covered = self.held is None and self.is_covered()
-            self.ask_icons(now)
+            self.paused = self.full_screen() or ("idle" if quiet.resting() else "")
+            if not self.paused:
+                self.covered = self.held is None and self.is_covered()
+                self.ask_icons(now)
+        if self.paused and self.held is None and not self.leaving and not m.drag:
+            return self.hold_still()
+        if self.put_away:
+            self.put_away = False
+            self.show()
         self.look_around()
         self.watch_hand()
         if self.held is None:
             point = QCursor.pos()
             gone, self.point = point - self.point, point
             m.mouse = self.units(point.x(), point.y())
-            m.rush = max(m.rush, math.hypot(gone.x(), gone.y()) / self.k)
+            m.rush = max(m.rush, math.hypot(gone.x(), gone.y()) / self.k * min(1.0, .032 / max(d, .001)))   # редкий кадр — не повод пугаться
         self.clock += d
         was = m.st
         m.step(d)
@@ -240,12 +249,35 @@ class Roam(QWidget):
             self.timer.stop()
             self.hide()
             return self.deleteLater()
-        wait = 120 if self.covered else self.quick if m.st in BUSY or m.words or m.drag or m.puffs or m.par or was != m.st else 66 if m.st == "sleep" else 2 * self.quick
+        lively = m.st in BUSY or m.words or m.drag or m.puffs or m.par or was != m.st
+        wait = 120 if self.covered else self.quick if lively else 2 * self.quick if m.rush > 1 else 80   # стоит спокойно: хватит 12 кадров
         if self.timer.interval() != wait:
             self.timer.setInterval(wait)
         if not self.covered:
             self.follow()
             self.update()
+
+    def full_screen(self):
+        """Впереди программа на весь экран: "here" — на экране персонажа, "away" — на соседнем, "" — нет такой."""
+        if not things.WINDOWS or os.environ.get("QT_QPA_PLATFORM") == "offscreen":
+            return ""
+        from ..dock import win
+        for screen in QGuiApplication.screens():
+            area, k = screen.geometry(), screen.devicePixelRatio()
+            if win.covered((round(area.left()), round(area.top()), round(area.width() * k), round(area.height() * k))):
+                return "here" if screen.name() == self.area.name() else "away"
+        return ""
+
+    def hold_still(self):
+        """Полная пауза: не думает и не рисуется, только дважды в секунду смотрит, не пора ли. С экрана фильма уходит."""
+        if self.paused == "here" and self.isVisible():
+            self.put_away = True
+            self.hide()
+        elif self.paused != "here" and self.put_away:
+            self.put_away = False
+            self.show()
+        if self.timer.interval() != 500:
+            self.timer.setInterval(500)
 
     def is_covered(self):
         """Над ним чужое окно: рисовать незачем. Живёт дальше, но почти ничего не тратит."""

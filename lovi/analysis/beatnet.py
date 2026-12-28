@@ -1,10 +1,9 @@
 """Доли и такты нейросетью Beat This! small (CPJKU, MIT). Подготовка звука повторяет
 оригинал: 22050 Гц, лог-мел 128 полос, 50 кадров в секунду, куски по 30 секунд.
 Считается на этом компьютере, нужен только numpy и onnxruntime."""
-import numpy as np
+from ..lazynp import np
 
 from .. import toolwork
-from . import meter
 
 NAME = "beat_this_small.onnx"
 URL = "https://huggingface.co/Andremi/audioweb-models/resolve/main/analysis/" + NAME + "?download=true"
@@ -124,4 +123,5 @@ def grid(low, net=None, cancelled=lambda: False):
         return None
     downs = peaks(down)
     downs = np.unique([beats[np.argmin(np.abs(beats - t))] for t in downs])
+    from . import meter
     return meter.grid(beats, downs)

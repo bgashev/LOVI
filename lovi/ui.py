@@ -3638,7 +3638,7 @@ class Window(QWidget):
             return
         self.late_done = True
         seen = self.isVisible()                  # в трее (запуск с компьютером) тяжёлое ждёт: система и так занята
-        QTimer.singleShot(0, lambda: self.dictate.start(0 if seen else 45000))
+        QTimer.singleShot(0, self.dictate.start)
         QTimer.singleShot(3000 if seen else 60000, warmup.start)    # инструменты читаются с диска, пока человек осматривается
         from .firstwish import Wish
         self.wish = Wish(self)                   # умные функции, отмеченные в установщике

@@ -9,6 +9,7 @@ from PySide6.QtCore import QEasingCurve, QPointF, QRect, QRectF, Qt, QTimer, Sig
 from PySide6.QtGui import QColor, QCursor, QFontMetricsF, QGuiApplication, QLinearGradient, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
+from .. import quiet
 from ..hotkey import art, system
 from ..smart import halt
 from ..studio import face, menu, text
@@ -85,6 +86,7 @@ class Bar(QWidget):
         self.turner, self.redrawn = redraw.Turner(), float(bool(self.state["sign"]))      # превращения значков; насколько перерисованы живые блоки
         self.timer.setTimerType(Qt.PreciseTimer)
         self.quick = 8 if (self.screen_().refreshRate() or 60) > 90 else 16
+        self.dozing = False                                        # полный экран или человека нет: всё реже
         self.eye = threading.Thread(target=self.watch, daemon=True)
         self.alive = True
         self.hidden_by = self.guess = self.survey()               # сразу знаем, быть ли доку: запуск не выбрасывает его поверх развёрнутого окна
@@ -214,7 +216,10 @@ class Bar(QWidget):
                 return
             except Exception:
                 pass
-            time.sleep(.8)
+            waited = 0.0
+            while self.alive and waited < (3.0 if self.dozing else .8):   # проснулся — ждать долгую паузу незачем
+                time.sleep(.2)
+                waited += .2
 
     @staticmethod
     def belongs(item, road):
@@ -371,9 +376,14 @@ class Bar(QWidget):
         want = self.quick if alive and not (self.state["clock"] and not moving and not self.jumps and not self.drag and not self.turner.busy() and self.redrawn == goal) else 40 if row.shown <= 0 else 100 if self.state["clock"] else 70       # спрятанный слушает край чаще
         if self.scene and want == self.quick and row.hot < .02 and not any(self.clock - t < 2 for t in self.hits.values()):
             want = max(want, 16)                                  # сцена просто живёт: 120 кадров в секунду ей ни к чему
+        film = self.hidden_by == "full" and row.shown <= 0 and not self.drag and not self.menu_     # фильм или игра
+        empty = not moving and not self.drag and self.level <= .01 and quiet.resting()               # никого нет
+        self.dozing = bool(film or empty)
+        if self.dozing:
+            want = 200 if film else 500
         if self.timer.interval() != want:
             self.timer.setInterval(want)
-        if alive:
+        if alive and not (self.dozing and film):
             self.refresh_()
         self.slow()
 

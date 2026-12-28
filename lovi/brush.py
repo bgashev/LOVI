@@ -4,7 +4,7 @@
 поэтому ползунки края и фон можно менять и после работы кистью."""
 import math
 
-import numpy
+from .lazynp import np as numpy
 from PIL import Image, ImageFilter
 
 from . import toolwork

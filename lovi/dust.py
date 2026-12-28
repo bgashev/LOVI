@@ -1,7 +1,7 @@
 """Рассыпание в пыль: снимок любой части экрана распадается на крупинки, и их уносит.
 
 Своя реализация на numpy: всё считается сразу для всех крупинок, поэтому кадр стоит пару миллисекунд."""
-import numpy as np
+from .lazynp import np
 from PySide6.QtCore import QPointF, QRectF
 from PySide6.QtGui import QImage
 

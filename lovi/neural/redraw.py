@@ -10,10 +10,10 @@ import threading
 import zipfile
 from pathlib import Path
 
-import numpy as np
+from ..lazynp import np
 
-from .. import modelload, store, toolwork
-from . import device, onnxbuild
+from .. import cores, modelload, store, toolwork
+from . import device
 
 _SD = "https://huggingface.co/sd2-community/stable-diffusion-2-1-base/resolve/main/"
 UNET = ("sd21-unet.safetensors", _SD + "unet/diffusion_pytorch_model.fp16.safetensors?download=true", 1731904736,
@@ -96,6 +96,7 @@ def lay(recipe, get, target):
 
 
 def build(progress, cancelled):
+    from . import onnxbuild
     lora = onnxbuild.read_pth(folder() / LORA[0])
     done, total = 0, UNET[2] + VAE[2]
     with zipfile.ZipFile(Path(__file__).with_name("redraw.zip")) as box:
@@ -174,6 +175,7 @@ class Net:
         path = self.path + (".onnx" if gpu else "-cpu.onnx")    # процессору 32 бита быстрее
         # на процессоре веса в 16 битах расширяются по ходу счёта: развернуть их заранее — это 7 ГБ памяти
         if not gpu:
+            options.intra_op_num_threads = cores.calm()
             options.graph_optimization_level = onnxruntime.GraphOptimizationLevel.ORT_DISABLE_ALL
             options.add_session_config_entry("session.disable_prepacking", "1")
         self.session, self.gpu = onnxruntime.InferenceSession(path, options, providers=names), gpu

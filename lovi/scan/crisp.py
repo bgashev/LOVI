@@ -9,6 +9,8 @@ import numpy as np
 from PIL import Image
 from scipy import ndimage
 
+from .. import cores
+
 NET = Path(__file__).with_name("crisp.onnx")
 TILE, EDGE = 640, 24
 SOFT, CLEAR = .41, .48       # крутизна края букв: ниже первой сеть молчит, выше второй работает в полную силу
@@ -24,6 +26,7 @@ def net():
             options = onnxruntime.SessionOptions()
             options.log_severity_level = 3
             options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+            options.intra_op_num_threads = cores.calm()
             _net = onnxruntime.InferenceSession(str(NET), options, providers=["CPUExecutionProvider"])
         return _net
 

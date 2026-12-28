@@ -8,7 +8,7 @@ Transcription», arXiv:2607.08168. Код авторов — MIT, веса — C
 Работает кусками по пять секунд; ноты, которые звучат на стыке, передаются следующему куску."""
 import numpy as np
 
-from .. import toolwork
+from .. import cores, toolwork
 
 BASE = "https://huggingface.co/fpp-ableton/muscriptor-onnx/resolve/main/medium/"
 CARD = "https://huggingface.co/MuScriptor/muscriptor-medium"
@@ -120,6 +120,7 @@ class Net:
             options = ort.SessionOptions()
             options.log_severity_level = 3
             options.enable_cpu_mem_arena = False
+            options.intra_op_num_threads = cores.calm()
             return ort.InferenceSession(str(path), options, providers=["CPUExecutionProvider"])
         self.ort = ort
         self.cond, self.body = make(cond or folder / COND[0]), make(body or folder / BODY[0])
