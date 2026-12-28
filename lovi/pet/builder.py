@@ -5,7 +5,7 @@ import threading
 import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
 from ..hotkey import art
@@ -315,7 +315,7 @@ class Builder(QWidget):
             low = 96 + rows * h + 8 * (rows - 1)
         elif key == "shape":
             for n, (name, *_) in enumerate(SLIDERS):
-                self.hits["s:" + name] = QRectF(30, 110 + n * 52, self.width() * .58 - 30, 26)
+                self.hits["s:" + name] = QRectF(30, 116 + n * 64, self.width() - 60, 26)
         self.own.setGeometry(14, int(min(low + 10, floor - 36)), self.width() - 28, 34)
         self.own.setVisible(key != "done" and key != "shape")
         helper = self.helper()
@@ -445,50 +445,6 @@ class Builder(QWidget):
             art.sign(p, "pc:готово", QRectF(card.right() - 16, card.top() + 6, 10, 10), T["on"], 3)
         p.restore()
 
-    def figure(self, p, box):
-        """Живая фигурка к ползункам: круглеет, улыбается и обрастает деталями."""
-        round_, smile, rich = self.levels["round"], self.levels["mischief"], self.levels["rich"]
-        t = 0.0 if reduced_motion() else time.monotonic()
-        p.save()
-        p.translate(box.center().x(), box.bottom() - 14 - abs(math.sin(t * (1.5 + smile * 2))) * 5 * smile)
-        k = min(box.width() / 120, box.height() / 150)
-        p.scale(k, k)
-        ac, ink = QColor(T["ac"]), QColor("#2A1D1A")
-        w = 30 + 26 * round_
-        p.setPen(Qt.NoPen)
-        p.setBrush(ac)
-        for side in (-1, 1):
-            p.drawEllipse(QPointF(side * w * .45, -3), 11, 7)
-            p.drawEllipse(QPointF(side * 22, -108), 10, 14)
-        p.drawRoundedRect(QRectF(-w / 2, -58, w, 56), 16 + 10 * round_, 16 + 10 * round_)
-        p.drawEllipse(QPointF(0, -82), 30 + 8 * round_, 32)
-        p.setBrush(QColor(255, 255, 255, 70))
-        p.drawEllipse(QPointF(0, -28), w * .28, 18)
-        p.setBrush(ink)
-        for side in (-1, 1):
-            blink = .15 if t % 3.4 > 3.25 else 1.0
-            p.drawEllipse(QPointF(side * 12, -86), 4.5, 6 * blink)
-        p.setPen(QPen(ink, 3, Qt.SolidLine, Qt.RoundCap))
-        p.setBrush(Qt.NoBrush)
-        mouth = QPainterPath(QPointF(-9, -71))
-        mouth.quadTo(QPointF(0, -71 + 14 * (smile - .35)), QPointF(9, -71))
-        p.drawPath(mouth)
-        extras = ((lambda: p.drawRoundedRect(QRectF(-w / 2 - 3, -56, w + 6, 10), 5, 5), "#3E8EF7"),            # шарф
-                  (lambda: p.drawEllipse(QPointF(18, -108), 8, 8), "#F5A524"),                                    # цветок за ухом
-                  (lambda: p.drawRoundedRect(QRectF(-w * .3, -30, w * .6, 16), 6, 6), "#2FB67C"),                 # карман
-                  (lambda: [p.drawEllipse(QPointF(0, -42 + n * 10), 3, 3) for n in range(3)], "#FFFFFF"),        # пуговицы
-                  (lambda: [p.drawEllipse(QPointF(s * 22, -76), 5, 3.5) for s in (-1, 1)], "#F2766B"))           # румянец
-        p.setPen(Qt.NoPen)
-        for n, (draw, colour) in enumerate(extras):
-            v = max(0.0, min(1.0, rich * len(extras) - n))
-            if v > 0:
-                p.save()
-                p.setOpacity(v)
-                p.setBrush(QColor(colour))
-                draw()
-                p.restore()
-        p.restore()
-
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
@@ -543,15 +499,12 @@ class Builder(QWidget):
                 p.setPen(QPen(QColor(T["ac"]), 3))
                 p.setBrush(QColor(T["card"]))
                 p.drawEllipse(QPointF(box.left() + box.width() * value, y), 10 + 3 * hot, 10 + 3 * hot)
-        if key == "shape":
-            self.figure(p, QRectF(self.width() * .62, 92, self.width() * .36, self.passport().top() - 100))
         if key == "done":
-            self.figure(p, QRectF(self.width() * .66, 92, self.width() * .32, self.passport().top() - 100))
             p.save()
             p.setOpacity(self.age(.08))
             p.setPen(QColor(T["fg"]))
             p.setFont(face(14.5, 500))
-            p.drawText(QRectF(18, 96 + (1 - ease(self.age(.08))) * 16, self.width() * .64 - 24, self.passport().top() - 104), Qt.TextWordWrap, self.describe() or "Пока пусто: нажми на любой шаг сверху и выбери хоть что-нибудь.")
+            p.drawText(QRectF(18, 96 + (1 - ease(self.age(.08))) * 16, self.width() - 36, self.passport().top() - 104), Qt.TextWordWrap, self.describe() or "Пока пусто: нажми на любой шаг сверху и выбери хоть что-нибудь.")
             p.restore()
         # паспорт героя
         if not self.traits():
