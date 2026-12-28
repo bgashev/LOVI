@@ -38,7 +38,7 @@ from .edges import Edges
 from ..glidescroll import GlideScroll
 from .erasecard import EraseCard
 from . import notescard, notesjob
-from .. import convert
+from .. import convert, snow
 from ..analysis import model as analysis_model, scoreview, words
 from ..analysis.score import engrave, musicxml
 from . import ctxring
@@ -1218,6 +1218,8 @@ class LlmPage(FullPage):
         self.input.textChanged.connect(lambda: self.ahead_timer.start(70))
         self.slash = slash.Menu(self.stack)
         self.slash.chosen.connect(self.slash_chosen)
+        self.drift = snow.Drift(self.stack, self.dock, self)   # сугроб на поле ввода: под меню и подсказками
+        self.drift.stackUnder(self.ahead)
         self.net_down = False   # сети нет: плашка модели становится янтарной
         self.edge_line = LivingEdge(self.dock, self.edge_state,
                                     lambda: self.open_models("text"), self.is_calm,
@@ -1245,6 +1247,8 @@ class LlmPage(FullPage):
         self.rounds.timeout.connect(lambda: self.check_models())
         self.rounds.start()
         QTimer.singleShot(45000, self, lambda: self.check_models())
+        self.snow = snow.Snowfall(self, busy=lambda: bool(self.reply.running or self.task),
+                                  drift=lambda: self.drift)
         self.fetching.progress.connect(self.fetch_progress)
         self.fetching.finished.connect(self.fetched)
         self.forget_ears = QTimer(self)  # модель речи держим в памяти ещё три минуты

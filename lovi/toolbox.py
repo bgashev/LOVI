@@ -17,7 +17,7 @@ from .lightpass import LightPass, shots
 from . import pindock
 from .widgets import corner, reduced_motion
 from .rail import HomeBack, NoNav
-from . import warmup
+from . import snow, warmup
 from .curtain import SLOW, Curtain
 from . import store as appstore
 from . import brush, convert, pdfmaker, photo, photoframe, stats, toolwork, viewers, voice, voiceparts
@@ -3836,6 +3836,8 @@ class Toolbox(QWidget):
             crumb.setFocusPolicy(Qt.TabFocus)
             crumb.clicked.connect(lambda _=False, key=key: self.enter(key))
             self.crumbs.append(crumb)
+        # зимний снег на витрине: над плитками, но под полем поиска; открытый инструмент его закрывает
+        self.snow = snow.Snowfall(self, on=lambda: not self.page and self.picking is None)
         self.pins = pindock.Pins(self)
         self.drop_line = DropLine(self)
         self.light = LightPass(self)
