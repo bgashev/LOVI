@@ -60,7 +60,7 @@ def plate(p, box, colour, radius):
 
 def working(part, host):
     """Есть ли чему оставаться: выключенный док или пустой стол жить без LOVI не будут."""
-    if part == "dock" and host.dock is not None:
+    if part == "dock" and getattr(host, "dock", None) is not None:
         return bool(host.dock.state["on"])
     if part in ("widgets", "pet") and getattr(host, "desk", None) is not None:
         state = host.desk.state

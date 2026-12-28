@@ -520,6 +520,7 @@ class Window(QWidget):
         self.strip.picked.connect(self.open_devices)
         self.strip.resized.connect(lambda: self.head.arrange() if hasattr(self, "head") else None)
         self.devices = self.devices_page = None
+        self.dock = self.desk = self.hotkey = None   # службы поднимает start_late, а настройки смотрят на них раньше
         self.spot = dropspot.Spot(self)
         self.late_done = False
         QTimer.singleShot(1500, self.start_late)
