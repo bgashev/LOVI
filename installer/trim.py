@@ -23,7 +23,7 @@ def main(folder) -> float:
         if not path.is_symlink() and path.is_file() and extra(path):
             saved, count = saved + path.stat().st_size, count + 1
             path.unlink()
-    print(f"trim: убрано файлов {count}, {saved / 1e6:.1f} МБ")
+    print(f"trim: removed {count} files, {saved / 1e6:.1f} MB")   # консоль сборки Windows не знает кириллицы
     return saved / 1e6
 
 

@@ -20,6 +20,9 @@ mode = os.environ["FAKE_MODE"]
 if mode == "memory":
     print("error: failed to allocate buffer", flush=True)
     sys.exit(1)
+if mode == "compact" and "--cache-type-k" in sys.argv:
+    print("error: V cache quantization requires flash_attn", flush=True)
+    sys.exit(1)
 if mode == "dead" or (mode == "driver" and os.environ.get("VK_LOADER_DRIVERS_DISABLE") != "*"):
     os.kill(os.getpid(), signal.SIGSEGV)
 class Ok(http.server.BaseHTTPRequestHandler):
@@ -64,13 +67,23 @@ class Start(unittest.TestCase):
         server, error = self.run_in("driver")
         self.assertEqual(error, "")
         self.assertTrue(server.alive)
-        self.assertEqual(len(self.lines), 2)
-        self.assertTrue(self.lines[1].startswith("*") and "--device none" in self.lines[1])
+        self.assertEqual(len(self.lines), 3)        # карта, она же без сжатой памяти, потом процессор
+        self.assertNotIn("--cache-type-k", self.lines[1])
+        self.assertTrue(self.lines[2].startswith("*") and "--device none" in self.lines[2])
+        self.assertTrue(server.compact)             # упал драйвер, а не сжатие: оно остаётся
         server.stop()
         self.run_in("driver")[0].stop()
         self.assertEqual(len(self.lines), 1)        # второй раз с падения не начинаем
         with open(os.path.join(self.folder.name, "llm-server.log"), encoding="utf-8") as file:
             self.assertIn("=== card, код 0xFFFFFFF5", file.read())
+
+    def test_engine_without_compact_memory_still_starts(self):
+        server, error = self.run_in("compact")
+        self.assertEqual(error, "")
+        self.assertFalse(server.compact)
+        self.assertEqual(len(self.lines), 2)
+        self.assertNotIn("--device", self.lines[1])      # остаёмся на видеокарте
+        self.assertIn("--cache-ram 768", self.lines[1])
 
     def test_new_driver_gets_the_card_back(self):
         self.run_in("driver")[0].stop()

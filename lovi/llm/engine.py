@@ -329,6 +329,7 @@ class Server:
                 clear_stray()
             eyes = ["--mmproj", mmproj] if mmproj and os.path.isfile(mmproj) else []
             reason, code, first = "", None, True
+            doubt = None   # запуск, который повторяем без сжатой памяти
             ways = list(WAYS)
             known = self.way or known_way()
             if known in ways:       # прошлый раз встал так: с падений не начинаем
@@ -356,9 +357,11 @@ class Server:
                 first = False
                 self.stop()
                 if self.compact:   # может, дело в сжатой памяти: тот же запуск ещё раз без неё
-                    self.compact = False
+                    self.compact, doubt = False, way
                     ways.insert(0, way)
                     continue
+                if doubt == way:   # и без сжатия не встал: она ни при чём
+                    self.compact, doubt = True, None
                 reason = said or reason
             raise Failed(failure(reason, code))
 
