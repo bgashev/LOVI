@@ -5253,6 +5253,8 @@ def run():
         free = app.primaryScreen().availableGeometry()
         window.move(free.center() - window.rect().center())
         QShortcut(QKeySequence(QKeySequence.Close), window, activated=window.close)  # Cmd+W
+    # окно живо несколько секунд — запуск удался (пометку ставит main.py для LOVI-Update.exe)
+    QTimer.singleShot(8000, lambda: (store.data_dir() / "starting.flag").unlink(missing_ok=True))
     window.mark_account()
     asking = window.require_terms() or window.require_account()
     if not wanted:  # открыли файл из системы — стартовый экран не навязываем

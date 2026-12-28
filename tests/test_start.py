@@ -16,8 +16,10 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 app = QApplication.instance() or QApplication([])
-from lovi import alone, background, store, terms, ui
+from lovi import alone, background, store, terms, ui, widgets
 from lovi.widget import desk, shelf as deskshelf
+
+widgets._still = True      # без анимаций: на экране-пустышке они иногда роняют тест
 
 
 @unittest.skipIf(sys.platform == "darwin", "на Mac работы без окна пока нет")

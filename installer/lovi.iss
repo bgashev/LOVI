@@ -55,8 +55,12 @@ Source: "..\dist\LOVI\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 [Icons]
 Name: "{autoprograms}\LOVI"; Filename: "{app}\LOVI.exe"; AppUserModelID: "bgashev.lovi"
 Name: "{autodesktop}\LOVI"; Filename: "{app}\LOVI.exe"; AppUserModelID: "bgashev.lovi"; Tasks: desktopicon
+; чинит LOVI, даже если она не открывается
+Name: "{autoprograms}\Восстановить LOVI"; Filename: "{app}\LOVI-Update.exe"; Parameters: "--repair"
 
 [Registry]
+; отдельный обновлятор: после входа в систему проверяет, запускается ли LOVI (installer/rescue.cs)
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "LOVI-Update"; ValueData: """{app}\LOVI-Update.exe"" --auto"; Flags: uninsdeletevalue
 ; меню по правой кнопке и «Открыть с помощью»; строки собирает lovi/shellmenu.py (registry_lines)
 Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.3gp\shell\LOVI.Convert"; ValueType: string; ValueData: "Конвертировать в LOVI"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.3gp\shell\LOVI.Convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
@@ -920,6 +924,7 @@ Root: HKCU; Subkey: "Software\Classes\Local Settings\Software\Microsoft\Windows\
 Root: HKCU; Subkey: "Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\MuiCache"; ValueType: none; ValueName: "{app}\LOVI.exe.ApplicationCompany"; Flags: deletevalue
 
 [UninstallRun]
+Filename: "{sys}\taskkill.exe"; Parameters: "/f /im LOVI-Update.exe"; Flags: runhidden waituntilterminated; RunOnceId: "rescue"
 ; то, что работает без окна LOVI (Dock, виджеты), закрываем и возвращаем панель задач
 Filename: "{app}\LOVI.exe"; Parameters: "--alone-stop"; Flags: runhidden waituntilterminated; RunOnceId: "alone"
 

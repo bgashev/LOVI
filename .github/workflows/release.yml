@@ -191,6 +191,33 @@ jobs:
           Get-Content $report -Encoding utf8
           if ($test.ExitCode) { throw "selftest: $($test.ExitCode)" }
 
+      # Отдельный обновлятор: видит установленную версию, считает её рабочей и достаёт свежий выпуск с GitHub
+      - name: Rescue updater
+        shell: pwsh
+        run: |
+          $dir = "$env:LOCALAPPDATA\Programs\LOVI"
+          function Ask { $r = "$env:RUNNER_TEMP\rescue.txt"; Remove-Item $r -ErrorAction SilentlyContinue
+            $p = Start-Process "$dir\LOVI-Update.exe" -ArgumentList '--check', "`"$r`"" -PassThru
+            if (-not $p.WaitForExit(200000)) { $p.Kill(); throw 'rescue timeout' }
+            $said = Get-Content $r -Raw; Write-Host $said; if ($p.ExitCode) { throw "rescue: $($p.ExitCode)" }; return $said }
+          Remove-Item "$env:APPDATA\LOVI\starting.flag" -ErrorAction SilentlyContinue
+          $ok = Ask
+          if ($ok -notmatch 'broken=False' -or $ok -notmatch "installed=$([regex]::Escape($env:VERSION))" -or $ok -notmatch 'sum=[0-9a-f]{64}') { throw 'healthy check' }
+          $flag = New-Item "$env:APPDATA\LOVI\starting.flag" -ItemType File -Force
+          $flag.LastWriteTime = (Get-Date).AddMinutes(-5)
+          if ((Ask) -notmatch 'broken=True') { throw 'stale flag not seen' }
+          Remove-Item $flag
+          $run = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').'LOVI-Update'
+          if ($run -notlike '*LOVI-Update.exe* --auto') { throw "run key: $run" }
+          # само скачивание свежего выпуска с окном и проверкой суммы
+          $got = "$env:RUNNER_TEMP\fetched.txt"
+          $p = Start-Process "$dir\LOVI-Update.exe" -ArgumentList '--fetch', "`"$got`"" -PassThru
+          if (-not $p.WaitForExit(600000)) { $p.Kill(); throw 'fetch timeout' }
+          if ($p.ExitCode) { throw "fetch: $($p.ExitCode)" }
+          $file = Get-Content $got -Raw; "fetched $file"
+          if (-not (Test-Path $file)) { throw 'nothing fetched' }
+          Remove-Item $file
+
       # «Открыть с помощью»: имена программ, команды в реестре и запускатель на деле
       - name: Open with names
         shell: pwsh
@@ -200,8 +227,8 @@ jobs:
           $names
           $engine = (Get-Item "$dir\llm\llama-server.exe").VersionInfo.FileDescription
           $engine
-          # 7 — сама программа и просмотрщики, ещё 8 — помощники из lovi/roles.py
-          if ($names.Count -ne 15 -or $names -notcontains 'LOVI-Dock.exe=LOVI Dock: панель задач' -or $engine -ne 'LOVI AI: нейросеть' -or $names -notcontains 'LOVI.exe=LOVI Studio' -or $names -notcontains 'LOVI-Player.exe=LOVI Плеер') { throw 'names' }
+          # 7 — сама программа и просмотрщики, 8 помощников из lovi/roles.py и обновлятор LOVI-Update
+          if ($names.Count -ne 16 -or $names -notcontains 'LOVI-Dock.exe=LOVI Dock: панель задач' -or $engine -ne 'LOVI AI: нейросеть' -or $names -notcontains 'LOVI.exe=LOVI Studio' -or $names -notcontains 'LOVI-Player.exe=LOVI Плеер') { throw 'names' }
           $command = (Get-ItemProperty 'HKCU:\Software\Classes\LOVI.mp4\shell\open\command').'(default)'
           if ($command -notlike '*LOVI-Player.exe*') { throw "command: $command" }
           Add-Type -AssemblyName System.Drawing
@@ -312,6 +339,7 @@ jobs:
             "Стало лучше:" \
             "- QWERTY: ловит заметно больше опечаток." \
             "- Запуск: Dock, виджеты и персонаж появляются по очереди, без рывка на старте." \
+            "- Windows: отдельный обновлятор чинит LOVI, даже если она не открывается (в «Пуске» — «Восстановить LOVI»)." \
             "" \
             "Windows: LOVI-Setup.exe" \
             "Mac (Apple Silicon): LOVI-mac.dmg, как открыть в первый раз написано внутри образа." > notes.md

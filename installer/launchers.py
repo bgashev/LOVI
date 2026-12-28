@@ -81,6 +81,11 @@ def build(version):
                         f"/win32icon:{ROOT / 'lovi.ico'}", f"/out:{out / exe}", str(code)],
                        check=True)
         print("ok", exe)
+    # обновлятор на случай, когда сама LOVI не запускается: отдельный, без Python
+    subprocess.run([str(csc), "/nologo", "/target:winexe", "/optimize+", "/codepage:65001", f"/win32icon:{ROOT / 'lovi.ico'}",
+                    "/r:System.Windows.Forms.dll", "/r:System.Drawing.dll", f"/out:{out / 'LOVI-Update.exe'}",
+                    str(ROOT / "installer" / "rescue.cs")], check=True)
+    print("ok", "LOVI-Update.exe")
     from PySide6.QtGui import QGuiApplication
     from lovi import fileicons
     QGuiApplication.instance() or globals().setdefault("_app", QGuiApplication([]))
