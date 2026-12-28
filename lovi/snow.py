@@ -18,13 +18,20 @@ from . import pace
 from .widgets import T, corner, reduced_motion, window_shape
 
 ON = True                       # тумблер «Сезонные оформления» в настройках
-MONTHS = (12, 1, 2)
+# Сезонные оформления включаются и выключаются сами: имя -> (с, по), оба дня включительно, (месяц, день).
+# Окно может переходить через Новый год. Новый сезон добавляется строкой здесь.
+SEASONS = {"winter": ((12, 1), (2, 15))}
 _live = weakref.WeakSet()       # кого разбудить, когда тумблер переключили
 
 
-def season() -> bool:
+def season(name="winter", today=None) -> bool:
+    """Идёт ли сейчас сезон. LOVI_SEASON=1 или 0 — проверить оформление в любой день."""
     forced = os.environ.get("LOVI_SEASON")
-    return forced == "1" if forced in ("0", "1") else date.today().month in MONTHS
+    if forced in ("0", "1"):
+        return forced == "1"
+    today = today or date.today()
+    day, (start, end) = (today.month, today.day), SEASONS[name]
+    return start <= day <= end if start <= end else day >= start or day <= end
 
 
 def active() -> bool:
