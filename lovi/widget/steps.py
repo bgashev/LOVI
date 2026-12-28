@@ -55,6 +55,17 @@ class Half(Flat):
         text(p, QRectF(x + 24, 0, box.width() - x - 24, box.height()), words, 13, T["fg"], 700, align=LEFT)
 
 
+class Bare(Flat):
+    """Тихая ссылка без подложки: значок и слова, под мышью наливаются цветом программы."""
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        ink = QColor(T["ac"] if self.underMouse() or self.hasFocus() else T["mu"])
+        art.sign(p, self.icon_name, QRectF(15, (self.height() - 18) / 2, 18, 18), ink)
+        text(p, QRectF(self.rect()).adjusted(37, 0, -14, 0), self.text(), 13, ink, 700)
+
+
 class Steps:
     """Нужны поля: idea, paste, again, raw, glow, hot, left, mend; методы: sync(), scene_now(), has_answer(), copy_again(), send(слова)."""
     head = 0                                        # head — отступ сверху под кнопку «Назад»
@@ -64,7 +75,7 @@ class Steps:
     def start_steps(self):
         self.step, self.flow, self.flow_anim, self.shown, self.born = 0, None, None, None, time.monotonic()      # открытый шаг; где сейчас плашки
         self.asked, self.waiting = "", False        # какой чат открыли; ждём ли исправленный ответ
-        self.ready = Flat("Уже есть код? Вставить", "code", slot=self.have_code, high=34)
+        self.ready = Bare("Уже есть код? Вставить", "code", slot=self.have_code, high=34)
         self.ready.setParent(self)
         self.drift = 0.0                                   # сколько секунд уже плывёт сетка
         self.drawn, self.clockwork = 0.0, QTimer(self)
