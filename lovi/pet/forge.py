@@ -1,6 +1,8 @@
 """Мастерская своего персонажа: идея, ответ ИИ, проявление, проверка всех состояний и «Выпустить на стол»."""
 import math
+import os
 import re
+import tempfile
 import threading
 import time
 
@@ -485,12 +487,32 @@ class Forge(Steps, QWidget):
         if not self.make.isEnabled():
             return self.idea.setFocus()
         self.edits, self.raw_open, self.bad = "", False, ""
-        self.send(tell.rules(self.idea.text(), self.free.isChecked()))
+        self.send(self.task())
         self.open_step(1)
         self.show_chat(self.ai)
 
+    def task(self):
+        """Задание для выбранного чата. ChatGPT в свободном режиме рисует саму картинку: её LOVI обведёт один в один."""
+        if self.picturing():
+            return tell.picture(self.idea.text())
+        return tell.rules(self.idea.text(), self.free.isChecked())
+
+    def picturing(self):
+        return self.free.isChecked() and self.ai == "ChatGPT"
+
+    def show_chat(self, name):
+        """Переключили чат на втором шаге: в буфере должно лежать его задание, а не прежнего."""
+        if self.data is None and not self.waiting and self.sent.startswith((tell.START, tell.PICTURE)):
+            self.ai = name
+            self.send(self.task())
+        usual = ("Вставить картинку", "image") if name == "ChatGPT" and self.free.isChecked() and self.data is None else ("Вставить ответ", "paste")
+        if not self.fresh:
+            self.paste.usual = usual
+            self.paste.say(*usual)
+        super().show_chat(name)
+
     def copy_again(self):
-        self.send(tell.rules(self.idea.text(), self.free.isChecked()))
+        self.send(self.task())
         self.again.setText("Скопировано")
         QTimer.singleShot(1800, self.again, lambda: (self.again.setText("Задание ещё раз"), self.sync()))
         self.sync()
@@ -557,6 +579,8 @@ class Forge(Steps, QWidget):
             words = QGuiApplication.clipboard().text()
         except RuntimeError:
             return
+        if self.picturing() and self.step == 1 and self.data is None and not self.tracing and self.isVisible() and self.paste_picture():
+            return
         good = words != self.sent and not tell.ours(words) and own.looks_like(words) and words != self.raw
         if good != self.fresh:
             self.fresh = self.paste.main = good
@@ -578,7 +602,28 @@ class Forge(Steps, QWidget):
         self.glow = value
         self.update()
 
+    def paste_picture(self):
+        """Картинка в буфере (скопирована в чате или как файл): обводим. False — картинки там нет."""
+        mime = QGuiApplication.clipboard().mimeData()
+        if mime is None or own.looks_like(mime.text()) and not tell.ours(mime.text()):     # там ответ кодом: он главнее
+            return False
+        path = next((u.toLocalFile() for u in mime.urls() if u.toLocalFile().lower().endswith(self.PICTURES)), "")
+        if not path:
+            if not mime.hasImage():
+                return False
+            image = QGuiApplication.clipboard().image()
+            if image.isNull() or min(image.width(), image.height()) < 120:      # значок или смайлик — не персонаж
+                return False
+            named = " ".join(re.findall(r"\w+", self.idea.text())[:2]).capitalize()[:24] or "Мой герой"
+            path = os.path.join(tempfile.mkdtemp(prefix="lovi-pet-"), named + ".png")
+            image.save(path)
+        self.waiting = False
+        self.from_picture(path)
+        return True
+
     def paste_code(self):
+        if self.paste_picture():
+            return
         words = QGuiApplication.clipboard().text()
         if not words.strip() or tell.ours(words):
             return self.paste.tell("Скопируй сначала ответ ИИ", "text")
