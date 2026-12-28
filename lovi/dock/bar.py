@@ -351,7 +351,7 @@ class Bar(QWidget):
         if not self.over:                                         # под чужим окном мышь работает с ним, а не с доком
             hold = seen = False
         self.shown = self.life.step(self.real, rest, self.hidden_by == "full", strip and (self.life.called or not win.hauling()),
-                                    hold and (self.life.called or rest) or seen and row.shown > 0, busy, self.state["peek"] or self.hidden_by != "mode" and (self.state["top"] or self.state["hide"]))
+                                    hold and (self.life.called or rest) or seen and row.shown > 0, busy, self.state["anyway"] or self.hidden_by != "mode")    # «Когда показывать» главнее мыши у края
         if not self.state["top"]:                                 # живёт под окнами, а к мыши у края поднимается; уезжая, под окна не проваливается
             self.rank(self.life.called or self.bared or self.over and not rest and row.shown > 0)
         hot = along if touch and row.shown > .6 and not self.drag and not self.coming and not self.menu_ and self.shown and (self.over or win.under_hand(self)) else None

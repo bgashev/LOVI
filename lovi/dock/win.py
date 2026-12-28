@@ -167,12 +167,16 @@ def panel(screen, top=False):
     return 0
 
 
+def spans(box, screen, slack=2):
+    """Закрывает ли окно весь экран. Размер экрана считается через масштаб Windows и может уехать на точку, отсюда запас."""
+    (x, y, wide, high), (a, b, c, d) = box, screen
+    return x <= a + slack and y <= b + slack and x + wide >= a + c - slack and y + high >= b + d - slack
+
+
 def filled(window, box, screen):
     """Окно закрыло экран целиком: фильм, игра, презентация. Просто развёрнутое окно без рамки сюда не входит:
     без панели задач оно тоже достаёт до краёв, но док над ним звать можно."""
-    x, y, wide, high = box
-    a, b, c, d = screen
-    if not (x <= a and y <= b and x + wide >= a + c and y + high >= b + d):
+    if not spans(box, screen):
         return False
     style = system.user.GetWindowLongW(window, -16)
     if style & 0x00C00000 or style & 0x00040000 and system.user.IsZoomed(window):
@@ -204,8 +208,7 @@ def sight(front, windows, screen):
         over = max(0, min(x + wide, a + c) - max(x, a)) * max(0, min(y + high, b + d) - max(y, b))
         if over < min(wide * high, c * d) * .4 or wide < 60 or high < 60:       # на другом мониторе или пустышка
             continue
-        covers = x <= a and y <= b and x + wide >= a + c and y + high >= b + d
-        if zoomed or covers:     # развёрнутое считается, даже если лежит под другими окнами
+        if zoomed or spans((x, y, wide, high), screen):     # развёрнутое считается, даже если лежит под другими окнами
             return "full" if found == "desk" and not zoomed and not framed else "big"
         found = "window"
     return found
