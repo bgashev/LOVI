@@ -7,7 +7,7 @@ from ..prefs.kit import glass_switch
 from ..llm.edges import Edges
 from ..studio import face, text
 from ..voiceparts import cool
-from ..widgets import T
+from ..widgets import Knobs, T
 from .. import haze
 from . import art, short, steps as nodes, system
 from .board import blend
@@ -26,6 +26,7 @@ class Rows(QWidget):
     def __init__(self, service):
         super().__init__()
         self.service, self.now, self.over, self.rows = service, None, None, []
+        self.knobs = Knobs(self)
         self.setMouseTracking(True)
         service.changed.connect(self.refresh)
         self.refresh()
@@ -97,7 +98,7 @@ class Rows(QWidget):
             else:
                 text(p, QRectF(left, box.top(), room, box.height()), first, 13, T["fg"] if on else T["mu"], 600, align=LEFT, elide=True)
             if mine:
-                glass_switch(p, QRectF(box.right() - 50, box.center().y() - 11, 38, 22), float(data["on"]))
+                glass_switch(p, QRectF(box.right() - 50, box.center().y() - 11, 38, 22), self.knobs.at(key, data["on"]))
             else:
                 art.sign(p, "plus", QRectF(box.right() - 32, box.center().y() - 9, 18, 18), T["ac"] if lit else T["mu"])
 

@@ -253,6 +253,7 @@ class HotKeyPage(FullPage):
         self.service.put(one)
         if self.now and self.now["id"] == name:
             self.open(name)
+            self.panel.on_flip.glide(float(not one["on"]))      # панель собрана заново: тумблер в ней тоже доезжает
 
     def keep(self):
         if self.now is None:
