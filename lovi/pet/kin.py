@@ -25,7 +25,7 @@ CHANNELS = ("turn", "x", "y", "grow", "wide", "tall", "show", "front")
 USUAL = {"turn": 0.0, "x": 0.0, "y": 0.0, "grow": 1.0, "wide": 1.0, "tall": 1.0, "show": 1.0}
 LIMITS = {"turn": 3600, "x": 90, "y": 90, "grow": 6, "wide": 6, "tall": 6, "show": 1, "front": 1}
 MOST = {"parts": 40, "props": 24, "draw": 40, "keys": 64}
-LETTERS = re.compile(r"[MmLlHhVvCcSsQqTtAaZz0-9eE\s,.+\-]{2,4000}")
+LETTERS = re.compile(r"[MmLlHhVvCcSsQqTtAaZz0-9eE\s,.+\-]{2,16000}")    # длинные пути бывают у обведённых с картинки
 PAINT = re.compile(r"#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})")
 
 
@@ -302,6 +302,8 @@ def check(raw):
         out["figure"] = raw["figure"]
     if free:
         out["free"] = True
+        if raw.get("traced") is True:                   # обведён с картинки: менять через ИИ там нечего
+            out["traced"] = True
     if raw.get("story"):                                # занятия — маленькие истории: с начала и до конца
         out["story"] = True
     if raw.get("sway"):
