@@ -11,8 +11,7 @@ import weakref
 from datetime import date
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, QTimer
-from PySide6.QtGui import (QColor, QFont, QFontMetricsF, QLinearGradient, QPainter, QPainterPath, QPen,
-                           QRadialGradient, QRegion)
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient, QRegion
 from PySide6.QtWidgets import QWidget
 
 from . import pace
@@ -221,7 +220,6 @@ def draw_ball(p, x, y, r, angle, alpha=1.0, squash=1.0):
 class Flight(QWidget):
     """Всё, что летает над окном: снежок в руке, брошенные снежки, крошки и шлепки."""
     GRAVITY = 1500.0
-    WORDS = ("ШМЯК!", "ПЛЮХ!", "БДЫЩ!", "ПУФ!", "БАМ!", "ЧПОК!")
     FACES = ("dizzy", "oh", "cross", "wink")
 
     @classmethod
@@ -303,8 +301,7 @@ class Flight(QWidget):
         rays = [(random.uniform(-2.9, 2.9) * r, random.uniform(.1, .5) * r, random.uniform(1.2, 3.2))
                 for _ in range(11)]
         self.splats.append({"wall": wall, "x": x, "y": y, "r": r, "t": 0.0, "lumps": lumps, "rays": rays,
-                            "face": random.choice(self.FACES), "word": random.choice(self.WORDS),
-                            "tilt": random.uniform(-13, 13), "fell": False})
+                            "face": random.choice(self.FACES), "fell": False})
         push = {"left": (speed * .12, 0), "right": (-speed * .12, 0), "top": (0, speed * .1)}[wall]
         self.crumbs(QPointF(x, y), int(12 + r), 130 + speed * .06, 160, (1.2, min(4.5, max(2.2, r * .18))), push)
         del self.splats[:-4]
@@ -402,7 +399,7 @@ class Flight(QWidget):
 
     def paintEvent(self, _):
         p = QPainter(self)
-        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        p.setRenderHint(QPainter.Antialiasing)
         clip_window(p, self)
         for mark in self.splats:
             self.draw_splat(p, mark)
@@ -460,8 +457,6 @@ class Flight(QWidget):
         p.drawPath(blob)
         if t > .12:
             self.draw_face(p, at(0, r * .9 + droop * r * .7), r, mark)
-        if t < .95:
-            self.draw_word(p, mark, at(0, r * 2.0 + 44), t)
         p.restore()
 
     def draw_face(self, p, c, r, mark):
@@ -504,26 +499,6 @@ class Flight(QWidget):
                 wave.lineTo(mouth.x() - r * .32 + r * .16 * i, mouth.y() + (r * .09 if i % 2 else -r * .03))
             p.setBrush(Qt.NoBrush)
             p.drawPath(wave)
-
-    def draw_word(self, p, mark, at, t):
-        pop = min(1.0, t / .2)
-        size = .3 + .7 * pop + math.sin(pop * math.pi) * .3
-        font = QFont(self.font())
-        font.setPixelSize(int(15 + mark["r"] * .7))
-        font.setWeight(QFont.Black)
-        wide = QFontMetricsF(font).horizontalAdvance(mark["word"])
-        x = min(max(at.x(), wide * .7), self.width() - wide * .7)
-        y = min(max(at.y(), 30), self.height() - 20)
-        p.save()
-        p.translate(x, y)
-        p.rotate(mark["tilt"])
-        p.scale(size, size)
-        p.setOpacity(1.0 if t < .65 else max(0.0, 1 - (t - .65) / .3))
-        letters = QPainterPath()
-        letters.addText(QPointF(-wide / 2, font.pixelSize() * .35), font, mark["word"])
-        p.strokePath(letters, QPen(QColor(62, 98, 170), 4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-        p.fillPath(letters, QColor(255, 255, 255))
-        p.restore()
 
 
 # --- сугроб ---------------------------------------------------------------------------------
