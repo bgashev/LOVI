@@ -6,6 +6,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
+from . import pace
 from .widgets import T, reduced_motion
 
 INK, PAPER = "#161412", "#F6F1EA"             # код всегда тёмный на светлом: так его читает любая камера
@@ -61,12 +62,14 @@ def draw_code(p, matrix, cell, born=1.0):
             size = thick * spring(here)
             shift = (thick - size) / 2
             shape.addRoundedRect(QRectF(x + shift, y + shift, size, size), size / 2, size / 2)
-            if here < 1:
-                continue
-            if dark(col + 1, row) and grown(col + 1, row) >= 1:  # перемычки к соседям
-                shape.addRect(QRectF(x + thick / 2, y, cell, thick))
-            if dark(col, row + 1) and grown(col, row + 1) >= 1:
-                shape.addRect(QRectF(x, y + thick / 2, thick, cell))
+            for way, (next_col, next_row) in enumerate(((col + 1, row), (col, row + 1))):   # перемычки растут вместе с соседями, а не щёлкают
+                if not dark(next_col, next_row):
+                    continue
+                join = min(here, grown(next_col, next_row)) * 2 - 1
+                if join > 0:
+                    thin = thick * join * join * (3 - 2 * join)
+                    shape.addRect(QRectF(x + thick / 2, y + (thick - thin) / 2, cell, thin) if way == 0
+                                  else QRectF(x + (thick - thin) / 2, y + thick / 2, thin, cell))
     p.fillPath(shape, ink)
     for n, (col, row) in enumerate(eyes):
         at = QRectF(col * cell, row * cell, 7 * cell, 7 * cell)
@@ -142,14 +145,15 @@ def waiting(p, box, t, radius=None):
 
 class CodeBox(QWidget):
     """Плашка с QR. Пока кода нет (matrix = None), играет ожидание; пришёл — точки всплывают волной."""
-    BORN = .7      # секунд на появление
+    BORN = 1.1     # секунд на появление
+    MELT = .3      # за столько тают волны ожидания
 
     def __init__(self, side):
         super().__init__()
         self._matrix, self.since = None, 0.0
         self.clock = QTimer(self)
-        self.clock.setInterval(33)
         self.clock.timeout.connect(self.update)
+        pace.tune(self.clock)                     # по частоте экрана, а не 30 раз в секунду
         self.setFixedSize(side, side)
 
     @property
@@ -162,11 +166,15 @@ class CodeBox(QWidget):
             return
         self._matrix, self.since = value, time.monotonic()
         if self.isVisible():
-            self.clock.start()
+            self.wake()
         self.update()
 
-    def showEvent(self, _):
+    def wake(self):
+        pace.tune(self.clock)
         self.clock.start()
+
+    def showEvent(self, _):
+        self.wake()
 
     def hideEvent(self, _):
         self.clock.stop()
@@ -189,6 +197,12 @@ class CodeBox(QWidget):
                 p.setPen(Qt.NoPen)
                 p.setBrush(QColor(PAPER))
                 p.drawRoundedRect(box, 16, 16)
+                melt = (now - self.since) / self.MELT
+                if melt < 1:                                    # ожидание не обрывается, а тает под новым кодом
+                    p.setOpacity(1 - melt * melt * (3 - 2 * melt))
+                    waiting(p, box, now, 16)
+                    p.setOpacity(1.0)
+                p.setPen(Qt.NoPen)
                 cell = box.width() / (len(self._matrix) + 2 * QUIET)
                 p.translate(QUIET * cell, QUIET * cell)
                 draw_code(p, self._matrix, cell, max(born, .001))

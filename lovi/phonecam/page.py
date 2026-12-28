@@ -56,6 +56,7 @@ def turned(image, mirror, turn):
 
 
 QUIET = 2.0      # телефон пингует каждые 0,7 с: дольше молчит — картинка замерла, пора сказать
+FROZEN = 1.4     # нет кадров дольше — размываем картинку и говорим, что камера не отвечает
 
 
 class CameraWindow(QWidget):
@@ -91,6 +92,7 @@ class PhoneCamPage(FullPage):
         self.find = own_addresses
         self.latest, self.shown_frame = None, None  # кадр из потока сети
         self.latest_jpeg = None
+        self.framed = 0.0                            # когда пришёл последний кадр
         self.muted = False
         self.recorder, self.saving, self.saved = None, None, ""
         self.seen = 0
@@ -279,6 +281,7 @@ class PhoneCamPage(FullPage):
         if not image.isNull():
             self.latest = turned(image, self.local["mirror"], self.local["turn"])
             self.latest_jpeg = data
+            self.framed = time.monotonic()
             recorder = self.recorder
             if recorder is not None:
                 recorder.feed_video(data)
@@ -292,6 +295,14 @@ class PhoneCamPage(FullPage):
             recorder.feed_audio(pcm, rate)
 
     def frame_tick(self):
+        hub, view = self.hub, self.view
+        if view.image is not None:
+            silent = not view.sound_only and time.monotonic() - self.framed > FROZEN
+            view.fade(silent and view.live, gone=self.lost and not (hub and hub.active))
+            if view.stale and view.veil >= 1 and not view.gone:
+                view.update()                        # точка на плашке дышит
+            elif view.gone and view.veil >= 1:
+                view.update()
         image = self.latest
         if image is None or image is self.shown_frame:
             return
@@ -316,8 +327,12 @@ class PhoneCamPage(FullPage):
                               "Трансляция на телефоне остановлена. Открой на нём страницу снова, и картинка вернётся")
         else:
             waiting.show_mode("wait", "Наведи камеру телефона")
-        waiting.setVisible(not active)
-        view.live = bool(active)
+        frozen = self.lost and not active and not asking and view.image is not None and self.settings["mode"] != "audio"
+        waiting.setVisible(not active and not frozen)
+        view.live = bool(active) or frozen
+        if not view.live or view.image is None:
+            view.stale, view.veil, view.gone = False, 0.0, False
+            view.back.hide()
         view.sound_only = self.settings["mode"] == "audio"
         view.grid, view.frame = self.local["grid"], self.local["frame"]
         view.recording = clock(self.recorder.seconds()) if self.recorder else ""
@@ -363,13 +378,12 @@ class PhoneCamPage(FullPage):
         was, self.on_air = self.on_air, hub.active
         if was and not hub.active:          # эфир был и пропал: сами не выключали (kick забывает его заранее)
             self.lost = True
-            self.latest = self.shown_frame = self.latest_jpeg = None
-            self.view.image = None
+            self.latest = self.latest_jpeg = None     # последний кадр остаётся на экране, размытый
             self.view.chip = ""
         elif hub.active:
             self.lost = False
             if time.monotonic() - hub.active.seen > QUIET:
-                self.view.chip = "Нет сигнала с телефона…"
+                self.view.chip = "" if self.view.image is not None else "Нет сигнала с телефона…"
                 self.stat = (time.monotonic() + 1, hub.frames, hub.bytes)   # не затирать эти слова скоростью
         asking = hub.asking
         if asking and asking is not self.asked:
@@ -390,7 +404,9 @@ class PhoneCamPage(FullPage):
         then, frames, size = self.stat
         now = time.monotonic()
         if now - then >= 1:
-            if hub.active and now - hub.active.seen <= QUIET:
+            if hub.active and self.view.stale:
+                self.view.chip = ""                  # об этом уже говорит плашка
+            elif hub.active and now - hub.active.seen <= QUIET:
                 rate = (hub.frames - frames) / (now - then)
                 image = self.view.image
                 parts = [f"{image.width()}×{image.height()}", f"{rate:.0f} к/с"] if image else []
@@ -454,6 +470,7 @@ class PhoneCamPage(FullPage):
 
     def reconnect(self):
         self.lost = False
+        self.view.image = self.shown_frame = None
         self.sync()
 
     def kick(self):
