@@ -948,7 +948,7 @@ class DockPage(FullPage):
             names = [x.name() for x in QGuiApplication.screens()]
             if len(names) > 1:
                 screen.append(Flat("Перенести на другой экран", "pc", slot=self.next_screen, high=40))
-            return [Card("Когда показывать", "d:eye", self.choice("show"), s("peek", "d:mouse", "Звать мышью к краю", "Спрятался, а нужен: подведи мышь к краю экрана"),
+            return [Card("Когда показывать", "d:eye", self.choice("show"), s("anyway", "d:mouse", "Звать мышью всегда", "Даже когда по правилу выше док не показывается"),
                          s("top", "wins", "Поверх окон", "Выключи, и окна будут ложиться на док, а не под него")),
                     Card("Экран", "pc", *screen),
                     Card("Подсказки", "d:tips", s("prev", "d:win", "Окна при наведении", "Живые миниатюры: видно, что внутри, лишнее закрывается"), s("name", "d:text", "Названия"), s("badge", "bell", "Счётчики сообщений", "Берём число из заголовка окна, если программа его пишет")),
