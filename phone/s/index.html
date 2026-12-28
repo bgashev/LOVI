@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
-<meta name="theme-color" content="#0d0c0b"><title>Сканер</title>
+<meta name="theme-color" content="#0d0c0b"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><title>Сканер</title>
 <meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><script>/* Прямая дорога телефон ↔ компьютер. Страница открыта с настоящего сайта, поэтому телефон не ругается, а снимки идут
    по своей сети напрямую (WebRTC). Через чужой сервер проходит только рукопожатие, и оно закрыто ключом из QR-кода:
    ключ стоит после «#», такую часть адреса браузер никому не отправляет. */
@@ -247,7 +247,7 @@ button:disabled{opacity:.5}
 <rect x="24" y="16" width="142" height="188" rx="2" fill="rgba(255,255,255,.06)" stroke="rgba(255,255,255,.22)" stroke-width="1.5"/>
 <g class="n"><rect x="44" y="38" width="26" height="26" rx="8" style="fill:var(--ac)" stroke="none"/></g><g stroke="currentColor" stroke-width="4"><g class="n" style="animation-delay:.1s"><path d="M82 46h52"/></g><g class="n" style="animation-delay:.2s"><path d="M82 57h34"/></g><g class="n" style="animation-delay:0.40s"><path d="M46 84h98"/></g><g class="n" style="animation-delay:0.65s"><path d="M46 97h98"/></g><g class="n" style="animation-delay:0.90s"><path d="M46 110h60"/></g><g class="n" style="animation-delay:1.15s"><path d="M46 123h98"/></g><g class="n" style="animation-delay:1.40s"><path d="M46 136h98"/></g></g><g class="n" style="animation-delay:1.7s" stroke-width="2"><rect x="46" y="152" width="44" height="34" rx="6"/><path d="M50 180l12-14 9 9 6-5 9 10"/></g><g class="n" style="animation-delay:1.8s" style="stroke:var(--ac)" stroke-width="2.6"><path d="M104 178c8-20 12-20 12-6s6 8 10-2 6 8 16 2"/></g><g clip-path="url(#c)"><g id="beam"><rect x="24" y="4" width="142" height="40" fill="url(#g)" stroke="none"/><path d="M24 44h142" style="stroke:var(--ac)" stroke-width="2.5"/></g></g>
 </svg>
-<h1>Сканер</h1><p id="why">Положи лист на стол и наведи телефон. Снимать буду сам, как только лист станет чётким.</p><button id="start">Начать</button></div>
+<h1>Сканер</h1><p id="why">Положи лист на стол и наведи телефон. Снимать буду сам, как только лист станет чётким.</p><button id="start">Начать</button><p id="tip" style="display:none;font-size:13px;max-width:280px">Без панелей Safari: «Поделиться» → «На экран „Домой“», потом открывай сканер с этой иконки.</p></div>
 <div id="over"><div id="fan"></div><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><h1 id="overt"></h1><p id="overn"></p><button id="more">Снять ещё</button></div>
 <script type="text/plain" id="eye">
 "use strict";
@@ -797,7 +797,11 @@ setInterval(() => !dead && (posting || ws && ws.readyState === 1) && tell({t:"pi
 async function awake() { try { lock = await navigator.wakeLock.request("screen"); } catch (e) {} }
 document.addEventListener("visibilitychange", () => { if (!document.hidden && !dead && !resting && body.classList.contains("live")) { awake(); if (track && track.readyState === "ended") camera().catch(() => {}); } });
 
+// Android и iPad убирают панели браузера по нажатию. iPhone так не умеет: там только запуск с экрана «Домой».
+if (window.LOVI && /iPhone|iPod/.test(navigator.userAgent) && !navigator.standalone) $("tip").style.display = "block";
 $("start").onclick = async () => {
+  const root = document.documentElement;
+  if (root.requestFullscreen && !document.fullscreenElement) root.requestFullscreen({navigationUI:"hide"}).catch(() => {});
   $("start").disabled = true;
   try { await camera(); } catch (e) {
     $("start").disabled = false;
