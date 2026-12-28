@@ -303,7 +303,17 @@ class Page(unittest.TestCase):
         other = project.on("main")[0]
         shutil.copy(self.file("Кофе.mp4"), self.file("Новый.mp4"))
         old = other.path
-        os.rename(old, old + ".bak")
+        page.engine.close()                              # Windows не даёт переименовать открытый ролик
+
+        def moved():
+            try:
+                os.rename(old, old + ".bak")
+                return True
+            except PermissionError:                      # проигрыватель отпускает файл не сразу
+                return False
+
+        self.spin(15, moved)
+        self.assertFalse(os.path.exists(old))
         page.after()
         self.assertIn(old, page.gone)
         self.spin(.3)
