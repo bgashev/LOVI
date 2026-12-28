@@ -490,6 +490,7 @@ class Live(unittest.TestCase):
         small, big, film, other = (200, 100, 900, 700, False, True), (-8, -8, 1936, 1056, True, True), (0, 0, 1920, 1080, False, False), (1920, 0, 1920, 1080, True, True)
         for front, rows, wanted in (("", [], "desk"), ("desk", [big], "desk"), ("", [small, big], "big"), ("", [small, film], "big"), ("", [big, small], "big"), ("", [film], "full"), ("", [other], "desk"), ("", [other, small], "window")):
             self.assertEqual(win.sight(front, rows, screen), wanted, (front, rows))
+        self.assertEqual(win.sight("", [(0, 0, 1366, 768, False, False)], (0, 0, 1367, 768)), "full")      # масштаб 175 %: экран «шире» на точку
         d = self.dock
         d.pin_paths([self.file("a.exe")])
         d.set(on=True)
@@ -507,12 +508,23 @@ class Live(unittest.TestCase):
             for now[0], wanted in zip(("desk", "window", "big"), answers):
                 self.assertEqual(lives(), wanted, (show, now[0]))
         edge = b.mapToGlobal(QPoint(b.width() // 2, b.height() - 1))
-        self.assertTrue(lives(edge))                                             # спрятан, но мышь позвала
-        d.set(peek=False)
-        self.assertFalse(lives(edge))
+        for hide in (False, True):                                               # режим главнее мыши у края, прячется док сам или нет
+            for show, blocked in (("big", ("big",)), ("desk", ("window", "big"))):
+                d.set(show=show, hide=hide)
+                for now[0] in ("desk", "window", "big"):
+                    lives()
+                    self.assertEqual(lives(edge), now[0] not in blocked, (show, hide, now[0]))
+        d.set(anyway=True)                                                       # разрешили явно: мышь зовёт и поверх развёрнутого
+        now[0] = "big"
+        lives()
+        self.assertTrue(lives(edge))
+        d.set(anyway=False, hide=False)
+        lives()
         now[0] = None                                                            # открыли «Пуск»: остаётся как было
         self.assertFalse(lives())
-        d.set(show="always", peek=True, top=False)
+        self.assertNotIn("peek", shelf.tidy({"peek": True}))                    # старая включённая «мышь к краю» режим не перебивает
+        self.assertFalse(shelf.tidy({"peek": True})["anyway"])
+        d.set(show="always", top=False)
         now[0] = "window"
         self.assertTrue(lives())
         self.assertFalse(b.over)
@@ -635,6 +647,8 @@ class Live(unittest.TestCase):
             now[0] = "big"
             self.assertEqual(min(go(on, 2)), 1.0)                                # окно развернулось, а мышь на доке: ждёт, пока уйдёт
             self.assertEqual(go(self.AWAY, 2)[-1], 0.0)
+            self.assertEqual(go(self.edge(b, 20), 2)[-1], 0.0)                   # спрятан режимом: мышь у края его не зовёт
+            now[0] = "desk"
             go(self.edge(b, 20), 1)
             now[0] = "full"
             self.assertEqual(go(self.edge(b, 20), 2)[-1], 0.0)

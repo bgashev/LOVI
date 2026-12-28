@@ -52,6 +52,22 @@ class Words(unittest.TestCase):
         for word in ("iOS", "МИР", "привет"):
             self.assertIsNone(spell.correct(word), word)
 
+    def test_apostrophe_is_not_a_word(self):
+        """«э» на английских клавишах это апостроф: из «флэшку» не должно выходить «ak'ire»."""
+        for word in "флэшку флэшки фрэш слэнг снэки крэша".split():
+            self.assertIsNone(spell.correct(word), word)
+        for want in "can't it's don't we're i'm".split():
+            self.assertEqual(spell.judge(want.translate(EN_TO_RU)), want, want)
+
+    def test_chat_words_and_late_shift(self):
+        for was, want in {"cgc": "спс", "Cgc": "Спс", "rhx": "крч", "kjk": "лол", "byaf": "инфа"}.items():
+            self.assertEqual(spell.correct(was), (want, False), was)
+        self.assertIsNone(spell.correct("CGC"))
+        for was, want in {"ПРивет": "Привет", "СПасибо": "Спасибо", "THank": "Thank"}.items():
+            self.assertEqual(spell.correct(was), (want, True), was)
+        for word in "IPhone ДНКшный СМСка ИИшка GHz IDs PSDs УЗИст".split():
+            self.assertIsNone(spell.correct(word), word)
+
     def test_kazakh(self):
         keys = {v: k for k, v in spell.KK_KEYS.items()}
         for want in "қазақ рахмет бүгін жаңа үшін қоңырау бағасы сәлем".split():
@@ -351,6 +367,21 @@ class Typing(unittest.TestCase):
             self.press(one, board, line)
             self.rest(one)
             self.assertEqual(board.screen, line.translate(EN_TO_RU) if want else line)
+
+    def test_rehook(self):
+        """Перехват ставится заново: новый, потом долой старый; не встал новый — остаёмся на старом."""
+        one, _ = self.born()
+        one.kept = "key", "mouse"
+        user = mock.Mock()
+        user.SetWindowsHookExW.side_effect = [3, 4]
+        self.assertEqual(one.rehook(user, [1, 2]), [3, 4])
+        self.assertEqual([c.args[0] for c in user.UnhookWindowsHookEx.call_args_list], [1, 2])
+        user.reset_mock()
+        user.SetWindowsHookExW.side_effect = [5, 0]
+        one.word, one.pressed = "ghb", time.monotonic() - 100
+        self.assertEqual(one.rehook(user, [3, 4]), [3, 4])
+        self.assertEqual([c.args[0] for c in user.UnhookWindowsHookEx.call_args_list], [5])
+        self.assertEqual(one.word, "")
 
     def test_stuck_worker_lets_go(self):
         """Правка зависла: клавиши человека всё равно идут."""

@@ -25,7 +25,7 @@ RANGE = {"size": (34, 80, 52), "gap": (2, 24, 9), "power": (10, 100, 60), "rise"
 TONES = {"tint": "", "lava": "#F0703F"}              # цвет подложки (пусто — без цвета) и цвет лавы
 # по умолчанию: ничего чужого не прячем и ничего не делаем с файлами
 FLAGS = {"on": False, "hide": False, "bar": False, "room": True, "prev": True, "name": True, "badge": True, "keys": False, "file": False, "mono": False, "others": True,
-         "peek": True, "top": True, "media": False, "down": True, "clock": False, "bin": True}
+         "anyway": False, "top": True, "media": False, "down": True, "clock": False, "bin": True}
 BLOCKS = ("media", "down", "clock", "bin")
 KINDS = ("app", "file", "folder", "site", "tool", "gap")
 

@@ -2,7 +2,6 @@
 import json
 
 START, TWEAK, MEND = "You are a character designer and animator", "Revise this desktop character", "Repair this desktop character"
-PICTURE = "Draw one picture of a character for a desktop pet."
 LOOK = ("You drew this character without seeing it. This picture is a real screenshot of your JSON. Judge it as a strict art director:",
         "1) Is it clear at once who this is, on the light and on the dark background? Is the face charming, is nothing covering the eyes or ears?",
         "2) Is anything floating, crooked, misplaced, cut off or too small? Do hands really hold the things they use?",
@@ -39,29 +38,7 @@ ACT = {"name": "Жарит зефир", "icon": "M4 20L15 9M14 6h5v5h-5z", "loop
                  {"at": [40, 0], "loop": 0.5, "tall": [[0, 1], [0.5, 1.25], [1, 1]], "draw": [{"path": "M33 0C30-8 37-10 38-18C44-13 48-7 45 0Z", "fill": "accent"}]}]}
 
 
-FREE = """FREE ART (the user switched off the app's own drawing style: likeness is everything)
-- The user wants their exact object or character: the same silhouette, proportions, colours, details and drawing style as described or shown in the attached picture. Do not make it cuter, rounder, chubbier or simpler, do not give it a big head it does not have.
-- Draw everything yourself in "parts". Never send "figure". The app adds no style, face or body shape of its own.
-- Make every limb its own part, so the app can move it: the head (id exactly "head", role "head", "at" = the neck), each arm (role "arm", "side", "at" = the shoulder), each leg (role "leg", "side", "at" = the hip). Draw legs as such parts and do NOT send "legs". Overlap each limb a little with the body, so no gap shows when it turns. In the acts move arms, legs and head by these ids.
-- Likeness first: before answering, compare your drawing with the original trait by trait (proportions, silhouette, hair, face, clothes, colours, marks) and redraw every part that differs.
-- Use "eyes", "mouth", "cheeks" only if the app's simple ones match the original exactly (the app then blinks and changes mood). Otherwise leave them out and draw them as parts with "clean": true. A thing without a face gets no face.
-- Add "free": true at the top level of the JSON.
-
-"""
-
-
-def adapt(text):
-    """Те же технические правила без стиля LOVI: ни готовой фигуры, ни милых пропорций."""
-    head, rest = text.split("READY FIGURE (", 1)
-    rest = "DRAWING\n" + rest.split("\nDRAWING\n", 1)[1]
-    keep = [line for line in (head + FREE + rest).split("\n")
-            if not line.startswith(("- Style: flat, rounded", "- The app has six looks", "- If it is an animal, did you use", "- Eyes, mouth and cheeks are still drawn",
-                                    "- Do not use the ready figure", "- Standing height 38"))]
-    text = "\n".join(keep)
-    return text.replace("DRAWING\n", "DRAWING\n- Standing height 38 to 50 units, centred on x = 0, the lowest point at y = 0. Keep the real proportions of the original. Outlines, shading and highlights are welcome when the original has them.\n", 1)
-
-
-def rules(idea, free=False):
+def rules(idea):
     act = json.dumps(ACT, ensure_ascii=False, separators=(",", ":"))
     figure = json.dumps(FIGURE, ensure_ascii=False, separators=(",", ":"))
     sample = json.dumps(SAMPLE, ensure_ascii=False, separators=(",", ":"))
@@ -77,20 +54,20 @@ THE USER'S REQUEST (their own words, any language)
 {idea.strip() or "[describe the character here: who it is and what it is like]"}
 >>>
 
-REFERENCE PHOTOS (obligatory)
-- If one or more pictures are attached to this message, they are THE original. You must build the character or object from them: look at every picture before writing anything, and take from them the silhouette, proportions, colours, materials and details.
-- Never ignore an attached picture and never invent a different design instead. The text of the request only adds to the picture or changes what it says to change.
-- Several pictures show the same original from different sides: combine them.
-- A photo of a real object, pet or person becomes a drawn version of exactly that one, recognisable to its owner.
-- Before you answer, compare your drawing with each picture trait by trait and fix what differs.
+ORIGINAL CHARACTERS ONLY (check this before anything else)
+- The app creates only new characters of the user's own. If the request (in any language, also misspelled or described without the name) means an existing character from a film, cartoon, game, anime, comic or book, a brand mascot, or a real person (actor, singer, athlete, politician, blogger or anyone else), draw nothing and reply with exactly {{"refused": true}}.
+- The same for attached pictures of such a character or person. Attached pictures are never copied: invent your own design.
 
-LIKENESS (the most important rule when the request describes a particular character, or a picture of it is attached to this message)
-The user wants exactly THEIR character, not something roughly like it.
-- First list (silently) every trait they gave or the picture shows: proportions, silhouette, hair, colours, clothes, accessories, marks, what it holds, what is different on the left and on the right. Every one of them must be visible in your drawing, in the same place.
-- With a picture of their own character or drawing: follow it closely, with the same head-to-body proportions and silhouette and the colours picked from it as hex. The picture wins over the cuteness and simplicity rules below.
-- Use as many shapes as likeness needs: up to 40 parts, up to 24 colours, about 150 shapes is fine. Never drop a trait to make the drawing simpler. No shape smaller than 1.5 units.
-- Eyes, mouth and cheeks are still drawn by the app: match their place, size and colour, and add what is special around them (a scar, a mask, a ring, brows) as parts with "clean": true.
-- Do not use the ready figure below if it cannot carry the described look: draw freely.
+DESCRIPTION (the most important rule after the one above)
+The user wants the character they described. List (silently) every trait they gave: proportions, silhouette, hair or fur, colours, clothes, accessories, marks, what it holds. Each one must be visible in your drawing.
+
+RICHNESS AND CHARISMA (the user looks at this character every day: it must feel designed by an illustrator, never like a plain blob)
+- Give it a temper you can read from the pose, the brows and the silhouette, and a story you can see in what it wears and carries.
+- Always include: a costume or a fur pattern, one signature accessory, one or two small accessories, one thing it loves (a tool, a toy, a snack) that returns in the activities.
+- Build every area in layers: the base colour, a darker shape for depth, a lighter patch (belly, muzzle, inner ears), then small details: collar, cuffs, buttons, pocket, strap, buckle, stitches, hair or fur tufts, paw pads, shoe soles.
+- 16 to 30 parts and 70 to 160 shapes in total (never more than 40 parts and 400 shapes).
+- 5 to 8 colours: two or three main ones, one bold accent, darker and lighter tones of the main ones.
+- Details are at least 1.5 units, never cover the eyes and never muddy the silhouette: one glance still says who this is.
 
 OBJECTS (when the request is a thing, not a living creature: a drink can, a cup, a gadget, a car, food, a tool, furniture)
 - Draw THAT thing, so it is named correctly at first glance. It stays an object: no animal ears, no tail, no big head, never use "figure". The cuteness rules below do not apply to its shape.
@@ -103,7 +80,7 @@ OBJECTS (when the request is a thing, not a living creature: a drink can, a cup,
 
 CONCEPT FIRST (think silently, do not print it)
 1. Who is this, in one sentence? Give it a clear temper: that temper decides the pose, the face and every activity.
-2. Find a silhouette that is recognisable when filled with one flat colour. One bold feature (horns, a huge hat, a long neck, a missing side) beats ten small details when you invent the character yourself; for a described one LIKENESS wins.
+2. Find a silhouette that is recognisable when filled with one flat colour. Start with one bold feature (horns, a huge hat, a long neck, a missing side), then make everything inside the silhouette rich.
 3. The five activities must belong to this character only. Swap test: if another character could do the same thing and nothing would look wrong, invent another one. Each is a tiny story with a beginning, an action and a result, not just wobbling. At least four of the five use props, and at least one is funny or unexpected.
 4. The user may ask for something abstract (a shape, a planet, a blot). Then skip eyes, mouth and legs and let movement carry the character.
 
@@ -113,7 +90,7 @@ Drawing an animal by numbers without seeing it almost always ends in an ugly one
 With "figure" set these colours: "main" (fur, saturated and warm, not dirty), "light" (cheeks, belly, tail tip), "dark" (paws, stripes, inner ear), "accent", optional "blush" and "ink". Do NOT send legs, eyes, mouth or cheeks. The figure already has the parts body, head, face, nose, earL, earR, armL, armR, tail: move them in acts, never redraw them.
 Reference points of the figure: top of the head y = -46, ears up to y = -57 (the bunny's up to -76), eyes at (±7.6, -28.8), nose (0, -24.5), chin y = -16, neck y = -18, hands at (±13.5, -9), belly (0, -10), the big tail reaches x = -34.
 THE ANIMAL MUST BE RECOGNISED AT A GLANCE. When the request names one, "ears", "tail" and "face" must be exactly that animal: a rabbit or hare is "bunny" + "puff" + "muzzle", a panda is "bear" + "short" + "patches", a raccoon is "bear" + "fluffy" + "patches". Never swap the species. Its ears are its signature: nothing may cover them. Colour the fur the way that animal is in life (a rabbit: cream, white with a warm shade, soft grey or light brown; a bear: brown), brightened a little; pink, blue or green fur only if the user asks. The bold colour goes to the things it wears.
-In "parts" add 1 to 4 things of your own that tell who this is: a small hat that sits BETWEEN the ears ("in": "head", at most 18 wide, bottom at y = -42; one with "ears": "none" may be up to 34 wide), glasses, a scarf ("in": "body", y about -17), a backpack ("back": true), a flower behind the ear. They must not cover the eyes.
+In "parts" add 4 to 10 things of your own that tell who this is and make it rich: a small hat that sits BETWEEN the ears ("in": "head", at most 18 wide, bottom at y = -42; one with "ears": "none" may be up to 34 wide), glasses, a scarf ("in": "body", y about -17), a backpack ("back": true), a flower behind the ear. They must not cover the eyes.
 Example of the beginning of such an answer (acts are still required): {figure}
 Example of an activity for this figure (the hand is at (13.5, -9), so the thing it holds is drawn there and tied with "in"): {act}
 Draw freely, without "figure", only what is not an animal: a teapot, a ghost, a robot, a planet, a person, a blot.
@@ -122,15 +99,15 @@ CUTENESS (unless the user asks for scary or grumpy)
 - Childlike proportions: the head is about 60% of the height, the body is small, limbs are short and thick.
 - Eyes: large, dark, on one line slightly BELOW the middle of the head, at least 13 units apart, fully inside the head, without eyeballs ("white"). Face the viewer, never a side profile with a long snout.
 - Round shapes everywhere, a small nose, a small smile, soft blush right under the outer corners of the eyes.
-- Two or three clean warm colours. No stray lines, freckles or stripes without a reason.
+- Clean warm colours. Freckles, stripes and patterns are welcome when they belong to the character.
 
 DRAWING
 - Coordinates: (0,0) is the ground between the feet, x grows to the right, y grows DOWN, so everything above the ground has a negative y. The character faces right.
 - Standing height 38 to 50 units, width 28 to 44, centred on x = 0. The lowest point touches y = 0 (legs do that for you, then the body starts at about y = -4).
 - It is shown 60 to 110 pixels tall. No detail smaller than 1.5 units, no lines thinner than 1.2.
-- Style: flat, rounded, soft vector shapes, 2 to 4 main colours plus one accent, one darker tone of the main colour for depth. No outlines around the whole figure, no gradients, no text.
+- Style: flat, rounded, soft vector shapes, with darker and lighter tones for depth. No outlines around the whole figure, no gradients, no text.
 - It must read on both a light and a dark wallpaper: no body that is almost white or almost black without a contrasting part.
-- 6 to 16 parts for a simple character, up to 40 when likeness needs it. Build shapes from curves (C, Q, A), not from polygons with sharp accidental corners.
+- Build shapes from curves (C, Q, A), not from polygons with sharp accidental corners.
 - The app has six looks (flat, comic, pixel, knitted, paper, pencil) and shades the parts itself, so do not draw light and shadow.
 
 JSON FORMAT
@@ -171,30 +148,13 @@ Silently (print nothing of this) draw it in your mind and check as a strict art 
 - Is every "in" and every key in an act's "parts" the exact "id" of a part that exists (or "hero")? "role" is not an id: if a part has "id": "face" and "role": "head", write "face". Simplest: give the head "id": "head".
 
 NAME AND TEXT: "name", "note" and act names are in the language of the user's request, short, without emoji.
-Do not draw existing characters from films, games, cartoons or brands: make an original one with the same mood.
+Never draw existing characters or real people: reply {{"refused": true}} instead.
 
 ANSWER
 Exactly one code block that starts with ```json and holds the whole object from {{ to }}. No images, no second block, no words around it. If it would be too long, make the activities and props simpler first, keep the look of the character, and never cut the JSON.
 If I later send a picture titled "HOW IT LOOKS IN THE APP", it is a screenshot of your work: look at it carefully, fix what is weak and send the whole JSON again.
 When I ask for changes later, send the whole JSON again, not a fragment."""
-    return adapt(text) if free else text
-
-
-def picture(idea):
-    """Свободный режим с тем, кто умеет рисовать картинки: просим саму картинку, а LOVI обведёт её один в один."""
-    return f"""{PICTURE} Generate an IMAGE with your image tool. Not code, not a description.
-
-THE USER'S REQUEST (their own words, any language)
-<<<
-{idea.strip()}
->>>
-
-- If a reference picture is attached, it is THE original: keep exactly the same character, with its proportions, silhouette, face, hair, colours, clothes and details.
-- Otherwise draw it exactly as described.
-- One character only, the whole body from head to feet, facing the viewer, standing straight.
-- Arms held clearly away from the body and legs apart with a visible gap between them: the app cuts them out and moves them.
-- Plain pure white background. No shadow, no floor, no text, no frame, no other objects.
-- Flat clean colours with a clear dark outline, no heavy gradients or textures."""
+    return text
 
 
 def pack(data):
@@ -208,14 +168,14 @@ def pack(data):
 
 def tweak(data, wish):
     return (f"{TWEAK}. What to change, in the user's words:\n<<<\n{wish.strip()}\n>>>\nKeep everything else, including its idea and temper.\n\n"
-            + rules("The same character as in the JSON at the end, with the change above.", bool(data.get("free"))) + "\n\nCURRENT JSON\n" + pack(data))
+            + rules("The same character as in the JSON at the end, with the change above.") + "\n\nCURRENT JSON\n" + pack(data))
 
 
-def mend(words, faults, free=False):
+def mend(words, faults):
     """Ответ не читается или некрасив: отдаём назад вместе с тем, что не так."""
     return (f"{MEND}. The app checked it and found: {faults}.\nFix exactly that and keep the rest.\n\n"
-            + rules("The same character as in the JSON at the end, repaired.", free) + "\n\nCURRENT JSON\n" + words[:200_000])
+            + rules("The same character as in the JSON at the end, repaired.") + "\n\nCURRENT JSON\n" + words[:200_000])
 
 
 def ours(words):
-    return words.lstrip().startswith((START, TWEAK, MEND, PICTURE))
+    return words.lstrip().startswith((START, TWEAK, MEND))
