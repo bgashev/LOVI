@@ -4057,11 +4057,12 @@ class Window(QWidget):
         card.add(self.theme_pick)
         card.gap(10)
         page.addWidget(card)
-        card = prefs.Card("snow", "Сезонные оформления", "Появляются сами, когда приходит сезон", tone)
-        self.season_switch = prefs.SwitchRow("snow", "Новогодний снег", "В LOVI AI и «Инструментах»",
+        card = prefs.Card("spark", "", tone=tone, header=False)
+        self.season_switch = prefs.SwitchRow("spark", "Сезонное оформление", "",
                                              bool(self.settings.get("season", True)), top=False)
         self.season_switch.toggled.connect(self.set_season)
         card.add(self.season_switch)
+        card.gap(6)
         page.addWidget(card)
         hue = accent.clean(self.settings.get("hue"))
         card = prefs.Card("drop", "Цвет программы", accent.name(hue), tone)
