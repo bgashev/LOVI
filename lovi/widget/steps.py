@@ -269,12 +269,8 @@ class Steps:
         satellite.sketch(p, c, r, self.KIND, share, satellite.tint(self.idea.text()), t, self.phase == "wait" and share < .99 and not reduced_motion())
         if self.waiting:
             note = "Правка уже в буфере" if self.sent else "Снимок уже в буфере"
-        elif self.KIND != "pet":
-            note = "Потом скопируй ответ, подхвачу"
-        elif self.picturing():
-            note = "Скопируй картинку, обведу сам"
         else:
-            note = "Есть свой рисунок? Приложи его"
+            note = "Потом скопируй ответ, подхвачу"
         satellite.bubble(p, self.bubble_box(), self.phase, note, t)
         text(p, self.back_spot(), "← Назад", 12.5, T["fg" if self.hot[:1] == "g" else "mu"], 700)
 

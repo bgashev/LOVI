@@ -3,7 +3,7 @@ import json
 import uuid
 
 from .. import store
-from . import body, kin, loose, signs
+from . import body, kin, loose, rights, signs
 
 FILE = "heroes.json"
 MOST, HEAVY = 24, 400_000
@@ -23,6 +23,8 @@ def read(words):
         # берём тот объект, что больше всех похож на персонажа; из равных — целый и первый
         rank = lambda one: (sum(k in one[0] for k in ("parts", "acts", "colors", "figure", "name")) + 3 * any(isinstance(v, dict) and "parts" in v for v in one[0].values()), not one[1])
         data, cut = max(found, key=rank)
+        if any(one.get("refused") for one, _ in found):
+            raise kin.Bad("ИИ отказался: это чужой персонаж или настоящий человек. Опиши своего, нового")
         made = kin.check(data)
     except (loose.Deep, RecursionError):
         raise kin.Bad("Ответ устроен слишком сложно") from None
@@ -30,6 +32,8 @@ def read(words):
         raise
     except (ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError):
         raise kin.Bad("Ответ обрезан или с ошибкой. Попроси ИИ прислать его ещё раз целиком") from None
+    if rights.words(made["name"]):
+        raise kin.Bad(rights.words(made["name"]))
     if cut:
         made["_gaps"] = ["ответ пришёл обрезанным, конец потерян", *made.get("_gaps", ())]
     return made
