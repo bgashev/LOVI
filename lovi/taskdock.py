@@ -190,24 +190,6 @@ def ease(t):
     return t * t * (3 - 2 * t)
 
 
-# свой цвет и значок у каждого инструмента: в списке их находят по цвету, не читая
-LOOKS = {"qwerty": ("#6D70E8", "M5 6h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2M7 10h.1M11 10h.1M15 10h.1M8 14h8"),
-         "clicker": ("#E0628F", "M5 4h10a2 2 0 0 1 2 2v4M3 12V6a2 2 0 0 1 2-2M3 12a2 2 0 0 0 2 2h4M13 11l8 3-4 2-2 4z"),
-         "dock": ("#2FA8B8", "M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2M8 15h.1M12 15h.1M16 15h.1"),
-         "widget": ("#E9A23B", "M4 3h16v7H4zM4 14h6v7H4zM17.500 14a3.500 3.500 0 1 0 0 7a3.500 3.500 0 1 0 0-7"),
-         "hotkey": ("#3FB37F", "M5 8h6a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2M18 3a3 3 0 1 0 0 6a3 3 0 1 0 0-6M13 12h5V9")}
-TONES = ("#5A7BFF", "#8A5CF0", "#E5604D", "#2FA8B8", "#3FB37F", "#E9A23B")
-
-
-def look_of(icon):
-    """(цвет, свой значок или None — тогда рисуем картинку инструмента)."""
-    colour, path = LOOKS.get(icon, (TONES[sum(map(ord, str(icon))) % len(TONES)], None))
-    if path:
-        from .hotkey import art as art_
-        art_.PATHS.setdefault("task:" + icon, path)
-    return QColor(colour), ("task:" + icon if path else None)
-
-
 def services(host):
     return (getattr(host, name, None) for name in ("hotkey", "dock", "desk"))
 
@@ -1061,7 +1043,7 @@ class TaskDock(QWidget):
         p.drawPath(shape)
 
     def row(self, p, box, one, come, area):
-        from .home import dark_theme, draw_thing
+        from .home import draw_thing
         entry, k = one.entry, ease(one.at) if one.goal else soft((one.at - .4) / .6)
         p.setOpacity(come * k * k)
         whole = entry.tall
@@ -1084,7 +1066,6 @@ class TaskDock(QWidget):
         lit = key == entry.key
         big = whole > SLIM
         plate = box.adjusted(0, 2, 0, -2)
-        tone, mark = look_of(entry.icon)
         here = entry.key == self.here
         p.setPen(Qt.NoPen)
         if lit or here:
@@ -1093,19 +1074,8 @@ class TaskDock(QWidget):
         if here:                                                # открытый сейчас — короткая черта у края
             p.setBrush(QColor(T["ac"]))
             p.drawRoundedRect(QRectF(plate.left(), plate.center().y() - 9, 3, 18), 1.5, 1.5)
-        side = 34 if big else 24
-        spot = QRectF(box.left() + 29 - side / 2, box.center().y() - side / 2, side, side)
-        if big:                                                 # цвет инструмента остаётся только в самом значке
-            p.setPen(QPen(QColor(T["line"]), 1))
-            p.setBrush(QColor(T["soft"]))
-            p.drawRoundedRect(spot, 9, 9)
-            if mark:
-                from .hotkey import art as art_
-                art_.sign(p, mark, spot.adjusted(8, 8, -8, -8), (tone.lighter(125) if dark_theme() else tone.darker(115)).name(), 1.8)
-            else:
-                draw_thing(p, entry.icon, spot.adjusted(5, 5, -5, -5))
-        else:
-            draw_thing(p, entry.icon, spot)
+        side = 36 if big else 24                                # тот же рисунок и размер, что в разделе «Инструменты»
+        draw_thing(p, entry.icon, QRectF(box.left() + 29 - side / 2, box.center().y() - side / 2, side, side))
         asked = self.ask == entry.key
         p.setFont(font(12))
         wide = p.fontMetrics().horizontalAdvance(entry.sure) + 26 if asked else 30
@@ -1191,12 +1161,14 @@ class TaskDock(QWidget):
         if spare:
             p.setFont(font(12))
             text = f"Закрыть лишние · {len(spare)}"
-            wide = p.fontMetrics().horizontalAdvance(text) + 28
+            wide = p.fontMetrics().horizontalAdvance(text) + 48          # слева место под метлу
             box = QRectF(body.right() - 14 - wide, line.center().y() - 16, wide, 32)
             hot = bool(self.hot) and self.hot[0] == "spare"
             p.setPen(QPen(QColor(T["line"]), 1))
             p.setBrush(QColor(T["soft"]) if hot else Qt.NoBrush)
             p.drawRoundedRect(box, 9, 9)
+            from .hotkey import art as art_
+            art_.sign(p, "broom", QRectF(box.left() + 12, box.center().y() - 8, 16, 16), T["fg"], 1.7)
             p.setPen(QColor(T["fg"]))
-            p.drawText(box, Qt.AlignCenter, text)
+            p.drawText(box.adjusted(34, 0, -14, 0), Qt.AlignLeft | Qt.AlignVCenter, text)
             self.hits.append((box, "spare", None))
