@@ -4164,17 +4164,10 @@ class Window(QWidget):
         page.addWidget(card)
 
         page = sheet.add_page("AI Модели")
-        card = prefs.Card("spark", "LOVI AI наготове", "Отвечает сразу, без «Загружаю модель»",
-                          prefs.kit.TONES["box"])
-        self.ready_switch = prefs.SwitchRow(
-            "clock", "Держать LOVI AI готовым", llm_ready.note(self.ai_keeper.ram),
-            bool(self.settings.get(llm_ready.KEY, False)), top=False)
-        self.ready_switch.toggled.connect(self.set_ai_ready)
-        card.add(self.ready_switch)
-        card.gap(6)
-        page.addWidget(card)
         self.models_page = prefs.ModelsPage(self.llm_folder, self.confirm_in_settings,
-                                            self.forget_llm_model, self.llm_loading)
+                                            self.forget_llm_model, self.llm_loading,
+                                            (lambda: bool(self.settings.get(llm_ready.KEY, False)),
+                                             lambda: llm_ready.note(self.ai_keeper.ram), self.set_ai_ready))
         self.models_page.changed.connect(sheet.refresh)
         self.models_page.changed.connect(self.id_page.models_counted)
         page.addWidget(self.models_page)

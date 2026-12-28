@@ -107,11 +107,12 @@ class ModelsPage(QWidget):
     finished = Signal(str)
     changed = Signal()
 
-    def __init__(self, llm_folder, confirm, remove_llm, loading=None):
+    def __init__(self, llm_folder, confirm, remove_llm, loading=None, keep=None):
         """llm_folder() — папка моделей LOVI AI; confirm оставлен для совместимости: вопрос теперь в самой строке;
-        remove_llm(ключ) — удалить модель LOVI AI, вернёт причину отказа или пустую строку."""
+        remove_llm(ключ) — удалить модель LOVI AI, вернёт причину отказа или пустую строку;
+        keep — (включено ли, подпись, переключить) для «Держать LOVI AI готовым»."""
         super().__init__()
-        self.llm_folder, self.remove_llm = llm_folder, remove_llm
+        self.llm_folder, self.remove_llm, self.keep = llm_folder, remove_llm, keep
         self.loading = loading or (lambda: None)   # скачка из LOVI AI: (ключ, имя, вес, доля, этап, стоп)
         self.seen = None
         self.watch = QTimer(self)
@@ -127,6 +128,8 @@ class ModelsPage(QWidget):
         self.rows.fetch.connect(lambda keys: self.take([self.nets[k] for k in keys if k in self.nets]))
         self.rows.halt.connect(self.cancel)
         self.rows.erase.connect(self.erase)
+        if keep:
+            self.rows.keeping.connect(self.set_keep)
         self.moved.connect(self.on_move)
         self.finished.connect(self.on_finished)
 
@@ -161,7 +164,13 @@ class ModelsPage(QWidget):
         except OSError:
             free = 0
         self.rows.put(made, free, self.problem)
+        if self.keep:
+            self.rows.set_keep(self.keep[0](), self.keep[1]())
         self.changed.emit()
+
+    def set_keep(self, on):
+        self.keep[2](on)
+        self.rows.set_keep(self.keep[0](), self.keep[1]())
 
     def tick(self):
         """Скачивание в LOVI AI идёт — показать ход здесь же; началось или кончилось — перечитать список."""
