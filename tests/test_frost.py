@@ -72,6 +72,14 @@ class Iced(unittest.TestCase):
         self.assertEqual(self.box.group, "other")
         self.assertIn("qr", self.keys())
 
+    def test_title_stays_below_the_header(self):
+        from PySide6.QtCore import QPoint
+        self.box.frost.open()
+        window, sheet = self.box.window(), self.box.frost.sheet
+        tabs = window.switch.mapTo(window, QPoint(0, window.switch.height())).y()
+        self.assertGreaterEqual(sheet.mapTo(window, QPoint(0, sheet.HEAD)).y(), tabs + 8)
+        self.assertGreater(sheet.area.y(), sheet.HEAD + 50)       # список ниже заголовка и подсказки
+
     def test_freeze_and_thaw_are_smooth(self):
         self.box.frost.open()
         chip = self.box.frost.sheet.shelves.chips["qr"]
