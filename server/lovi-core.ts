@@ -217,6 +217,12 @@ Deno.serve(async (req: Request) => {
       if (error) { console.error(error.message); return json({ error: "Не удалось собрать статистику" }, 500); }
       return json({ status: "ok", stats: data });
     }
+    if (a === "people") {
+      // имена и почты аккаунтов LOVI ID: только после входа «2 из 3», функция базы доступна одному service_role
+      const { data, error } = await db.rpc("lovi_people");
+      if (error) { console.error(error.message); return json({ error: "Не удалось получить пользователей" }, 500); }
+      return json({ status: "ok", people: data });
+    }
     if (a === "logout") { await db.from("lovi_sessions").delete().eq("token_hash", th); return json({ status: "ok" }); }
     return json({ error: "Неизвестное действие" }, 400);
   } catch (e) {
