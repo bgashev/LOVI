@@ -553,6 +553,31 @@ class OnDesk(unittest.TestCase):
         self.run_for(1)
         self.assertFalse(self.shelf.load()["pet"]["on"])
 
+    def test_mac_asks_before_icons(self):
+        """Mac: значки включены, но сперва карточка; отказ системы не молчит."""
+        from unittest import mock
+        from lovi.pet import things
+        with mock.patch.object(self.shelf.sys, "platform", "darwin"):
+            self.assertTrue(self.shelf.pet({"folders": False})["folders"])              # старое «выключено» по умолчанию
+            self.assertFalse(self.shelf.pet({"folders": False, "finder": True})["folders"])  # а выбор человека держим
+        with mock.patch.object(things, "MAC", True), mock.patch.object(things, "WINDOWS", False), mock.patch.object(things, "icons", return_value=None) as asked:
+            d = self.desk
+            d.pet_set(on=True, who="cat", folders=True, finder=False)
+            pet = d.pet
+            pet.asked = -99.0
+            pet.ask_icons(100.0)
+            self.assertEqual(pet.card.kind, "ask")
+            asked.assert_not_called()                                   # пока не согласился, macOS не тревожим
+            pet.card.no.click()
+            self.assertEqual((d.state["pet"]["folders"], d.state["pet"]["finder"]), (False, True))
+            d.pet_set(folders=True)
+            pet.placed(None)
+            self.assertEqual(pet.card.kind, "denied")
+            pet.card.close()
+            pet.placed(None)                                            # второй раз не надоедаем
+            self.assertFalse(pet.card.isVisible())
+            d.pet_set(on=False)
+
     def test_scenes_on_desk(self):
         """Новый значок и перетаскивание замечены, окошко обнимает всю сценку, потом возвращается к своему размеру."""
         from unittest import mock

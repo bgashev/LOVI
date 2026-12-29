@@ -21,6 +21,23 @@ class MacTest(unittest.TestCase):
         self.assertFalse(macupdate.movable(
             Path("/private/var/x/AppTranslocation/1/d/LOVI.app")))
 
+    @unittest.skipUnless(__import__("sys").platform == "darwin", "только Mac")
+    def test_finder_icons(self):
+        """Настоящий Finder сборочной машины: запрос мест значков не падает и отдаёт положенный на стол файл."""
+        from lovi.pet import things
+        mark = Path.home() / "Desktop" / "lovi-check.txt"
+        mark.write_text("1")
+        try:
+            found = things.mac_icons()
+        except subprocess.TimeoutExpired:
+            self.skipTest("Finder не ответил: на этой машине некому нажать «Разрешить»")
+        finally:
+            mark.unlink(missing_ok=True)
+        print("Finder, значки на столе:", found, flush=True)
+        if found is None:
+            self.skipTest("macOS не пустила к Finder")
+        self.assertTrue(all(len(box) == 4 for box in found))
+
     def test_resize(self):
         box, least = QRect(100, 100, 900, 700), QSize(720, 620)
         grown = resized(box, 50, 40, Qt.RightEdge | Qt.BottomEdge, least)

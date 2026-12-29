@@ -2,15 +2,16 @@
 фоновые задачи."""
 import threading
 
-from PySide6.QtCore import QObject, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QEasingCurve, QObject, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen
-from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (QAbstractButton, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout,
+                               QWidget)
 from shiboken6 import isValid
 
 from ... import toolwork
 from ...showcase import glass_lens
 from ...voiceparts import cool
-from ...widgets import T
+from ...widgets import T, animate, reduced_motion
 from .. import glasscard, lens
 
 WIDE = glasscard.WIDE
@@ -290,6 +291,76 @@ class Tile(QWidget):
         p.setBrush(inner())
         p.drawRoundedRect(box, 13, 13)
         lens.draw(p, self.icon_name, box.center(), 20, T["ac"], 1.8)
+
+
+class Saved(QWidget):
+    """Итог сохранения, который нельзя не заметить: галочка, «Готово, сохранено», что и куда."""
+
+    def __init__(self, reveal):
+        super().__init__()
+        self.setFixedHeight(50)
+        self.head, self.under, self.bad, self.grown = "", "", False, 1.0
+        self.folder_key = Glyph("folder", "Показать в папке", reveal)
+        line = QHBoxLayout(self)
+        line.setContentsMargins(48, 0, 10, 0)
+        line.addStretch()
+        line.addWidget(self.folder_key)
+        self.hide()
+
+    def tell(self, head, under, bad=False, fresh=True):
+        self.head, self.under, self.bad = head, under, bad
+        self.folder_key.setVisible(not bad)
+        self.setAccessibleName(f"{head}. {under}")
+        self.setToolTip(under)
+        self.show()
+        if fresh:
+            self.flash()
+        else:
+            self.grown = 1.0
+            self.update()
+
+    def flash(self):
+        """Галочка выпрыгивает заново: «да, уже сохранено»."""
+        self.grown = 1.0 if reduced_motion() else 0.0
+        if not self.grown:
+            animate(self, 0.0, 1.0, 460, self.grow, QEasingCurve.OutBack)
+        self.update()
+        QTimer.singleShot(0, self, self.reveal_self)    # после раскладки: плашка могла уйти за край
+
+    def reveal_self(self):
+        up = self.parentWidget()
+        while up is not None and not isinstance(up, QScrollArea):
+            up = up.parentWidget()
+        if up is not None:
+            up.ensureWidgetVisible(self, 0, 24)
+
+    def grow(self, value):
+        self.grown = value
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        tone = QColor(T["bad" if self.bad else "ok"])
+        fill, edge = QColor(tone), QColor(tone)
+        fill.setAlpha(34 + round(50 * max(0.0, 1 - self.grown)))
+        edge.setAlpha(120)
+        p.setPen(QPen(edge, 1))
+        p.setBrush(fill)
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 15, 15)
+        centre = QPointF(25, self.height() / 2)
+        size = 13 * max(0.0, .4 + .6 * self.grown)
+        p.setPen(Qt.NoPen)
+        p.setBrush(tone)
+        p.drawEllipse(centre, size, size)
+        lens.draw(p, "close" if self.bad else "check", centre, size * 1.25, QColor("#ffffff"), 2.6)
+        wide = self.width() - 48 - 48
+        for text, top, font, colour in ((self.head, 7, lens.font(13, True), T["fg"]),
+                                        (self.under, 26, lens.font(11, False), T["mu"])):
+            p.setFont(font)
+            p.setPen(QColor(colour))
+            p.drawText(QRectF(48, top, wide, 18), Qt.AlignVCenter | Qt.AlignLeft,
+                       p.fontMetrics().elidedText(text, Qt.ElideMiddle, wide))
 
 
 class Card(QWidget):

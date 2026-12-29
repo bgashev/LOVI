@@ -1,6 +1,7 @@
 """Что лежит на рабочем столе: где значки и не закрыт ли персонаж чужим окном. Имена файлов не читаем: нужны места, а для силача размер и картинка значка."""
 import ctypes
 import re
+import subprocess
 import sys
 
 WINDOWS, MAC = sys.platform == "win32", sys.platform == "darwin"
@@ -236,14 +237,21 @@ def pairs(said):
     return [(x - 32, y - 32, 64, 64) for x, y in zip(v[::2], v[1::2]) if x > 0]
 
 
+def mac_icons():
+    """Места значков по словам Finder; None — macOS не пустила (ошибка -1743). Пока висит системный вопрос, ждём ответа."""
+    run = subprocess.run(["osascript", "-e", FINDER], capture_output=True, timeout=120)
+    if run.returncode:
+        return None if b"-1743" in run.stderr else []
+    return pairs(run.stdout.decode("utf-8", "replace"))
+
+
 def icons():
-    """Места значков. На Mac спрашиваем Finder: система один раз попросит разрешение."""
+    """Места значков; None — на Mac нет разрешения."""
     try:
         if WINDOWS:
             return windows_icons()
         if MAC:
-            from ..hotkey import system
-            return pairs(system.script(FINDER))
+            return mac_icons()
     except Exception:
         pass
     return []

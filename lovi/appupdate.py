@@ -4,9 +4,11 @@
 на один IP, а у провайдера один адрес бывает общим на многих."""
 import hashlib
 import os
+import socket
 import ssl
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 
@@ -35,9 +37,27 @@ def certificates():
     return context
 
 
+TRIES = 3      # сеть мигнула — это ещё не «нет связи»
+PAUSE = 1.5
+
+
 def _open(url):
-    request = urllib.request.Request(url, headers={"User-Agent": "LOVI"})
-    return urllib.request.urlopen(request, timeout=30, context=certificates())
+    context = certificates()
+    for attempt in range(TRIES):
+        # запрос каждый раз новый: прокси системы вписывается прямо в него
+        request = urllib.request.Request(url, headers={"User-Agent": "LOVI"})
+        try:
+            if attempt == 1:    # в системе мог остаться прокси от выключенного VPN: пробуем напрямую
+                direct = urllib.request.build_opener(urllib.request.ProxyHandler({}),
+                                                     urllib.request.HTTPSHandler(context=context))
+                return direct.open(request, timeout=20)
+            return urllib.request.urlopen(request, timeout=20, context=context)
+        except urllib.error.HTTPError:
+            raise               # сервер ответил: повторять незачем
+        except OSError:
+            if attempt == TRIES - 1:
+                raise
+            time.sleep(PAUSE)
 
 
 def number(version: str) -> tuple:
@@ -66,15 +86,31 @@ def check():
         return pick(response.geturl())
 
 
+def _cause(error) -> str:
+    """Коротко, что именно случилось с соединением: по этому видно, где искать."""
+    if isinstance(error, socket.gaierror):
+        return "нет адреса"
+    if isinstance(error, TimeoutError) or "timed out" in str(error):
+        return "нет ответа"
+    if "Tunnel connection failed" in str(error):
+        return "прокси"
+    if isinstance(error, ConnectionRefusedError):
+        return "отказ"
+    if isinstance(error, (ConnectionError, ssl.SSLError)):
+        return "обрыв"
+    return ""
+
+
 def reason(error: Exception) -> str:
     """Настоящая причина неудачи человеческими словами."""
     if isinstance(error, urllib.error.HTTPError):
         return f"GitHub ответил ошибкой {error.code}. Попробуй позже."
     inner = getattr(error, "reason", error)
     if isinstance(inner, ssl.SSLCertVerificationError):
-        return "Сертификат GitHub не прошёл проверку. Проверь дату, VPN, антивирус и файл hosts."
+        return "Сертификат GitHub не принят. Проверь дату, VPN, антивирус и hosts."
     if isinstance(error, urllib.error.URLError) or isinstance(inner, (TimeoutError, ConnectionError)):
-        return "Нет связи с github.com. Проверь интернет или VPN."
+        why = _cause(inner)
+        return f"Нет связи с GitHub{f' ({why})' if why else ''}. Проверь интернет или VPN."
     if isinstance(error, PermissionError):
         if MAC:
             return "macOS не дала заменить программу. Перетащи LOVI в «Программы»."

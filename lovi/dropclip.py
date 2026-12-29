@@ -93,6 +93,15 @@ def from_mime(data):
     return from_text(data.text()) if data.hasText() else []
 
 
+def can_take(data):
+    """Есть ли что передать. То же, что from_mime, но файлов не создаёт."""
+    if data is None:
+        return False
+    if data.hasUrls() and any(u.isLocalFile() or u.scheme().lower() in ("http", "https") for u in data.urls()):
+        return True
+    return data.hasText() and bool(data.text().strip())
+
+
 def offer_of(data):
     """Что в буфере, кроме файлов: ("link"|"text", содержимое) или None."""
     if data is None or (data.hasUrls() and any(u.isLocalFile() for u in data.urls())):
