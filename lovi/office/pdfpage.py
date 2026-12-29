@@ -594,6 +594,8 @@ class PdfPage(FullPage):
         self.cap.move(right - 8 - self.cap.width(), TOP + (40 - self.cap.height()) // 2)
         top = ribbon.place_tabs(self, self.modes, TOP, SIDE, w)
         self.ribbon.setGeometry(SIDE, top, w - 2 * SIDE, self.ribbon.height())
+        for item in (self.modes, self.ribbon):              # без файла менять нечего, а из-под зоны «Брось сюда» они торчали обрезками
+            item.setVisible(bool(self.path))
         y = self.ribbon.geometry().bottom() + 10
         body = h - y - 56
         sheets = self.mode == "sheets"
@@ -626,7 +628,7 @@ class PdfPage(FullPage):
 
     def paintEvent(self, _):
         p = painter(self)
-        room = (self.modes.x() if getattr(self, "tabs_inline", False) else self.cap.x()) - (SIDE + 52) - 24
+        room = (self.modes.x() if self.path and getattr(self, "tabs_inline", False) else self.cap.x()) - (SIDE + 52) - 24
         header(p, self.title, self.status(), TOP, SIDE, room)
         if not self.path and self.mode != "sheets":
             area = QRectF(self.scroll.geometry())

@@ -1,6 +1,6 @@
 """Детали «TouchPad» в стиле эталона: значки, плашки-переключатели, подписи групп."""
 from PySide6.QtCore import QEasingCurve, QRectF, QSize, Qt, QVariantAnimation
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QIcon, QPixmap
 from PySide6.QtWidgets import QAbstractButton, QWidget
 
 from .. import cutoutparts, voiceparts
@@ -22,10 +22,20 @@ NEW = {
     "t_power": '<path d="M12 4v8"/><path d="M7 7a7 7 0 1 0 10 0"/>',
     "t_phone": '<rect x="7" y="3.5" width="10" height="17" rx="2.5"/><path d="M11 17.5h2"/>',
     "t_kick": '<path d="M9 4v7M15 4v7M7 11h10v2a5 5 0 0 1-10 0z"/><path d="M12 18v2.5"/>',
+    "t_yes": '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+    "t_no": '<path d="M7 7l10 10M17 7L7 17"/>',
+    "t_shield": '<path d="M12 3.5l7.5 2.8v5.4c0 4.4-3.2 7.6-7.5 8.8-4.3-1.2-7.5-4.4-7.5-8.8V6.3z"/><path d="M8.8 12l2.3 2.3 4.2-4.3"/>',
 }
 for _name, _path in NEW.items():
     cutoutparts.ICONS.setdefault(_name, _path)
     voiceparts.EXTRA.setdefault("cut:" + _name, cutoutparts._sign)
+
+def dress(item, glyph, colour):
+    """Значок на обычной кнопке: перед словом, цветом самого слова."""
+    image = cutoutparts.icon_image(glyph, colour, 32, 2.0)
+    item.setIcon(QIcon(QPixmap.fromImage(image)))
+    item.setIconSize(QSize(16, 16))
+
 
 SWITCH_TEXT = {
     "accel": ("t_accel", "Ускорение", "при резком движении"),

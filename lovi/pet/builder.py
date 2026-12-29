@@ -307,6 +307,12 @@ class Builder(QWidget):
             return QRectF(14, self.top, self.width() - 28, self.height() - FOOT - self.top)
         return QRectF(14, self.height() - FOOT - self.tall, self.width() - 28, self.tall)
 
+    def asking(self):
+        """Карточка вопроса: не шире 560, посередине."""
+        box = self.helper()
+        wide = min(560.0, box.width())
+        return QRectF(box.center().x() - wide / 2, box.top(), wide, box.height())
+
     def passport(self):
         return QRectF(14, self.helper().top() - self.strip + (6 if self.strip else 0), self.width() - 28, 32 if self.strip else 0)
 
@@ -394,7 +400,9 @@ class Builder(QWidget):
         self.help.adjustSize()
         chips = []
         if self.question:
-            metrics, left, right = QFontMetricsF(face(12.5, 600)), 70.0, self.width() - 26.0
+            metrics = QFontMetricsF(face(12.5, 600))
+            wide = min(560.0, self.width() - 28.0)
+            left, right = (self.width() - wide) / 2 + 56, (self.width() + wide) / 2 - 12
             x, row = left, 0
             for word in (*self.question[1], "Не надо"):
                 w = min(right - left, metrics.horizontalAdvance(word) + 28)
@@ -426,7 +434,7 @@ class Builder(QWidget):
                 x = (self.width() - len(part) * w - 10 * (len(part) - 1)) / 2
                 for n, word in enumerate(part):
                     self.hits["o:" + word] = QRectF(x + n * (w + 10), y + row * (h + 10), w, h)
-            span = int(min(self.width() - 28, max(320.0, across * w + 10 * (across - 1))))
+            span = int(min(self.width() - 28, 420.0, max(320.0, across * w + 10 * (across - 1))))    # поле не растягиваем на пол-окна
             self.own.setGeometry((self.width() - span) // 2, int(y + tall + under - field), span, field)
         elif key == "shape" and not self.cover:      # три ползунка одной карточкой
             h = clamp((floor - top - 16) / 3, 36.0, 96.0)
@@ -774,6 +782,7 @@ class Builder(QWidget):
         soft.setAlphaF(.09)
         p.setPen(Qt.NoPen)
         p.setBrush(soft)
+        helper = self.asking()
         p.drawRoundedRect(helper, 22, 22)
         t = 0.0 if reduced_motion() else now
         orb = QPointF(helper.left() + 30, helper.top() + 28 + math.sin(t * 2) * 2)

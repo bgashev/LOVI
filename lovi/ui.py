@@ -3958,6 +3958,24 @@ class Window(QWidget):
         if self.tools.drop_line.isVisible():
             self.tools.drop_line.settle()
 
+    def redraw_whole(self):
+        """Вернулись к окну (Win+Tab, панель задач, другой рабочий стол). Прозрачное окно Windows показывает
+        свою сохранённую картинку, а дорисовываются в неё только изменившиеся куски: если система её
+        выбросила, на миг виден обрывок окна, остальное прозрачное. Поэтому сразу рисуем всё."""
+        if self.isVisible() and not self.isMinimized():
+            self.repaint()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        handle = self.windowHandle()
+        if handle is not None and sys.platform == "win32":
+            handle.installEventFilter(self)
+
+    def eventFilter(self, watched, event):
+        if event.type() == event.Type.Expose and watched == self.windowHandle() and watched.isExposed():
+            QTimer.singleShot(0, self, self.redraw_whole)
+        return super().eventFilter(watched, event)
+
     def minimize(self):
         if not snow.leave(self, self.showMinimized):     # сугроб сначала свалится за край
             self.showMinimized()
@@ -3987,6 +4005,10 @@ class Window(QWidget):
             self.ai_keeper.away()
         if event.type() == event.Type.ActivationChange and self.isActiveWindow() and getattr(self, "devices", None):
             self.devices.focus()
+        if sys.platform == "win32" and event.type() in (event.Type.ActivationChange, event.Type.WindowStateChange) \
+                and self.isActiveWindow():
+            for wait in (0, 90, 300):        # система отдаёт окну картинку не сразу
+                QTimer.singleShot(wait, self, self.redraw_whole)
         super().changeEvent(event)
 
     def mouseMoveEvent(self, event):

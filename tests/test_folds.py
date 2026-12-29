@@ -40,6 +40,7 @@ class Folds(unittest.TestCase):
         app.processEvents()
         for grid, tab, many in ((one.gallery, "wid", len(page.KINDS)), (one.room.cast, "pet", body.READY)):
             full = len(grid.items() if tab == "wid" else grid.order())
+            self.assertEqual((grid.cell(0).width(), grid.cell(0).height()), (268, 72))     # плашка «Создать» всегда одного размера
             tall = grid.height()
             spot = folds.button(grid.head("built"), True).center().toPoint()
             if tab == "pet":
@@ -54,6 +55,12 @@ class Folds(unittest.TestCase):
             self.assertEqual(len(grid.items() if tab == "wid" else grid.order()), full)
             self.assertGreater(grid.cell(1).top(), grid.head("built").top())       # первая встроенная под своим заголовком
         one.desk.shutdown()
+
+    def test_comic_is_the_default_but_a_choice_stays(self):
+        self.assertEqual(shelf.pet(None)["look"], "comic")
+        self.assertEqual(shelf.pet({**shelf.PET, "look": "pixel"})["look"], "comic")     # никогда не настраивали
+        for chosen in ({**shelf.PET, "look": "flat"}, {**shelf.PET, "look": "pixel", "on": True}):
+            self.assertEqual(shelf.pet(chosen)["look"], chosen["look"])
 
     def test_broken_file_hides_nothing(self):
         (shelf.store.data_dir() / shelf.FILE).write_text('{"hide": {"wid": "mine", "pet": ["x", "mine"]}}', encoding="utf-8")

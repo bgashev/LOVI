@@ -74,7 +74,7 @@ class Builder(unittest.TestCase):
         build.pending.stop()
         for word in ("стесняшка", "путешествует", "бабочка", "тёплые осенние"):   # паспорт полный
             build.answers.setdefault("temper", []).append(word)
-        for wide, high in ((420, 360), (420, 420), (560, 440), (600, 470), (600, 520), (660, 600), (900, 800), (380, 500)):
+        for wide, high in ((420, 360), (420, 420), (560, 440), (600, 470), (600, 520), (660, 600), (900, 800), (1200, 900), (380, 500)):
             build.resize(wide, high)
             for at in range(len(builder.STEPS)):
                 for asked in (False, True):

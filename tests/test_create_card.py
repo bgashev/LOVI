@@ -36,13 +36,16 @@ class Card(unittest.TestCase):
         self.assertFalse(self.one.timer.isActive())
 
     def test_words_fit(self):
-        for word in create.WORDS["pet"][0].split():                   # самые узкие плашки персонажей
-            self.assertLess(QFontMetricsF(face(16, 800)).horizontalAdvance(word), 142 - 26, word)
+        for kind, (title, note) in create.WORDS.items():
+            room = create.WIDE - 16 - 36 - 12 - 10
+            self.assertLess(QFontMetricsF(face(15, 800)).horizontalAdvance(title), room, kind)
+            self.assertLess(QFontMetricsF(face(11.5, 600)).horizontalAdvance(note), room, kind)
 
     def test_draws_both(self):
-        for kind, box in (("widget", QRectF(0, 0, 294, 262)), ("pet", QRectF(0, 0, 142, 178))):
+        box = QRectF(0, 0, create.WIDE, create.HIGH)
+        for kind in create.WORDS:
             for hot in (0, .5, 1):
-                shot = QImage(300, 270, QImage.Format_ARGB32_Premultiplied)
+                shot = QImage(300, 100, QImage.Format_ARGB32_Premultiplied)
                 shot.fill(Qt.transparent)
                 p = QPainter(shot)
                 create.draw(p, box, kind, hot)
