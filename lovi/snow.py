@@ -120,12 +120,12 @@ class Flake:
 
 # --- гирлянда -------------------------------------------------------------------------------
 BULBS = ("#ff5a63", "#ffc53d", "#46d98a", "#4fb0ff", "#ff80c8", "#a987ff")
-UP, SAG, SWAG = 17, 4, 96            # высота над нижним краем окна, провис и длина одной волны
+UP, GAP = 2, 32                      # цоколь над нижним краем окна и шаг между лампочками
 GLOW = 11
 
 
 class Garland:
-    """Лампочки гирлянды вдоль нижнего края окна, без провода. Рисует их Snowfall: это добавка к зиме."""
+    """Лампочки стоят цоколями на нижнем крае окна, без провода. Рисует их Snowfall: это добавка к зиме."""
 
     def __init__(self):
         self.t, self.fit_for = 0.0, None
@@ -136,21 +136,20 @@ class Garland:
             return
         self.fit_for = wide, high, radius
         start, stop = 10.0, wide - 10.0
-        count = max(1, round((stop - start) / SWAG))
+        count = max(1, round((stop - start) / GAP))
         span = (stop - start) / count
 
-        def height(x):
+        def foot(x):
             near = min(x, wide - x)                      # ряд повторяет скругления окна
             edge = radius - math.sqrt(max(0.0, radius * radius - (radius - near) ** 2)) if near < radius else 0.0
-            return high - edge - UP + SAG * math.sin(math.pi * (((x - start) / span) % 1.0))
+            return high - edge - UP
 
-        self.bulbs = [QPointF(x, height(x)) for x in
-                      (start + span * (k + at) for k in range(count) for at in (1 / 6, 1 / 2, 5 / 6))]
+        self.bulbs = [QPointF(x, foot(x)) for x in (start + span * (k + .5) for k in range(count))]
 
     def boxes(self) -> QRegion:
         region = QRegion()
         for at in self.bulbs:
-            region += QRect(int(at.x()) - GLOW - 1, int(at.y()) + 7 - GLOW - 1, GLOW * 2 + 3, GLOW * 2 + 3)
+            region += QRect(int(at.x()) - GLOW - 1, int(at.y()) - 8 - GLOW - 1, GLOW * 2 + 3, GLOW * 2 + 3)
         return region
 
     def colour(self, i) -> QColor:
@@ -171,7 +170,7 @@ class Garland:
             level = .45 + .55 * (.7 * wave + .3 * spark)
             colour = self.colour(i)
             x, y = at.x(), at.y()
-            glow = QRadialGradient(QPointF(x, y + 7), GLOW)
+            glow = QRadialGradient(QPointF(x, y - 8), GLOW)
             near, far = QColor(colour), QColor(colour)
             near.setAlphaF((.55 if dark else .38) * level)
             far.setAlphaF(0)
@@ -179,16 +178,16 @@ class Garland:
             glow.setColorAt(1, far)
             p.setPen(Qt.NoPen)
             p.setBrush(glow)
-            p.drawEllipse(QPointF(x, y + 7), GLOW, GLOW)
-            body = QPainterPath(QPointF(x, y + 2.5))                  # капелька носиком вверх
-            body.cubicTo(x + 4.6, y + 3.5, x + 4.6, y + 12.5, x, y + 12.5)
-            body.cubicTo(x - 4.6, y + 12.5, x - 4.6, y + 3.5, x, y + 2.5)
+            p.drawEllipse(QPointF(x, y - 8), GLOW, GLOW)
+            body = QPainterPath(QPointF(x, y - 2.5))                  # капелька носиком вниз, в цоколь
+            body.cubicTo(x + 4.6, y - 3.5, x + 4.6, y - 12.5, x, y - 12.5)
+            body.cubicTo(x - 4.6, y - 12.5, x - 4.6, y - 3.5, x, y - 2.5)
             p.setBrush(colour.darker(int(150 - 50 * level)).lighter(int(100 + 22 * level)))
             p.drawPath(body)
             p.setBrush(QColor(255, 255, 255, int(70 + 150 * level)))
-            p.drawEllipse(QPointF(x - 1.4, y + 6.2), 1.1, 1.6)
+            p.drawEllipse(QPointF(x - 1.4, y - 9.2), 1.1, 1.6)
             p.setBrush(QColor(96, 108, 104))
-            p.drawRoundedRect(QRectF(x - 2.2, y - .6, 4.4, 3.6), 1, 1)
+            p.drawRoundedRect(QRectF(x - 2.2, y - 3, 4.4, 3.6), 1, 1)
         p.restore()
 
 
