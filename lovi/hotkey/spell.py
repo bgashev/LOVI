@@ -3,6 +3,7 @@
 Решаем по очереди: настоящее ли слово набрано, настоящее ли получается в другой раскладке, насколько второе чаще первого.
 Если словарь не знает ни того ни другого, сравниваем тройки букв. Знаки по краям переводим по клавишам: человек, забывший
 переключить язык, жмёт точку там, где она в его языке, и на экране выходит «ghbdtn/»."""
+import bisect
 import functools
 import json
 import lzma
@@ -77,8 +78,8 @@ def real(word, lang):
         return False
     many, marks = data()["all " + lang]
     mark = zlib.crc32(word.encode("utf-8")) * many >> 32
-    spot = marks.searchsorted(mark)
-    return spot < len(marks) and marks[spot] == mark and odd(word, lang) < 15.5
+    spot = marks.searchsorted(marks.dtype.type(mark))           # тип как у списка, иначе numpy копирует его весь на каждый вопрос
+    return bool(spot < len(marks) and marks[spot] == mark) and odd(word, lang) < 15.5
 
 
 @functools.lru_cache(maxsize=8192)
@@ -369,6 +370,7 @@ HABIT = dict(pair.split("=") for pair in """вообщем=в общем|воб�
 девченка=девчонка|девченки=девчонки|попробывать=попробовать|попробывал=попробовал|учавствовать=участвовать|учавствую=участвую|будующий=будущий|будующем=будущем|следущий=следующий|следующе=следующее|чтото=что-то|ктото=кто-то|гдето=где-то|какойто=какой-то|почемуто=почему-то|когданибудь=когда-нибудь|чтонибудь=что-нибудь|изза=из-за|изпод=из-под
 програма=программа|програмы=программы|колличество=количество|адресс=адрес|коментарий=комментарий|коментарии=комментарии|комерческий=коммерческий|рекламма=реклама|росписание=расписание|расспродажа=распродажа|скидачный=скидочный|дизаин=дизайн|дезайн=дизайн|макит=макет|оффициальный=официальный|офицальный=официальный|паралельно=параллельно|приемущество=преимущество|симпотичный=симпатичный|сообшение=сообщение|успеть=успеть
 ещо=еще|исчо=еще|зделай=сделай|зделали=сделали|зделано=сделано|вобще=вообще|вапще=вообще|вообщим=в общем|кароче=короче|чтоли=что ли|досвидания=до свидания|досвиданья=до свиданья|будте=будьте|нужон=нужен|пришол=пришел|нашол=нашел|ушол=ушел|знаиш=знаешь|непонимаю=не понимаю|неуверен=не уверен|зарание=заранее|придёться=придется|хочеться=хочется|нравиться мне=нравится мне|симпатично=симпатично|musci=music|taht=that|hte=the|adn=and|yuo=you|сдравствуйте=здравствуйте|здраствуй=здравствуй|извеняюсь=извиняюсь|будующее=будущее|будующие=будущие|прецендент=прецедент|инцедент=инцидент|эсклюзивный=эксклюзивный|експерт=эксперт|нащет=насчет|нащёт=насчёт|помоему=по-моему|подчерк=почерк|ксожалению=к сожалению|врядле=вряд ли|серебрянный=серебряный|учереждение=учреждение|вообщемто=в общем-то|симпатишный=симпатичный|переодически=периодически|прийти=прийти
+лутше=лучше|щастье=счастье|щитать=считать|карридор=коридор|брошура=брошюра|парашут=парашют|галлерея=галерея|алюминевый=алюминиевый|аппелляция=апелляция|привелегия=привилегия|беспрецендентный=беспрецедентный|подскользнуться=поскользнуться|подскользнулся=поскользнулся|черезчур=чересчур|через-чур=чересчур|вкрадце=вкратце|вряд-ли=вряд ли|итти=идти|жолтый=желтый|чорный=черный|шопот=шепот|симетрия=симметрия|дермантин=дерматин|юристконсульт=юрисконсульт|компроментировать=компрометировать|по-этому=поэтому|изредко=изредка|досихпор=до сих пор|какрас=как раз|тоже-самое=то же самое|неочень=не очень|нетак=не так|непонял=не понял|непоняла=не поняла|несмогу=не смогу|ненадо=не надо|ненужно=не нужно|несмог=не смог|нибыло=не было|симпотично=симпатично|сонце=солнце|извесный=известный|чуство=чувство|чуствовать=чувствовать|интерестный=интересный|интерестно=интересно|проффесия=профессия|проффесиональный=профессиональный|акуратно=аккуратно|оригенал=оригинал|орегинал=оригинал|презентабильный=презентабельный|растановка=расстановка|кореспондент=корреспондент|коректировка=корректировка|трафарэт=трафарет|аранжеровка=аранжировка|анонсс=анонс|теливизор=телевизор|кампозиция=композиция|копозиция=композиция|адназначно=однозначно|definetly=definitely|wether=whether|lenght=length|heigth=height|widht=width|reciept=receipt|calback=callback
 teh=the|accomodate=accommodate|acheive=achieve|arguement=argument|calender=calendar|embarass=embarrass|existance=existence|independant=independent|neccessary=necessary|noticable=noticeable|publically=publicly|succesful=successful|succesfull=successful|tounge=tongue|truely=truly|writting=writing|begining=beginning|belive=believe|foriegn=foreign|occassion=occasion|posession=possession|refered=referred|similer=similar|recieve=receive|recieved=received|definately=definitely|seperate=separate|occured=occurred|untill=until|wich=which|becuase=because|beleive=believe|adress=address|tommorow=tomorrow|tommorrow=tomorrow|alot=a lot|goverment=government|enviroment=environment|occurence=occurrence|thier=their|freind=friend|wierd=weird|dont=don't|doesnt=doesn't|cant=can't|wont=won't|didnt=didn't|isnt=isn't|im=I'm|ive=I've""".replace("\n", "|").split("|"))
 HABIT = {a: b for a, b in HABIT.items() if a != b and "\u0301" not in a}
 
@@ -425,8 +427,35 @@ def twice(word, lang):
     return ranked[0] if ranked and (len(ranked) == 1 or table[ranked[0]] - table[ranked[1]] >= 1.5) else None
 
 
-def typo(word, kazakh=False, calm=0.0):
-    """Слово с одной опечаткой → верное. None — слово настоящее, незнакомое или вариантов несколько."""
+def dropped(low, made):
+    """Пропущена одна буква внутри или в конце: самая частая ошибка быстрой печати, верим ей охотнее."""
+    return len(made) == len(low) + 1 and made[0] == low[0]
+
+
+@functools.lru_cache(maxsize=1)
+def stems():
+    """Частые русские слова по алфавиту: по их началам редкий падеж отличается от случайного совпадения отпечатков."""
+    return sorted(w for w, z in data()["ru"].items() if z >= 2.0 and len(w) >= 6)
+
+
+def rooted(stem):
+    """Есть ли частое слово с таким началом. Список ссылается на слова словаря: памяти это почти не стоит."""
+    words = stems()
+    at = bisect.bisect_left(words, stem)
+    return len(stem) >= 5 and at < len(words) and words[at].startswith(stem)
+
+
+def rare_form(low):
+    """«билбордми» → «билбордами»: такой падеж редок и в частых словах его нет. Берём, только если вариант один."""
+    if len(low) < 7:
+        return None
+    found = {m for m in slips(low, "ru") if dropped(low, m) and real(m, "ru") and rooted(m[:-3])}
+    return found.pop() if len(found) == 1 else None
+
+
+def typo(word, kazakh=False, calm=0.0, start=False):
+    """Слово с одной опечаткой → верное. None — слово настоящее, незнакомое или вариантов несколько.
+    start — слово стоит в начале предложения: там заглавная ничего не говорит об имени."""
     core = word.strip(EDGE)
     low = core.lower()
     lang = "ru" if re.fullmatch("[а-яё]+", low) else "en" if re.fullmatch("[a-z]+", low) else ""
@@ -443,9 +472,14 @@ def typo(word, kazakh=False, calm=0.0):
             return None
         table, mine = data()[lang], ours(lang)
         ranked = sorted(((often(w, lang) - price * 1.7, w, price) for w, price in slips(low, lang).items() if w in table or len(w) > 5 and w in mine), reverse=True)[:2]
-        need = {4: 3.1, 5: 2.3, 6: 1.6}.get(len(low), 1.1) + calm + (1.2 if core != low else 0)         # с большой буквы чаще имя, чем ошибка
+        extra = calm + (1.2 if core != low and not start else 0)         # с большой буквы посреди фразы чаще имя, чем ошибка
+        need = {4: 3.1, 5: 2.3, 6: 1.6}.get(len(low), 1.1) + extra
+        if ranked and dropped(low, ranked[0][1]):
+            need = {4: 3.1, 5: 2.0, 6: 1.2}.get(len(low), .6) + extra
         if not ranked:
             made = twice(low, lang) if not doubt and not guess and core == low and not calm else None
+            if made is None and not (doubt or guess or extra) and lang == "ru":
+                made = rare_form(low)
             if made is None:
                 return None
         else:
