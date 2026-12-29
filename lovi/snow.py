@@ -12,10 +12,10 @@ from datetime import date
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient, QRegion
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QMenu, QWidget
 
-from . import pace
-from .widgets import T, corner, reduced_motion, window_shape
+from . import pace, snowman
+from .widgets import T, corner, reduced_motion, round_menu, window_shape
 
 ON = True                       # тумблер «Сезонное оформление» в настройках
 # Сезонные оформления включаются и выключаются сами: имя -> (с, по), оба дня включительно, (месяц, день).
@@ -83,6 +83,22 @@ def night() -> bool:
 def white(alpha=255) -> QColor:
     """Снег: на тёмном белый, на светлом голубоватый, иначе его не видно."""
     return QColor(245, 249, 255, alpha) if night() else QColor(146, 176, 215, alpha)
+
+
+def push_out(rect, radius, x, y, r):
+    """Круг (x, y, r) и поле ввода со скруглёнными углами. None — не касаются; иначе (x, y, nx, ny):
+    куда вытолкнуть центр и наружная нормаль."""
+    radius = min(radius, rect.width() / 2, rect.height() / 2)
+    cx = min(max(x, rect.left() + radius), rect.right() - radius)
+    cy = min(max(y, rect.top() + radius), rect.bottom() - radius)
+    dx, dy = x - cx, y - cy
+    far = math.hypot(dx, dy)
+    if far >= radius + r - .5:
+        return None
+    if far < .001:                        # оказался в самой середине: только наверх
+        return x, rect.top() - r, 0.0, -1.0
+    nx, ny = dx / far, dy / far
+    return cx + nx * (radius + r), cy + ny * (radius + r), nx, ny
 
 
 def clip_window(p, widget):
@@ -273,6 +289,11 @@ class Flight(QWidget):
         self.setAttribute(Qt.WA_NoSystemBackground)
         self.setFocusPolicy(Qt.NoFocus)
         self.held, self.balls, self.bits, self.splats = None, [], [], []
+        self.world = None               # сугроб: поле ввода (оно твёрдое) и снеговик
+        self.man = None                 # летящий снеговик
+        self.debris = []                # отлетевшие детали
+        self.carried = None             # что держим в руке помимо снежка: функция рисования
+        self.speech = None              # [реплика, сколько висит]
         self.last = time.monotonic()
         self.was = QRegion()
         self.clock = QTimer(self)
@@ -286,6 +307,7 @@ class Flight(QWidget):
 
     def clear(self):
         self.held, self.balls, self.bits, self.splats = None, [], [], []
+        self.man, self.debris, self.carried, self.speech = None, [], None, None
         self.clock.stop()
         self.hide()
 
@@ -305,16 +327,36 @@ class Flight(QWidget):
         self.refresh()
 
     def drop(self):
-        self.held = None
+        self.held, self.carried = None, None
         self.refresh()
 
-    def throw(self, at, vx, vy, r, angle, floor=None, land=None):
-        """floor(x) — высота сугроба под x в координатах окна (или None), land(x, r, скорость) — приземлился."""
+    def carry(self, area, paint):
+        """Снеговик или его деталь в руке: area — где рисуем, paint(p) — как."""
+        self.carried = area, paint
+        self.start()
+        self.refresh()
+
+    def solid(self):
+        """(прямоугольник, радиус) поля ввода в координатах окна или None."""
+        return self.world.solid() if self.world is not None else None
+
+    def say(self, text):
+        self.speech = [text, 0.0]
+        self.start()
+
+    def fling(self, man, at, vx, vy):
+        speed = math.hypot(vx, vy)
+        if speed > 3200:
+            vx, vy = vx * 3200 / speed, vy * 3200 / speed
+        self.man = {"man": man, "x": at.x(), "y": at.y(), "vx": vx, "vy": vy, "tilt": 0.0}
+        self.carried = None
+        self.start()
+
+    def throw(self, at, vx, vy, r, angle):
         speed = math.hypot(vx, vy)
         if speed > 4200:
             vx, vy = vx * 4200 / speed, vy * 4200 / speed
-        self.balls.append({"x": at.x(), "y": at.y(), "vx": vx, "vy": vy, "r": r, "a": angle,
-                           "floor": floor, "land": land, "trail": 0.0})
+        self.balls.append({"x": at.x(), "y": at.y(), "vx": vx, "vy": vy, "r": r, "a": angle, "trail": 0.0})
         self.held = None
         self.start()
 
@@ -328,9 +370,11 @@ class Flight(QWidget):
         self.start()
 
     def splat(self, wall, x, y, r, speed):
-        """Снежок разбивается о край: облачко, крошки в стороны и налипший снег, который осыпается."""
-        inward = {"left": (1, 0), "right": (-1, 0), "top": (0, 1)}[wall]
-        along = (1, 0) if wall == "top" else (0, 1)
+        """Снежок разбивается о край окна, поле или снеговика: облачко, крошки и налипший снег.
+
+        wall — "left"/"right"/"top" или наружная нормаль того, обо что ударился."""
+        inward = {"left": (1, 0), "right": (-1, 0), "top": (0, 1)}[wall] if isinstance(wall, str) else wall
+        along = (-inward[1], inward[0])
         grains = []                          # [x, y, радиус, когда оторвётся, скорость падения]
         for _ in range(int(18 + r * 2)):
             u = random.gauss(0, r * .75)
@@ -347,11 +391,17 @@ class Flight(QWidget):
 
     def step(self, gap):
         wide, high = self.width(), self.height()
+        solid = self.solid()
         for ball in list(self.balls):
             parts = max(1, int(math.hypot(ball["vx"], ball["vy"]) * gap / 8) + 1)
             for _ in range(parts):
                 if self.fly(ball, gap / parts, wide, high):
                     self.balls.remove(ball)
+                    break
+        if self.man is not None:
+            parts = max(1, int(math.hypot(self.man["vx"], self.man["vy"]) * gap / 8) + 1)
+            for _ in range(parts):
+                if self.man is None or self.fly_man(gap / parts, wide, high):
                     break
         for bit in self.bits:
             bit[5] += gap
@@ -360,14 +410,32 @@ class Flight(QWidget):
             bit[3] += self.GRAVITY * .6 * gap
             bit[0] += bit[2] * gap
             bit[1] += bit[3] * gap
+            if solid and len(bit) == 7 and push_out(*solid, bit[0], bit[1], 0):
+                bit[5] = bit[6]                        # крошки остаются на поле, а не летят сквозь него
         self.bits = [b for b in self.bits if b[5] < b[6] and b[1] < high + 10]
         for mark in self.splats:
             mark["t"] += gap
             for grain in mark["grains"]:
-                if mark["t"] > grain[3]:
+                if mark["t"] > grain[3] and grain[2]:
                     grain[4] += self.GRAVITY * .45 * gap
                     grain[1] += grain[4] * gap
+                    if solid and grain[4] > 40 and push_out(*solid, grain[0], grain[1], 0):
+                        grain[2] = 0
         self.splats = [m for m in self.splats if m["t"] < 2.0]
+        for piece in self.debris:
+            piece[2] += self.GRAVITY * .8 * gap
+            piece[0] += piece[1] * gap
+            piece[3] += piece[2] * gap
+            piece[5] += piece[1] * gap * .03
+            hit = push_out(*solid, piece[0], piece[3], 5) if solid else None
+            if hit:
+                piece[0], piece[3] = hit[0], hit[1]
+                piece[1], piece[2] = piece[1] * .6 + hit[2] * 60, -abs(piece[2]) * .35 if hit[3] < 0 else piece[2]
+        self.debris = [d for d in self.debris if d[3] < high + 40 and -40 < d[0] < wide + 40]
+        if self.speech:
+            self.speech[1] += gap
+            if self.speech[1] > 1.9:
+                self.speech = None
 
     def fly(self, ball, gap, wide, high) -> bool:
         ball["vy"] += self.GRAVITY * gap
@@ -391,14 +459,102 @@ class Flight(QWidget):
             else:
                 self.splat(wall, hit_x, hit_y, r, speed)
             return True
-        floor = ball["floor"](x) if ball["floor"] else None
-        if floor is not None and ball["vy"] > 0 and floor - 2 <= y + r <= floor + 16:
-            ball["land"](x, r, speed, ball["a"])
-            return True
+        # снеговику снежки не страшны: разбиваются об него, а он комментирует
+        for centre, big in (self.world.man_circles() if self.world is not None else ()):
+            dx, dy = x - centre.x(), y - centre.y()
+            far = math.hypot(dx, dy)
+            if far >= big + r:
+                continue
+            nx, ny = (dx / far, dy / far) if far > .001 else (0.0, -1.0)
+            if -(ball["vx"] * nx + ball["vy"] * ny) > 110:
+                self.splat((nx, ny), centre.x() + nx * big, centre.y() + ny * big, r * .8, speed)
+                self.world.man_hit()
+                return True
+            ball["x"], ball["y"] = centre.x() + nx * (big + r), centre.y() + ny * (big + r)
+            ball["vx"] += nx * 60
+        # поле ввода: сквозь него снежок не проходит ни с какой стороны
+        solid = self.solid()
+        hit = push_out(*solid, ball["x"], ball["y"], r) if solid else None
+        if hit:
+            ball["x"], ball["y"], nx, ny = hit
+            closing = ball["vx"] * nx + ball["vy"] * ny
+            if -closing > 650:
+                self.splat((nx, ny), ball["x"] - nx * r, ball["y"] - ny * r, r, speed)
+                if ny < -.7:
+                    self.world.dusted(ball["x"], r)
+                return True
+            if ny < -.7 and speed < 900:
+                self.world.landed(ball["x"], r, speed, ball["a"])
+                return True
+            if closing < 0:                                  # мягко задел бок или угол: отскочил
+                ball["vx"] = (ball["vx"] - 1.35 * closing * nx) * .8
+                ball["vy"] = (ball["vy"] - 1.35 * closing * ny) * .8
         if y - r > high - r * 2 and ball["vy"] > 0:
             self.crumbs(QPointF(x, high - 5), int(10 + r), 130, 170, (1.2, 3.6))
             return True
         return x < -80 or x > wide + 80
+
+    def fly_man(self, gap, wide, high) -> bool:
+        """Брошенный снеговик летит целиком: о стену разбивается, на поле встаёт обратно."""
+        f = self.man
+        man = f["man"]
+        f["vy"] += self.GRAVITY * gap
+        f["x"] += f["vx"] * gap
+        f["y"] += f["vy"] * gap
+        f["tilt"] += (max(-.45, min(.45, f["vx"] / 2600)) - f["tilt"]) * min(1.0, gap * 9)
+        speed = math.hypot(f["vx"], f["vy"])
+        turn_x, turn_y = -math.sin(f["tilt"]), math.cos(f["tilt"])
+        for centre, r in zip(man.centres(), man.r):
+            cx, cy = f["x"] + turn_x * centre.y(), f["y"] + turn_y * centre.y()
+            wall = "left" if cx - r <= 0 and f["vx"] < 0 else "right" if cx + r >= wide and f["vx"] > 0 else \
+                   "top" if cy - r <= 0 and f["vy"] < 0 else None
+            if not wall:
+                continue
+            if speed > 620:
+                self.smash(wall)
+                return True
+            if wall == "top":
+                f["vy"] = abs(f["vy"]) * .3
+            else:
+                f["vx"] = -f["vx"] * .4
+        r = man.r[0]
+        solid = self.solid()
+        hit = push_out(*solid, f["x"], f["y"] - r * .9, r * .9) if solid else None
+        if hit:
+            x, y, nx, ny = hit
+            f["x"], f["y"] = x, y + r * .9
+            if ny < -.7 and f["vy"] >= 0:
+                self.man = None
+                self.world.man_landed(man, f["x"], f["vy"])
+                return True
+            closing = f["vx"] * nx + f["vy"] * ny
+            if closing < 0:
+                f["vx"], f["vy"] = (f["vx"] - 1.3 * closing * nx) * .7, (f["vy"] - 1.3 * closing * ny) * .7
+        if f["y"] > high + 2:                              # пролетел мимо поля до самого низа
+            self.smash("bottom")
+            return True
+        return False
+
+    def smash(self, wall):
+        """Снеговик разлетелся: три шара в брызги, детали в стороны."""
+        f, self.man = self.man, None
+        man, wide, high = f["man"], self.width(), self.height()
+        inward = {"left": (1, 0), "right": (-1, 0), "top": (0, 1), "bottom": (0, -1)}[wall]
+        speed = max(1200.0, math.hypot(f["vx"], f["vy"]))
+        for centre, r in zip(man.centres(), man.r):
+            x, y = f["x"], f["y"] + centre.y()
+            if wall in ("left", "right"):
+                x, y = 0 if wall == "left" else wide, min(max(y, r * 2), high - r * 2)
+            else:
+                x, y = min(max(x + centre.y() * .3, r), wide - r), 0 if wall == "top" else high
+            self.splat(inward, x, y, r, speed)
+        for part in man.parts:
+            self.debris.append([min(max(f["x"], 30), wide - 30), inward[0] * random.uniform(90, 320) + random.uniform(-90, 90),
+                                random.uniform(-420, -120) if wall != "top" else random.uniform(40, 200),
+                                min(max(f["y"] - random.uniform(10, 70), 20), high - 30), part["kind"],
+                                random.uniform(0, 6), man.r[2]])
+        if self.world is not None:
+            self.world.man_gone()
 
     def tick(self):
         now = time.monotonic()
@@ -409,7 +565,8 @@ class Flight(QWidget):
             self.setGeometry(self.parentWidget().rect())
         self.step(gap)
         self.refresh()
-        if not (self.held or self.balls or self.bits or self.splats):
+        if not (self.held or self.balls or self.bits or self.splats or self.man or self.debris
+                or self.carried or self.speech):
             self.clock.stop()
             self.hide()
 
@@ -423,6 +580,16 @@ class Flight(QWidget):
             area += QRect(int(ball["x"] - r), int(ball["y"] - r), int(r * 2), int(r * 2))
         for x, y, _, _, size, *_ in self.bits:
             area += QRect(int(x - size - 1), int(y - size - 1), int(size * 2 + 3), int(size * 2 + 3))
+        if self.carried:
+            area += self.carried[0]
+        if self.man:
+            tall = int(self.man["man"].height() + 50)
+            area += QRect(int(self.man["x"]) - tall, int(self.man["y"]) - tall, tall * 2, tall * 2)
+        for piece in self.debris:
+            area += QRect(int(piece[0]) - 36, int(piece[3]) - 36, 72, 72)
+        head = self.world.man_top() if self.speech and self.world is not None else None
+        if head is not None:
+            area += QRect(int(head.x()) - 110, int(head.y()) - 56, 230, 68)
         for mark in self.splats:
             reach = int(mark["r"] * 4 + 12)
             xs = [g[0] for g in mark["grains"]] + [mark["x"] - reach, mark["x"] + reach]
@@ -442,12 +609,35 @@ class Flight(QWidget):
         for mark in self.splats:
             self.draw_splat(p, mark)
         p.setOpacity(1.0)
-        for x, y, _, _, size, age, life in self.bits:
+        for x, y, _, _, size, age, life, *_ in self.bits:
             p.setPen(Qt.NoPen)
             p.setBrush(white(int(235 * max(0.0, 1 - (max(0.0, age) / life) ** 2))))
             p.drawEllipse(QPointF(x, y), size, size)
         for ball in self.balls:
             draw_ball(p, ball["x"], ball["y"], ball["r"], ball["a"])
+        if self.man:
+            snowman.draw(p, self.man["man"], QPointF(self.man["x"], self.man["y"]), night(), tilt=self.man["tilt"])
+        for x, _, _, y, kind, angle, head in self.debris:
+            p.save()
+            p.translate(x, y)
+            p.rotate(math.degrees(angle))
+            if kind == "bucket":
+                snowman.bucket(p, QPointF(0, head * .5), head, 0.0)
+            elif kind == "carrot":
+                snowman.carrot(p, QPointF(-snowman.CARROT / 2, 0), 0.0)
+            else:
+                snowman.stick(p, QPointF(-snowman.STICK / 2, 0), 0.0)
+            p.restore()
+        if self.carried:
+            p.save()
+            self.carried[1](p)
+            p.restore()
+        head = self.world.man_top() if self.speech and self.world is not None else None
+        if head is not None:
+            text, age = self.speech
+            p.setOpacity(1.0 if age < 1.55 else max(0.0, 1 - (age - 1.55) / .35))
+            snowman.bubble(p, head, text, age / .9, self.rect())
+            p.setOpacity(1.0)
         if self.held:
             at, r, angle = self.held
             draw_ball(p, at.x(), at.y(), r, angle)
@@ -474,7 +664,7 @@ class Flight(QWidget):
 COLS = 220            # столбиков в сугробе при любой ширине поля: растянули окно, а рисунок тот же
 DEEP = 15.0           # выше этого не растёт
 END = .3              # доля радиуса угла: дальше по скруглению снег не спускается
-HEAD = 44             # запас над полем внутри виджета: под сугроб и лежащие снежки
+HEAD = 150            # запас над полем внутри виджета: под сугроб, лежащие снежки и снеговика
 BALL_MIN, BALL_MAX = 5.0, 18.0
 THROW = 380.0         # быстрее этого отпустил — бросил
 
@@ -502,6 +692,20 @@ class Drift(QWidget):
         self.masked = QRegion()
         self.fitted = 0              # под какую ширину посчитаны пределы высоты
         self.shed = None             # снег, свалившийся при сворачивании окна: вернётся, когда развернут
+        self.tower, self.tower_at = [], 0.5     # шары друг на друге [r, угол] и где стоят (доля ширины)
+        self.man = snowman.load()    # снеговик стоит, пока его не уберут или не разобьют
+        self.away = None             # снеговик в руке или в полёте
+        self.grab_what = None        # что тянем кроме снежка: "man" или деталь
+        self.grab_off = QPointF()
+        self.carry_at = QPointF()
+        self.drops = {}              # что сейчас падает на место: ключ -> [высота, скорость]
+        self.squash = 0.0            # приземлился: сколько ещё пружинит
+        self.wobble_t = 0.0
+        self.blink_at = time.monotonic() + 3
+        self.spoken = None
+        self.anim = QTimer(self)
+        pace.steady(self.anim)
+        self.anim.timeout.connect(self.animate)
         self.clock = QTimer(self)
         self.clock.timeout.connect(self.tick)
         self.grown = time.monotonic()
@@ -556,7 +760,7 @@ class Drift(QWidget):
         wide = self.dock.width()
         if wide == self.fitted:
             return
-        if self.fitted:                  # лежащие снежки едут вместе с краем поля
+        if self.fitted:                  # лежащие снежки едут вместе с краем поля (снеговик и башня и так в долях)
             for ball in self.resting:
                 ball[0] *= wide / self.fitted
         self.fitted, self.limit = wide, self.shape(wide)
@@ -605,6 +809,18 @@ class Drift(QWidget):
         for x, r, _ in self.resting:
             y = HEAD + self.base(x) - r
             region += QRegion(QRect(int(x - r - 3), int(y - r - 3), int(r * 2 + 6), int(r * 2 + 8)), QRegion.Ellipse)
+        for x, y, r, _ in self.tower_spots():
+            region += QRegion(QRect(int(x - r - 3), int(y - r - 3), int(r * 2 + 6), int(r * 2 + 8)), QRegion.Ellipse)
+        if self.man is not None:
+            ground, high = self.ground(), self.drops.get("man", [0])[0]
+            r, tall = self.man.r[0], self.man.height()
+            region += QRect(int(ground.x() - r - 34), int(ground.y() - tall - high - 30), int(r * 2 + 68),
+                            int(tall + high + 40))
+            for part in self.man.parts:
+                if part["on"] is None:
+                    x = part["at"] * self.width()
+                    up = self.drops.get(id(part), [0])[0]
+                    region += QRect(int(x - 22), int(self.surface(x) - 30 - up), 44, int(38 + up))
         if region.isEmpty():
             region = QRegion(-4, -4, 1, 1)     # пустая маска у Qt значит «без маски»
         if region != self.masked:
@@ -614,6 +830,101 @@ class Drift(QWidget):
     def changed(self):
         self.remask()
         self.update()
+
+    # --- твёрдое поле и снеговик ------------------------------------------------------------
+    def solid(self):
+        if not self.isVisible():
+            return None
+        at = self.dock.mapTo(self.window(), QPoint(0, 0))
+        return QRectF(at.x(), at.y(), self.dock.width(), self.dock.height()), self.radius()
+
+    def ground(self):
+        """Точка под нижним шаром снеговика в координатах виджета."""
+        r = self.man.r[0]
+        x = min(max(self.man.at * self.width(), r + 8), self.width() - r - 8)
+        return QPointF(x, HEAD + self.base(x) - 2)
+
+    def tower_spots(self):
+        """[(x, y, r, угол)] шаров, поставленных друг на друга, снизу вверх."""
+        spots, x = [], self.tower_at * self.width()
+        y = HEAD + self.base(x) + 1
+        for r, angle in self.tower:
+            y -= r
+            spots.append((x, y, r, angle))
+            y -= r * .72
+        return spots
+
+    def man_circles(self):
+        if self.man is None or not self.isVisible():
+            return []
+        foot = self.origin() + self.ground()
+        return [(foot + c, r) for c, r in zip(self.man.centres(), self.man.r)]
+
+    def man_top(self):
+        if self.man is None or not self.isVisible():
+            return None
+        return self.origin() + self.ground() - QPointF(0, self.man.height() + 12)
+
+    def man_hit(self):
+        self.spoken = random.choice([t for t in snowman.PHRASES if t != self.spoken])
+        self.flight().say(self.spoken)
+        self.wobble_t = .5
+        self.anim.start()
+
+    def build_man(self):
+        """Третий шар на месте: снеговик готов, рядом появляются ведро, морковка и ветки."""
+        self.man = snowman.Man.build([r for r, _ in self.tower], self.tower_at)
+        self.tower = []
+        self.man.offer(self.width())
+        for k, part in enumerate(self.man.parts):
+            self.drops[id(part)] = [46.0 + k * 22, 0.0]
+        self.squash = .35
+        self.anim.start()
+        self.save()
+
+    def save(self):
+        snowman.save(self.man or self.away)
+
+    def man_landed(self, man, x, speed):
+        self.man, self.away = man, None
+        r = man.r[0] + 8
+        man.at = min(max(x - self.origin().x(), r), self.width() - r) / max(1, self.width())
+        self.squash = min(.6, .2 + speed / 2400)
+        self.save()
+        self.anim.start()
+        self.changed()
+
+    def man_gone(self):
+        self.man = self.away = None
+        self.drops.clear()
+        self.save()
+        self.changed()
+
+    def remove_man(self):
+        """«Убрать» из меню: осыпается в сугроб."""
+        if self.man is None:
+            return
+        ground = self.ground()
+        for c, r in zip(self.man.centres(), self.man.r):
+            self.flight().crumbs(self.origin() + ground + c, int(r), 90, 90, (1.4, 4.0))
+        self.add(ground.x(), 8.0, int(self.man.r[0] // 3) + 3)
+        self.man_gone()
+
+    def animate(self):
+        """60 кадров, пока что-то падает, пружинит или качается."""
+        gap = .016
+        for key, drop in list(self.drops.items()):
+            drop[1] += 1500 * gap
+            drop[0] -= drop[1] * gap
+            if drop[0] <= 0:
+                if key == "man":
+                    self.squash = min(.6, .2 + drop[1] / 2400)
+                del self.drops[key]
+        self.squash = max(0.0, self.squash - gap * 1.6)
+        self.wobble_t = max(0.0, self.wobble_t - gap)
+        if not (self.drops or self.squash or self.wobble_t):
+            self.anim.stop()
+        self.changed()
 
     # --- рост ----------------------------------------------------------------------------
     def add(self, x, amount, spread=4):
@@ -648,6 +959,10 @@ class Drift(QWidget):
             return
         self.clock.setInterval(100)
         now = time.monotonic()
+        if self.man is not None and now > self.blink_at:      # изредка моргает
+            if now > self.blink_at + .14:
+                self.blink_at = now + random.uniform(2.5, 6)
+            self.update()
         if now - self.grown < .5 or self.window().isMinimized():
             return
         self.grown = now
@@ -662,7 +977,7 @@ class Drift(QWidget):
 
     # --- окно свернули ------------------------------------------------------------------
     def slide_off(self):
-        """Сугроб и лежащие снежки срываются с поля и падают: сначала у краёв, потом к середине."""
+        """Сугроб срывается с поля и падает: сначала у краёв, потом к середине. Шары и снеговик остаются."""
         flight, origin, wide = self.flight(), self.origin(), self.width()
         span = self.span()
         x = END * self.radius() + 4
@@ -675,12 +990,11 @@ class Drift(QWidget):
                 for _ in range(2):
                     flight.bits.append([origin.x() + x + random.uniform(-4, 4), top + random.uniform(-2, 2),
                                         side * 90 + random.uniform(-20, 20), random.uniform(40, 140),
-                                        max(1.8, h * random.uniform(.35, .65)), -delay, random.uniform(.8, 1.1)])
+                                        max(1.8, h * random.uniform(.35, .65)), -delay, random.uniform(.8, 1.1),
+                                        "over"])          # эти сыплются за край, поверх поля
             x += 6
-        for bx, r, angle in self.resting:
-            flight.throw(origin + QPointF(bx, HEAD + self.base(bx) - r), (bx - wide / 2) * .8, -60, r, angle)
-        self.shed = {"heights": self.heights, "resting": self.resting, "since": time.monotonic(), "back": None}
-        self.heights, self.resting, self.ball = [0.0] * COLS, [], None
+        self.shed = {"heights": self.heights, "since": time.monotonic(), "back": None}
+        self.heights, self.ball = [0.0] * COLS, None
         flight.start()
         self.changed()
         self.clock.setInterval(100)
@@ -696,7 +1010,7 @@ class Drift(QWidget):
         share = smooth((now - shed["back"]) / 1.1)
         self.heights = [h * share for h in shed["heights"]]
         if share >= 1:
-            self.resting, self.shed = shed["resting"] + self.resting, None
+            self.shed = None
             self.clock.setInterval(100)
         self.changed()
 
@@ -756,16 +1070,40 @@ class Drift(QWidget):
             p.setBrush(QColor(0, 0, 0, 40))
             p.drawEllipse(QPointF(x, y + r), r * .9, 2.5)
             draw_ball(p, x, y, r, angle)
+        for x, y, r, angle in self.tower_spots():
+            draw_ball(p, x, y, r, angle)
+        if self.man is None:
+            return
+        ground, now = self.ground(), time.monotonic()
+        for part in self.man.parts:
+            if part["on"] is None:
+                x = part["at"] * self.width()
+                snowman.loose(p, part["kind"], x, self.surface(x) - self.drops.get(id(part), [0])[0], self.man.r[2])
+        high = self.drops.get("man", [0])[0]
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(0, 0, 0, 45))
+        p.drawEllipse(QPointF(ground.x(), ground.y() + 1), self.man.r[0] * .95, 3.0)
+        sway = math.sin(self.wobble_t * 30) * self.wobble_t * .14
+        spring = 1 - math.sin(self.squash * 14) * self.squash * .28
+        snowman.draw(p, self.man, ground - QPointF(0, high), night(), blink=self.blink_at < now < self.blink_at + .14,
+                     tilt=sway, squash=spring)
 
     def hideEvent(self, event):
         if self.ball is not None:          # ушли со страницы со снежком в руке
             self.ball, self.trail = None, []
             self.flight().drop()
+        if self.grab_what is not None:
+            self.put_back()
+        if self.away is not None:          # летел, а страницу сменили: снеговик не пропадает
+            self.man, self.away = self.away, None
+            self.flight().man = None
         super().hideEvent(event)
 
     # --- мышь -------------------------------------------------------------------------
     def flight(self) -> Flight:
-        return Flight.of(self.window())
+        layer = Flight.of(self.window())
+        layer.world = self
+        return layer
 
     def origin(self) -> QPointF:
         return QPointF(self.mapTo(self.window(), QPoint(0, 0)))
@@ -776,12 +1114,47 @@ class Drift(QWidget):
                 return index
         return None
 
+    def man_part(self, point):
+        """Что у снеговика под точкой: деталь (лежащая или воткнутая), "man" или None."""
+        if self.man is None:
+            return None
+        for part in self.man.parts:
+            if part["on"] is None:
+                x = part["at"] * self.width()
+                if abs(point.x() - x) <= 16 and -28 <= point.y() - self.surface(x) <= 6:
+                    return part
+        local = point - self.ground()
+        part = self.man.part_at(local)
+        if part is not None:
+            return part
+        return "man" if self.man.ball_at(local) is not None else None
+
+    def tower_at_point(self, point):
+        return any(math.hypot(point.x() - x, point.y() - y) <= r + 4 for x, y, r, _ in self.tower_spots())
+
+    def contextMenuEvent(self, event):
+        if self.man_part(QPointF(event.pos())) is None:
+            return event.ignore()
+        menu = round_menu(QMenu(self))
+        menu.addAction("Убрать снеговика", self.remove_man)
+        menu.popup(event.globalPos())
+
     def mousePressEvent(self, event):
         point = event.position()
         if event.button() != Qt.LeftButton:
             return event.ignore()
+        what = self.man_part(point)
+        if what is not None:
+            return self.grab_man(what, event)
         index = self.resting_at(point)
-        if index is not None:
+        if self.tower_at_point(point):               # из башни берётся только верхний
+            x = self.tower_at * self.width()
+            r, angle = self.tower.pop()
+            if len(self.tower) == 1:
+                self.resting.append([x, self.tower[0][0], self.tower[0][1]])
+                self.tower = []
+            self.ball = [r, angle, False]
+        elif index is not None:
             x, r, angle = self.resting.pop(index)
             self.ball = [r, angle, False]
         elif self.depth(point.x()) > .8:
@@ -794,7 +1167,118 @@ class Drift(QWidget):
         self.changed()
         event.accept()
 
+    # --- снеговик и его детали в руке --------------------------------------------------
+    def grab_man(self, what, event):
+        point = event.position()
+        if what == "man":
+            self.grab_what, self.away = "man", self.man
+            self.grab_off = self.ground() - point
+            self.man = None
+        else:
+            self.grab_what = what
+            self.grab_home = dict(what)
+            self.man.parts.remove(what)
+        self.carry_at = event.scenePosition() + (self.grab_off if what == "man" else QPointF())
+        self.trail = [(time.monotonic(), event.scenePosition())]
+        self.setCursor(Qt.ClosedHandCursor)
+        self.drag_man(event.scenePosition())
+        self.changed()
+        event.accept()
+
+    def keep_out(self, was, goal, r):
+        """Ведём круг из was в goal, обтекая поле ввода: внутрь и сквозь него не попасть."""
+        solid = self.solid()
+        if not solid:
+            return goal
+        steps = max(1, int(math.hypot(goal.x() - was.x(), goal.y() - was.y()) / max(4.0, r)) + 1)
+        x, y = was.x(), was.y()
+        dx, dy = (goal.x() - x) / steps, (goal.y() - y) / steps
+        for _ in range(steps):                  # равными шагами: упёрся — скользит вдоль, не перепрыгивает
+            x, y = x + dx, y + dy
+            hit = push_out(*solid, x, y, r)
+            if hit:
+                x, y = hit[0], hit[1]
+        return QPointF(x, y)
+
+    def drag_man(self, scene):
+        now = time.monotonic()
+        self.trail.append((now, scene))
+        self.trail = [s for s in self.trail if now - s[0] < .11]
+        window, flight = self.window(), self.flight()
+        if self.grab_what == "man":
+            man = self.away
+            r, tall = man.r[0], man.height()
+            goal = scene + self.grab_off
+            goal = QPointF(min(max(goal.x(), r), window.width() - r), min(max(goal.y(), tall), window.height() - 2))
+            lift = QPointF(0, r * .9)
+            self.carry_at = self.keep_out(self.carry_at - lift, goal - lift, r * .9) + lift
+            tilt = max(-.3, min(.3, self.velocity()[0] / 3000))
+            at, dark = QPointF(self.carry_at), night()
+            area = QRect(int(at.x() - tall), int(at.y() - tall - 30), int(tall * 2), int(tall + 70))
+            flight.carry(area, lambda p: snowman.draw(p, man, at, dark, tilt=tilt))
+        else:
+            part = self.grab_what
+            self.carry_at = self.keep_out(self.carry_at, scene, 5)
+            at, head = QPointF(self.carry_at), (self.man or self.away).r[2]
+            area = QRect(int(at.x() - 40), int(at.y() - 40), 80, 80)
+
+            def paint(p):
+                if part["kind"] == "bucket":
+                    snowman.bucket(p, at + QPointF(0, head * .5), head, 0.0)
+                elif part["kind"] == "carrot":
+                    snowman.carrot(p, at - QPointF(snowman.CARROT / 2, 0), part["angle"] if part["on"] is not None else 0.0)
+                else:
+                    snowman.stick(p, at - QPointF(snowman.STICK / 2, 0), 0.0)
+            flight.carry(area, paint)
+
+    def put_back(self):
+        """Ушли со страницы, не отпустив: всё возвращается, как стояло."""
+        if self.grab_what == "man":
+            self.man, self.away = self.away, None
+        elif self.grab_what is not None and self.man is not None:
+            self.man.parts.append(self.grab_home)
+        self.grab_what, self.trail = None, []
+        self.flight().drop()
+
+    def drop_man(self, event):
+        what, vx, vy = self.grab_what, *self.velocity()
+        flight = self.flight()
+        self.grab_what, self.trail = None, []
+        self.setCursor(Qt.OpenHandCursor)
+        flight.drop()
+        at = self.carry_at - self.origin()
+        if what == "man":
+            man = self.away
+            if math.hypot(vx, vy) > 650:                 # швырнули: летит целиком
+                flight.fling(man, self.carry_at, vx, vy)
+                self.changed()
+                return
+            self.man, self.away = man, None
+            x = min(max(at.x(), man.r[0] + 8), self.width() - man.r[0] - 8)
+            man.at = x / self.width()
+            above = self.ground().y() - at.y()
+            if above > 1:
+                self.drops["man"] = [above, 0.0]
+            else:
+                self.squash = .2
+        else:
+            man = self.man
+            if man is None:
+                return
+            if not man.attach(what, at - self.ground()):
+                x = min(max(at.x(), 24), self.width() - 24)
+                what.update(on=None, at=x / self.width(), angle=0.0)
+                above = self.surface(x) - at.y()
+                if above > 1:
+                    self.drops[id(what)] = [above, 0.0]
+            man.parts.append(what)
+        self.anim.start()
+        self.save()
+        self.changed()
+
     def mouseMoveEvent(self, event):
+        if self.grab_what is not None:
+            return self.drag_man(event.scenePosition())
         if self.ball is not None:
             self.drag(event.scenePosition())
             return
@@ -832,11 +1316,15 @@ class Drift(QWidget):
         local = scene - self.origin()
         r, angle, rolling = self.ball
         x = local.x()
-        near = 6 < x < self.width() - 6 and -46 < local.y() - self.surface(x) < 26
-        rolling = near
+        snap = self.stack_spot(local, r)
+        rolling = snap is None and 6 < x < self.width() - 6 and -46 < local.y() - self.surface(x) < 26
         dx = scene.x() - previous.x()
         angle += dx / max(5, r)
         if rolling:
+            if self.man is not None:                  # сквозь снеговика не катится
+                edge, mid_x = self.man.r[0] + r - 2, self.ground().x()
+                if abs(x - mid_x) < edge:
+                    x = mid_x - edge if previous.x() - self.origin().x() < mid_x else mid_x + edge
             eaten = 0.0
             reach = max(1, int(r * .8 // self.span()))
             mid = int(x // self.span())
@@ -850,11 +1338,40 @@ class Drift(QWidget):
             if eaten > 20:
                 self.flight().crumbs(at + QPointF(0, r - 3), 1, 40, 45)
         else:
-            window = self.window()
-            at = QPointF(min(max(scene.x(), r), window.width() - r), min(max(scene.y(), r), window.height() - r))
+            window, flight = self.window(), self.flight()
+            goal = QPointF(min(max(scene.x(), r), window.width() - r), min(max(scene.y(), r), window.height() - r))
+            if snap is not None:
+                goal = self.origin() + snap                # примагнитился: отпусти, и встанет сверху
+            was = flight.held[0] if flight.held else self.origin() + QPointF(x, HEAD + self.base(x) - r)
+            at = self.keep_out(was, goal, r)
         self.ball = [r, angle, rolling]
         self.flight().hold(at, r, angle)
         self.changed()
+
+    def stack_spot(self, point, r):
+        """Куда встанет шар, если отпустить его здесь (на другом шаре), или None."""
+        if self.man is not None or self.away is not None:
+            return None                              # второго снеговика не бывает
+        tops = [(x, HEAD + self.base(x) - br + 1, br) for x, br, _ in self.resting]
+        spots = self.tower_spots()
+        if spots and len(self.tower) < 3:
+            tops.append(spots[-1][:3])
+        for x, y, br in tops:
+            if abs(point.x() - x) < (r + br) * .8 and y - br - r * 2 - 26 < point.y() < y - br * .45:
+                return QPointF(x, y - br * .72 - r)
+        return None
+
+    def put_on(self, spot, r, angle):
+        """Поставить шар на другой: собираем башню, на третьем — снеговик."""
+        if not self.tower:
+            index = min(range(len(self.resting)), key=lambda i: abs(self.resting[i][0] - spot.x()))
+            x, br, ba = self.resting.pop(index)
+            self.tower, self.tower_at = [[br, ba]], x / self.width()
+        self.tower.append([r, angle])
+        if len(self.tower) >= 3:
+            self.build_man()
+        else:
+            self.squash = .2
 
     def velocity(self):
         now = time.monotonic()
@@ -865,7 +1382,11 @@ class Drift(QWidget):
         return (b.x() - a.x()) / span, (b.y() - a.y()) / span
 
     def mouseReleaseEvent(self, event):
-        if self.ball is None or event.button() != Qt.LeftButton:
+        if event.button() != Qt.LeftButton:
+            return
+        if self.grab_what is not None:
+            return self.drop_man(event)
+        if self.ball is None:
             return
         r, angle, rolling = self.ball
         vx, vy = self.velocity()
@@ -875,25 +1396,26 @@ class Drift(QWidget):
         at = QPointF(flight.held[0]) if flight.held else event.scenePosition()
         fast = math.hypot(vx, vy) > THROW
         local = at - self.origin()
-        if r < 7.5 and not (fast and abs(vy) > abs(vx) * .5):      # комочек не успел скататься
+        spot = self.stack_spot(event.position(), r)
+        if spot is not None and r >= 7.5 and math.hypot(vx, vy) < THROW * 1.6:
+            flight.drop()
+            self.put_on(spot, r, angle)
+        elif r < 7.5 and not (fast and abs(vy) > abs(vx) * .5):      # комочек не успел скататься
             flight.drop()
             self.add(local.x(), 3.0)
         elif fast and not (rolling and vy > -180):                 # просто катал по полю — не бросок
-            flight.throw(at, vx * 1.15, vy * 1.15, r, angle, self.floor, self.landed)
+            flight.throw(at, vx * 1.15, vy * 1.15, r, angle)
         elif rolling:
             flight.drop()
             self.rest(local.x(), r, angle)
         else:
-            flight.throw(at, vx * .5, vy * .5, r, angle, self.floor, self.landed)
+            flight.throw(at, vx * .5, vy * .5, r, angle)
         self.changed()
 
-    def floor(self, x):
-        """Где у брошенного снежка «пол» над полем ввода (координаты окна)."""
-        if not self.isVisible():
-            return None
-        origin = self.origin()
-        local = x - origin.x()
-        return origin.y() + self.surface(local) if 8 < local < self.width() - 8 else None
+    def dusted(self, x, r):
+        """Разбился о поле: снег возвращается в сугроб."""
+        self.add(x - self.origin().x(), r * .5, int(r // 2) + 2)
+        self.changed()
 
     def landed(self, x, r, speed, angle):
         local = x - self.origin().x()
@@ -907,6 +1429,10 @@ class Drift(QWidget):
 
     def rest(self, x, r, angle):
         x = min(max(x, r + 10), self.width() - r - 10)
+        if self.man is not None:                      # на месте снеговика не ложится: рядом
+            edge, mid = self.man.r[0] + r + 2, self.ground().x()
+            if abs(x - mid) < edge:
+                x = mid - edge if (x < mid and mid - edge > r + 10) or mid + edge > self.width() - r - 10 else mid + edge
         self.resting.append([x, r, angle])
         while len(self.resting) > 3:            # старый тает обратно в сугроб
             old_x, old_r, _ = self.resting.pop(0)
