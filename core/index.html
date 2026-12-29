@@ -147,6 +147,21 @@ h3{display:flex;align-items:center;gap:9px}
 .sw{display:block;pointer-events:none}.center .sw{width:190px;height:190px;margin-bottom:-14px}
 .ai{display:flex;flex-wrap:wrap;align-items:center;gap:22px;background:linear-gradient(110deg,#1E1512,#151518 55%)}.ai .sw{width:150px;height:150px}.ai h3{font:700 22px/1.3 Geologica,sans-serif}.ai p{color:var(--mute)}.ai .nums{display:flex;gap:34px;margin-left:auto}.ai .nums b{display:block;font:700 32px/1.2 Geologica,sans-serif}.ai .nums span{color:var(--mute);font-size:12.5px}
 @media(max-width:600px){.ai{justify-content:center;text-align:center}.ai .nums{margin:0}}
+.people{grid-column:span 12;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(360px,100%),1fr));gap:14px;align-items:start}
+.man{background:var(--tile);border:1px solid var(--line);border-radius:24px;padding:20px;display:grid;gap:14px;animation:in .5s var(--ease) both;min-width:0}
+.man .top{display:flex;align-items:center;gap:13px;min-width:0}.man .top div{min-width:0}.man .top b{display:block;font:700 17px Geologica,sans-serif;overflow:hidden;text-overflow:ellipsis}.man .top small{color:var(--mute);overflow-wrap:anywhere}
+.ava{width:46px;height:46px;flex:none;border-radius:50%;display:grid;place-items:center;font:700 19px Geologica,sans-serif;color:#14100E;background:linear-gradient(135deg,var(--a2),var(--a))}
+.chips{display:flex;flex-wrap:wrap;gap:6px}.chip{font-size:12px;padding:3px 10px;border-radius:999px;background:var(--tile3);color:var(--mute)}.chip.ok{background:rgba(52,211,153,.12);color:var(--green)}.chip.warn{background:rgba(251,113,133,.12);color:var(--bad)}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}.fact span{display:block;color:var(--dim);font-size:11.5px}.fact b{font-weight:600;font-variant-numeric:tabular-nums}
+.devs{display:grid;gap:8px}.dev{display:flex;align-items:center;gap:11px;background:var(--tile2);border-radius:16px;padding:10px 12px}.dev div{min-width:0;flex:1}.dev b{display:block;font-weight:600}.dev small{color:var(--dim);font-size:12px}.dev em{font-style:normal;color:var(--mute);font-size:12px;white-space:nowrap}
+.ins{display:grid;gap:8px;margin-top:12px}.one{border:1px solid var(--line);border-radius:18px;min-width:0}.one.on{border-color:var(--line2);background:var(--tile2)}
+.one>button{display:grid;grid-template-columns:90px minmax(0,1.6fr) repeat(3,minmax(0,1fr)) 20px;gap:12px;align-items:center;width:100%;text-align:left;padding:13px 16px;font-size:13px}
+.one>button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.one>button em{font-style:normal;color:var(--a);font-weight:700;text-align:right}
+.more{display:grid;gap:14px;padding:6px 16px 18px;animation:in .35s var(--ease) both}h4{font-size:13px;font-weight:700;margin-bottom:8px}
+.strip{display:grid;grid-template-columns:repeat(30,minmax(0,1fr));gap:3px}.strip i{height:26px;border-radius:4px;background:var(--tile3)}.strip i.on{background:var(--a)}
+.trio{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px}.chart.hours.mini{height:110px}
+@media(min-width:1100px){.view>.kpis.four{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:860px){.one>button{grid-template-columns:80px minmax(0,1fr) 20px}.one>button span:nth-of-type(n+2){display:none}.trio{grid-template-columns:minmax(0,1fr)}.strip{gap:2px}}
 </style></head><body>
 
 <section class="center" id="gate" hidden>
@@ -263,13 +278,15 @@ var VIEWS_IN={
 };
 
 /* ---------- панель ---------- */
-var RANGES=[[7,'7 дней'],[30,'30 дней'],[90,'90 дней'],[365,'Год']],TABS=[['main','Обзор'],['fn','Функции'],['sys','Системы и версии'],['users','Установки'],['rel','Релизы']];
+var RANGES=[[7,'7 дней'],[30,'30 дней'],[90,'90 дней'],[365,'Год']],TABS=[['main','Обзор'],['fn','Функции'],['people','Пользователи'],['users','Установки'],['sys','Системы и версии'],['rel','Релизы']];
+var PEOPLE=null,open1='';
 var days=+store('localStorage','lovicore.days')||30,tab='main',metric='active',S=null,REL=null,seq=0;
 var METRICS=[['active','Активные'],['new','Новые'],['launches','Запуски'],['downloads','Скачивания'],['converts','Конвертации'],['compresses','Сжатия'],['tools','Инструменты']];
 var GROUPS=[['download','Загрузчик'],['convert','Конвертер'],['compress','Компрессор'],['tool','Инструменты'],['phone','Мост с телефоном'],['after','Что сделать после'],['clip','Ссылка из буфера'],['shot','Скриншот из буфера'],['section','Открытые разделы'],['source','Площадки'],['app','Программа']];
 var NAMES={'launch':'Запуски программы','download.done':'Успешно скачано','download.fail':'Не скачалось','download.video':'Видео','download.audio':'Звук','download.cover':'Обложки','download.photo':'Фото','download.fragment':'Фрагменты','download.playlist':'Плейлисты и каналы','download.profile':'Разделы профилей','download.subs':'Субтитры','download.done':'Скачано успешно','download.fail':'Ошибки загрузки',
 'convert.image':'Фото','convert.video':'Видео','convert.audio':'Звук','convert.pdf':'PDF из фото','convert.fail':'Ошибки','compress.pdf':'PDF','compress.image':'Фото','compress.video':'Видео','compress.audio':'Звук','compress.fail':'Ошибки',
 'tool.bg':'Удалить фон','tool.photo':'Фоторедактор','tool.voice':'Удалить голос: быстро','tool.voice_studio':'Удалить голос: студия','phone.sent':'Файлы на телефон','phone.received':'Файлы с телефона','tool.trim_video':'Быстрая обрезка','tool.analysis':'Анализ звука','tool.trim_audio':'Обрезать звук','tool.pdf_split':'Разделить PDF','tool.pdf_merge':'Соединить PDF','tool.pdf_pages':'Порядок страниц','tool.qr':'QR-коды','tool.fail':'Ошибки','tool.upscale':'Увеличить фото','tool.vector':'Растр в вектор','tool.eraser':'Стереть объект','tool.record':'Запись экрана','tool.view_photo':'LOVI Фото','tool.view_player':'LOVI Плеер','tool.view_pdf':'LOVI PDF','tool.view_cdr':'LOVI CDR','tool.view_archive':'LOVI Архив','tool.view_torrent':'LOVI Торрент','tool.llm':'LOVI AI','tool.words':'Слова из песни','tool.webcam':'LOVI Камера','tool.dictate':'Диктовка везде','tool.metro':'Метроном','tool.tuner':'Тюнер','tool.notes':'Нотный редактор','tool.editor':'Видеоредактор','tool.analysis.novocal':'Убрать вокал','tool.touchpad':'LOVI TouchPad','tool.disk':'LOVI Память',
+'tool.hotkey':'HotKey','tool.qwerty':'QWERTY','tool.clicker':'Clicker','tool.widget':'Widget','tool.dock':'Dock','tool.scanner':'Сканер','tool.timer':'Таймер','tool.genfill':'Дорисовать','tool.fill':'Дорисовать: заливка','tool.expand':'Расширить кадр','tool.concat':'LOVI Cut','tool.wordcraft':'LOVI Word','tool.pdfcraft':'Правка PDF','tool.neuro':'Нейроинструменты','tool.notes.scan':'Сканер нот','tool.notes.compose':'Сочинить ноты',
 'after.sleep':'Сон','after.off':'Выключить','after.screen':'Погасить экран','after.tune':'Мелодия','after.folder':'Открыть папку','clip.offer':'Предложено скачать','clip.accept':'Согласились','shot.offer':'Предложено сохранить','shot.png':'Сохранено PNG','shot.jpg':'Сохранено JPG','shot.webp':'Сохранено WebP','shot.pdf':'Сохранено PDF',
 'section.loader':'Загрузчик','section.converter':'Конвертер','section.compressor':'Компрессор','section.tools':'Инструменты','source.youtube':'YouTube','source.instagram':'Instagram','source.tiktok':'TikTok','source.vk':'VK','source.other':'Другие сайты',
 'app.drop':'Перетаскивание файлов','app.explorer':'Из меню Проводника','app.update':'Запуск обновления','app.dark':'Запуски с тёмной темой','app.light':'Запуски со светлой темой','app.stop_all':'«Отменить всё» в трее','app.crash':'Сбои'};
@@ -284,13 +301,13 @@ var P={home:'M4 11 12 4l8 7v9h-5v-6H9v6H4z',grid:'M4 4h6v6H4zM14 4h6v6h-6zM4 14h
  magnet:'M6 4v8a6 6 0 0 0 12 0V4M6 8h4M14 8h4M10 4v8a2 2 0 0 0 4 0V4M6 4h4M14 4h4',qr:'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 18h2v2h-2zM18 14h2M14 20h1',cut:'M6 9a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5zM6 20a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5zM8 8l12 10M8 16 20 6'};
 function ico(name){var s=sv('svg',{viewBox:'0 0 24 24','class':'ic','aria-hidden':'true'});s.append(sv('path',{d:P[name]||P.spark}));return s}
 function sv(tag,attrs){var n=document.createElementNS('http://www.w3.org/2000/svg',tag);for(var k in attrs||{})n.setAttribute(k,attrs[k]);return n}
-var TOOL_ICONS={qr:'qr',words:'file',bg:'cut',photo:'image',editor:'film',trim_video:'film',trim_audio:'wave',analysis:'wave',voice:'wave',voice_studio:'wave',record:'camera',upscale:'spark',vector:'spark',eraser:'cut',llm:'spark',touchpad:'phone',webcam:'camera',dictate:'wave',metro:'play',tuner:'wave',notes:'file',disk:'disk',pdf_split:'pdf',pdf_merge:'pdf',pdf_pages:'pdf',view_photo:'image',view_player:'play',view_pdf:'pdf',view_cdr:'file',view_archive:'box',view_torrent:'magnet'};
+var TOOL_ICONS={hotkey:'spark',qwerty:'swap',widget:'grid',dock:'box',clicker:'play',scanner:'file',timer:'disk',genfill:'spark',concat:'film','notes.scan':'file',qr:'qr',words:'file',bg:'cut',photo:'image',editor:'film',trim_video:'film',trim_audio:'wave',analysis:'wave',voice:'wave',voice_studio:'wave',record:'camera',upscale:'spark',vector:'spark',eraser:'cut',llm:'spark',touchpad:'phone',webcam:'camera',dictate:'wave',metro:'play',tuner:'wave',notes:'file',disk:'disk',pdf_split:'pdf',pdf_merge:'pdf',pdf_pages:'pdf',view_photo:'image',view_player:'play',view_pdf:'pdf',view_cdr:'file',view_archive:'box',view_torrent:'magnet'};
 /* свои иллюстрации разделов: поле точек и крупная фигура */
 function art(kind){var s=sv('svg',{viewBox:'0 0 560 140',preserveAspectRatio:'xMaxYMid slice','class':'art','aria-hidden':'true'});
  for(var x=0;x<30;x++)for(var y=0;y<8;y++){var d=Math.hypot(x*19-430,y*19-60);s.append(sv('circle',{cx:x*19+6,cy:y*19+6,r:Math.max(.8,2.6-d/110),fill:d<90?'#FF5C39':'#5A5A63',opacity:Math.max(.08,.7-d/500)}))}
  var c='#FF8A6C',g=sv('g',{transform:'translate(430 70)',fill:'none',stroke:c,'stroke-width':'3','stroke-linecap':'round','stroke-linejoin':'round'});
  var shapes={main:['M-62 34V6M-34 34V-18M-6 34V-2M22 34V-34M50 34V-46','M-70 44H62'],fn:['M-52-42h44v44h-44zM8-42h44v44H8zM-52 10h44v34h-44z','M30 10v34M13 27h34'],sys:['M-60-42H60v66H-60zM-22 44h44M0 24v20','M-38-18h30M-38 0h60'],
-  users:['M-18-8a20 20 0 1 0 0-40 20 20 0 0 0 0 40zM-52 46c0-24 15-38 34-38s34 14 34 38','M24-40a18 18 0 0 1 0 34M34 12c14 4 22 16 22 34'],rel:['M0-50V14M-24-8 0 16 24-8','M-52 24v20H52V24']}[kind]||[];
+  people:['M-18-8a20 20 0 1 0 0-40 20 20 0 0 0 0 40zM-52 46c0-24 15-38 34-38s34 14 34 38','M24-40a18 18 0 0 1 0 34M34 12c14 4 22 16 22 34'],users:['M-18-8a20 20 0 1 0 0-40 20 20 0 0 0 0 40zM-52 46c0-24 15-38 34-38s34 14 34 38','M24-40a18 18 0 0 1 0 34M34 12c14 4 22 16 22 34'],rel:['M0-50V14M-24-8 0 16 24-8','M-52 24v20H52V24']}[kind]||[];
  shapes.forEach(function(d,i){g.append(sv('path',{d:d,opacity:i?'.5':'1'}))});s.append(g);return s}
 var nf=new Intl.NumberFormat('ru-RU');function num(v){return nf.format(v||0)}
 function pct(a,b){return b?Math.round(a*100/b):0}
@@ -376,8 +393,8 @@ var VIEWS={
   tile('c4','Язык системы',langTile()),
   tile('c6','Версии систем',table([['Система'],['Версия'],['Процессор'],['Установок',1]],S.os_versions.map(function(r){return[r.os,r.name,r.arch,num(r.n)]}))),
   tile('c6','Версии LOVI по системам',table([['LOVI'],['Windows',1],['macOS',1],['Всего',1],['Доля',1]],S.versions.map(function(r){return[r.name,num(r.win),num(r.mac),num(r.n),pct(r.n,t.installs)+'%']})))]},
- users:function(){return[tile('','Последние 100 установок',el('p',{class:'hint',text:'Номер установки случайный, по нему нельзя узнать человека.'}),table([['Установка'],['Система'],['LOVI'],['Первый раз'],['Был в сети'],['Дней',1],['Запусков',1],['Скачиваний',1]],
-   S.recent.map(function(r){return[el('code',{text:r.id}),(r.os+' '+r.os_version+' '+r.arch).trim(),r.version,when(r.first_seen),when(r.last_seen),num(r.active_days),num(r.launches),num(r.downloads)]})))]},
+ people:peopleView,
+ users:installsView,
  rel:function(){if(!REL){loadReleases();return[tile('','Скачивания релизов',empty('Спрашиваю GitHub…'))]}
   if(REL.error)return[tile('','Скачивания релизов',empty(REL.error))];
   var rows=REL.map(relRow);
@@ -386,21 +403,62 @@ var VIEWS={
    tile('c6','По версиям: скачали сами',bars(rows.slice(0,15).map(function(r){return[r.v,r.w+r.m,r.u?'обновлений '+r.u:'']}))),
    tile('c6','Таблица',table([['Версия'],['Вышла'],['Windows',1],['macOS',1],['Обновления',1]],rows.map(function(r){return[r.v,when(r.d),num(r.w),num(r.m),num(r.u)]})))]}
 };
+/* ---------- люди ---------- */
+function ago(s){if(!s)return'—';var d=(Date.now()-new Date(s))/1000;if(isNaN(d))return'—';if(d<600)return'только что';if(d<3600)return Math.round(d/60)+' мин назад';if(d<86400)return Math.round(d/3600)+' ч назад';if(d<86400*30)return Math.round(d/86400)+' дн назад';return when(s)}
+function date(s){var d=new Date(s);return isNaN(d)?'—':d.toLocaleDateString('ru-RU',{day:'numeric',month:'long',year:'numeric'})}
+function chip(t,c){return el('span',{class:'chip '+(c||''),text:t})}
+function fact(k,v){return el('div',{class:'fact'},el('span',{text:k}),el('b',{text:v}))}
+var KINDS={phone:'Телефон',tablet:'Планшет',laptop:'Ноутбук',pc:'Компьютер',desktop:'Компьютер',mac:'Mac'};
+function peopleView(){
+ if(!PEOPLE)return[tile('','Пользователи',empty('Загружаю…'))];
+ if(PEOPLE.error)return[tile('','Пользователи',empty(PEOPLE.error))];
+ var a=PEOPLE.accounts,week=Date.now()-7*86400000,month=Date.now()-30*86400000,dev=a.reduce(function(n,u){return n+u.devices.length},0);
+ var out=[el('div',{class:'kpis four'},
+  kpi('Аккаунтов LOVI ID',num(a.length),el('small',{text:'новых за 30 дней: '+num(a.filter(function(u){return new Date(u.created_at)>=month}).length)}),'users'),
+  kpi('Входили за 7 дней',num(a.filter(function(u){return u.last_sign_in_at&&new Date(u.last_sign_in_at)>=week}).length),el('small',{text:'по дате последнего входа'}),'pulse','blue'),
+  kpi('Подтвердили почту',num(a.filter(function(u){return u.confirmed}).length),el('small',{text:'с аватаркой: '+num(a.filter(function(u){return u.avatar}).length)}),'spark','green'),
+  kpi('Устройств в аккаунтах',num(dev),el('small',{text:'людей с устройствами: '+num(a.filter(function(u){return u.devices.length}).length)}),'phone'))];
+ if(!a.length){out.push(tile('','',empty('Пока никто не зарегистрировался')));return out}
+ out.push(el('div',{class:'people'},a.map(function(u,i){
+  var name=u.name||'Без имени';
+  var card=el('div',{class:'man'},
+   el('div',{class:'top'},el('span',{class:'ava',text:name.trim().charAt(0).toUpperCase()}),el('div',{},el('b',{text:name}),el('small',{text:u.email||'—'}))),
+   el('div',{class:'chips'},chip(u.confirmed?'почта подтверждена':'почта не подтверждена',u.confirmed?'ok':'warn'),u.avatar?chip('с аватаркой'):null,u.hotkeys?chip('HotKey синхронизирован'):null),
+   el('div',{class:'facts'},fact('Регистрация',date(u.created_at)),fact('Последний вход',ago(u.last_sign_in_at)),fact('ID',u.id)),
+   u.devices.length?el('div',{class:'devs'},u.devices.map(function(d){return el('div',{class:'dev'},el('span',{class:'badge'},ico(d.kind==='phone'?'phone':'chip')),
+     el('div',{},el('b',{text:d.name||KINDS[d.kind]||'Устройство'}),el('small',{text:[KINDS[d.kind]||d.kind,d.os,d.off?'отключено':d.control?'управление разрешено':'без управления'].filter(Boolean).join(' · ')})),el('em',{text:ago(d.seen)}))})):el('p',{class:'hint',text:'Устройства не привязаны'}));
+  card.style.animationDelay=Math.min(i*30,450)+'ms';return card})));
+ return out}
+function more(r){var x=(PEOPLE&&PEOPLE.installs||{})[r.id];if(!x)return el('p',{class:'hint',text:'Подробности загружаются…'});
+ var ev=x.events,list=function(re){return Object.keys(ev).filter(function(k){return re.test(k)}).map(function(k){return[NAMES[k]||k.split('.').pop(),+ev[k]]}).sort(function(a,b){return b[1]-a[1]}).slice(0,8)};
+ var on={};x.days.forEach(function(d){on[d]=1});var strip=el('div',{class:'strip'}),end=new Date(PEOPLE.today+'T00:00:00Z');
+ for(var i=29;i>=0;i--){var d=new Date(end-i*86400000).toISOString().slice(0,10);strip.append(el('i',{class:on[d]?'on':null,title:shortDay(d)+(on[d]?': был в сети':': не заходил')}))}
+ var lang=langRows([{name:x.lang,n:1}]).filter(function(l){return l[1]})[0],hl=x.hours.map(function(_,h){return h+':00'});
+ return el('div',{class:'more'},
+  el('div',{class:'facts'},fact('Язык системы',lang?lang[0]:'—'),fact('Первый запуск',date(r.first_seen)),fact('Последний раз',ago(r.last_seen)),fact('Дней в сети',num(r.active_days)),fact('Запусков',num(r.launches)),fact('Скачиваний',num(r.downloads)),fact('Ошибок загрузки',num(ev['download.fail'])),fact('Сбоев',num(ev['app.crash']))),
+  el('h4',{text:'Последние 30 дней'}),strip,
+  el('div',{class:'trio'},el('div',{},el('h4',{text:'Любимые инструменты'}),bars(list(/^tool\.(?!fail)/))),el('div',{},el('h4',{text:'Откуда качает'}),bars(list(/^source\./),null,true)),el('div',{},el('h4',{text:'В какие часы (дней)'}),chart(x.hours,hl,'hours mini'),el('div',{class:'axis'},['0','6','12','18','23'].map(function(h){return el('span',{text:h+':00'})})))))}
+function installsView(){var rows=S.recent;
+ if(!rows.length)return[tile('','Установки',empty())];
+ return[tile('','Последние 100 установок',el('p',{class:'hint',text:'Номер установки случайный и не связан с аккаунтом: кто это, по нему не узнать.'}),el('div',{class:'ins'},rows.map(function(r){var on=open1===r.id;
+  return el('div',{class:'one'+(on?' on':'')},el('button',{'aria-expanded':String(on),onclick:function(){open1=on?'':r.id;draw()}},
+    el('code',{text:r.id}),el('span',{text:(r.os+' '+r.os_version+' '+r.arch).trim()}),el('span',{text:'LOVI '+r.version}),el('span',{text:ago(r.last_seen)}),el('span',{text:num(r.launches)+' запусков'}),el('em',{text:on?'−':'+'})),on?more(r):null)})))]}
+function loadPeople(){api({action:'people',token:store('sessionStorage','lovicore.t')}).then(function(j){PEOPLE=j.people||{error:j.error||'Не удалось получить данные'};if(tab==='people'||tab==='users')draw()}).catch(function(){PEOPLE={error:'Нет связи с сервером'};if(tab==='people')draw()})}
 /* GitHub считает все закачки файла. Обновление из программы берёт ещё и .sha256, а с сайта качают только сам файл */
 function relRow(r){var n={};(r.assets||[]).forEach(function(a){n[a.name]=a.download_count});var w=0,m=0,u=0;
  Object.keys(n).forEach(function(k){if(!/\.(exe|dmg)$/.test(k))return;var up=Math.min(n[k],n[k+'.sha256']||0);u+=up;if(/exe$/.test(k))w+=n[k]-up;else m+=n[k]-up});
  return{v:r.tag_name,d:r.published_at,w:w,m:m,u:u}}
 function loadReleases(){if(loadReleases.on)return;loadReleases.on=true;
  fetch('https://api.github.com/repos/bgashev/LOVI/releases?per_page=100').then(function(r){if(!r.ok)throw 0;return r.json()}).then(function(j){REL=j}).catch(function(){REL={error:'GitHub не ответил (возможно, лимит запросов). Нажми «Обновить» позже'}}).then(function(){loadReleases.on=false;if(tab==='rel')draw()})}
-var HEADS={main:['Обзор','Как живёт LOVI Studio','home'],fn:['Функции','Что открывают и чем пользуются','grid'],sys:['Системы и версии','На чём стоит программа','chip'],users:['Установки','Последние сто копий','users'],rel:['Релизы','Сколько скачали с GitHub','down']};
+var HEADS={main:['Обзор','Как живёт LOVI Studio','home'],fn:['Функции','Что открывают и чем пользуются','grid'],sys:['Системы и версии','На чём стоит программа','chip'],users:['Установки','Последние сто копий: нажми на строку, чтобы узнать подробности','box'],people:['Пользователи','Аккаунты LOVI ID и их устройства','users'],rel:['Релизы','Сколько скачали с GitHub','down']};
 var rangeBox=el('div',{class:'seg',id:'range','aria-label':'Период'}),heroTab='';
 function head(){seg(rangeBox,RANGES,days,function(d){days=d;store('localStorage','lovicore.days',String(d));load()});
  $('tabs').replaceChildren.apply($('tabs'),TABS.map(function(t){return el('button',{'aria-pressed':String(t[0]===tab),onclick:function(){tab=t[0];draw()}},ico(HEADS[t[0]][2]),el('span',{text:t[1]}))}));
  if(heroTab!==tab){heroTab=tab;$('hero').replaceChildren(art(tab),el('div',{},el('h1',{text:HEADS[tab][0]}),el('p',{text:HEADS[tab][1]})),el('div',{},rangeBox))}}
 function draw(){head();if(!S)return;$('view').replaceChildren.apply($('view'),VIEWS[tab]())}
 [['reload','reload','Обновить'],['csv','file','CSV'],['out','exit','Выйти']].forEach(function(b){$(b[0]).replaceChildren(ico(b[1]),el('span',{text:b[2]}))});
-function drop(msg){store('sessionStorage','lovicore.t',null);S=null;$('view').replaceChildren();start();if(msg)setTimeout(function(){fail(msg)},50)}
-function load(quiet){var mine=++seq;draw();api({action:'stats',token:store('sessionStorage','lovicore.t'),days:days}).then(function(j){if(mine!==seq)return;
+function drop(msg){store('sessionStorage','lovicore.t',null);S=null;PEOPLE=null;open1='';$('view').replaceChildren();start();if(msg)setTimeout(function(){fail(msg)},50)}
+function load(quiet){var mine=++seq;draw();loadPeople();api({action:'stats',token:store('sessionStorage','lovicore.t'),days:days}).then(function(j){if(mine!==seq)return;
   if(j.http===401)return drop(j.error);if(!j.stats)return toast(j.error||'Не удалось получить данные');
   S=j.stats;draw();$('when').textContent='Обновлено '+new Date().toLocaleTimeString('ru-RU');if(!quiet)toast('Данные свежие')}).catch(function(){toast('Нет связи с сервером')})}
 function open_(){show('app');if(!S)$('view').replaceChildren(tile('','',empty('Загружаю…')));load(true)}
