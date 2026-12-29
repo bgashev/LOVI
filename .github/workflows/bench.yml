@@ -13,6 +13,7 @@ jobs:
         with: {python-version: "3.13", cache: pip}
       - run: python -m pip install -r requirements.txt
       - shell: bash
+        env: {PYTHONIOENCODING: utf-8}
         run: |
           git worktree add ../old 61fc778
           echo "=== 3.169"; python bench.py .
