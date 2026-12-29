@@ -44,7 +44,7 @@ class Warmup(unittest.TestCase):
                 host.grab().save(os.environ["SHOT"])
             self.assertFalse(opened)
             hold.set()
-            QTimer.singleShot(400, loop.quit)
+            QTimer.singleShot(1900, loop.quit)
             loop.exec()
             self.assertEqual(len(opened), 1)
             veil.deleteLater()

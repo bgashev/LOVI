@@ -90,7 +90,7 @@ class Opening(unittest.TestCase):
         with mock.patch.dict(os.environ, {"QT_QPA_PLATFORM": "windows"}):
             self.tools.open("clicker")
             self.assertIsNotNone(self.tools.sleepy)
-            self.spin(2.2)
+            self.spin(3.8)
             self.assertEqual(self.tools.page.key, "clicker")
             self.tools.back(False)
             self.tools.open("clicker")

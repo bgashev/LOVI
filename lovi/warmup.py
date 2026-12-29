@@ -18,7 +18,7 @@ from .widgets import T
 ORDER = ("scanner", "qr", "audio", "lphoto", "viewpdf", "analysis", "video", "record", "hotkey", "qwerty", "clicker", "widget", "dock",
          "vector", "webcam", "upscale", "disk", "timer", "touchpad", "dictate", "metro", "tuner")
 BREATH = .12      # с: между модулями поток уступает окну
-LEAST = .75       # с: заставка не мелькает
+LEAST = 2.5       # с: заставку успевают рассмотреть
 _gate = threading.Lock()
 _asked = {}       # ключ → Event «прочитан»
 
