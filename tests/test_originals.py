@@ -39,7 +39,7 @@ class Originals(unittest.TestCase):
         from lovi.pet import forge
         room = QWidget()
         room.page = SimpleNamespace(clear_paper=lambda: QImage(8, 8, QImage.Format_RGB32))
-        room.kept = {"look": "flat", "face": "usual", "build": "puffy"}
+        room.kept = {"look": "flat", "face": "usual"}
         room.desk = None
         shop = forge.Forge(room)
         shop.browse = lambda name: None

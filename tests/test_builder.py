@@ -19,7 +19,7 @@ from lovi.pet import builder, forge
 def shop(w=1100, h=620):
     room = QWidget()
     room.page = SimpleNamespace(clear_paper=lambda: QImage(8, 8, QImage.Format_RGB32))
-    room.kept = {"look": "flat", "face": "usual", "build": "puffy"}
+    room.kept = {"look": "flat", "face": "usual"}
     room.desk = None
     one = forge.Forge(room)
     one.browse = lambda name: None

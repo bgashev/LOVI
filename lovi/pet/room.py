@@ -16,7 +16,7 @@ from ..voiceparts import cool
 from ..widgets import T, reduced_motion
 from ..widget import folds
 from ..widget.create import HIGH as MAKE_HIGH, WIDE as MAKE_WIDE, Sketch
-from . import builds, faces, body, looks, own, roam, signs  # noqa: F401  signs раздаёт значки
+from . import faces, body, looks, own, roam, signs  # noqa: F401  signs раздаёт значки
 
 LEFT = Qt.AlignLeft | Qt.AlignVCenter
 SIZES = (("usual", "Обычный"), ("big", "Побольше"), ("huge", "Крупный"))
@@ -162,7 +162,7 @@ class Cast(QWidget):
 
     def quiet(self, n, size, k):
         """Неподвижный портрет: рисуем один раз и держим."""
-        key = body.HEROES[n].key, self.room.kept["look"], self.room.kept["face"], self.room.kept["build"], round(size.width()), round(size.height())
+        key = body.HEROES[n].key, self.room.kept["look"], self.room.kept["face"], round(size.width()), round(size.height())
         if key not in self.still:
             d = self.devicePixelRatioF()
             image = QImage(round(size.width() * d), round(size.height() * d), QImage.Format_ARGB32_Premultiplied)
@@ -220,9 +220,8 @@ class Room(QWidget):
         self.moods = voiceparts.Marked([(k, "", "mood:" + k) for k, _ in MOODS], self.kept["mood"], 42)
         self.sizes = voiceparts.Marked([(k, "", "size:" + k) for k, _ in SIZES], self.kept["size"], 34)
         self.faces = voiceparts.Marked([(k, "", "face:" + k) for k, _ in faces.KINDS], self.kept["face"], 34)
-        self.builds = voiceparts.Marked([(k, "", "build:" + k) for k, _ in builds.NAMES], self.kept["build"], 34)
-        self.bars = (self.styles, "look"), (self.sizes, "size"), (self.moods, "mood"), (self.faces, "face"), (self.builds, "build")
-        for item, names in ((self.styles, looks.LOOKS), (self.sizes, SIZES), (self.moods, MOODS), (self.faces, faces.KINDS), (self.builds, builds.NAMES)):
+        self.bars = (self.styles, "look"), (self.sizes, "size"), (self.moods, "mood"), (self.faces, "face")
+        for item, names in ((self.styles, looks.LOOKS), (self.sizes, SIZES), (self.moods, MOODS), (self.faces, faces.KINDS)):
             for part, (_, words) in zip(item.buttons, names):
                 part.setToolTip(words)
                 part.setAccessibleName(words)
@@ -266,18 +265,10 @@ class Room(QWidget):
         self.sizes.move(round(stage.center().x() - self.sizes.width() / 2), round(stage.bottom()) - 48)        # прямо под тем, кто растёт
         data, away = body.HEROES[self.who].data, self.forge is not None and self.forge.isVisible()
         self.free = bool((data or {}).get("free"))                  # нарисован ИИ как есть: менять стиль и лицо нечего
-        shaped, top = bool(data) and not self.free, round(stage.top()) + 12        # над головой — лицо и телосложение
+        top = round(stage.top()) + 12                               # над головой — лицо
         self.styles.setVisible(not (self.free or away))
         self.faces.setVisible(not (self.free or away))
-        self.builds.setVisible(shaped and not away)           # первые десять — один комок
-        pair = self.faces.width() + 8 + self.builds.width()
-        if shaped and pair <= stage.width() - 8:
-            left = round(stage.center().x() - pair / 2)
-            self.builds.move(left, top)
-            self.faces.move(left + self.builds.width() + 8, top)
-        else:
-            self.faces.move(round(stage.center().x() - self.faces.width() / 2), top)
-            self.builds.move(round(stage.center().x() - self.builds.width() / 2), top + self.faces.height() + 6)
+        self.faces.move(round(stage.center().x() - self.faces.width() / 2), top)
         y = stage.bottom() + 70
         for row in rows:
             x = 10.0
@@ -306,7 +297,7 @@ class Room(QWidget):
     def swap(self, on):
         """Мастерская вместо списка и обратно: снимок старого тает поверх нового."""
         voiceparts.melt(self, 0)
-        for item in (self.styles, self.sizes, self.moods, self.faces, self.builds, self.area):
+        for item in (self.styles, self.sizes, self.moods, self.faces, self.area):
             item.setVisible(not on)
         self.forge.setVisible(on)
         arrange = getattr(self.page, "arrange", None)

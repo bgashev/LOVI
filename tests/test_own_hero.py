@@ -19,7 +19,7 @@ from PySide6.QtWidgets import QApplication
 app = QApplication.instance() or QApplication([])
 from lovi import mirror
 from lovi.widget import steps
-from lovi.pet import builds, dream, figure, body, five, kin, looks, own, roam, tell
+from lovi.pet import dream, figure, body, five, kin, looks, own, roam, tell
 
 
 def sample():
@@ -275,12 +275,9 @@ class Workshop(unittest.TestCase):
             self.page.grab().save(os.environ["SHOT"] + name + ".png")
 
     def test_old_free_hero_stays_as_drawn(self):
-        """Нарисованного раньше «как есть» не перекрашиваем: стиль, лицо и сложение на него не действуют."""
+        """Нарисованного раньше «как есть» не перекрашиваем: стиль и лицо на него не действуют."""
         data = own.read(json.dumps(dict(sample(), free=True), ensure_ascii=False))
         self.assertTrue(data["free"])
-        builds.use("athlete")
-        self.addCleanup(builds.use, "puffy")
-        self.assertIs(builds.of(data), data)
 
     def test_whole_way(self):
         from test_widget import Host
