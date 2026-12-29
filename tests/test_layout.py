@@ -6,6 +6,7 @@ from unittest import mock
 
 from PySide6.QtWidgets import QApplication
 
+from lovi import store
 from lovi.hotkey import guard, spell, system, textwork
 
 RU_TO_EN, EN_TO_RU = str.maketrans(textwork.RU, textwork.EN), str.maketrans(textwork.EN, textwork.RU)
@@ -263,6 +264,40 @@ class Typing(unittest.TestCase):
         self.assertEqual(board.screen, "привет как дела привет всем ")
         self.press(one, board, "⌫")
         self.assertEqual(board.layout, "ru")
+
+    def test_dropped_letter(self):
+        """Пропущенная буква: чинится и в начале предложения, и в первом длинном слове после щелчка; имя посреди фразы не трогаем."""
+        for was, want in {"прверка": "проверка", "секуда": "секунда", "билбордми": "билбордами", "прверками": "проверками"}.items():
+            self.assertEqual(spell.typo(was), want, was)
+        for was, want in {"Любю": "Люблю", "Секуда": "Секунда"}.items():
+            self.assertEqual(spell.typo(was, start=True), want, was)
+            self.assertIsNone(spell.typo(was), was)
+        for word in "постерок стикерок фейзер скрапить Бгашев Мияна Нурасыл Токаева".split():
+            self.assertIsNone(spell.typo(word, start=True), word)
+        keys = lambda text: text.translate(RU_TO_EN)
+        one, board = self.born(layout="ru")
+        one.typos = True
+        one.forget()                                                    # щелчок: что перед курсором, неизвестно
+        self.press(one, board, keys("прверка "))
+        self.rest(one)
+        self.assertEqual(board.screen, "проверка ")
+        board.screen, one.line = "", []                                 # новая строка
+        self.press(one, board, keys("Секуда "))
+        self.rest(one)
+        self.assertEqual(board.screen, "Секунда ")
+        one, board = self.born(layout="ru")
+        one.typos = True
+        one.forget()
+        self.press(one, board, keys("роверка "))                        # похоже на хвост слова: первую букву не дописываем
+        self.rest(one)
+        self.assertEqual(board.screen, "роверка ")
+
+    def test_typos_on_for_everyone_once(self):
+        """После обновления опечатки включаются даже у тех, у кого были выключены; выключил потом — так и остаётся."""
+        with mock.patch.object(store, "_read", return_value={"layout_typos": False}):
+            self.assertTrue(store.load_settings()["layout_typos"])
+        with mock.patch.object(store, "_read", return_value={"layout_typos": False, "typos_default": True}):
+            self.assertFalse(store.load_settings()["layout_typos"])
 
     def test_programs_and_learning(self):
         one, board = self.born()

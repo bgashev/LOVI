@@ -1,6 +1,6 @@
-"""Снеговик на поле ввода LOVI AI: три шара, глаза, ведро, морковка, две ветки и язвительные реплики.
+"""Снеговики на поле ввода LOVI AI: сначала он (ведро, красный шарф), потом она (наушники, розовый шарф).
 
-Здесь только сам снеговик: из чего сложен, куда что воткнуто, как выглядит и как хранится.
+Здесь только сами снеговики: из чего сложены, куда что воткнуто, как выглядят и как хранятся.
 Мышь и физика — в snow.py."""
 import math
 import random
@@ -16,29 +16,46 @@ PHRASES = ("Серьёзно?", "Это всё?", "Мазила!", "Щекотн
            "Снайпер, да?", "Спасибо, освежил.", "Детский сад.", "Попробуй ещё.", "Слабо!", "Ух, страшно.",
            "Пять баллов.", "Это мне?", "Заняться нечем?", "Не впечатлён.", "Иди работай.", "Мама, смотри.",
            "Ой, всё.")
+HERS = {"Не впечатлён.": "Не впечатлена."}        # она говорит о себе в женском роде
 CARROT, STICK = 17.0, 25.0      # длина морковки и ветки
+KINDS = ("bucket", "muffs", "carrot", "stick")
+HATS = ("bucket", "muffs")      # надеваются только на голову
+CRY = 7.0                       # столько плачет тот, чью пару разбили
+RED, PINK = QColor(216, 52, 62), QColor(255, 120, 178)
 
 
 class Man:
-    def __init__(self, radii, at=.5, parts=None):
+    def __init__(self, radii, at=.5, parts=None, floor="field", girl=False):
         self.r = [float(v) for v in radii]       # низ, середина, голова
-        self.at = at                             # где стоит: доля ширины поля
+        self.at = at                             # где стоит: доля ширины поля (внизу окна может выйти за 0..1)
+        self.floor = floor                       # "field" — на поле ввода, "bottom" — на нижнем краю окна
+        self.girl = girl
         # деталь: kind, on (номер шара или None, если лежит), dx/dy (в радиусах шара), angle, at (доля ширины)
         self.parts = parts if parts is not None else []
+        # только пока программа открыта
+        self.drop = None                         # падает на место: [высота, скорость]
+        self.squash = 0.0                        # приземлился: сколько ещё пружинит
+        self.wobble = 0.0
+        self.blink_at = 0.0
+        self.cry_until = 0.0                     # второго разбили: плачет
 
     @classmethod
-    def build(cls, balls, at):
+    def build(cls, balls, at, girl=False):
         """Из трёх скатанных шаров: крупный вниз, поменьше наверх, и чуть подрасти."""
         big, mid, small = sorted(balls, reverse=True)
         low = max(big, 16.0) * 1.18
         mid = min(max(mid * 1.1, low * .72), low * .82)
         head = min(max(small * 1.05, mid * .72), mid * .82)
-        return cls((low, mid, head), at)
+        return cls((low, mid, head), at, girl=girl)
 
-    def offer(self, wide):
-        """Шар на голове собран: рядом появляются ведро, морковка и две ветки."""
-        x, side = self.at * wide, -1 if self.at > .5 else 1
-        for kind, far in (("bucket", 26), ("carrot", 56), ("stick", 88), ("stick", 122)):
+    def offer(self, wide, side=0):
+        """Шар на голове собран: рядом появляются шапка, морковка и две ветки. side — в какую сторону."""
+        x = self.at * wide
+        side = side or (-1 if self.at > .5 else 1)
+        if not 24 < x + side * (self.r[0] + 122) < wide - 24 and 24 < x - side * (self.r[0] + 122) < wide - 24:
+            side = -side                         # с той стороны не помещаются
+        hat = "muffs" if self.girl else "bucket"
+        for kind, far in ((hat, 26), ("carrot", 56), ("stick", 88), ("stick", 122)):
             spot = min(max(x + side * (self.r[0] + far), 24), wide - 24)
             self.parts.append({"kind": kind, "on": None, "at": spot / wide, "dx": 0.0, "dy": 0.0, "angle": 0.0})
 
@@ -49,6 +66,17 @@ class Man:
         b = a - (r0 + r1) * .8
         c = b - (r1 + r2) * .78
         return [QPointF(0, a), QPointF(0, b), QPointF(0, c)]
+
+    def reach(self):
+        """Насколько снеговик с деталями выступает влево и вправо от своей середины."""
+        left = right = self.r[0] + 3
+        for part in self.parts:
+            if part["on"] is None or part["kind"] in HATS:
+                continue
+            long = (CARROT if part["kind"] == "carrot" else STICK) + 7
+            x, end = self.anchor(part).x(), math.cos(part["angle"]) * long
+            left, right = max(left, -(x + min(0.0, end))), max(right, x + max(0.0, end))
+        return left, right
 
     def height(self):
         return -self.centres()[2].y() + self.r[2]
@@ -67,10 +95,16 @@ class Man:
 
     def part_at(self, point):
         """Воткнутая деталь под точкой (верхняя)."""
+        r = self.r[2]
         for part in reversed([p for p in self.parts if p["on"] is not None]):
             base = self.anchor(part)
             if part["kind"] == "bucket":
-                if QRectF(base.x() - self.r[2], base.y() - self.r[2] * 1.2, self.r[2] * 2, self.r[2] * 1.4).contains(point):
+                if QRectF(base.x() - r, base.y() - r * 1.2, r * 2, r * 1.4).contains(point):
+                    return part
+                continue
+            if part["kind"] == "muffs":              # берут за наушник или дужку, лицо под ними свободно
+                far = math.hypot(point.x() - base.x(), point.y() - base.y())
+                if r * .72 <= far <= r * 1.5 and point.y() <= base.y() + r * .45:
                     return part
                 continue
             long = CARROT if part["kind"] == "carrot" else STICK
@@ -83,10 +117,15 @@ class Man:
     def attach(self, part, point) -> bool:
         """Отпустили деталь над снеговиком. False — мимо, пусть падает на поле."""
         head, r = self.centres()[2], self.r[2]
-        if part["kind"] == "bucket":                 # ведро — только на голову
+        if part["kind"] in HATS:                     # ведро и наушники — только на голову
             if math.hypot(point.x() - head.x(), point.y() - (head.y() - r * .6)) > r * 2.0:
                 return False
-            part.update(on=2, dx=0.0, dy=-.72, angle=random.uniform(-.2, .2))
+            if any(p["on"] is not None and p["kind"] in HATS for p in self.parts):
+                return False                         # голова уже занята
+            if part["kind"] == "bucket":
+                part.update(on=2, dx=0.0, dy=-.72, angle=random.uniform(-.2, .2))
+            else:
+                part.update(on=2, dx=0.0, dy=0.0, angle=random.uniform(-.08, .08))
             return True
         i = self.ball_at(point, 9.0)
         if i is None:
@@ -105,25 +144,32 @@ class Man:
 
     # --- хранение ---------------------------------------------------------------------------
     def data(self):
-        return {"r": self.r, "at": self.at, "parts": self.parts}
+        return {"r": self.r, "at": self.at, "parts": self.parts, "floor": self.floor, "girl": self.girl}
 
 
-def load():
-    saved = store._read(FILE, {})
+def read(saved):
     try:
         if len(saved["r"]) != 3:
             return None
         parts = [{"kind": str(p["kind"]), "on": p["on"], "at": float(p["at"]), "dx": float(p["dx"]),
                   "dy": float(p["dy"]), "angle": float(p["angle"])} for p in saved["parts"]
-                 if p["kind"] in ("bucket", "carrot", "stick") and p["on"] in (None, 0, 1, 2)]
-        return Man(saved["r"], float(saved["at"]), parts)
+                 if p["kind"] in KINDS and p["on"] in (None, 0, 1, 2)]
+        return Man(saved["r"], float(saved["at"]), parts, "bottom" if saved.get("floor") == "bottom" else "field",
+                   bool(saved.get("girl")))
     except (KeyError, TypeError, ValueError):
         return None
 
 
-def save(man):
+def load():
+    """Кто стоит с прошлого раза: не больше двух. Старый файл (один снеговик) читается тоже."""
+    saved = store._read(FILE, {})
+    folk = saved.get("folk") if "folk" in saved else [saved]
+    return [man for man in map(read, folk if isinstance(folk, list) else []) if man][:2]
+
+
+def save(folk):
     try:
-        store._write(FILE, man.data() if man else {})
+        store._write(FILE, {"folk": [man.data() for man in folk]})
     except OSError:
         pass
 
@@ -164,6 +210,59 @@ def bucket(p, at, r, tilt):
     p.restore()
 
 
+def muffs(p, head, r, tilt):
+    """Розовые пушистые наушники; head — середина головы, r — её радиус."""
+    p.save()
+    p.translate(head)
+    p.rotate(math.degrees(tilt))
+    p.setBrush(Qt.NoBrush)
+    p.setPen(QPen(QColor(224, 82, 146), max(2.0, r * .2), Qt.SolidLine, Qt.RoundCap))
+    p.drawArc(QRectF(-r * 1.04, -r * 1.14, r * 2.08, r * 2.2), 8 * 16, 164 * 16)
+    p.setPen(Qt.NoPen)
+    for side in (-1, 1):
+        at = QPointF(side * r * 1.02, -r * .02)
+        p.setBrush(PINK)
+        for k in range(9):                                   # пушистый край
+            a = math.tau * k / 9
+            p.drawEllipse(at + QPointF(math.cos(a) * r * .3, math.sin(a) * r * .36), r * .15, r * .15)
+        p.drawEllipse(at, r * .34, r * .4)
+        p.setBrush(QColor(255, 180, 214))
+        p.drawEllipse(at + QPointF(-r * .07, -r * .1), r * .15, r * .19)
+    p.restore()
+
+
+def scarf(p, man, centres):
+    """Шарф на шее: у него красный, у неё розовый с помпонами."""
+    head, r = centres[2], man.r[2]
+    colour = PINK if man.girl else RED
+    y = head.y() + r * .86
+    side = -1 if man.girl else 1
+    p.setPen(QPen(colour.darker(135), .8))
+    p.setBrush(colour.darker(108))
+    tail = QPainterPath(QPointF(side * r * .2, y))
+    tail.lineTo(side * r * .78, y)
+    tail.lineTo(side * r * .92, y + r * 1.02)
+    tail.quadTo(side * r * .66, y + r * 1.14, side * r * .36, y + r * 1.04)
+    tail.closeSubpath()
+    p.drawPath(tail)
+    band = QPainterPath(QPointF(-r * .86, y - r * .26))
+    band.quadTo(0, y + r * .12, r * .86, y - r * .26)
+    band.quadTo(r * .98, y, r * .84, y + r * .14)
+    band.quadTo(0, y + r * .54, -r * .84, y + r * .14)
+    band.quadTo(-r * .98, y, -r * .86, y - r * .26)
+    p.setBrush(colour)
+    p.drawPath(band)
+    if man.girl:
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(255, 196, 224))
+        for x in (.44, .64, .84):                            # помпоны на конце
+            p.drawEllipse(QPointF(side * r * x, y + r * 1.14), r * .1, r * .1)
+    else:
+        p.setPen(QPen(QColor(255, 255, 255, 130), max(1.0, r * .09)))
+        for low in (.56, .8):                                # две светлые полоски на хвосте
+            p.drawLine(QPointF(side * r * .36, y + r * low), QPointF(side * r * .8, y + r * low))
+
+
 def carrot(p, at, angle):
     p.save()
     p.translate(at)
@@ -199,28 +298,64 @@ def loose(p, kind, x, floor, head):
     """Деталь, лежащая на поле; floor — верх снега под ней."""
     if kind == "bucket":
         bucket(p, QPointF(x, floor - head * .12), head, 0.0)
+    elif kind == "muffs":
+        muffs(p, QPointF(x, floor - head * .38), head * .82, 0.0)
     elif kind == "carrot":
         carrot(p, QPointF(x - CARROT / 2, floor - 3), -.06)
     else:
         stick(p, QPointF(x - STICK / 2, floor - 5), -.03)
 
 
-def eyes(p, head, r, blink):
+def face(p, man, head, r, blink, crying, now):
+    eye = max(1.7, r * .13)
+    spots = [QPointF(head.x() + side * r * .34, head.y() - r * .12) for side in (-1, 1)]
+    ink = QColor(38, 44, 66)
+    if man.girl or crying:                                    # щёчки
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(255, 128, 168, 105))
+        for side in (-1, 1):
+            p.drawEllipse(QPointF(head.x() + side * r * .56, head.y() + r * .2), r * .18, r * .11)
+    if crying:                                                # зажмурился и ревёт
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(ink, 1.3, Qt.SolidLine, Qt.RoundCap))
+        for side, at in zip((-1, 1), spots):
+            p.drawLine(at + QPointF(side * eye, -eye * .9), at + QPointF(-side * eye * .9, 0))
+            p.drawLine(at + QPointF(-side * eye * .9, 0), at + QPointF(side * eye, eye * .6))
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(72, 56, 84))
+        p.drawEllipse(QPointF(head.x(), head.y() + r * .42), r * .17, r * (.16 + .04 * math.sin(now * 9)))
+        for k, at in enumerate(spots):
+            for i in range(3):                                # слёзы бегут по очереди
+                t = (now * 1.5 + i / 3 + k * .17) % 1.0
+                side = -1 if k == 0 else 1
+                where = at + QPointF(side * (2 + t * r * .75), eye + t * t * r * 1.7)
+                drop = QPainterPath(where + QPointF(0, -4.6))
+                drop.quadTo(where + QPointF(3.6, .6), where + QPointF(0, 2.7))
+                drop.quadTo(where + QPointF(-3.6, .6), where + QPointF(0, -4.6))
+                p.setBrush(QColor(96, 176, 255, int(255 * min(1.0, (1 - t) * 1.8))))
+                p.drawPath(drop)
+        return
     p.setPen(Qt.NoPen)
-    p.setBrush(QColor(38, 44, 66))
-    size = max(1.7, r * .13)
-    for side in (-1, 1):
-        at = QPointF(head.x() + side * r * .34, head.y() - r * .12)
-        p.drawEllipse(at, size, size * (.15 if blink else 1.05))
+    p.setBrush(ink)
+    for at in spots:
+        p.drawEllipse(at, eye, eye * (.15 if blink else 1.25 if man.girl else 1.05))
     if not blink:
         p.setBrush(QColor(255, 255, 255, 220))
-        for side in (-1, 1):
-            p.drawEllipse(QPointF(head.x() + side * r * .34 - size * .3, head.y() - r * .12 - size * .35),
-                          size * .28, size * .28)
+        for at in spots:
+            p.drawEllipse(at + QPointF(-eye * .3, -eye * .35), eye * .28, eye * .28)
+    if man.girl:
+        p.setPen(QPen(ink, 1, Qt.SolidLine, Qt.RoundCap))
+        for side, at in zip((-1, 1), spots):                  # реснички
+            p.drawLine(at + QPointF(side * eye * .7, -eye * .8), at + QPointF(side * eye * 1.9, -eye * 1.6))
+            p.drawLine(at + QPointF(side * eye * .95, -eye * .2), at + QPointF(side * eye * 2.2, -eye * .5))
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor(190, 74, 112), 1.2, Qt.SolidLine, Qt.RoundCap))
+        p.drawArc(QRectF(head.x() - r * .24, head.y() + r * .18, r * .48, r * .3), -160 * 16, 140 * 16)
 
 
-def draw(p, man, ground, dark, blink=False, tilt=0.0, squash=1.0):
-    """Весь снеговик с воткнутыми деталями; ground — точка под нижним шаром."""
+def draw(p, man, ground, dark, blink=False, tilt=0.0, squash=1.0, hide=0, crying=False, now=0.0):
+    """Весь снеговик с воткнутыми деталями; ground — точка под нижним шаром.
+    hide — с какой стороны не рисовать ветки: там они держатся за ручки."""
     p.save()
     p.translate(ground)
     p.rotate(math.degrees(tilt))
@@ -232,23 +367,62 @@ def draw(p, man, ground, dark, blink=False, tilt=0.0, squash=1.0):
             p.setBrush(QColor(90, 118, 168, 60))
             p.drawEllipse(QPointF(0, c.y() + r * .86), r * .72, r * .2)
         body(p, c, r, dark)
-    eyes(p, centres[2], man.r[2], blink)
-    order = {"stick": 0, "carrot": 1, "bucket": 2}
+    face(p, man, centres[2], man.r[2], blink, crying, now)
+    scarf(p, man, centres)
+    order = {"stick": 0, "carrot": 1, "bucket": 2, "muffs": 2}
     for part in sorted((q for q in man.parts if q["on"] is not None), key=lambda q: order[q["kind"]]):
         at = man.anchor(part)
         if part["kind"] == "bucket":
             bucket(p, at, man.r[2], part["angle"])
+        elif part["kind"] == "muffs":
+            muffs(p, at, man.r[2], part["angle"])
         elif part["kind"] == "carrot":
             carrot(p, at, part["angle"])
-        else:
+        elif not (hide and part["on"] < 2 and math.cos(part["angle"]) * hide > .1):
             stick(p, at, part["angle"])
     p.restore()
 
 
+def hands(p, pair):
+    """pair — ((он или она, точка под ним) слева, то же справа). Руки тянутся навстречу и сцеплены."""
+    shoulders = [ground + man.centres()[1] + QPointF(side * man.r[1] * .74, -1) for side, (man, ground) in zip((1, -1), pair)]
+    meet = (shoulders[0] + shoulders[1]) / 2 + QPointF(0, 7)
+    p.setBrush(Qt.NoBrush)
+    for shoulder in shoulders:
+        arm = QPainterPath(shoulder)
+        arm.quadTo((shoulder + meet) / 2 + QPointF(0, 3), meet)
+        p.setPen(QPen(QColor(150, 104, 66), 2.6, Qt.SolidLine, Qt.RoundCap))
+        p.drawPath(arm)
+    for side, (man, _) in zip((-1, 1), pair):                 # варежки
+        colour = PINK if man.girl else RED
+        p.setPen(QPen(colour.darker(140), .8))
+        p.setBrush(colour)
+        p.drawEllipse(meet + QPointF(side * 2.6, 0), 3.8, 3.5)
+        p.drawEllipse(meet + QPointF(side * 1.4, -3.2), 1.6, 1.9)
+
+
+def heart(p, at, size, alpha):
+    shape = QPainterPath(at + QPointF(0, size * .9))
+    shape.cubicTo(at + QPointF(-size * 1.7, -size * .2), at + QPointF(-size * .8, -size * 1.4), at + QPointF(0, -size * .45))
+    shape.cubicTo(at + QPointF(size * .8, -size * 1.4), at + QPointF(size * 1.7, -size * .2), at + QPointF(0, size * .9))
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(255, 112, 172, int(255 * alpha)))
+    p.drawPath(shape)
+
+
+def hearts(p, middle, top, now):
+    """Маленькие розовые сердечки всплывают между ними; middle — x, top — высота голов."""
+    for k in range(5):
+        t = (now * .42 + k / 5) % 1.0
+        x = middle + math.sin(t * 5.5 + k * 2.3) * (7 + 8 * t) + (k % 3 - 1) * 7
+        y = top + 16 - t * 46
+        heart(p, QPointF(x, y), 2.6 + 2.2 * math.sin(math.pi * t) + (k % 2) * .8, min(1.0, math.sin(math.pi * t) * 1.5))
+
+
 def bubble(p, at, text, share, bounds):
     """Облачко с репликой; at — макушка, share 0..1 — выпрыгивает и тает."""
-    face = font(13)
-    wide = QFontMetricsF(face).horizontalAdvance(text) + 22
+    letters = font(13)
+    wide = QFontMetricsF(letters).horizontalAdvance(text) + 22
     high = 27.0
     x = min(max(at.x() + 12, wide / 2 + 6), bounds.width() - wide / 2 - 6)
     y = max(at.y() - 24, high / 2 + 6)
@@ -267,7 +441,7 @@ def bubble(p, at, text, share, bounds):
     p.setPen(QPen(QColor(150, 172, 212), 1))
     p.setBrush(QColor(255, 255, 255))
     p.drawPath(shape.united(tail))
-    p.setFont(face)
+    p.setFont(letters)
     p.setPen(QColor(34, 44, 72))
     p.drawText(box, Qt.AlignCenter, text)
     p.restore()

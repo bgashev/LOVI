@@ -505,7 +505,7 @@ class FixPage(QWidget):
         self.lists.setParent(self)
         self.lists.changed.connect(self.swap)
         from ..dock.page import Line
-        self.typos = Line("fix:typo", "Чинить опечатки", "«првиет» станет «привет»", self.service.smart("typos"), lambda on: self.service.set_smart("typos", on))
+        self.typos = Line("fix:typo", "Чинить опечатки", "«првиет» и «прверка» исправятся сами", self.service.smart("typos"), lambda on: self.service.set_smart("typos", on))
         self.learn = Line("fix:learn", "Учиться на тебе", "Частые имена и бренды сами встают в белый список", bool(self.service.smart("learn")), lambda on: self.service.set_smart("learn", on))
         self.keys = Marked(FLIPS, self.service.smart("flip"), 114)
         self.keys.changed.connect(lambda key: self.service.set_smart("flip", key))
@@ -662,7 +662,8 @@ class FixPage(QWidget):
         if not words or guard.plain(words[-1]) in white:
             return
         found = guard.correct(words[-1], self.kazakh(), words[-2] if len(words) > 1 else "")
-        made = found[0] if found else guard.typo(words[-1], self.kazakh()) if self.service.smart("typos") else None
+        start = len(words) == 1 or words[-2].endswith((".", "!", "?", "…"))
+        made = found[0] if found else guard.typo(words[-1], self.kazakh(), start=start) if self.service.smart("typos") else None
         if not made:
             return
         before = [] if guard.tongue(made) == guard.tongue(words[-1]) else guard.look_back(words[-7:-1], words[-1], white, self.kazakh())

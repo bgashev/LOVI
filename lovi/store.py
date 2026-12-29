@@ -91,6 +91,10 @@ def load_settings() -> dict:
         # включаем один раз, дальше решает человек
         settings["gpu"] = True
         settings["gpu_default"] = True
+    if not stored.get("typos_default"):
+        # починка опечаток в QWERTY теперь включена у всех: включаем один раз, дальше решает человек
+        settings["layout_typos"] = True
+        settings["typos_default"] = True
     settings["cookies_mode"] = "browser"  # вход только через встроенный браузер
     return settings
 

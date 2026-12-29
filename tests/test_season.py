@@ -29,8 +29,8 @@ class Winter(unittest.TestCase):
 
 
 class Snowman(unittest.TestCase):
-    def test_built_once_dressed_and_remembered(self):
-        man = snowman.Man.build([18, 14, 11], .5)
+    def test_he_first_then_she_dressed_and_remembered(self):
+        man = snowman.Man.build([18, 14, 11], .3)
         low, mid, head = man.r
         self.assertTrue(low > mid > head)
         man.offer(760)
@@ -39,12 +39,17 @@ class Snowman(unittest.TestCase):
         self.assertTrue(man.attach(bucket, man.centres()[2]))
         nose = next(p for p in man.parts if p["kind"] == "carrot")
         self.assertTrue(man.attach(nose, man.centres()[0]))          # морковка — куда угодно
+        her = snowman.Man.build([17, 13, 10], .6, girl=True)
+        her.offer(760)
+        self.assertEqual(her.parts[0]["kind"], "muffs")
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(store, "data_dir", return_value=Path(folder)):
-            snowman.save(man)
+            snowman.save([man, her])
             again = snowman.load()
-            self.assertEqual((again.r, again.parts), (man.r, man.parts))
-            snowman.save(None)
-            self.assertIsNone(snowman.load())
+            self.assertEqual([(m.r, m.parts, m.girl) for m in again], [(m.r, m.parts, m.girl) for m in (man, her)])
+            store._write(snowman.FILE, {"r": [21, 16, 12], "at": .5, "parts": []})     # файл из 3.167
+            self.assertEqual([(m.girl, m.floor) for m in snowman.load()], [(False, "field")])
+            snowman.save([])
+            self.assertEqual(snowman.load(), [])
 
     def test_input_field_is_solid(self):
         field = QRectF(100, 500, 760, 100)

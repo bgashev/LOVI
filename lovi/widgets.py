@@ -408,7 +408,7 @@ def thumb(p, rect, radius=None):
 
 class Segmented(QWidget):
     """Переключатель с ползунком."""
-    changed = Signal(str)
+    changed = Signal(object)      # ключ пункта как есть: с Signal(str) числовые ключи приходили пустой строкой
 
     def __init__(self, options, current, width=64, height=30, track=False):
         super().__init__()

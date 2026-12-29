@@ -425,6 +425,10 @@ class WidgetPage(FullPage):
             return
         place_header(self, TOP, SIDE)
         alone.place(self)
+        quiet = self.quiet()                        # создаём героя: только он и «К персонажам»
+        for item in (self.tabs, self.shown, getattr(self, "alone", None)):
+            if item is not None:
+                item.setVisible(not quiet)
         w, h = self.width(), self.height()
         # одна строка: слева стиль, посередине вкладки, справа подложка и тема
         ready, line = self.where == "ready", TOP + 56
@@ -445,16 +449,21 @@ class WidgetPage(FullPage):
         self.shown.setGeometry(SIDE + 6, h - 50, 150, 34)
         self.back_one.move(w - SIDE - self.back_one.width(), h - 52)
         if self.room:
-            self.room.setGeometry(SIDE, line, w - 2 * SIDE, h - line - 62)
+            self.room.setGeometry(SIDE, line, w - 2 * SIDE, h - line - (8 if quiet else 62))
             self.tabs.raise_()              # вкладки стоят в одной строке со стилем и характером
         if self.shop:
             self.shop.setGeometry(SIDE, top, w - 2 * SIDE, h - top - 62)
+
+    def quiet(self):
+        return self.where == "pet" and getattr(self, "room", None) is not None and self.room.solo()
 
     def paintEvent(self, _):
         p = painter(self)
         if self.where != "pet" and self.looks.x() - self.tabs.geometry().right() > 98:      # слово, если перед значками есть место
             text(p, QRectF(self.looks.x() - 98, self.looks.y(), 86, self.looks.height()), "Подложка", 13, T["mu"], 600, align=Qt.AlignRight | Qt.AlignVCenter)
         header(p, self.title, self.status(), TOP, SIDE, alone.room(self, self.width() - 2 * SIDE - 70))
+        if self.quiet():
+            return
         text(p, QRectF(SIDE + 180, self.height() - 50, self.width() - 2 * SIDE - 330, 34), self.note or ("На столе его можно взять мышью и кинуть. Правый клик откроет меню" if self.where == "pet" else "На столе виджет можно таскать. Наведи мышь, чтобы поменять размер или убрать"), 12, T["ac"] if self.note else T["mu"], 500,
              align=LEFT, elide=True)
 
