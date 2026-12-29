@@ -1,10 +1,14 @@
 """Сезонные оформления: сами включаются и выключаются по датам."""
 import os
+import tempfile
 import unittest
 from datetime import date
+from pathlib import Path
 from unittest import mock
 
-from lovi import snow
+from PySide6.QtCore import QRectF
+
+from lovi import snow, snowman, store
 
 
 class Winter(unittest.TestCase):
@@ -22,6 +26,31 @@ class Winter(unittest.TestCase):
                 self.assertEqual(snow.season("garland", day), on, day)
                 if on:
                     self.assertTrue(snow.season("winter", day), day)
+
+
+class Snowman(unittest.TestCase):
+    def test_built_once_dressed_and_remembered(self):
+        man = snowman.Man.build([18, 14, 11], .5)
+        low, mid, head = man.r
+        self.assertTrue(low > mid > head)
+        man.offer(760)
+        bucket = next(p for p in man.parts if p["kind"] == "bucket")
+        self.assertFalse(man.attach(bucket, man.centres()[0]))       # ведро — только на голову
+        self.assertTrue(man.attach(bucket, man.centres()[2]))
+        nose = next(p for p in man.parts if p["kind"] == "carrot")
+        self.assertTrue(man.attach(nose, man.centres()[0]))          # морковка — куда угодно
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(store, "data_dir", return_value=Path(folder)):
+            snowman.save(man)
+            again = snowman.load()
+            self.assertEqual((again.r, again.parts), (man.r, man.parts))
+            snowman.save(None)
+            self.assertIsNone(snowman.load())
+
+    def test_input_field_is_solid(self):
+        field = QRectF(100, 500, 760, 100)
+        x, y, nx, ny = snow.push_out(field, 32, 400, 495, 12)
+        self.assertEqual((x, y, nx, ny), (400, 488, 0, -1))
+        self.assertIsNone(snow.push_out(field, 32, 400, 480, 12))
 
 
 if __name__ == "__main__":

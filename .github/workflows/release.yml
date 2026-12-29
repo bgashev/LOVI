@@ -31,7 +31,7 @@ jobs:
           [ "$GITHUB_REF" = refs/heads/main ] || exit 0
           tree() { gh api "repos/$REPO/git/commits/$1" --jq .tree.sha; }
           mine=$(tree "$GITHUB_SHA")
-          for line in $(gh api "repos/$REPO/actions/workflows/release.yml/runs?branch=editor&event=workflow_dispatch&status=success&per_page=5" \
+          for line in $(gh api "repos/$REPO/actions/workflows/release.yml/runs?event=workflow_dispatch&status=success&per_page=5" \
               --jq '.workflow_runs[]|"\(.id):\(.head_sha)"'); do
             [ "$(tree "${line#*:}")" = "$mine" ] || continue
             files=$(gh api "repos/$REPO/actions/runs/${line%%:*}/artifacts" --jq '[.artifacts[]|select(.expired|not)|.name]|sort|join(",")')
@@ -378,14 +378,15 @@ jobs:
           if gh release view "v$VERSION" >/dev/null 2>&1; then echo "v$VERSION уже вышла"; exit 0; fi
           printf '%s\n' "LOVI Studio $VERSION" "" \
             "Новое:" \
-            "- Widget: разделы «Мои» и «Встроенные» можно скрыть, отдельно для виджетов и для персонажей." \
-            "- Свой персонаж: конструктор стал ровнее, значки крупнее, ползунки и итог оформлены карточками." \
+            "- Новогодняя гирлянда внизу LOVI AI и «Инструментов»: сама зажигается с 30 декабря по 3 января." \
+            "- Снеговик на поле ввода LOVI AI: поставь три снежка друг на друга, надень ведро, воткни морковку и ветки." \
             "" \
             "Стало лучше:" \
-            "- «Создать виджет» и «Создать персонажа»: новые яркие плашки." \
-            "- Новогодний снег: ровный сугроб, плавнее при растяжении окна, при сворачивании осыпается за край." \
-            "- Панель «Открыто»: значки такие же, как в «Инструментах», и значок на кнопке «Закрыть лишние»." \
-            "- Когда выходит обновление, на карточке версии выезжает кнопка «Скачать»." \
+            "- Персонаж на Mac ходит по значкам стола, LOVI один раз попросит доступ к Finder." \
+            "- Меню у часов в фоновом режиме: значки и ровные углы." \
+            "- LOVI Drop у края экрана не срабатывает от ползунков." \
+            "- Проверка обновлений стала надёжнее и объясняет причину, если не вышло." \
+            "- LOVI AI: после обрезки и проявки видно, что всё сохранено." \
             "" \
             "Windows: LOVI-Setup.exe" \
             "Mac (Apple Silicon): LOVI-mac.dmg, как открыть в первый раз написано внутри образа." > notes.md
