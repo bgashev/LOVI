@@ -20,9 +20,10 @@ CARROT, STICK = 17.0, 25.0      # длина морковки и ветки
 
 
 class Man:
-    def __init__(self, radii, at=.5, parts=None):
+    def __init__(self, radii, at=.5, parts=None, floor="field"):
         self.r = [float(v) for v in radii]       # низ, середина, голова
-        self.at = at                             # где стоит: доля ширины поля
+        self.at = at                             # где стоит: доля ширины поля (внизу окна может выйти за 0..1)
+        self.floor = floor                       # "field" — на поле ввода, "bottom" — на нижнем краю окна
         # деталь: kind, on (номер шара или None, если лежит), dx/dy (в радиусах шара), angle, at (доля ширины)
         self.parts = parts if parts is not None else []
 
@@ -49,6 +50,17 @@ class Man:
         b = a - (r0 + r1) * .8
         c = b - (r1 + r2) * .78
         return [QPointF(0, a), QPointF(0, b), QPointF(0, c)]
+
+    def reach(self):
+        """Насколько снеговик с деталями выступает влево и вправо от своей середины."""
+        left = right = self.r[0] + 3
+        for part in self.parts:
+            if part["on"] is None or part["kind"] == "bucket":
+                continue
+            long = (CARROT if part["kind"] == "carrot" else STICK) + 7
+            x, end = self.anchor(part).x(), math.cos(part["angle"]) * long
+            left, right = max(left, -(x + min(0.0, end))), max(right, x + max(0.0, end))
+        return left, right
 
     def height(self):
         return -self.centres()[2].y() + self.r[2]
@@ -105,7 +117,7 @@ class Man:
 
     # --- хранение ---------------------------------------------------------------------------
     def data(self):
-        return {"r": self.r, "at": self.at, "parts": self.parts}
+        return {"r": self.r, "at": self.at, "parts": self.parts, "floor": self.floor}
 
 
 def load():
@@ -116,7 +128,7 @@ def load():
         parts = [{"kind": str(p["kind"]), "on": p["on"], "at": float(p["at"]), "dx": float(p["dx"]),
                   "dy": float(p["dy"]), "angle": float(p["angle"])} for p in saved["parts"]
                  if p["kind"] in ("bucket", "carrot", "stick") and p["on"] in (None, 0, 1, 2)]
-        return Man(saved["r"], float(saved["at"]), parts)
+        return Man(saved["r"], float(saved["at"]), parts, "bottom" if saved.get("floor") == "bottom" else "field")
     except (KeyError, TypeError, ValueError):
         return None
 
