@@ -292,6 +292,41 @@ class Typing(unittest.TestCase):
         self.rest(one)
         self.assertEqual(board.screen, "роверка ")
 
+    def test_wrong_vowel(self):
+        """Не та гласная, «ё» и «ться» вместо «тся»."""
+        for was, want in {"дургается": "дёргается", "дергаеться": "дергается", "харошо": "хорошо", "пребывет": "пребывает", "кампьютер": "компьютер", "интиресно": "интересно"}.items():
+            self.assertEqual(spell.typo(was), want, was)
+        for word in "бояться надеяться учиться молоко Бгашев Токаева постерок фейзер скуфский".split():
+            self.assertIsNone(spell.typo(word), word)
+
+    def test_sound_alikes_and_enter(self):
+        """Пары «з — с», «д — т», две безударные гласные и опечатка в последнем слове перед Enter."""
+        for was, want in {"сколзкий": "скользкий", "прозьба": "просьба", "мошына": "машина", "кампаненты": "компоненты", "ришение": "решение"}.items():
+            self.assertEqual(spell.typo(was), want, was)
+        keys = lambda text: text.translate(RU_TO_EN)
+        one, board = self.born(layout="ru")
+        one.typos, one.window = True, board.window
+        self.press(one, board, keys("дургается") + "⏎")
+        self.rest(one)
+        self.assertEqual(board.screen, "дёргается\n")
+        one, board = self.born(layout="ru")                            # с большой буквы посреди фразы это имя: не трогаем и перед Enter
+        one.typos, one.window = True, board.window
+        self.press(one, board, keys("это Секуда") + "⏎")
+        self.rest(one)
+        self.assertEqual(board.screen, "это Секуда\n")
+        one, board = self.born((True, False), layout="ru")            # неизвестно, не пароль ли это: Enter уходит как есть
+        one.typos, one.window = True, board.window
+        self.press(one, board, keys("дургается") + "⏎")
+        self.rest(one)
+        self.assertEqual(board.screen, "дургается\n")
+
+    def test_two_slips(self):
+        """Две разные опечатки в длинном слове: чиним, когда подходит одно слово."""
+        for was, want in {"фтроник": "вторник", "подаронк": "подарок", "билбрды": "билборды", "здраствуте": "здравствуйте"}.items():
+            self.assertEqual(spell.typo(was), want, was)
+        for word in "Нурсултан Жумагалиев Искаков зафлайерить сублимационка".split():
+            self.assertIsNone(spell.typo(word, start=True), word)
+
     def test_typos_on_for_everyone_once(self):
         """После обновления опечатки включаются даже у тех, у кого были выключены; выключил потом — так и остаётся."""
         with mock.patch.object(store, "_read", return_value={"layout_typos": False}):

@@ -382,6 +382,45 @@ def near(lang):
     return {a: {b for b, (u, v) in at.items() if b != a and abs(u - x) < 1.2 and abs(v - y) <= 1} for a, (x, y) in at.items()}
 
 
+VOWELS = {"ru": "аеёиоуыэюя", "en": ""}      # в английском это правило чаще ошибалось
+CONFUSED = 1.1               # цена чужой гласной: «дургается», «харошо»
+
+
+PAIRS = {"ru": {a + b for one, two in zip("бвгджз", "пфктшс") for a, b in ((one, two), (two, one))}, "en": set()}
+# безударные гласные, которые пишут на слух: «мошына», «кампаненты»
+HEARD = {"о": "а", "а": "о", "е": "и", "и": "еы", "ы": "и", "я": "е", "э": "е"}
+
+
+def alike(a, b, lang):
+    """Буквы, которые путают на слух."""
+    return a in VOWELS[lang] and b in VOWELS[lang] or a + b in PAIRS[lang]
+
+
+def swapped(low, made, lang):
+    """Отличаются одной такой буквой."""
+    if len(low) != len(made):
+        return False
+    off = [(a, b) for a, b in zip(low, made) if a != b]
+    return len(off) == 1 and alike(*off[0], lang)
+
+
+def two_heard(low):
+    """Две безударные гласные на слух сразу. Только длинное слово и только если подходящее слово одно."""
+    if len(low) < 6:
+        return None
+    least = 4.0 if len(low) == 6 else 3.0
+    table, found = data()["ru"], set()
+    at = [i for i in range(1, len(low)) if low[i] in HEARD]
+    for n, i in enumerate(at):
+        for j in at[n + 1:]:
+            for a in HEARD[low[i]]:
+                for b in HEARD[low[j]]:
+                    made = low[:i] + a + low[i + 1:j] + b + low[j + 1:]
+                    if table.get(made, 0.0) >= least:
+                        found.add(made)
+    return found.pop() if len(found) == 1 else None
+
+
 def slips(word, lang):
     """Куда ведёт одна промашка пальца: {слово: цена}. Дешевле всего поменять местами две буквы или задеть соседнюю клавишу."""
     out, by, n = {}, near(lang), len(word)
@@ -397,7 +436,8 @@ def slips(word, lang):
         if i + 1 < n:
             put(a + word[i + 1] + b + word[i + 2:], .6, i)
         for c in LETTERS[lang]:
-            put(a + c + rest, .8 if c in by.get(b, ()) else 1.5, i)
+            sound = CONFUSED if alike(b, c, lang) else 1.5     # гласную или пару «звонкая — глухая» путают чаще прочих букв
+            put(a + c + rest, .8 if c in by.get(b, ()) else sound, i)
     for i in range(1, n + 1):
         for c in LETTERS[lang]:
             put(word[:i] + c + word[i:], .7 if c == word[i - 1] or word[i:i + 1] == c else 1.05, i)        # пропущенная
@@ -453,6 +493,59 @@ def rare_form(low):
     return found.pop() if len(found) == 1 else None
 
 
+def price(typed, word, limit):
+    """Во сколько обходится «напечатать это вместо того»: перестановка, не та буква, лишняя, пропущенная. Больше limit — дальше не считаем."""
+    by = near("ru")
+    older, last = None, [1.05 * j for j in range(len(word) + 1)]
+    for i, a in enumerate(typed, 1):
+        row = [1.25 * i]
+        for j, b in enumerate(word, 1):
+            cost = last[j - 1] if a == b else last[j - 1] + (.8 if a in by.get(b, ()) else CONFUSED if alike(a, b, "ru") else 1.5)
+            cost = min(cost, last[j] + (.8 if i > 1 and (a == typed[i - 2] or a in by.get(typed[i - 2], ())) else 1.25), row[j - 1] + 1.05)
+            if older and j > 1 and a == word[j - 2] and typed[i - 2] == b:
+                cost = min(cost, older[j - 2] + .6)
+            row.append(cost)
+        if min(row) > limit:
+            return limit + 1
+        older, last = last, row
+    return last[-1]
+
+
+def two_slips(low):
+    """Две разные опечатки в длинном слове («фтроник» → «вторник»). Только если начало узнаётся и ответ явно один."""
+    if len(low) < 7:
+        return None
+    words, table = stems(), data()["ru"]
+    # начало то же, или в нём перепутаны «звонкая — глухая» и безударная гласная
+    first = [low[0], *(pair[1] for pair in PAIRS["ru"] if pair[0] == low[0])]
+    heads = {a + b for a in first for b in (low[1], *HEARD.get(low[1], ""))}
+    found = []
+    for head in heads:
+        at = bisect.bisect_left(words, head)
+        while at < len(words) and words[at].startswith(head):
+            made = words[at]
+            at += 1
+            if abs(len(made) - len(low)) > 2 or table[made] < 3.0:
+                continue
+            cost = price(low, made, 2.3)
+            if cost <= 2.3:
+                found.append((table[made] - cost * 1.7, made.replace("ё", "е"), made))
+    if not found:
+        return None
+    found.sort(reverse=True)
+    score, plainly, made = found[0]
+    rivals = [s for s, other, _ in found[1:] if other != plainly]
+    return made if score >= .2 and (not rivals or score - rivals[0] >= 1.0) else None
+
+
+def reflexive(low):
+    """«дергаеться» → «дергается»: лишний мягкий знак там, где такого слова нет, а без него есть."""
+    if len(low) < 7 or not low.endswith(("еться", "ёться", "ються", "уться", "иться", "яться", "аться")) or often(low, "ru"):
+        return None
+    made = low[:-3] + "ся"
+    return made if often(made, "ru") >= 2.0 else None
+
+
 def typo(word, kazakh=False, calm=0.0, start=False):
     """Слово с одной опечаткой → верное. None — слово настоящее, незнакомое или вариантов несколько.
     start — слово стоит в начале предложения: там заглавная ничего не говорит об имени."""
@@ -462,6 +555,8 @@ def typo(word, kazakh=False, calm=0.0, start=False):
     if not lang or not (core == low or core == low.capitalize()):
         return None
     made = HABIT.get(low)
+    if made is None and lang == "ru":
+        made = reflexive(low)
     if made is None:
         doubt = core == low and low in shaky()            # есть в частотах, но ни в одном словаре: часто это сама опечатка
         known = often(low, lang) or lang == "ru" and (low in data()["kk"] or real(low, "kk"))
@@ -471,15 +566,27 @@ def typo(word, kazakh=False, calm=0.0, start=False):
         if re.search(r"(.)\1\1", low):                                # «даааа» пишут нарочно
             return None
         table, mine = data()[lang], ours(lang)
-        ranked = sorted(((often(w, lang) - price * 1.7, w, price) for w, price in slips(low, lang).items() if w in table or len(w) > 5 and w in mine), reverse=True)[:2]
+        ranked = sorted(((often(w, lang) - price * 1.7, w, price) for w, price in slips(low, lang).items() if w in table or len(w) > 5 and w in mine), reverse=True)[:6]
+        if ranked and lang == "ru":                        # «дергается» и «дёргается» — одно слово, а не два соперника
+            best = ranked[0][1]
+            plainly = best.replace("ё", "е")
+            twin = [w for _, w, _ in ranked if w != best and w.replace("ё", "е") == plainly]
+            if twin:                                       # ошиблись как раз там, где «ё»: значит, её и хотели
+                dotted = next((w for w in [best, *twin] if any(a != b and b == "ё" for a, b in zip(low, w))), best)
+                ranked = [(ranked[0][0], dotted, ranked[0][2]), *[r for r in ranked[1:] if r[1].replace("ё", "е") != plainly]]
         extra = calm + (1.2 if core != low and not start else 0)         # с большой буквы посреди фразы чаще имя, чем ошибка
+        both = two_heard(low) if lang == "ru" and not (doubt or guess or extra) else None
+        if both and (not ranked or ranked[0][2] > CONFUSED):               # одна похожая на промах пальца правка важнее
+            ranked = [(9.0, both, 0.0)]
         need = {4: 3.1, 5: 2.3, 6: 1.6}.get(len(low), 1.1) + extra
         if ranked and dropped(low, ranked[0][1]):
             need = {4: 3.1, 5: 2.0, 6: 1.2}.get(len(low), .6) + extra
+        elif ranked and swapped(low, ranked[0][1], lang):
+            need = {4: 3.1, 5: 2.0, 6: 1.2}.get(len(low), .5) + extra
         if not ranked:
             made = twice(low, lang) if not doubt and not guess and core == low and not calm else None
             if made is None and not (doubt or guess or extra) and lang == "ru":
-                made = rare_form(low)
+                made = rare_form(low) or two_slips(low)
             if made is None:
                 return None
         else:
@@ -492,6 +599,7 @@ def typo(word, kazakh=False, calm=0.0, start=False):
                 return None
             if doubt and often(made, lang) - often(low, lang) < 2.0:      # редкое имя не меняем на чуть более частое
                 return None
+    made = HABIT.get(made, made)                      # догадка не должна вести в частую ошибку («здраствуйте»)
     if core != low:
         made = made[0].upper() + made[1:]
     spot = word.index(core)
