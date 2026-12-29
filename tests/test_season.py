@@ -1,4 +1,5 @@
 """Сезонные оформления: сами включаются и выключаются по датам."""
+import math
 import os
 import tempfile
 import unittest
@@ -6,7 +7,7 @@ from datetime import date
 from pathlib import Path
 from unittest import mock
 
-from PySide6.QtCore import QRectF
+from PySide6.QtCore import QPointF, QRectF
 
 from lovi import snow, snowman, store
 
@@ -50,6 +51,25 @@ class Snowman(unittest.TestCase):
             self.assertEqual([(m.girl, m.floor) for m in snowman.load()], [(False, "field")])
             snowman.save([])
             self.assertEqual(snowman.load(), [])
+
+    def test_holding_hands_never_grows_a_third_arm(self):
+        man = snowman.Man.build([18, 14, 11], .3)
+        man.offer(760)
+        sticks = [p for p in man.parts if p["kind"] == "stick"]
+        for part, x in zip(sticks, (-1, -1)):                        # обе ветки слева
+            self.assertTrue(man.attach(part, man.centres()[1] + QPointF(x * man.r[1] * .8, 0)))
+        right = man.shown(1)                                          # пара справа: одна в руке, вторая слева
+        self.assertEqual(len(right), 1)
+        self.assertLess(math.cos(right[0][1]["angle"]), 0)
+        left = man.shown(-1)                                          # пара слева: вторая переехала направо
+        self.assertEqual(len(left), 1)
+        self.assertGreater(math.cos(left[0][1]["angle"]), 0)
+        self.assertGreater(left[0][1]["dx"], 0)
+        self.assertEqual([real for real, _ in man.shown(0)], sticks)  # расцепились — как воткнули
+        self.assertLess(math.cos(sticks[0]["angle"]), 0)
+        seen = left[0][1]
+        tip = man.anchor(seen) + QPointF(math.cos(seen["angle"]), math.sin(seen["angle"])) * 15
+        self.assertIs(man.part_at(tip, -1), left[0][0])               # берётся там, где нарисована
 
     def test_input_field_is_solid(self):
         field = QRectF(100, 500, 760, 100)

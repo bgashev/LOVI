@@ -822,8 +822,8 @@ class Stand(QWidget):
                 one += QRegion(QRect(int(c.x() - r - 6), int(c.y() - r - 6), int(r * 2 + 12), int(r * 2 + 12)), QRegion.Ellipse)
             head, r = foot + man.centres()[2], man.r[2]
             one += QRect(int(head.x() - r * 1.6 - 4), int(head.y() - r * 2.4 - 4), int(r * 3.2 + 8), int(r * 3.2))
-            for part in man.parts:
-                if part["on"] is not None and part["kind"] not in snowman.HATS:
+            for _, part in man.shown(drift.holding(man)):
+                if part["kind"] not in snowman.HATS:
                     a = foot + man.anchor(part)
                     long = snowman.CARROT if part["kind"] == "carrot" else snowman.STICK
                     b = a + QPointF(math.cos(part["angle"]), math.sin(part["angle"])) * long
@@ -1074,6 +1074,11 @@ class Drift(QWidget):
             return None
         a, b = sorted(self.folk, key=lambda m: self.ground(m).x())
         return (a, b) if self.ground(b).x() - self.ground(a).x() <= a.r[0] + b.r[0] + 30 else None
+
+    def holding(self, man) -> int:
+        """С какой стороны он держит за руку: 1 — справа, -1 — слева, 0 — ни с кем."""
+        pair = self.together()
+        return 0 if not pair or man not in pair else 1 if man is pair[0] else -1
 
     def between(self, pair) -> QRegion:
         """Где между ними руки и сердечки."""
@@ -1458,7 +1463,7 @@ class Drift(QWidget):
             sway = math.sin(man.wobble * 30) * man.wobble * .14 + (math.sin(now * 17) * .018 if crying else 0)
             spring = 1 - math.sin(man.squash * 14) * man.squash * .28
             snowman.draw(p, man, ground - QPointF(0, high), night(), blink=man.blink_at < now < man.blink_at + .14,
-                         tilt=sway, squash=spring, hide=0 if pair is None else 1 if man is pair[0] else -1,
+                         tilt=sway, squash=spring, hide=0 if pair is None else self.holding(man),
                          crying=crying, now=now)
         if pair is None:
             return
@@ -1509,7 +1514,7 @@ class Drift(QWidget):
                         return man, part
         for man in reversed(self.folk):
             local = point - self.ground(man)
-            part = man.part_at(local)
+            part = man.part_at(local, self.holding(man))
             if part is not None:
                 return man, part
             if man.ball_at(local) is not None:
