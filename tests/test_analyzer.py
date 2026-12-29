@@ -72,6 +72,31 @@ def fake():
     })
 
 
+class Tabs(unittest.TestCase):
+    """«Все / Программы / Службы / Задачи» и поиск в «Автозагрузке»: щелчком, как человек."""
+
+    def test_tabs_and_search_filter_the_list(self):
+        from lovi.analyzer import view
+        screen = view.Startup(None, mock.Mock(settings={}))
+        screen.resize(900, 600)
+        screen.show()
+        screen.fill([startup.Item(startup.APP, "Telegram", "a", "C:\\T", True, "hkcu"),
+                     startup.Item(startup.SERVICE, "Updater", "b", "C:\\U", True, "service"),
+                     startup.Item(startup.TASK, "Backup", "c", "C:\\B", True, "task")])
+        shown = lambda: [line.item.name for line in screen.lines if line.isVisibleTo(screen)]
+        every = ["Telegram", "Updater", "Backup"]
+        for number, expected in ((1, ["Telegram"]), (2, ["Updater"]), (3, ["Backup"]), (0, every)):
+            screen.tabs.buttons[number].click()
+            self.assertEqual(shown(), expected)
+        screen.find.setText("tele")
+        self.assertEqual(shown(), ["Telegram"])
+        screen.tabs.buttons[2].click()                  # поиск и вкладка вместе
+        self.assertEqual(shown(), [])
+        screen.find.setText("")
+        self.assertEqual(shown(), ["Updater"])
+        screen.close()
+
+
 class Data(unittest.TestCase):
     def test_apps_read_and_switch_like_task_manager(self):
         reg = fake()
