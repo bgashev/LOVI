@@ -407,6 +407,7 @@ class Pins(QObject):
             self.lose()
             self.place(True)
             return self.box.say("Уже закреплён" if key in keys else f"На полке уже {MOST} инструментов: сначала убери один")
+        self.box.frost.thaw(key)             # закрепил убранное — значит нужно: возвращаем на витрину
         keys.insert(len(keys) if at is None else at, key)
         self.save(keys)
         spot = next(s for s in self.dock.spots if s.key == key)
@@ -509,7 +510,14 @@ class Pins(QObject):
         inside = item.key in self.names()
         sign = lambda name: (lambda p, rect, colour: art.sign(p, name, rect, colour))
         flip = (lambda: self.remove(item.key)) if inside else (lambda: self.toggle(item))
-        box = menu(self.box.window(), [("Открыть", lambda: self.box.press_card(item.key), sign("app")),
-                                       ("Открепить" if inside else "Закрепить", flip, sign("x" if inside else "pin"))])
+        entries = [("Открыть", lambda: self.box.press_card(item.key), sign("app")),
+                   ("Открепить" if inside else "Закрепить", flip, sign("x" if inside else "pin"))]
+        frost = self.box.frost
+        if item.key in frost.known:
+            if frost.hidden(item.key):
+                entries.append(("Вернуть на витрину", lambda: frost.thaw(item.key), sign("eyeon")))
+            else:
+                entries.append(("Скрыть", lambda: frost.hide(item.key), sign("eye")))
+        box = menu(self.box.window(), entries)
         box.popup(at)
         return box

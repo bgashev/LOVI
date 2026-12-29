@@ -215,12 +215,12 @@ class Pinned(unittest.TestCase):
     def test_menu_limit_and_unknown(self):
         self.box.enter("other")
         menu = self.pins.menu(self.card("widget"), QPoint(0, 0))
-        self.assertEqual([a.text() for a in menu.actions()], ["Открыть", "Закрепить"])
+        self.assertEqual([a.text() for a in menu.actions()], ["Открыть", "Закрепить", "Скрыть"])
         menu.close()
         keys = [c.key for c in self.box.cards if not c.soon][:pindock.MOST]
         self.pins.save(keys)
         menu = self.pins.menu(self.dock.spots[0], QPoint(0, 0))
-        self.assertEqual([a.text() for a in menu.actions()], ["Открыть", "Открепить"])
+        self.assertEqual([a.text() for a in menu.actions()], ["Открыть", "Открепить", "Скрыть"])
         menu.close()
         self.pin(next(c.key for c in self.box.shown() if c.key not in keys and not c.soon))
         self.assertEqual(self.pins.names(), keys)
