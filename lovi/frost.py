@@ -249,7 +249,8 @@ class Shelves(QWidget):
 class Sheet(QWidget):
     """«Что оставить на полке?» поверх витрины."""
 
-    TOP = 92
+    HEAD = 56      # заголовок начинается под шапкой окна: там вкладки «LOVI AI / Инструменты»
+    TOP = HEAD + 70
 
     def __init__(self, parent, groups, names, pick, done):
         super().__init__(parent)
@@ -279,11 +280,11 @@ class Sheet(QWidget):
         p.fillPath(window_shape(self.rect(), corner(self)), QColor(T["bg"]))
         p.setFont(heading(22))
         p.setPen(QColor(T["fg"]))
-        p.drawText(QRectF(0, 22, self.width(), 34), Qt.AlignCenter, "Что оставить на полке?")
+        p.drawText(QRectF(0, self.HEAD, self.width(), 34), Qt.AlignCenter, "Что оставить на полке?")
         p.setFont(font(12, False))
         p.setPen(QColor(T["mu"]))
         hint = f"Под инеем: {self.count}. Поиск их всё равно найдёт" if self.count else "Нажми на то, чем не пользуешься"
-        p.drawText(QRectF(0, 58, self.width(), 20), Qt.AlignCenter, hint)
+        p.drawText(QRectF(0, self.HEAD + 36, self.width(), 20), Qt.AlignCenter, hint)
         p.end()
 
 

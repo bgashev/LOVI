@@ -73,6 +73,21 @@ clock("drift.remask", lambda: (setattr(page.drift, "masked", None), page.drift.r
 clock("drift.repaint", page.drift.repaint)
 clock("dock.repaint", page.dock.repaint)
 clock("window.repaint", w.repaint)
+if "--shot" in sys.argv:
+    import base64
+    from PySide6.QtCore import QBuffer, QByteArray, QPoint, QRect
+    at = page.dock.mapTo(page, QPoint(0, 0))
+    data = QByteArray()
+    box = QBuffer(data)
+    box.open(QBuffer.WriteOnly)
+    page.grab(QRect(at.x() - 20, at.y() - 30, page.dock.width() + 40, page.dock.height() + 45)).save(box, "PNG")
+    print("SNAP" + base64.b64encode(bytes(data)).decode())
+    run("ещё раз, снег есть")
+    snow.switch(False)
+    page.drift.place()
+    run("ещё раз, без снега")
+    snow.switch(True)
+    field()
 pr = cProfile.Profile()
 pr.enable()
 run("под профилем")

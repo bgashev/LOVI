@@ -16,5 +16,5 @@ jobs:
         env: {PYTHONIOENCODING: utf-8}
         run: |
           git worktree add ../old 61fc778
-          echo "=== 3.169"; python bench.py .
+          echo "=== 3.169"; python bench.py . --shot
           echo "=== 3.168"; python bench.py ../old
