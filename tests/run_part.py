@@ -67,7 +67,6 @@ def main():
         for got in concurrent.futures.as_completed([pool.submit(run, name) for name in mine]):
             name, good, text, spent = got.result()
             slow.append((spent, name))
-            print(*(line for line in text.splitlines() if line.startswith('SNAP')), sep='\n')   # временно
             print(f"{'ok  ' if good else 'FAIL'} {name} {spent:.0f}s", flush=True)
             if not good:
                 bad.append(name)
