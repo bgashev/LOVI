@@ -63,11 +63,13 @@ The user wants the character they described. List (silently) every trait they ga
 
 RICHNESS AND CHARISMA (the user looks at this character every day: it must feel designed by an illustrator, never like a plain blob)
 - Give it a temper you can read from the pose, the brows and the silhouette, and a story you can see in what it wears and carries.
-- Always include: a costume or a fur pattern, one signature accessory, one or two small accessories, one thing it loves (a tool, a toy, a snack) that returns in the activities.
-- Build every area in layers: the base colour, a darker shape for depth, a lighter patch (belly, muzzle, inner ears), then small details: collar, cuffs, buttons, pocket, strap, buckle, stitches, hair or fur tufts, paw pads, shoe soles.
+- Include: a costume or a fur pattern, one signature accessory, at most two small ones, and one thing it loves (a tool, a toy, a snack) that lives in the activities, not glued to the body.
+- DETAIL MEANS FINE DRAWING, NOT MORE THINGS. Draw each thing delicately and precisely: a thin strap with a tiny buckle, a slim seam with small stitches, a neat cuff, a small glint. Small, crisp, well-shaped pieces, never big blobs or thick bars.
+- COMPOSITION: give every item its own place (head, neck, hip, one hand) with clean body colour between them. Never stack several items on one spot, never cover the face, muzzle or mouth, keep the belly and most of the fur calm. At a glance you see the character first, the details second.
+- Build areas in layers: the base colour, a darker shape for depth, a lighter patch (belly, muzzle, inner ears), then a few fine touches where they belong: collar, cuffs, buttons, pocket, stitches, fur tufts, paw pads, shoe soles.
 - 16 to 30 parts and 70 to 160 shapes in total (never more than 40 parts and 400 shapes).
 - 5 to 8 colours: two or three main ones, one bold accent, darker and lighter tones of the main ones.
-- Details are at least 1.5 units, never cover the eyes and never muddy the silhouette: one glance still says who this is.
+- Detail shapes are at least 1 unit, never cover the eyes and never muddy the silhouette: one glance still says who this is.
 
 OBJECTS (when the request is a thing, not a living creature: a drink can, a cup, a gadget, a car, food, a tool, furniture)
 - Draw THAT thing, so it is named correctly at first glance. It stays an object: no animal ears, no tail, no big head, never use "figure". The cuteness rules below do not apply to its shape.
@@ -104,7 +106,7 @@ CUTENESS (unless the user asks for scary or grumpy)
 DRAWING
 - Coordinates: (0,0) is the ground between the feet, x grows to the right, y grows DOWN, so everything above the ground has a negative y. The character faces right.
 - Standing height 38 to 50 units, width 28 to 44, centred on x = 0. The lowest point touches y = 0 (legs do that for you, then the body starts at about y = -4).
-- It is shown 60 to 110 pixels tall. No detail smaller than 1.5 units, no lines thinner than 1.2.
+- It is shown 60 to 110 pixels tall. No detail smaller than 1 unit. Detail lines are thin and elegant, "wide" 0.8 to 1.4; no line wider than 2 except the legs.
 - Style: flat, rounded, soft vector shapes, with darker and lighter tones for depth. No outlines around the whole figure, no gradients, no text.
 - It must read on both a light and a dark wallpaper: no body that is almost white or almost black without a contrasting part.
 - Build shapes from curves (C, Q, A), not from polygons with sharp accidental corners.

@@ -1,15 +1,17 @@
-"""Плашки «Создать виджет» и «Создать персонажа»: вся плашка главного цвета, плюс в кружке и крупное название."""
+"""Плашки «Создать виджет» и «Создать персонажа»: невысокие, главного цвета, всегда одного размера."""
 import math
 import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QFontMetricsF, QGuiApplication, QPen
+from PySide6.QtGui import QColor, QGuiApplication, QPen
 
 from ..hotkey.board import blend
-from ..studio import face
+from ..studio import text
 from ..widgets import T, reduced_motion
 
 LIVE, CALM, AWAY = 16, 66, 500             # мс между кадрами: отзывается; ждёт мышь; никто не видит
+WIDE, HIGH = 268, 72                       # размер плашки: не растёт, даже когда она в разделе одна
+LEFT = Qt.AlignLeft | Qt.AlignVCenter
 WORDS = {"widget": ("Создать виджет", "Опиши словами, ИИ соберёт"), "pet": ("Создать персонажа", "Опиши, ИИ нарисует")}
 
 
@@ -74,36 +76,26 @@ class Sketch:
 
 
 def draw(p, box, kind, hot):
-    """hot — насколько плашка отозвалась на мышь: светлеет, а плюс проворачивается."""
-    big = kind == "widget"
-    pad, radius = (18.0, 26) if big else (13.0, 24)
+    """Невысокая плашка: плюс в кружке слева, рядом название. hot — отклик на мышь: светлеет, а плюс проворачивается."""
     fill, ink = blend(T["ac"], "#FFFFFF", .17 * hot), QColor(T["on"])
     title, note = WORDS[kind]
     p.save()
     p.setPen(Qt.NoPen)
     p.setBrush(fill)
-    p.drawRoundedRect(box, radius, radius)
-    wide = box.width() - 2 * pad
-    head, small = face(19 if big else 16, 800), face(12.5 if big else 11.5, 600)
-
-    def tall(font, words):
-        return QFontMetricsF(font).boundingRect(QRectF(0, 0, wide, 200), Qt.TextWordWrap, words).height()
-
-    low = QRectF(box.left() + pad, box.bottom() - pad - tall(small, note), wide, tall(small, note) + 2)
-    high = QRectF(low.left(), low.top() - 4 - tall(head, title), wide, tall(head, title) + 2)
+    p.drawRoundedRect(box, 22, 22)
+    r, mid = 18.0, box.center().y()
+    x = box.left() + 16 + 2 * r + 12
+    wide = box.right() - x - 10
     faded = QColor(ink)
     faded.setAlphaF(.74)
-    for place, font, colour, words in ((high, head, ink, title), (low, small, faded, note)):
-        p.setPen(colour)
-        p.setFont(font)
-        p.drawText(place, Qt.AlignLeft | Qt.TextWordWrap, words)
-    r = 24.0 if big else 20.0
-    p.translate(box.left() + pad + r, box.top() + pad + r)
+    text(p, QRectF(x, mid - 19, wide, 20), title, 15, ink, 800, align=LEFT, elide=True)
+    text(p, QRectF(x, mid + 2, wide, 17), note, 11.5, faded, 600, align=LEFT, elide=True)
+    p.translate(box.left() + 16 + r, mid)
     p.setPen(Qt.NoPen)
     p.setBrush(ink)
     p.drawEllipse(QPointF(0, 0), r, r)
     p.rotate(90 * soft(hot))
-    p.setPen(QPen(fill, 2.8, Qt.SolidLine, Qt.RoundCap))
+    p.setPen(QPen(fill, 2.6, Qt.SolidLine, Qt.RoundCap))
     p.drawLine(QPointF(-r * .42, 0), QPointF(r * .42, 0))
     p.drawLine(QPointF(0, -r * .42), QPointF(0, r * .42))
     p.restore()

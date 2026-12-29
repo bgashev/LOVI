@@ -16,7 +16,7 @@ from ..parts import font
 from ..studio import FullPage, drop_menu
 from ..widgets import T, button
 from . import inject, server
-from .parts import SWITCH_TEXT, Caption, Plate
+from .parts import SWITCH_TEXT, Caption, Plate, dress
 
 IDLE = 45 * 60  # без дела дольше — выключаемся сами
 SLIDERS = (("speed", "Скорость курсора", 5, 35), ("scroll", "Прокрутка", 3, 30))
@@ -260,9 +260,17 @@ class TouchPadPage(FullPage):
         self.phone = Phone(self.code)
         self.ask_row = QWidget()
         row = QHBoxLayout(self.ask_row)
-        row.setContentsMargins(0, 0, 0, 0)
-        row.addWidget(button("Отклонить", "soft", lambda: self.answer(False)))
-        row.addWidget(button("Разрешить", "go", lambda: self.answer(True)))
+        row.setContentsMargins(0, 8, 0, 4)
+        row.setSpacing(8)
+        self.no_btn = button("Отклонить", "soft", lambda: self.answer(False))
+        self.yes_btn = button("Разрешить", "go", lambda: self.answer(True))
+        row.addStretch()
+        for item in (self.no_btn, self.yes_btn):        # по размеру слова, а не на пол-окна
+            item.setFixedSize(156, 42)
+            row.addWidget(item)
+        row.addStretch()
+        self.no_btn.setStyleSheet("border-radius: 21px; font-weight: 700; padding: 0;")
+        self.yes_btn.setStyleSheet("min-height: 0; padding: 0;")
         self.address_btn = button("", "chip", self.pick_address, menu=True)
         self.kick_btn = button("Отключить телефон", "soft", self.kick)
 
@@ -327,9 +335,13 @@ class TouchPadPage(FullPage):
         self.firewall_btn.hide()
         base = QHBoxLayout()
         base.setSpacing(8)
+        base.addStretch()
         base.addWidget(self.dock)
-        base.addWidget(self.power, 1)
-        stack.addWidget(self.firewall_btn)
+        self.power.setFixedWidth(208)
+        base.addWidget(self.power)
+        base.addStretch()
+        stack.addWidget(self.firewall_btn, 0, Qt.AlignHCenter)
+        stack.addSpacing(8)
         stack.addLayout(base)
         pair.addWidget(right)
         self.firewall_btn.setVisible(inject.WINDOWS)    # после того, как встала на место: иначе мелькнёт отдельным окном
@@ -438,6 +450,9 @@ QFrame#panel QLabel {{ border: none; background: transparent; }}
         self.kick_btn.setVisible(bool(active))
         self.address_btn.setVisible(bool(hub))
         self.address_btn.setText(f"Адрес {self.ip}")
+        for item, glyph, tone in ((self.no_btn, "t_no", "fg"), (self.yes_btn, "t_yes", "on"), (self.address_btn, "t_wifi", "mu"),
+                                  (self.kick_btn, "t_kick", "fg"), (self.firewall_btn, "t_shield", "mu")):
+            dress(item, glyph, T[tone])
         self.power.glyph = "t_lock" if blocked else "t_power"
         self.power.set_state("ready", "Дать доступ" if blocked else "Выключить" if hub else "Включить")
         self.code.update()
