@@ -202,8 +202,6 @@ class Forge(Steps, QWidget):
         self.picks = builder.Picks()                        # что выбрано наклейками и в шторке: по желанию
         self.stickers = builder.Stickers(self, self.picks)
         self.stickers.changed.connect(self.picked)
-        self.more = Bare("Собрать по деталям", "ai", slot=self.details, high=34)
-        self.more.setParent(self)
         self.prev = Bare("Назад", "back", slot=lambda: self.open_step(0), high=34)
         self.prev.setParent(self)
         self.dream, self.writing = dream.Dream(), None
@@ -212,8 +210,7 @@ class Forge(Steps, QWidget):
         self.again.setParent(self)
         self.hand = Half("Вставить вручную", "code", 1, self.flip_raw)
         self.hand.setParent(self)
-        self.drawer = builder.Drawer(self, self.picks)
-        self.drawer.changed.connect(self.picked)
+
         self.muse.setParent(self)
         self.idea.taken.connect(lambda: self.hush())
         self.code = SmoothInput(self)
@@ -349,9 +346,8 @@ class Forge(Steps, QWidget):
                 arrange()
         if solo:
             return self.lay_solo()
-        for item in (self.stickers, self.drawer, self.more, self.prev):
+        for item in (self.stickers, self.prev):
             item.hide()
-        self.drawer.opened = False
         good, l, (first, chat, last) = self.data is not None, self.left, self.cards()
         fits = lambda item, box: item.geometry().top() >= box.top() + 50 and item.geometry().bottom() <= box.bottom() - 6
         put = lambda item, on, box: item.setVisible(on and fits(item, box))
@@ -411,7 +407,7 @@ class Forge(Steps, QWidget):
         first = self.step == 0
         for item in (self.scene, self.fond, self.faces, self.builds, self.wish, self.mend, self.anew, self.go, self.show_ai):
             item.hide()
-        for item in (self.idea, self.make, self.muse, self.stickers, self.more, self.ready):
+        for item in (self.idea, self.make, self.muse, self.stickers, self.ready):
             item.setVisible(first)
         for item in (self.paste, self.prev, self.hand):
             item.setVisible(not first)
@@ -437,15 +433,8 @@ class Forge(Steps, QWidget):
             self.chips_at = mid - row // 2, y
             self.make.setGeometry(mid - row // 2 + 264, y, need, 46)
             y += 56
-            both = self.more.width() + 8 + self.ready.width()
-            self.more.move(mid - both // 2, y)
-            self.ready.move(mid - both // 2 + self.more.width() + 8, y)
-            if self.drawer.opened or self.drawer.t > 0:
-                self.drawer.place()
-                self.drawer.raise_()
+            self.ready.move(mid - self.ready.width() // 2, y)
         else:
-            self.drawer.opened, self.drawer.t = False, 0.0
-            self.drawer.hide()
             deep = min(360, h - 90) if raw else 148
             top = max(4, (h - 76 - deep) // 2)
             self.title_y = top
@@ -500,13 +489,8 @@ class Forge(Steps, QWidget):
         p.setPen(QPen(rim, 1.6, Qt.DashLine))
         p.drawRoundedRect(self.box, 26, 26)
 
-    def details(self):
-        self.drawer.open_up()
-
     def picked(self):
-        """Наклейка или деталь: кнопка просыпается, в ссылке видно, сколько набрано."""
-        count = self.picks.count()
-        self.more.setText(f"Собрать по деталям · {count}" if count else "Собрать по деталям")
+        """Наклейку приклеили или сняли: кнопка просыпается."""
         self.weigh()
         self.sync()
 
@@ -547,8 +531,6 @@ class Forge(Steps, QWidget):
         self.update()
 
     def mousePressEvent(self, event):
-        if self.drawer.opened:                              # щелчок мимо шторки закрывает её
-            return self.drawer.close_up()
         key = self.where(event.position())
         if key[:1] == "s":
             self.pose, self.scene.clock = key[1:], 0.0
@@ -793,9 +775,7 @@ class Forge(Steps, QWidget):
         self.edits = ""
         self.writing = None
         self.picks.clear()
-        self.drawer.opened, self.drawer.t, self.sent = False, 0.0, ""
-        self.drawer.hide()
-        self.more.setText("Собрать по деталям")
+        self.sent = ""
         self.idea.setText("")
         self.wish.setText("")
         self.code.clear()
