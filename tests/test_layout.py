@@ -320,6 +320,13 @@ class Typing(unittest.TestCase):
         self.rest(one)
         self.assertEqual(board.screen, "дургается\n")
 
+    def test_two_slips(self):
+        """Две разные опечатки в длинном слове: чиним, когда подходит одно слово."""
+        for was, want in {"фтроник": "вторник", "подаронк": "подарок", "билбрды": "билборды", "здраствуте": "здравствуйте"}.items():
+            self.assertEqual(spell.typo(was), want, was)
+        for word in "Нурсултан Жумагалиев Искаков зафлайерить сублимационка".split():
+            self.assertIsNone(spell.typo(word, start=True), word)
+
     def test_typos_on_for_everyone_once(self):
         """После обновления опечатки включаются даже у тех, у кого были выключены; выключил потом — так и остаётся."""
         with mock.patch.object(store, "_read", return_value={"layout_typos": False}):

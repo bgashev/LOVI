@@ -493,6 +493,51 @@ def rare_form(low):
     return found.pop() if len(found) == 1 else None
 
 
+def price(typed, word, limit):
+    """Во сколько обходится «напечатать это вместо того»: перестановка, не та буква, лишняя, пропущенная. Больше limit — дальше не считаем."""
+    by = near("ru")
+    older, last = None, [1.05 * j for j in range(len(word) + 1)]
+    for i, a in enumerate(typed, 1):
+        row = [1.25 * i]
+        for j, b in enumerate(word, 1):
+            cost = last[j - 1] if a == b else last[j - 1] + (.8 if a in by.get(b, ()) else CONFUSED if alike(a, b, "ru") else 1.5)
+            cost = min(cost, last[j] + (.8 if i > 1 and (a == typed[i - 2] or a in by.get(typed[i - 2], ())) else 1.25), row[j - 1] + 1.05)
+            if older and j > 1 and a == word[j - 2] and typed[i - 2] == b:
+                cost = min(cost, older[j - 2] + .6)
+            row.append(cost)
+        if min(row) > limit:
+            return limit + 1
+        older, last = last, row
+    return last[-1]
+
+
+def two_slips(low):
+    """Две разные опечатки в длинном слове («фтроник» → «вторник»). Только если начало узнаётся и ответ явно один."""
+    if len(low) < 7:
+        return None
+    words, table = stems(), data()["ru"]
+    # начало то же, или в нём перепутаны «звонкая — глухая» и безударная гласная
+    first = [low[0], *(pair[1] for pair in PAIRS["ru"] if pair[0] == low[0])]
+    heads = {a + b for a in first for b in (low[1], *HEARD.get(low[1], ""))}
+    found = []
+    for head in heads:
+        at = bisect.bisect_left(words, head)
+        while at < len(words) and words[at].startswith(head):
+            made = words[at]
+            at += 1
+            if abs(len(made) - len(low)) > 2 or table[made] < 3.0:
+                continue
+            cost = price(low, made, 2.3)
+            if cost <= 2.3:
+                found.append((table[made] - cost * 1.7, made.replace("ё", "е"), made))
+    if not found:
+        return None
+    found.sort(reverse=True)
+    score, plainly, made = found[0]
+    rivals = [s for s, other, _ in found[1:] if other != plainly]
+    return made if score >= .2 and (not rivals or score - rivals[0] >= 1.0) else None
+
+
 def reflexive(low):
     """«дергаеться» → «дергается»: лишний мягкий знак там, где такого слова нет, а без него есть."""
     if len(low) < 7 or not low.endswith(("еться", "ёться", "ються", "уться", "иться", "яться", "аться")) or often(low, "ru"):
@@ -541,7 +586,7 @@ def typo(word, kazakh=False, calm=0.0, start=False):
         if not ranked:
             made = twice(low, lang) if not doubt and not guess and core == low and not calm else None
             if made is None and not (doubt or guess or extra) and lang == "ru":
-                made = rare_form(low)
+                made = rare_form(low) or two_slips(low)
             if made is None:
                 return None
         else:
@@ -554,6 +599,7 @@ def typo(word, kazakh=False, calm=0.0, start=False):
                 return None
             if doubt and often(made, lang) - often(low, lang) < 2.0:      # редкое имя не меняем на чуть более частое
                 return None
+    made = HABIT.get(made, made)                      # догадка не должна вести в частую ошибку («здраствуйте»)
     if core != low:
         made = made[0].upper() + made[1:]
     spot = word.index(core)
