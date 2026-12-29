@@ -53,5 +53,17 @@ class Card(unittest.TestCase):
                 self.assertGreater(shot.pixelColor(int(box.center().x()), 6).alpha(), 250)
 
 
+class Assembly(unittest.TestCase):
+    def test_parts_fly_in_and_change_into_the_next_widget(self):
+        from lovi.widget import assembly
+        start, clock, rows = assembly.pose(0), assembly.pose(assembly.HOLD - .1), assembly.pose(2 * assembly.HOLD - .1)
+        self.assertNotEqual(start[3], clock[3])                     # в начале детали ещё не на местах
+        self.assertEqual((start[1], clock[1], clock[0], rows[0]), (0.0, 1.0, "14:28", ""))
+        for n in range(40):
+            label, shown, high, parts = assembly.pose(n * .37)
+            self.assertEqual(len(parts), 5)
+            self.assertTrue(120 < high < 200 and 0 <= shown <= 1)
+
+
 if __name__ == "__main__":
     unittest.main()
