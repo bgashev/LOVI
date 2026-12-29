@@ -480,8 +480,9 @@ class Forge(Steps, QWidget):
             x = (wide - a - b) / 2
             text(p, QRectF(x, y, a + 6, 40), first, 30, T["fg"], 800, True, LEFT)
             text(p, QRectF(x + a, y, b + 12, 40), second, 30, T["ac"], 800, True, LEFT)
-            text(p, QRectF(0, y + 40, wide, 20), "Напиши пару слов, этого хватит.", 13, T["mu"], 500)
-            text(p, QRectF(0, self.stickers.y() - 24, wide, 20), "или приклей идею", 12, T["mu"], 500)
+            text(p, QRectF(0, y + 40, wide, 20), "Можно копировать хоть сейчас." if self.lucky() else "Напиши пару слов, этого хватит.", 13, T["mu"], 500)
+            lucky = self.lucky()
+            text(p, QRectF(0, self.stickers.y() - 24, wide, 20), lucky or "или приклей идею", 12.5 if lucky else 12, T["ac" if lucky else "mu"], 600 if lucky else 500, elide=True)
             return self.chips_painted(p)
         text(p, QRectF(0, y, wide, 36), "Теперь вставь ответ ИИ", 24, T["fg"], 800, True)
         if self.bad:
@@ -509,12 +510,20 @@ class Forge(Steps, QWidget):
         self.weigh()
         self.sync()
 
+    def lucky(self):
+        """Строка под полем: выбрана только наклейка, так что герой выйдет случайным."""
+        if not self.picks.kind or self.idea.text().strip():
+            return ""
+        said, mine = builder.LUCKY[self.picks.kind]
+        return f"{said}. Напиши пару слов, чтобы задать {mine}"
+
     def words(self):
         """Что уйдёт в задание: своими словами и всё выбранное."""
         own_words, chosen = self.idea.text().strip(), self.picks.describe()
         if own_words and chosen and own_words[-1] not in ".!?…":
             own_words += "."
-        return " ".join(filter(None, (own_words, chosen)))[:1800]
+        lucky = "Кто именно это будет, придумай сам и каждый раз по-новому." if self.lucky() else ""
+        return " ".join(filter(None, (own_words, chosen, lucky)))[:1800]
 
     # --- мышь ---
     def where(self, at):
@@ -599,6 +608,7 @@ class Forge(Steps, QWidget):
         self.make.setToolTip(self.banned or ("" if good else "Напиши пару слов или приклей наклейку"))
         if hasattr(self, "scene"):
             self.scene.update()
+        self.update()                                       # строка под полем зависит от того, есть ли свои слова
 
     def send(self, words):
         self.sent = words

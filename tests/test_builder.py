@@ -40,6 +40,13 @@ class OneLine(unittest.TestCase):
         QTest.mouseClick(one.stickers, Qt.LeftButton, pos=spot)          # одной наклейки уже хватает
         self.assertEqual(one.picks.kind, "Зверёк")
         self.assertTrue(one.make.isEnabled())
+        self.assertEqual(one.lucky(), "Зверёк будет случайный. Напиши пару слов, чтобы задать своего")
+        self.assertIn("придумай сам", one.words())
+        one.idea.setText("рыжий")
+        self.assertEqual((one.lucky(), "придумай сам" in one.words()), ("", False))
+        one.idea.setText("")
+        for kind in builder.KINDS:                                     # своя строка для каждой наклейки, без тире
+            self.assertNotIn("—", builder.LUCKY[kind[0]][0])
         one.more.click()
         self.assertFalse(one.drawer.isHidden())
         for row, word in ((0, "хитрец"), (0, "мечтатель"), (0, "соня")):    # не больше двух: уходит самое давнее
