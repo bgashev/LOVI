@@ -52,13 +52,23 @@ class Stretch(unittest.TestCase):
         # временно: снимок поля с сугробом в журнал сборки, чтобы увидеть глазами
         import base64
         from PySide6.QtCore import QBuffer, QByteArray, QRect
+        from lovi import snow, widgets
+        from unittest import mock
+        os.environ["LOVI_SEASON"] = "1"
+        was = dict(widgets.T)
+        widgets.T.update(widgets.THEMES["dark"], ac="#9296f8")
+        mock.patch.object(snow, "reduced_motion", lambda: False).start()
+        self.addCleanup(mock.patch.stopall)
+        self.addCleanup(widgets.T.update, was)
+        snow.switch(True)
         page.drift.place()
         page.drift.heights = list(page.drift.limit)
         page.drift.changed()
         for _ in range(10):
             app.processEvents()
-        at = page.dock.mapTo(w, QPoint(0, 0))
-        shot = w.grab(QRect(at.x() - 20, at.y() - 30, page.dock.width() + 40, page.dock.height() + 45))
+        self.assertTrue(page.drift.isVisible())
+        at = page.dock.mapTo(page, QPoint(0, 0))
+        shot = page.grab(QRect(at.x() - 20, at.y() - 30, page.dock.width() + 40, page.dock.height() + 45))
         data = QByteArray()
         box = QBuffer(data)
         box.open(QBuffer.WriteOnly)
