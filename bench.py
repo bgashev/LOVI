@@ -31,6 +31,7 @@ page = w.findChild(LlmPage)
 
 
 def field():
+    page.gate.lock = lambda *a, **k: None      # без модели поле закрывала капсула «Скачать»
     page.gate.locked = False
     page.gate.unlock()
     page.drift.place()
@@ -73,6 +74,7 @@ clock("drift.remask", lambda: (setattr(page.drift, "masked", None), page.drift.r
 clock("drift.repaint", page.drift.repaint)
 clock("dock.repaint", page.dock.repaint)
 clock("window.repaint", w.repaint)
+clock("кадр кромки", lambda: page.edge_line.repaint(page.edge_line.busy_area()))
 if "--shot" in sys.argv:
     import base64
     from PySide6.QtCore import QBuffer, QByteArray, QPoint, QRect
