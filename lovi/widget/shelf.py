@@ -66,7 +66,7 @@ def shapes(names):
     return out
 
 
-PET = {"on": False, "who": "cat", "look": "pixel", "mood": "usual", "size": "usual", "face": "usual", "build": "puffy", "folders": True, "finder": False}      # finder: на Mac о доступе к значкам уже спрашивали
+PET = {"on": False, "who": "cat", "look": "comic", "mood": "usual", "size": "usual", "face": "usual", "build": "puffy", "folders": True, "finder": False}      # finder: на Mac о доступе к значкам уже спрашивали
 
 
 def pet(kept):
@@ -75,6 +75,10 @@ def pet(kept):
     kept = dict(kept) if isinstance(kept, dict) else {}
     if kept.get("look") == "clay":                 # «Пластилина» больше нет
         kept["look"] = "flat"
+    untouched = {**PET, "look": "pixel", "folders": sys.platform != "darwin"}     # так выглядели прежние умолчания
+    del untouched["finder"]
+    if {k: v for k, v in kept.items() if k != "finder"} == untouched:           # персонажа ни разу не настраивали: прежний «Пиксель» был не выбором, а умолчанием
+        kept["look"] = PET["look"]
     if sys.platform == "darwin" and not kept.get("finder"):    # прежнее «значки выключены» поставила программа, а не человек
         kept["folders"] = True
     known = {"who": [h.key for h in body.HEROES], "look": [k for k, _ in looks.LOOKS], "mood": list(mind.SPEED), "size": list(looks.SIZES), "face": [k for k, _ in faces.KINDS], "build": [k for k, _ in builds.NAMES]}

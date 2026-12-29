@@ -21,7 +21,7 @@ from . import ask, shelf
 from ..pet import signs  # noqa: F401  значки вкладок и стилей
 from .desk import plate, shared
 from . import folds
-from .create import Sketch
+from .create import HIGH as MAKE_HIGH, WIDE as MAKE_WIDE, Sketch
 from .kinds import KINDS, Look
 from .shop import Shop, scene
 from .styles import inks
@@ -73,20 +73,22 @@ class Gallery(QWidget):
     def columns(self):
         return max(2, min(4, self.width() // 300))
 
+    def under(self, extra=0):
+        """Высота первого раздела под заголовком: плашка «Создать» и ряды своих."""
+        return MAKE_HIGH + GAP + -(-(self.first() - 1 + extra) // self.columns()) * (self.HIGH + GAP)
+
     def head(self, group):
-        """Строка заголовка раздела; у второго она под всеми рядами первого."""
+        """Строка заголовка раздела; у второго она под всем первым."""
         y = 0.0
         if group == "built":
-            c = self.columns()
-            y = folds.HEAD + -(-self.first() // c) * (self.HIGH + GAP)
+            y = folds.HEAD + self.under()
             if self.hole:                   # ряд первого раздела пустеет плавно
-                y += (-(-(self.first() + 1) // c) - -(-self.first() // c)) * (self.HIGH + GAP) * (1 - self.hole[1])
+                y += (self.under(1) - self.under()) * (1 - self.hole[1])
         return QRectF(0, y, self.width(), folds.HEAD)
 
     def fit(self):
         c, built = self.columns(), len(KINDS) if self.shown("built") else 0
-        rows = -(-(self.first() + bool(self.hole)) // c) + -(-built // c)
-        self.setFixedHeight(2 * folds.HEAD + rows * (self.HIGH + GAP) + 6)
+        self.setFixedHeight(2 * folds.HEAD + self.under(bool(self.hole)) + -(-built // c) * (self.HIGH + GAP) + 6)
         self.update()
 
     def resizeEvent(self, _):
@@ -126,10 +128,14 @@ class Gallery(QWidget):
 
     def seat(self, n, extra=0):
         """Место клетки; extra — раскладка до удаления, когда в первом разделе было на одну больше."""
-        c, first, top = self.columns(), self.first() + extra, folds.HEAD
+        if n == 0:
+            return QRectF(0, folds.HEAD, min(MAKE_WIDE, self.width()), MAKE_HIGH)
+        c, first, top = self.columns(), self.first() + extra, folds.HEAD + MAKE_HIGH + GAP
         w = (self.width() - (c - 1) * GAP) / c
         if n >= first:
-            top, n = 2 * folds.HEAD + -(-first // c) * (self.HIGH + GAP), n - first
+            top, n = 2 * folds.HEAD + self.under(extra), n - first
+        else:
+            n -= 1
         return QRectF(n % c * (w + GAP), top + n // c * (self.HIGH + GAP), w, self.HIGH)
 
     def size_of(self, item):

@@ -332,6 +332,9 @@ class Forge(Steps, QWidget):
         self.name_mend()
         self.mend.setGeometry(18, low - 46, l - 36, 46)
         self.wish.setGeometry(18, low - 102, l - 36, 46)
+        hint = "Что поправить? Например: шляпу побольше"            # подсказка целиком или короткая: в две строки она обрезалась
+        fits_line = self.wish.fontMetrics().horizontalAdvance(hint) <= l - 36 - 44
+        self.wish.setPlaceholderText(hint if fits_line else "Что поправить?")
         theirs = good and bool(self.data.get("free"))       # старый «как есть» или из картинки: через ИИ такое больше не переделываем
         for item, on in ((self.wish, not theirs), (self.mend, not theirs), (self.anew, True)):
             put(item, self.step == 2 and good and on, last)
@@ -726,21 +729,26 @@ class Forge(Steps, QWidget):
             self.styles.clear()
             text(p, QRectF(area.left(), area.top(), area.width(), 20), "Обведено с картинки" if self.data.get("traced") else "Нарисовано ИИ как есть", 13, T["fg"], 700, align=LEFT)
             return text(p, QRectF(area.left(), area.top() + 22, area.width(), 18), "Стиль, лицо и сложение не меняются", 12, T["mu"], 500, align=LEFT, elide=True)
-        many = len(looks.LOOKS)
-        size = min((area.width() - 6 * (many - 1)) / many, area.height() - 20)
+        across, gap = 3, 10.0                       # по три в ряд: крупные, чтобы разглядеть
+        lines = math.ceil(len(looks.LOOKS) / across)
+        wide = (area.width() - gap * (across - 1)) / across
+        high = min(wide * 1.12, (area.height() - gap * (lines - 1)) / lines)
         self.styles.clear()
         for n, (key, name) in enumerate(looks.LOOKS):
-            box = QRectF(area.left() + n * (size + 6), area.top(), size, min(size + 20, area.height()))
+            box = QRectF(area.left() + n % across * (wide + gap), area.top() + n // across * (high + gap), wide, high)
             self.styles[key] = box
             on = key == self.look
             p.setBrush(cool())
-            p.setPen(QPen(QColor(T["ac"]), 1.8) if on else Qt.NoPen)
-            p.drawRoundedRect(box.adjusted(1, 1, -1, -1), 16, 16)
+            p.setPen(QPen(QColor(T["ac"]), 2) if on else Qt.NoPen)
+            p.drawRoundedRect(box.adjusted(1, 1, -1, -1), 20, 20)
+            named = high >= 66
+            room = high - (26 if named else 6)
             p.save()
-            k = size / max(78, kin.bounds(builds.of(self.data)).height() * 1.24)       # заяц с ушами выше других
-            p.translate(box.center().x(), box.top() + size * .82)
+            k = min(wide / max(78, kin.bounds(builds.of(self.data)).height() * 1.24), room / max(62, kin.bounds(builds.of(self.data)).height() * 1.12))
+            p.translate(box.center().x(), box.top() + 3 + room * .9)
             p.scale(k, k)
             self.someone(p, 2.0, "sit", key, k * self.devicePixelRatioF())
             p.restore()
-            if box.height() > size + 12:
-                text(p, QRectF(box.left(), box.bottom() - 21, box.width(), 16), name, 10.5, T["fg" if on else "mu"], 600, elide=True)
+            if named:
+                text(p, QRectF(box.left(), box.bottom() - 24, box.width(), 18), name, 12.5, T["fg" if on else "mu"], 700 if on else 600, elide=True)
+

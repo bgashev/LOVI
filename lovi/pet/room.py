@@ -15,7 +15,7 @@ from ..toolparts import painter
 from ..voiceparts import cool
 from ..widgets import T, reduced_motion
 from ..widget import folds
-from ..widget.create import Sketch
+from ..widget.create import HIGH as MAKE_HIGH, WIDE as MAKE_WIDE, Sketch
 from . import builds, faces, body, looks, own, roam, signs  # noqa: F401  signs раздаёт значки
 
 LEFT = Qt.AlignLeft | Qt.AlignVCenter
@@ -71,8 +71,12 @@ class Cast(QWidget):
     def counts(self):
         return {"mine": len(body.HEROES) - body.READY, "built": body.READY}
 
+    def under(self):
+        """Высота первого раздела под заголовком: плашка «Создать» и ряды своих."""
+        return MAKE_HIGH + GAP + -(-(self.first() - 1) // self.columns()) * (self.HIGH + GAP)
+
     def head(self, group):
-        y = 0.0 if group == "mine" else folds.HEAD + -(-self.first() // self.columns()) * (self.HIGH + GAP)
+        y = 0.0 if group == "mine" else folds.HEAD + self.under()
         return QRectF(0, y, self.width(), folds.HEAD)
 
     def fold_at(self, at):
@@ -87,16 +91,19 @@ class Cast(QWidget):
         return max(3, min(6, self.width() // 150))
 
     def cell(self, n):
-        c, first, top = self.columns(), self.first(), folds.HEAD
+        if n == 0:
+            return QRectF(0, folds.HEAD, min(MAKE_WIDE, self.width()), MAKE_HIGH)
+        c, first, top = self.columns(), self.first(), folds.HEAD + MAKE_HIGH + GAP
         w = (self.width() - (c - 1) * GAP) / c
         if n >= first:
-            top, n = 2 * folds.HEAD + -(-first // c) * (self.HIGH + GAP), n - first
+            top, n = 2 * folds.HEAD + self.under(), n - first
+        else:
+            n -= 1
         return QRectF(n % c * (w + GAP), top + n // c * (self.HIGH + GAP), w, self.HIGH)
 
     def fit(self):
         c, built = self.columns(), body.READY if self.shown("built") else 0
-        rows = -(-self.first() // c) + -(-built // c)
-        self.setFixedHeight(2 * folds.HEAD + rows * (self.HIGH + GAP) + 4)
+        self.setFixedHeight(2 * folds.HEAD + self.under() + -(-built // c) * (self.HIGH + GAP) + 4)
         self.update()
 
     def resizeEvent(self, _):

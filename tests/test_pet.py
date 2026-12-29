@@ -640,7 +640,7 @@ class OnDesk(unittest.TestCase):
         for words in ('{"pet": 5}', '{"pet": {"who": "дракон", "look": 7, "mood": null, "on": 1}}'):
             path.write_text(words, encoding="utf-8")
             kept = self.shelf.load()["pet"]
-            self.assertEqual((kept["who"], kept["look"], kept["mood"], kept["size"]), ("cat", "pixel", "usual", "usual"))
+            self.assertEqual((kept["who"], kept["look"], kept["mood"], kept["size"]), ("cat", "comic", "usual", "usual"))
 
     def test_icons_of_finder(self):
         from lovi.pet import things
