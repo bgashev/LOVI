@@ -15,6 +15,14 @@ class Winter(unittest.TestCase):
                             (date(2027, 7, 1), False)):
                 self.assertEqual(snow.season("winter", day), on, day)
 
+    def test_garland_hangs_over_new_year_only_inside_winter(self):
+        with mock.patch.dict(os.environ, {"LOVI_SEASON": ""}):
+            for day, on in ((date(2026, 12, 29), False), (date(2026, 12, 30), True), (date(2027, 1, 3), True),
+                            (date(2027, 1, 4), False)):
+                self.assertEqual(snow.season("garland", day), on, day)
+                if on:
+                    self.assertTrue(snow.season("winter", day), day)
+
 
 if __name__ == "__main__":
     unittest.main()
