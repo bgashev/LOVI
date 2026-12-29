@@ -75,9 +75,11 @@ def pet(kept):
     kept = dict(kept) if isinstance(kept, dict) else {}
     if kept.get("look") == "clay":                 # «Пластилина» больше нет
         kept["look"] = "flat"
-    untouched = {**PET, "look": "pixel", "folders": sys.platform != "darwin"}     # так выглядели прежние умолчания
-    del untouched["finder"]
-    if {k: v for k, v in kept.items() if k != "finder"} == untouched:           # персонажа ни разу не настраивали: прежний «Пиксель» был не выбором, а умолчанием
+    skip = {"finder"}
+    if sys.platform == "darwin" and not kept.get("finder"):
+        skip.add("folders")                        # на Mac значки включала и выключала сама программа
+    was = {k: v for k, v in {**PET, "look": "pixel"}.items() if k not in skip}
+    if {k: v for k, v in kept.items() if k not in skip} == was:     # персонажа ни разу не настраивали: прежний «Пиксель» был не выбором, а умолчанием
         kept["look"] = PET["look"]
     if sys.platform == "darwin" and not kept.get("finder"):    # прежнее «значки выключены» поставила программа, а не человек
         kept["folders"] = True
