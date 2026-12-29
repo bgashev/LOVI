@@ -137,12 +137,12 @@ class Flake:
 
 # --- гирлянда -------------------------------------------------------------------------------
 BULBS = ("#ff5a63", "#ffc53d", "#46d98a", "#4fb0ff", "#ff80c8", "#a987ff")
-UP, GAP = 2, 32                      # цоколь над нижним краем окна и шаг между лампочками
+UP, GAP = 2, 32                      # цоколь под верхним краем окна и шаг между лампочками
 GLOW = 11
 
 
 class Garland:
-    """Лампочки стоят цоколями на нижнем крае окна, без провода. Рисует их Snowfall: это добавка к зиме."""
+    """Лампочки свисают с верхнего края окна, без провода, и мигают через одну. Рисует их Snowfall: это добавка к зиме."""
 
     def __init__(self):
         self.t, self.fit_for = 0.0, None
@@ -159,14 +159,14 @@ class Garland:
         def foot(x):
             near = min(x, wide - x)                      # ряд повторяет скругления окна
             edge = radius - math.sqrt(max(0.0, radius * radius - (radius - near) ** 2)) if near < radius else 0.0
-            return high - edge - UP
+            return edge + UP
 
         self.bulbs = [QPointF(x, foot(x)) for x in (start + span * (k + .5) for k in range(count))]
 
     def boxes(self) -> QRegion:
         region = QRegion()
         for at in self.bulbs:
-            region += QRect(int(at.x()) - GLOW - 1, int(at.y()) - 8 - GLOW - 1, GLOW * 2 + 3, GLOW * 2 + 3)
+            region += QRect(int(at.x()) - GLOW - 1, int(at.y()) + 8 - GLOW - 1, GLOW * 2 + 3, GLOW * 2 + 3)
         return region
 
     def colour(self, i) -> QColor:
@@ -182,20 +182,23 @@ class Garland:
         p.setOpacity(share)
         dark = night()
         for i, at in enumerate(self.bulbs):
-            wave = .5 + .5 * math.sin(self.t * 2.4 - i * .55)          # свет бежит волной
-            spark = .5 + .5 * math.sin(self.t * 1.3 + i * 2.1)
-            level = .45 + .55 * (.7 * wave + .3 * spark)
+            side = -1 if i % 2 else 1                                 # чётные горят — нечётные дремлют
+            level = smooth(.5 + 1.1 * side * math.sin(self.t * 3.0))
             colour = self.colour(i)
-            x, y = at.x(), at.y()
-            glow = QRadialGradient(QPointF(x, y - 8), GLOW)
+            p.save()
+            p.translate(at)
+            p.scale(1, -1)                                            # рисуем стоячей и переворачиваем
+            x, y = 0.0, 0.0
+            size = GLOW * (.65 + .35 * level)                         # разгораясь, ореол чуть растёт
+            glow = QRadialGradient(QPointF(x, y - 8), size)
             near, far = QColor(colour), QColor(colour)
-            near.setAlphaF((.55 if dark else .38) * level)
+            near.setAlphaF((.66 if dark else .46) * level)
             far.setAlphaF(0)
             glow.setColorAt(0, near)
             glow.setColorAt(1, far)
             p.setPen(Qt.NoPen)
             p.setBrush(glow)
-            p.drawEllipse(QPointF(x, y - 8), GLOW, GLOW)
+            p.drawEllipse(QPointF(x, y - 8), size, size)
             body = QPainterPath(QPointF(x, y - 2.5))                  # капелька носиком вниз, в цоколь
             body.cubicTo(x + 4.6, y - 3.5, x + 4.6, y - 12.5, x, y - 12.5)
             body.cubicTo(x - 4.6, y - 12.5, x - 4.6, y - 3.5, x, y - 2.5)
@@ -205,6 +208,7 @@ class Garland:
             p.drawEllipse(QPointF(x - 1.4, y - 9.2), 1.1, 1.6)
             p.setBrush(QColor(96, 108, 104))
             p.drawRoundedRect(QRectF(x - 2.2, y - 3, 4.4, 3.6), 1, 1)
+            p.restore()
         p.restore()
 
 
@@ -282,7 +286,7 @@ class Snowfall(QWidget):
             self.flakes += [Flake(wide, high) for _ in range(want - len(self.flakes))]
         self.share = min(1.0, self.share + gap / .8)
         lit = season("garland")
-        if lit != self.lit:                       # гирлянду повесили или сняли: перерисовать низ
+        if lit != self.lit:                       # гирлянду повесили или сняли: перерисовать верх
             self.lit = lit
             dirty += self.rect()
         if lit:
