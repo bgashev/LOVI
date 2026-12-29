@@ -662,7 +662,8 @@ class FixPage(QWidget):
         if not words or guard.plain(words[-1]) in white:
             return
         found = guard.correct(words[-1], self.kazakh(), words[-2] if len(words) > 1 else "")
-        made = found[0] if found else guard.typo(words[-1], self.kazakh()) if self.service.smart("typos") else None
+        start = len(words) == 1 or words[-2].endswith((".", "!", "?", "…"))
+        made = found[0] if found else guard.typo(words[-1], self.kazakh(), start=start) if self.service.smart("typos") else None
         if not made:
             return
         before = [] if guard.tongue(made) == guard.tongue(words[-1]) else guard.look_back(words[-7:-1], words[-1], white, self.kazakh())
