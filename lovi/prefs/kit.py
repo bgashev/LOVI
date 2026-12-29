@@ -340,14 +340,18 @@ class _Tile(QAbstractButton):
         self.setCheckable(True)
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.TabFocus)
-        self.setFixedSize(124, 104)
+        self.setMinimumSize(124, 110)
+        self.setMaximumHeight(110)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.setAttribute(Qt.WA_Hover)
 
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
         lift = -2 if self.underMouse() else 0
-        box = QRectF(6, 6 + lift, 112, 72)
+        box = QRectF(6, 6 + lift, self.width() - 12, 80)
+        side = min(46.0, box.width() * .24)          # колонка мини-окна растёт вместе с плиткой
+        start, room = box.x() + side + 16, box.width() - side - 24
         if self.isChecked():   # тонкий контур вполсилы акента и мягкий ореол
             halo = QColor(T["ac"])
             halo.setAlphaF(.1)
@@ -370,14 +374,14 @@ class _Tile(QAbstractButton):
             p.fillPath(night, QColor(self.LOOK["dark"][0]))
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(group))
-        p.drawRoundedRect(QRectF(box.x() + 8, box.y() + 8, 26, 56), 7, 7)
-        p.drawRoundedRect(QRectF(box.x() + 42, box.y() + 12, 44, 7), 3.5, 3.5)
+        p.drawRoundedRect(QRectF(box.x() + 8, box.y() + 8, side, box.height() - 16), 7, 7)
+        p.drawRoundedRect(QRectF(start, box.y() + 14, room * .66, 7), 3.5, 3.5)
         if self.key not in self.LOOK:
             p.setBrush(QColor(self.LOOK["dark"][1]))
-        p.drawRoundedRect(QRectF(box.x() + 42, box.y() + 24, 30, 7), 3.5, 3.5)
+        p.drawRoundedRect(QRectF(start, box.y() + 27, room * .44, 7), 3.5, 3.5)
         p.setBrush(QColor(T["ac"]))
         if self.key in self.LOOK:
-            p.drawRoundedRect(QRectF(box.x() + 42, box.bottom() - 24, 26, 14), 7, 7)
+            p.drawRoundedRect(QRectF(start, box.bottom() - 24, 28, 14), 7, 7)
         else:
             p.drawEllipse(QRectF(box.right() - 24, box.bottom() - 24, 14, 14))
         p.restore()
@@ -391,7 +395,7 @@ class _Tile(QAbstractButton):
         p.drawRoundedRect(box.adjusted(.5, .5, -.5, -.5), 13.5, 13.5)
         p.setPen(QColor(T["fg" if self.isChecked() else "mu"]))
         p.setFont(font(13, False))
-        p.drawText(QRectF(0, 84, self.width(), 18), Qt.AlignCenter, self.text())
+        p.drawText(QRectF(0, 91, self.width(), 18), Qt.AlignCenter, self.text())
 
 
 class ThemeTiles(QWidget):
@@ -401,8 +405,8 @@ class ThemeTiles(QWidget):
     def __init__(self, current):
         super().__init__()
         row = QHBoxLayout(self)
-        row.setContentsMargins(0, 2, 0, 8)
-        row.setSpacing(6)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(2)
         self.tiles = {}
         for key, name in (("light", "Светлая"), ("dark", "Тёмная"), ("system", "Авто")):
             item = _Tile(key, name)
@@ -410,8 +414,7 @@ class ThemeTiles(QWidget):
             item.setToolTip("Как в системе" if key == "system" else "")
             item.clicked.connect(lambda _=False, k=key: self.pick(k))
             self.tiles[key] = item
-            row.addWidget(item)
-        row.addStretch()
+            row.addWidget(item, 1)
         self.current = current
 
     def select(self, key):
@@ -494,16 +497,23 @@ class Presets(QWidget):
     def __init__(self, slider):
         super().__init__()
         self.slider = slider
-        self.setFixedSize(len(self.HUES) * 34, 32)
+        self.setMinimumSize(len(self.HUES) * 34, 32)
+        self.setFixedHeight(32)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.setToolTip("Коралл, янтарь, трава, бирюза, василёк, слива и монохром")
         self.setCursor(Qt.PointingHandCursor)
         self.setMouseTracking(True)
         self.hover = -1
         slider.picked.connect(lambda _: self.update())
 
+    def step(self):
+        """Кружки стоят от края до края ползунка."""
+        return (self.width() - 32) / (len(self.HUES) - 1)
+
     def at(self, x):
-        index = int(x // 34)
-        return index if 0 <= index < len(self.HUES) else -1
+        index = int((x - 16) / self.step() + .5)
+        near = abs(x - 16 - index * self.step()) <= 17
+        return index if near and 0 <= index < len(self.HUES) else -1
 
     def mouseMoveEvent(self, event):
         index = self.at(event.position().x())
@@ -535,7 +545,7 @@ class Presets(QWidget):
         light = QColor(T["bg"]).lightness() > 127
         now = 360 if self.slider.mono else self.slider.value()
         for i, hue in enumerate(self.HUES):
-            cell = QRectF(i * 34 + 1, 1, 30, 30)
+            cell = QRectF(i * self.step() + 1, 1, 30, 30)
             if i == self.hover or hue == now:
                 p.setPen(Qt.NoPen)
                 p.setBrush(voiceparts.fill())
@@ -544,17 +554,17 @@ class Presets(QWidget):
             if hue == 360:   # монохром: кружок наполовину графит, наполовину молочный
                 p.setPen(QPen(line(), 1))
                 p.setBrush(QColor("#ECE8E1"))
-                p.drawEllipse(centre, 7, 7)
+                p.drawEllipse(centre, 8, 8)
                 half = QPainterPath()
                 half.moveTo(centre)
-                half.arcTo(QRectF(centre.x() - 7, centre.y() - 7, 14, 14), 90, 180)
+                half.arcTo(QRectF(centre.x() - 8, centre.y() - 8, 16, 16), 90, 180)
                 half.closeSubpath()
                 p.fillPath(half, QColor("#2B2926"))
             else:
                 p.setPen(Qt.NoPen)
                 p.setBrush(QColor(palette(hue, light)["ac"]))
-                p.drawEllipse(centre, 7, 7)
+                p.drawEllipse(centre, 8, 8)
             if hue == now:
                 p.setPen(voiceparts.pick())
                 p.setBrush(Qt.NoBrush)
-                p.drawEllipse(centre, 10.5, 10.5)
+                p.drawEllipse(centre, 12, 12)

@@ -1,7 +1,7 @@
 """Дорожки «Удалить голос»: волна с перемоткой, прослушивание с паузой и переход в обрезку."""
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QAbstractButton, QWidget
+from PySide6.QtWidgets import QSizePolicy, QAbstractButton, QWidget
 
 from .blade import VOICE
 from .depth import IconButton, icon_path
@@ -227,6 +227,23 @@ class Segments(GlassSegmented):
         """Под одиноким значком линза — ровный круг, какой бы ширины ни была ячейка."""
         side = min(self.cell, self.high) - 8
         return QRectF(self.pos_ * self.cell + (self.cell - side) / 2, (self.high - side) / 2, side, side)
+
+
+class Wide(Segments):
+    """Переключатель во всю ширину строки: пункты делят её поровну."""
+
+    def __init__(self, options, current, high=34, least=60):
+        super().__init__(options, current, least, high)
+        self.setMinimumSize(least * len(options), high)
+        self.setMaximumWidth(16777215)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        for item in self.buttons:
+            item.setMinimumWidth(1)
+            item.setMaximumWidth(16777215)
+
+    def resizeEvent(self, event):
+        self.cell = self.width() / len(self.keys)
+        super().resizeEvent(event)
 
 
 class Icons(Segments):
