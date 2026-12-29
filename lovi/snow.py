@@ -360,6 +360,7 @@ def draw_ball(p, x, y, r, angle, alpha=1.0, squash=1.0):
 class Flight(QWidget):
     """Всё, что летает над окном: снежок в руке, брошенные снежки, крошки и следы ударов."""
     GRAVITY = 1500.0
+    FADE = 1.4          # столько живут ведро, морковка и ветки разбитого снеговика
 
     @classmethod
     def of(cls, window):
@@ -512,11 +513,12 @@ class Flight(QWidget):
             piece[0] += piece[1] * gap
             piece[3] += piece[2] * gap
             piece[5] += piece[1] * gap * .03
+            piece[7] += gap
             hit = push_out(*solid, piece[0], piece[3], 5) if solid else None
             if hit:
                 piece[0], piece[3] = hit[0], hit[1]
                 piece[1], piece[2] = piece[1] * .6 + hit[2] * 60, -abs(piece[2]) * .35 if hit[3] < 0 else piece[2]
-        self.debris = [d for d in self.debris if d[3] < high + 40 and -40 < d[0] < wide + 40]
+        self.debris = [d for d in self.debris if d[7] < self.FADE and d[3] < high + 40 and -40 < d[0] < wide + 40]
         if self.speech:
             self.speech[1] += gap
             if self.speech[1] > 1.9:
@@ -634,10 +636,15 @@ class Flight(QWidget):
                 x, y = min(max(x + centre.y() * .3, r), wide - r), 0 if wall == "top" else high
             self.splat(inward, x, y, r, speed)
         for part in man.parts:
-            self.debris.append([min(max(f["x"], 30), wide - 30), inward[0] * random.uniform(90, 320) + random.uniform(-90, 90),
-                                random.uniform(-420, -120) if wall != "top" else random.uniform(40, 200),
-                                min(max(f["y"] - random.uniform(10, 70), 20), high - 30), part["kind"],
-                                random.uniform(0, 6), man.r[2]])
+            if part["on"] is None and self.world is not None:     # лежала на поле: подпрыгнет и растает там же
+                x = part["at"] * self.world.width()
+                at = self.world.origin() + QPointF(x, self.world.surface(x) - 6)
+                move = random.uniform(-40, 40), random.uniform(-170, -90)
+            else:
+                at = QPointF(min(max(f["x"], 30), wide - 30), min(max(f["y"] - random.uniform(10, 70), 20), high - 30))
+                move = (inward[0] * random.uniform(90, 320) + random.uniform(-90, 90),
+                        random.uniform(-420, -120) if wall != "top" else random.uniform(40, 200))
+            self.debris.append([at.x(), move[0], move[1], at.y(), part["kind"], random.uniform(0, 6), man.r[2], 0.0])
         if self.world is not None:
             self.world.man_gone()
 
@@ -702,8 +709,9 @@ class Flight(QWidget):
             draw_ball(p, ball["x"], ball["y"], ball["r"], ball["a"])
         if self.man:
             snowman.draw(p, self.man["man"], QPointF(self.man["x"], self.man["y"]), night(), tilt=self.man["tilt"])
-        for x, _, _, y, kind, angle, head in self.debris:
+        for x, _, _, y, kind, angle, head, age in self.debris:
             p.save()
+            p.setOpacity(min(1.0, (self.FADE - age) / .5))     # обломки тают и пропадают, на поле не копятся
             p.translate(x, y)
             p.rotate(math.degrees(angle))
             if kind == "bucket":
