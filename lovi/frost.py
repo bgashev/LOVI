@@ -6,7 +6,7 @@
 import math
 
 from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QVariantAnimation
-from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
 from PySide6.QtWidgets import QAbstractButton, QFrame, QScrollArea, QWidget
 
 from . import tips
@@ -21,6 +21,8 @@ KEY = "hidden_tools"
 CARD_HIGH, GAP, LABEL, SIDE = 46, 6, 20, 20
 WIDE_LEAST = 168        # уже этого карточку не делаем: названия перестают помещаться
 BLUR = 7.5              # размытие значка под инеем, в точках картинки (она втрое крупнее)
+MELT = 650              # мс на заморозку и на разморозку
+FEATHER = 30            # мягкий край расходящегося инея
 
 
 def veil(colour, alpha):
@@ -56,8 +58,8 @@ class Chip(Lively):
         self.iced, self.ice = False, 0.0
         self.spot = QPointF()            # откуда расходится иней
         self.run = QVariantAnimation(self)
-        self.run.setDuration(520)
-        self.run.setEasingCurve(QEasingCurve.OutCubic)
+        self.run.setDuration(MELT)
+        self.run.setEasingCurve(QEasingCurve.InOutSine)   # ровно в обе стороны: таяние видно так же, как заморозку
         self.run.valueChanged.connect(self.freeze)
 
     def freeze(self, value):
@@ -86,6 +88,47 @@ class Chip(Lively):
             return self.click()
         super().keyPressEvent(event)
 
+    def frost_layer(self, shape, ground, icon, k, dark):
+        """Иней отдельным слоем: его край растворяется, а не режет карточку ножом."""
+        ratio = self.devicePixelRatioF()
+        layer = QImage(math.ceil(self.width() * ratio), math.ceil(self.height() * ratio),
+                       QImage.Format_ARGB32_Premultiplied)
+        layer.setDevicePixelRatio(ratio)
+        layer.fill(Qt.transparent)
+        p = QPainter(layer)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        p.setClipPath(shape)
+        p.fillPath(shape, ground)                       # прячем чёткий значок, поверх — размытый
+        p.setOpacity(.75)
+        p.drawImage(icon.adjusted(-8, -8, 8, 8), frosted_thing(self.key))
+        p.setOpacity(1.0)
+        box = shape.boundingRect()
+        tint = "#d6e8ff" if dark else "#7896d2"
+        haze = QLinearGradient(box.topLeft(), box.bottomRight())
+        haze.setColorAt(0, veil(tint, .22))
+        haze.setColorAt(.45, veil(tint, .07))
+        haze.setColorAt(1, veil(tint, .17))
+        p.fillPath(shape, haze)
+        p.setBrush(Qt.NoBrush)
+        for inset, alpha in ((1, .22), (3, .10), (5, .05)):   # мягкий светлый край стекла
+            p.setPen(QPen(veil(tint, alpha), 2))
+            p.drawRoundedRect(box.adjusted(inset, inset, -inset, -inset), 16 - inset, 16 - inset)
+        p.setPen(QPen(veil(tint, .5), 1))
+        p.drawPath(shape)
+        if k < 1:
+            far = math.hypot(max(self.spot.x(), self.width() - self.spot.x()),
+                             max(self.spot.y(), self.height() - self.spot.y()))
+            radius = max(1.0, (far + FEATHER) * k)
+            mask = QRadialGradient(self.spot, radius)
+            mask.setColorAt(0, QColor(0, 0, 0, 255))
+            mask.setColorAt(max(0.0, 1 - FEATHER / radius), QColor(0, 0, 0, 255))
+            mask.setColorAt(1, QColor(0, 0, 0, 0))
+            p.setClipping(False)
+            p.setCompositionMode(QPainter.CompositionMode_DestinationIn)
+            p.fillRect(QRectF(self.rect()), mask)
+        p.end()
+        return layer
+
     def paintEvent(self, _):
         p = self.canvas()
         box = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
@@ -99,29 +142,9 @@ class Chip(Lively):
         k = max(0.0, min(1.0, self.ice))
         dark = dark_theme()
         if k > 0:
-            far = math.hypot(max(self.spot.x(), self.width() - self.spot.x()),
-                             max(self.spot.y(), self.height() - self.spot.y()))
-            circle = QPainterPath()
-            circle.addEllipse(self.spot, far * k, far * k)
-            p.save()
-            p.setClipPath(shape.intersected(circle))
-            p.fillPath(shape, ground)                       # прячем чёткий значок, поверх — размытый
-            p.setOpacity(.75)
-            p.drawImage(icon.adjusted(-8, -8, 8, 8), frosted_thing(self.key))
+            p.setOpacity(min(1.0, k * 2.5))     # в начале и в конце иней ещё и проявляется, без щелчка
+            p.drawImage(QPointF(0, 0), self.frost_layer(shape, ground, icon, k, dark))
             p.setOpacity(1.0)
-            tint = "#d6e8ff" if dark else "#7896d2"
-            haze = QLinearGradient(box.topLeft(), box.bottomRight())
-            haze.setColorAt(0, veil(tint, .22))
-            haze.setColorAt(.45, veil(tint, .07))
-            haze.setColorAt(1, veil(tint, .17))
-            p.fillPath(shape, haze)
-            p.setBrush(Qt.NoBrush)
-            for inset, alpha in ((1, .22), (3, .10), (5, .05)):   # мягкий светлый край стекла
-                p.setPen(QPen(veil(tint, alpha), 2))
-                p.drawRoundedRect(box.adjusted(inset, inset, -inset, -inset), 16 - inset, 16 - inset)
-            p.setPen(QPen(veil(tint, .5), 1))
-            p.drawPath(shape)
-            p.restore()
         ink = mix(T["fg"], "#cfdcf2" if dark else "#5d6f8f", k)
         room = self.width() - 46 - (30 if self.iced else 8)
         p.setFont(font(12, True))

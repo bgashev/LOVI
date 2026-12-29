@@ -72,6 +72,18 @@ class Iced(unittest.TestCase):
         self.assertEqual(self.box.group, "other")
         self.assertIn("qr", self.keys())
 
+    def test_freeze_and_thaw_are_smooth(self):
+        self.box.frost.open()
+        chip = self.box.frost.sheet.shelves.chips["qr"]
+        with mock.patch.object(frost, "reduced_motion", lambda: False):
+            for goal in (1.0, 0.0):
+                QTest.mouseClick(chip, Qt.LeftButton)
+                self.spin(.3)
+                self.assertTrue(0.0 < chip.ice < 1.0, chip.ice)     # на полпути, а не щелчком
+                self.assertFalse(chip.grab().isNull())
+                self.spin(.8)
+                self.assertEqual(chip.ice, goal)
+
     def test_search_still_finds(self):
         self.box.frost.hide("qr")
         self.box.search.setText("qr")
