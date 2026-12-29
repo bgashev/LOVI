@@ -125,7 +125,8 @@ def knit(i, o, t, k):
     from .looks import HIGH, WIDE
     w, h = max(3, round(STITCH[0] * k)), max(3, round(STITCH[1] * k))
     cols, rows = math.ceil(WIDE / STITCH[0]), math.ceil(HIGH / STITCH[1])
-    small = pixels(page(i, o, t, 1.0, lambda p: Craft(p, "body")).scaled(cols, rows, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)).astype(np.float32)
+    mini = page(i, o, t, 1.0, lambda p: Craft(p, "body")).scaled(cols, rows, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+    small = pixels(mini).astype(np.float32)      # mini держим: pixels смотрит прямо в память картинки, без копии программа падала
     alpha = small[..., 3:4]
     on, tone = alpha[..., 0], np.where(alpha > 0, small[..., :3] * 255 / np.maximum(alpha, 1), 0)
     faint, whole = (on > 12) & (on <= 112), on > 112             # край петли или есть, или нет; а прозрачный целиком — прозрачный
