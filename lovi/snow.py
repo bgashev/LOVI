@@ -120,16 +120,16 @@ class Flake:
 
 # --- гирлянда -------------------------------------------------------------------------------
 BULBS = ("#ff5a63", "#ffc53d", "#46d98a", "#4fb0ff", "#ff80c8", "#a987ff")
-WIRE_UP, SAG, SWAG = 17, 4, 96       # провод над нижним краем окна, провис и длина одной дуги
+UP, SAG, SWAG = 17, 4, 96            # высота над нижним краем окна, провис и длина одной волны
 GLOW = 11
 
 
 class Garland:
-    """Гирлянда вдоль нижнего края окна. Рисует её Snowfall: это добавка к зиме, а не отдельный слой."""
+    """Лампочки гирлянды вдоль нижнего края окна, без провода. Рисует их Snowfall: это добавка к зиме."""
 
     def __init__(self):
         self.t, self.fit_for = 0.0, None
-        self.wire, self.bulbs = QPainterPath(), []
+        self.bulbs = []
 
     def fit(self, wide, high, radius):
         if self.fit_for == (wide, high, radius):
@@ -140,15 +140,10 @@ class Garland:
         span = (stop - start) / count
 
         def height(x):
-            near = min(x, wide - x)                      # провод повторяет скругления окна
+            near = min(x, wide - x)                      # ряд повторяет скругления окна
             edge = radius - math.sqrt(max(0.0, radius * radius - (radius - near) ** 2)) if near < radius else 0.0
-            return high - edge - WIRE_UP + SAG * math.sin(math.pi * (((x - start) / span) % 1.0))
+            return high - edge - UP + SAG * math.sin(math.pi * (((x - start) / span) % 1.0))
 
-        self.wire = QPainterPath(QPointF(start, height(start)))
-        x = start
-        while x < stop:
-            x = min(stop, x + 4)
-            self.wire.lineTo(x, height(x))
         self.bulbs = [QPointF(x, height(x)) for x in
                       (start + span * (k + at) for k in range(count) for at in (1 / 6, 1 / 2, 5 / 6))]
 
@@ -170,9 +165,6 @@ class Garland:
         p.save()
         p.setOpacity(share)
         dark = night()
-        p.setBrush(Qt.NoBrush)
-        p.setPen(QPen(QColor(92, 128, 104) if dark else QColor(72, 112, 88), 1.3, Qt.SolidLine, Qt.RoundCap))
-        p.drawPath(self.wire)
         for i, at in enumerate(self.bulbs):
             wave = .5 + .5 * math.sin(self.t * 2.4 - i * .55)          # свет бежит волной
             spark = .5 + .5 * math.sin(self.t * 1.3 + i * 2.1)
@@ -188,7 +180,7 @@ class Garland:
             p.setPen(Qt.NoPen)
             p.setBrush(glow)
             p.drawEllipse(QPointF(x, y + 7), GLOW, GLOW)
-            body = QPainterPath(QPointF(x, y + 2.5))                  # капелька носиком к проводу
+            body = QPainterPath(QPointF(x, y + 2.5))                  # капелька носиком вверх
             body.cubicTo(x + 4.6, y + 3.5, x + 4.6, y + 12.5, x, y + 12.5)
             body.cubicTo(x - 4.6, y + 12.5, x - 4.6, y + 3.5, x, y + 2.5)
             p.setBrush(colour.darker(int(150 - 50 * level)).lighter(int(100 + 22 * level)))
