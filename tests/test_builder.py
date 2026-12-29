@@ -53,6 +53,14 @@ class OneLine(unittest.TestCase):
         self.assertEqual(one.step, 1)
         self.assertIn("лис с фонарём. Это: Зверёк.", QApplication.clipboard().text())
         self.assertTrue(one.paste.isVisible() and one.stickers.isHidden() and one.scene.isHidden())
+        self.assertTrue(one.visit.isVisible() and one.visit.text().endswith(one.ai) and one.back.isHidden())
+        one.catching = True                                              # ответ пойман: кнопки уходят
+        one.sync()
+        self.assertTrue(one.paste.isHidden() and one.visit.isHidden() and not one.clockwork.isActive())
+        one.grab()
+        one.catch()
+        one.sync()
+        self.assertTrue(one.paste.isVisible())
         one.prev.click()
         self.assertEqual((one.step, one.idea.text()), (0, "лис с фонарём"))
         one.clean()
@@ -72,7 +80,7 @@ class OneLine(unittest.TestCase):
             self.assertLessEqual(abs(one.ready.geometry().center().x() - one.rect().center().x()), 2)   # ссылка одна, по центру
             one.have_code()
             app.processEvents()
-            shown = [item.geometry() for item in (one.paste, one.prev, one.hand) if item.isVisible()]
+            shown = [item.geometry() for item in (one.paste, one.visit, one.prev, one.hand, one.again, one.code) if item.isVisible()]
             for n, box in enumerate(shown):
                 self.assertTrue(one.rect().contains(box), (w, h, box))
                 for other in shown[n + 1:]:
