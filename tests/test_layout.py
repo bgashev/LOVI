@@ -292,6 +292,13 @@ class Typing(unittest.TestCase):
         self.rest(one)
         self.assertEqual(board.screen, "роверка ")
 
+    def test_wrong_vowel(self):
+        """Не та гласная, «ё» и «ться» вместо «тся»."""
+        for was, want in {"дургается": "дёргается", "дергаеться": "дергается", "харошо": "хорошо", "пребывет": "пребывает", "кампьютер": "компьютер", "интиресно": "интересно"}.items():
+            self.assertEqual(spell.typo(was), want, was)
+        for word in "бояться надеяться учиться молоко Бгашев Токаева постерок фейзер скуфский".split():
+            self.assertIsNone(spell.typo(word), word)
+
     def test_typos_on_for_everyone_once(self):
         """После обновления опечатки включаются даже у тех, у кого были выключены; выключил потом — так и остаётся."""
         with mock.patch.object(store, "_read", return_value={"layout_typos": False}):

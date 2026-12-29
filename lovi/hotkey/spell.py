@@ -382,6 +382,18 @@ def near(lang):
     return {a: {b for b, (u, v) in at.items() if b != a and abs(u - x) < 1.2 and abs(v - y) <= 1} for a, (x, y) in at.items()}
 
 
+VOWELS = {"ru": "аеёиоуыэюя", "en": ""}      # в английском это правило чаще ошибалось
+CONFUSED = 1.1               # цена чужой гласной: «дургается», «харошо»
+
+
+def swapped(low, made, lang):
+    """Отличаются одной гласной: там, где набрана одна, в слове стоит другая."""
+    if len(low) != len(made):
+        return False
+    off = [(a, b) for a, b in zip(low, made) if a != b]
+    return len(off) == 1 and off[0][0] in VOWELS[lang] and off[0][1] in VOWELS[lang]
+
+
 def slips(word, lang):
     """Куда ведёт одна промашка пальца: {слово: цена}. Дешевле всего поменять местами две буквы или задеть соседнюю клавишу."""
     out, by, n = {}, near(lang), len(word)
@@ -397,7 +409,8 @@ def slips(word, lang):
         if i + 1 < n:
             put(a + word[i + 1] + b + word[i + 2:], .6, i)
         for c in LETTERS[lang]:
-            put(a + c + rest, .8 if c in by.get(b, ()) else 1.5, i)
+            sound = CONFUSED if b in VOWELS[lang] and c in VOWELS[lang] else 1.5      # гласную путают чаще, чем согласную
+            put(a + c + rest, .8 if c in by.get(b, ()) else sound, i)
     for i in range(1, n + 1):
         for c in LETTERS[lang]:
             put(word[:i] + c + word[i:], .7 if c == word[i - 1] or word[i:i + 1] == c else 1.05, i)        # пропущенная
@@ -453,6 +466,14 @@ def rare_form(low):
     return found.pop() if len(found) == 1 else None
 
 
+def reflexive(low):
+    """«дергаеться» → «дергается»: лишний мягкий знак там, где такого слова нет, а без него есть."""
+    if len(low) < 7 or not low.endswith(("еться", "ёться", "ються", "уться", "иться", "яться", "аться")) or often(low, "ru"):
+        return None
+    made = low[:-3] + "ся"
+    return made if often(made, "ru") >= 2.0 else None
+
+
 def typo(word, kazakh=False, calm=0.0, start=False):
     """Слово с одной опечаткой → верное. None — слово настоящее, незнакомое или вариантов несколько.
     start — слово стоит в начале предложения: там заглавная ничего не говорит об имени."""
@@ -462,6 +483,8 @@ def typo(word, kazakh=False, calm=0.0, start=False):
     if not lang or not (core == low or core == low.capitalize()):
         return None
     made = HABIT.get(low)
+    if made is None and lang == "ru":
+        made = reflexive(low)
     if made is None:
         doubt = core == low and low in shaky()            # есть в частотах, но ни в одном словаре: часто это сама опечатка
         known = often(low, lang) or lang == "ru" and (low in data()["kk"] or real(low, "kk"))
@@ -471,11 +494,20 @@ def typo(word, kazakh=False, calm=0.0, start=False):
         if re.search(r"(.)\1\1", low):                                # «даааа» пишут нарочно
             return None
         table, mine = data()[lang], ours(lang)
-        ranked = sorted(((often(w, lang) - price * 1.7, w, price) for w, price in slips(low, lang).items() if w in table or len(w) > 5 and w in mine), reverse=True)[:2]
+        ranked = sorted(((often(w, lang) - price * 1.7, w, price) for w, price in slips(low, lang).items() if w in table or len(w) > 5 and w in mine), reverse=True)[:6]
+        if ranked and lang == "ru":                        # «дергается» и «дёргается» — одно слово, а не два соперника
+            best = ranked[0][1]
+            plainly = best.replace("ё", "е")
+            twin = [w for _, w, _ in ranked if w != best and w.replace("ё", "е") == plainly]
+            if twin:                                       # ошиблись как раз там, где «ё»: значит, её и хотели
+                dotted = next((w for w in [best, *twin] if any(a != b and b == "ё" for a, b in zip(low, w))), best)
+                ranked = [(ranked[0][0], dotted, ranked[0][2]), *[r for r in ranked[1:] if r[1].replace("ё", "е") != plainly]]
         extra = calm + (1.2 if core != low and not start else 0)         # с большой буквы посреди фразы чаще имя, чем ошибка
         need = {4: 3.1, 5: 2.3, 6: 1.6}.get(len(low), 1.1) + extra
         if ranked and dropped(low, ranked[0][1]):
             need = {4: 3.1, 5: 2.0, 6: 1.2}.get(len(low), .6) + extra
+        elif ranked and swapped(low, ranked[0][1], lang):
+            need = {4: 3.1, 5: 2.0, 6: 1.2}.get(len(low), .5) + extra
         if not ranked:
             made = twice(low, lang) if not doubt and not guess and core == low and not calm else None
             if made is None and not (doubt or guess or extra) and lang == "ru":
