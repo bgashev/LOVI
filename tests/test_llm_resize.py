@@ -38,6 +38,15 @@ class Stretch(unittest.TestCase):
             column = min(round(760 + 140 * roomy), room)
             left = page.dock.mapTo(page.stack, QPoint(0, 0)).x()
             self.assertEqual((left, page.dock.width()), (70 + (room - column) // 2, column), width)
+        # микрофон и отправка: на одной оси и по середине высоты поля
+        for _ in range(10):
+            app.processEvents()
+        mic, send = (b.geometry().center().y() for b in (page.mic_btn, page.send_btn))
+        self.assertLessEqual(abs(mic - send), 1)
+        self.assertLessEqual(abs(send - page.dock.height() / 2), 1.5)
+        self.assertEqual(page.send_btn.goal, 0.0)          # пусто: стрелка тихая
+        page.input.setPlainText("привет")
+        self.assertEqual(page.send_btn.goal, 1.0)
 
 
 if __name__ == "__main__":

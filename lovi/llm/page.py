@@ -1127,7 +1127,7 @@ class LlmPage(FullPage):
         self.dock = lens.Glass(32)
         self.dock.black = True
         dock = QVBoxLayout(self.dock)
-        dock.setContentsMargins(10, 10, 10, 10)
+        dock.setContentsMargins(10, 10, 14, 10)
         dock.setSpacing(6)
         self.files_btn = QWidget()  # лоток приложенных файлов
         self.tray = QHBoxLayout(self.files_btn)
@@ -1153,19 +1153,29 @@ class LlmPage(FullPage):
         self.warm_timer.setSingleShot(True)
         self.warm_timer.timeout.connect(self.warm_up)
         self.input.textChanged.connect(lambda: self.warm_timer.start(700))
-        self.send_btn = lens.Round("send", "Отправить", self.press_send, 44, "go")
+        self.send_btn = lens.Round("send", "Отправить", self.press_send, 48, "go")
+        self.send_btn.halo = 3      # круг прежний, вокруг место под свечение
+        self.send_btn.lit = self.send_btn.goal = 0.0   # пустое поле: стрелка тихая
         self.ctx_ring = ctxring.CtxRing(self.compress_now)
         top.addWidget(self.ctx_ring, 0, Qt.AlignBottom)
         top.addWidget(self.attach_btn, 0, Qt.AlignVCenter)
         top.addWidget(self.input, 1)
-        self.mic_btn = lens.Round("mic", "Сказать голосом", self.listen)
-        top.addWidget(self.mic_btn, 0, Qt.AlignBottom)
-        top.addWidget(self.send_btn, 0, Qt.AlignBottom)
-        dock.addLayout(top)
+        self.mic_btn = lens.Round("mic", "Сказать голосом", self.listen, 44)
         spacer = QWidget()
         spacer.setFixedSize(1, 30)   # строка под полем: слева в ней живёт плашка модели
         self.under_row = UnderRow(spacer, ())
-        dock.addWidget(self.under_row)
+        # микрофон и отправка стоят по середине высоты обеих строк, а не прижаты к верхней
+        rows = QVBoxLayout()
+        rows.setSpacing(6)
+        rows.addLayout(top)
+        rows.addWidget(self.under_row)
+        bottom = QHBoxLayout()
+        bottom.setSpacing(8)
+        bottom.addLayout(rows, 1)
+        bottom.addWidget(self.mic_btn, 0, Qt.AlignVCenter)
+        bottom.addSpacing(-4)
+        bottom.addWidget(self.send_btn, 0, Qt.AlignVCenter)
+        dock.addLayout(bottom)
         hold.addWidget(self.dock)
         main.addWidget(self.holder)
         self.input.setAcceptDrops(False)  # брошенный файл — вложение, а не текст с путём
@@ -1725,12 +1735,15 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.send_btn.set(icon)
         self.send_btn.setToolTip(tip)
         self.send_btn.setAccessibleName(tip)
+        self.send_btn.light(bool(self.reply.running or self.input.toPlainText().strip()
+                                 or self.attached or self.loose))
 
     def show_files(self):
         shown = getattr(self, "shown_files", None)
         names = [(name, len(text)) for name, text in self.attached]
         names += [(os.path.basename(path), weight(path)) for path in self.loose]
         self.files_btn.setVisible(bool(names))
+        self.send_face()
         self.dock.accent = bool(names)
         self.dock.update()
         if names == shown:
