@@ -61,11 +61,11 @@ class Stretch(unittest.TestCase):
         self.addCleanup(mock.patch.stopall)
         self.addCleanup(widgets.T.update, was)
         snow.switch(True)
+        page.gate.locked = False           # пока крутились события, поле могли закрыть снова
+        page.gate.unlock()
         page.drift.place()
         page.drift.heights = list(page.drift.limit)
         page.drift.changed()
-        for _ in range(10):
-            app.processEvents()
         self.assertTrue(page.drift.isVisible())
         at = page.dock.mapTo(page, QPoint(0, 0))
         shot = page.grab(QRect(at.x() - 20, at.y() - 30, page.dock.width() + 40, page.dock.height() + 45))

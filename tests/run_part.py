@@ -75,6 +75,7 @@ def main():
     broken = []
     for name in bad:
         _, good, text, spent = run(name)
+        print(*(line[line.index('SNAP'):] for line in text.splitlines() if 'SNAP' in line), sep='\n')   # временно
         if good:
             print(f"::warning::{name}: прошёл только со второго раза")
         else:
