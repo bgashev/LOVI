@@ -174,6 +174,8 @@ class Handles(QWidget):
         return out
 
     def appear(self, on):
+        if on and not self.tile.isEnabled():
+            return                                      # виджет ждёт своей очереди на уход
         self.later.stop()
         if on == self.on and (on or not self.isVisible()):
             return
@@ -653,6 +655,7 @@ class Desk(QObject):
         self.coming.timeout.connect(self.come)
         self.parts = getattr(host, "parts", None)       # без LOVI: что из стола человек оставил
         self.wanted = None                 # какой свой виджет просят изменить
+        self.dust, self.leaving = None, []  # дымок убранного и кто ждёт, пока он растает
         self.field = None                  # сетка появляется с первым переносом
         self.pulling = self.effect = None  # что тянут за край: (виджет, края, где взялись, каким был); окно, которое это рисует
         self.finer()
@@ -878,22 +881,43 @@ class Desk(QObject):
         return "На столе нет места. Убери что-нибудь или выбери размер поменьше"
 
     def remove(self, tile):
+        """Убрать со стола. Уходят по одному: следующий ждёт, пока растает дымок прежнего."""
         one = tile.one
+        if one not in self.state["all"]:            # уже убирают
+            return
         self.gone = one
         if self.effect is not None:
             self.effect.finish()
         tile.handles.hide()
-        self.state["all"].remove(one)
-        self.tiles.pop(one["id"], None)
+        self.state["all"].remove(one)               # записываем сразу: закрой LOVI посреди очереди — не вернётся
         shelf.save(self.state)
-        if self.melt(tile):
-            tile.hide()
-            tile.deleteLater()
+        self.leaving.append(tile)
+        if self.dust is None:
+            self.depart()
         else:
-            animate(tile, 1.0, 0.0, 180, tile.setWindowOpacity, QEasingCurve.InCubic, lambda: (tile.hide(), tile.deleteLater()))
+            tile.setEnabled(False)                  # бледнеет: щелчок принят, ждёт очереди
+            tile.setWindowOpacity(.55)
+        self.changed.emit()
+
+    def depart(self):
+        while self.leaving and self.dust is None:
+            tile = self.leaving.pop(0)
+            if self.tiles.get(tile.one["id"]) is not tile:
+                continue                            # пока ждал, стол выключили
+            del self.tiles[tile.one["id"]]
+            tile.setEnabled(True)
+            tile.setWindowOpacity(1.0)
+            if self.melt(tile):
+                tile.hide()
+                tile.deleteLater()
+            else:
+                animate(tile, 1.0, 0.0, 180, tile.setWindowOpacity, QEasingCurve.InCubic, lambda t=tile: (t.hide(), t.deleteLater()))
         if not self.tiles:
             self.pulse.stop()
-        self.changed.emit()
+
+    def settled(self):
+        self.dust = None
+        self.depart()
 
     def melt(self, tile):
         """Виджет уходит дымком. False — не вышло снять или движения не просили: пусть просто погаснет."""
@@ -909,7 +933,8 @@ class Desk(QObject):
             p.setClipPath(path)
             p.drawPixmap(tile.view.geometry(), tile.view.grab())
             p.end()
-        self.dust = Haze.over(None, shot, tile.geometry(), lambda: setattr(self, "dust", None))
+        # через паузу: прежний дымок нельзя отпускать, пока он внутри своего же кадра
+        self.dust = Haze.over(None, shot, tile.geometry(), lambda: QTimer.singleShot(0, self, self.settled))
         return self.dust is not None
 
     def back(self):
@@ -925,6 +950,11 @@ class Desk(QObject):
             one["x"], one["y"] = place
         rest.append(one)
         shelf.save(self.state)
+        for tile in [t for t in self.leaving if t.one is one]:     # вернули раньше, чем он ушёл
+            self.leaving.remove(tile)
+            tile.setEnabled(True)
+            tile.setWindowOpacity(1.0)
+            tile.move(self.corner(one))
         self.show_all()
         self.changed.emit()
 
