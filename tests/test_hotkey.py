@@ -365,11 +365,12 @@ class Chain(unittest.TestCase):
         fix.swap("words")
         fix.try_.setText("")
         type_("првиет ")
-        self.assertEqual(fix.try_.text(), "првиет ")            # опечатки чинит только с разрешения
-        fix.typos.click()
+        self.assertEqual(fix.try_.text(), "привет ")            # опечатки чинит сразу
+        fix.typos.click()                                        # выключили — слово остаётся как набрано
         fix.try_.setText("")
         type_("првиет ")
-        self.assertEqual(fix.try_.text(), "привет ")
+        self.assertEqual(fix.try_.text(), "првиет ")
+        fix.typos.click()
         self.assertIsNone(self.mine.smart("learn"))
         fix.flip(False)
         fix.flip(True)                                           # первое включение: предложил, но сам не включил

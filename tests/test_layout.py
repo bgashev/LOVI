@@ -6,6 +6,7 @@ from unittest import mock
 
 from PySide6.QtWidgets import QApplication
 
+from lovi import store
 from lovi.hotkey import guard, spell, system, textwork
 
 RU_TO_EN, EN_TO_RU = str.maketrans(textwork.RU, textwork.EN), str.maketrans(textwork.EN, textwork.RU)
@@ -290,6 +291,13 @@ class Typing(unittest.TestCase):
         self.press(one, board, keys("роверка "))                        # похоже на хвост слова: первую букву не дописываем
         self.rest(one)
         self.assertEqual(board.screen, "роверка ")
+
+    def test_typos_on_for_everyone_once(self):
+        """После обновления опечатки включаются даже у тех, у кого были выключены; выключил потом — так и остаётся."""
+        with mock.patch.object(store, "_read", return_value={"layout_typos": False}):
+            self.assertTrue(store.load_settings()["layout_typos"])
+        with mock.patch.object(store, "_read", return_value={"layout_typos": False, "typos_default": True}):
+            self.assertFalse(store.load_settings()["layout_typos"])
 
     def test_programs_and_learning(self):
         one, board = self.born()
