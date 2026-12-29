@@ -2,8 +2,8 @@
 Считает тот же движок, что и «Фоторедактор»; оригинал не меняется."""
 import os
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen
+from PySide6.QtCore import QPointF, QRectF, Qt, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QImage, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QAbstractButton, QGridLayout, QHBoxLayout, QScrollArea, QVBoxLayout, QWidget
 
 from ... import photo, toolwork
@@ -174,6 +174,8 @@ class DevelopCard(kit.Card):
         self.note = kit.Elide("", 11, muted=True)
         self.note.hide()
         self.body.addWidget(self.note)
+        self.saved = kit.Saved(self.reveal)
+        self.body.addWidget(self.saved)
         self.marks()
         if not self.path:
             return self.gone()
@@ -194,6 +196,40 @@ class DevelopCard(kit.Card):
         thumbs = [picture(photo.apply(small, {**photo.neutral(), "filter": i}, cancelled)) for i in PICKS]
         return source, thumbs
 
+    def kept(self):
+        """Сохранённая копия, если с тех пор ничего не крутили и файл на месте."""
+        was = self.made.get("saved") or {}
+        file = was.get("file", "")
+        return file if was.get("what") == self.what() and os.path.isfile(file) else ""
+
+    def what(self):
+        return {k: list(v) if isinstance(v, tuple) else v for k, v in self.look.items()}
+
+    def show_saved(self, fresh=True):
+        file = self.kept()
+        folder = os.path.basename(os.path.dirname(file))
+        self.note.hide()
+        self.saved.tell("Готово, сохранено", f"{os.path.basename(file)} · папка «{folder}»", fresh=fresh)
+        self.key("Сохранено", "done")
+
+    def follow_saved(self):
+        if not hasattr(self, "saved") or not self.path:
+            return
+        if self.kept():
+            self.show_saved(fresh=False)
+        elif self.save_key.kind == "done":
+            self.saved.hide()
+            self.key("Сохранить копию", "ink")
+
+    def key(self, text, kind):
+        self.save_key.kind = kind
+        self.save_key.setText(text)
+        self.save_key.update()
+
+    def reveal(self):
+        file = (self.made.get("saved") or {}).get("file", "")
+        QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(file)))
+
     def loaded(self, result, error):
         if not result:
             return self.tell(error or "не открылась картинка")
@@ -211,6 +247,7 @@ class DevelopCard(kit.Card):
             film.setChecked(film.index == self.look["filter"])
             film.update()
         self.square_key.set(on=self.look["ratio"] == "1:1")
+        self.follow_saved()
 
     def change(self, **values):
         self.look.update(values)
@@ -280,12 +317,26 @@ class DevelopCard(kit.Card):
     def save(self):
         if not photo.changed(self.look):
             return self.tell("Пока нечего сохранять: фото как было")
+        if self.kept():                     # то же самое ещё раз: не плодим копии
+            return self.saved.flash()
         self.save_key.setEnabled(False)
-        look, path, folder = dict(self.look), self.path, self.page.out_folder()
+        self.saved.hide()
+        self.note.hide()
+        self.key("Сохраняю…", "ink")
+        look, path, folder, what = dict(self.look), self.path, self.page.out_folder(), self.what()
 
         def done(target, error):
             self.save_key.setEnabled(True)
-            self.tell(f"Сохранил: {os.path.basename(target)}" if target else "Не сохранилось: " + error)
+            if not target:
+                self.key("Сохранить копию", "ink")
+                return self.saved.tell("Не сохранилось", error, bad=True)
+            self.made["saved"] = {"what": what, "file": target}
+            getattr(self.page, "save_chats", lambda: None)()
+            if self.kept():
+                self.show_saved()
+            else:
+                self.key("Сохранить копию", "ink")
+                self.saved.tell("Готово, сохранено", os.path.basename(target))
 
         kit.background(self, lambda cancelled: photo.save(path, folder, look, cancelled), done)
 

@@ -203,16 +203,9 @@ class TrimCard(kit.Card):
         self.switch.picked.connect(self.mode)
         self.cut_key = lens.Capsule("Обрезать", self.cut, "ink", "scissors")
         self.row(self.switch, None, self.cut_key)
-        self.note = kit.Elide("", 11, muted=True)
-        self.folder_key = kit.Glyph("folder", "Показать в папке", self.reveal)
-        self.done_row = QWidget()
-        from PySide6.QtWidgets import QHBoxLayout
-        line = QHBoxLayout(self.done_row)
-        line.setContentsMargins(0, 0, 0, 0)
-        line.addWidget(self.note, 1)
-        line.addWidget(self.folder_key)
-        self.done_row.hide()
-        self.body.addWidget(self.done_row)
+        self.saved = kit.Saved(self.reveal)
+        self.body.addWidget(self.saved)
+        self.cutting = False
         self.enable(False)
         if not self.path:
             self.title.put("Файла больше нет")
@@ -239,6 +232,8 @@ class TrimCard(kit.Card):
         self.sub.put(kit.mmss(duration) + (" · видео" if video else " · звук"))
         self.enable(True)
         self.marks()
+        if self.kept():                     # разговор открыли заново: уже сохранено, копия не нужна
+            self.show_saved(fresh=False)
         path = self.path
         if video:
             kit.background(self, lambda c: frames(path, duration, c), self.shots)
@@ -273,6 +268,7 @@ class TrimCard(kit.Card):
         self.total.put(f"Останется {kit.mmss(sum(b - a for a, b in parts))} · кусков: {len(parts)}")
         self.del_key.setEnabled(len(parts) > 1)
         self.made["parts"] = [[round(a, 2), round(b, 2)] for a, b in parts]
+        self.follow_saved()
 
     def add(self):
         last, best = 0.0, (0.0, 0.0)
@@ -305,6 +301,42 @@ class TrimCard(kit.Card):
 
     def mode(self, key):
         self.joined = self.made["joined"] = key == "one"
+        self.follow_saved()
+
+    # --- сохранено или ещё нет ---
+    def wanted(self):
+        """Что именно сейчас выбрано: по этому видно, сохраняли ли уже такое."""
+        parts = [[round(a, 2), round(b, 2)] for a, b in self.strip.parts]
+        return [parts, self.joined or len(parts) == 1]
+
+    def kept(self):
+        """Файлы, если ровно этот выбор уже сохранён и они на месте."""
+        was = self.made.get("saved") or {}
+        files = was.get("files") or []
+        return files if was.get("what") == self.wanted() and all(map(os.path.isfile, files)) else []
+
+    def show_saved(self, fresh=True):
+        files = self.kept()
+        name = os.path.basename(files[0]) if len(files) == 1 else f"Файлов: {len(files)}"
+        folder = os.path.basename(os.path.dirname(files[0]))
+        self.saved.tell("Готово, сохранено", f"{name} · папка «{folder}»", fresh=fresh)
+        self.key("Сохранено", "check", "done")
+
+    def follow_saved(self):
+        """Подвинули ручку — это уже другой отрезок: кнопка снова режет, вернули — снова «Сохранено»."""
+        if self.info is None or self.cutting:
+            return
+        if self.kept():
+            if self.cut_key.kind != "done":
+                self.show_saved(fresh=False)
+        elif self.cut_key.kind == "done" or not self.saved.isHidden():
+            self.saved.hide()
+            self.key("Обрезать", "scissors", "ink")
+
+    def key(self, text, icon, kind):
+        self.cut_key.kind, self.cut_key.icon_name = kind, icon
+        self.cut_key.setText(text)
+        self.cut_key.update()
 
     def play(self):
         """Проиграть подряд только выбранные куски."""
@@ -338,24 +370,33 @@ class TrimCard(kit.Card):
         self.strip.update()
 
     def cut(self):
+        if self.cutting:
+            return
+        if self.kept():                     # то же самое ещё раз: не плодим копии
+            return self.saved.flash()
+        self.cutting = True
         self.cut_key.setEnabled(False)
-        self.cut_key.setText("Режу…")
+        self.saved.hide()
+        self.key("Сохраняю…", "scissors", "ink")
         path, parts, joined, info = self.path, [list(p) for p in self.strip.parts], self.joined, self.info
-        folder = self.page.out_folder()
-        kit.background(self, lambda c: cut(path, parts, joined, folder, info, lambda v: None, c), self.done)
+        folder, what = self.page.out_folder(), self.wanted()
+        kit.background(self, lambda c: cut(path, parts, joined, folder, info, lambda v: None, c),
+                       lambda made, error: self.done(made, error, what))
 
-    def done(self, made, error):
-        self.cut_key.setText("Обрезать")
+    def done(self, made, error, what):
+        self.cutting = False
         self.cut_key.setEnabled(True)
-        self.done_row.show()
-        if made:
-            self.made["out"] = made[0]
-            self.note.put(f"Готово: {os.path.basename(made[0])}" if len(made) == 1
-                          else f"Готово: файлов — {len(made)}")
-        else:
-            self.note.put("Не вышло: " + (error or "отменено"))
-        self.folder_key.setVisible(bool(made))
-        self.updateGeometry()
+        if not made:
+            self.key("Обрезать", "scissors", "ink")
+            return self.saved.tell("Не сохранилось", error or "отменено", bad=True)
+        self.made["out"] = made[0]
+        self.made["saved"] = {"what": what, "files": made}
+        getattr(self.page, "save_chats", lambda: None)()
+        if self.kept():
+            self.show_saved()
+        else:                               # пока резали, ручку подвинули
+            self.key("Обрезать", "scissors", "ink")
+            self.saved.tell("Готово, сохранено", os.path.basename(made[0]))
 
     def reveal(self):
         QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(self.made.get("out", ""))))

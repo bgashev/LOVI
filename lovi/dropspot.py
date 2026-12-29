@@ -2,6 +2,7 @@
 
 Жест A: тащишь файлы к точке, там появляется кружок, а над файлами он раскрывается в карточку.
 Жест B: выделил в Проводнике или Finder, подержал мышь у края — карточка с этими файлами.
+Ползунки, рамки выделения и окна у края точку не будят: см. Probe.
 """
 import ctypes
 import math
@@ -33,6 +34,7 @@ DEFAULTS = {"drop_drag": True, "drop_hover": True, "drop_place": "r", "drop_dela
             "drop_quiet": True}
 MARGIN, WIDE = 14, 300
 HIGH, CENTRE, BUBBLE = 296, 150, 27      # карточка-радар: высота, центр кругов и радиус устройства
+SENSE, FEEL = .7, 48                     # сколько секунд пробник ждёт перетаскивание и его сторона
 # где встают устройства вокруг файла: компьютеры — по четырём сторонам, а снизу парой
 # «Телефон» и «Drop» (большой экран); нижние компьютеры чуть выше и шире, чтобы
 # их подписи не касались нижней пары
@@ -479,6 +481,41 @@ class Card(QWidget):
                    QFontMetricsF(p.font()).elidedText(text or title, Qt.ElideRight, rect.width()))
 
 
+class Probe(QWidget):
+    """Невидимое окошко под мышью: тащат ли вообще что-то, что можно передать.
+
+    Зажатая кнопка и движение у края бывают и у ползунка, и у рамки выделения, и у окна.
+    Отличить их может только система: перетаскивание с файлом, ссылкой или текстом войдёт
+    в окошко под мышью, всё остальное — никогда. Бросить в него нельзя, оно только слушает."""
+
+    def __init__(self, spot):
+        super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
+                         | Qt.NoDropShadowWindowHint | Qt.WindowDoesNotAcceptFocus)
+        self.spot = spot
+        self.area, self.place = None, "r"
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)
+        self.setAcceptDrops(True)
+        self.resize(FEEL, FEEL)
+
+    def follow(self, point, area, place):
+        self.area, self.place = area, place
+        self.move(point.x() - FEEL // 2, point.y() - FEEL // 2)
+        if not self.isVisible():
+            self.show()
+            self.raise_()
+
+    def dragEnterEvent(self, event):
+        event.ignore()      # сам файл не берём: бросок достанется капле или программе под нами
+        if dropclip.can_take(event.mimeData()):
+            QTimer.singleShot(0, self.spot, self.spot.found)    # не прятать окно изнутри события
+
+    def paintEvent(self, _):   # совсем прозрачное окно Windows не считает целью
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor(0, 0, 0, 3))
+
+
 class Spot(QObject):
     """Следит за мышью и решает, когда показать карточку."""
     selected = Signal(list)
@@ -488,6 +525,8 @@ class Spot(QObject):
         self.host = host
         self.card = None
         self.goo = None          # стеклянная капля у края, пока файл тащат к точке
+        self.probe = None        # слушает, есть ли в перетаскивании что передать
+        self.probed = 0.0        # с какого момента слушаем это нажатие
         self.origin = None       # где зажали кнопку
         self.since = self.away = 0.0
         self.asked = self.reading = False
@@ -506,6 +545,7 @@ class Spot(QObject):
             self.timer.start(50)
         else:
             self.timer.stop()
+            self.hush()
             self.dismiss()
 
     def shown(self):
@@ -524,10 +564,12 @@ class Spot(QObject):
         if self.shown():
             return self.watch(point, down, now)
         area, place = self.area_at(point), self.get("drop_place")
+        if down and self.get("drop_drag") and self.dragging_near(point, area, place):
+            self.since, self.asked = 0.0, False
+            return self.sense(point, area, place, now)
+        self.hush()
         if down:
             self.since, self.asked = 0.0, False
-            if self.get("drop_drag") and self.dragging_near(point, area, place):
-                self.open(area, place)
         elif self.get("drop_hover") and hot_zone(area, place).contains(point):
             self.since = self.since or now
             if not self.asked and now - self.since >= float(self.get("drop_delay")):
@@ -549,6 +591,28 @@ class Spot(QObject):
         if gap.x() ** 2 + gap.y() ** 2 > WAKE ** 2:
             return False
         return not (self.get("drop_quiet") and fullscreen())
+
+    def sense(self, point, area, place, now):
+        """Тянут что-то у точки: прежде чем показаться, узнать, файл ли это."""
+        if self.probed and now - self.probed > SENSE:   # не отозвалось: ползунок или рамка
+            self.probe.hide()                           # молчим, пока мышь не отпустят или не уведут
+            return
+        self.probed = self.probed or now
+        self.probe = self.probe or Probe(self)
+        self.probe.follow(point, area, place)
+
+    def hush(self):
+        self.probed = 0.0
+        if self.probe:
+            self.probe.hide()
+
+    def found(self):
+        """Пробник дождался: тащат то, что можно передать."""
+        if not self.probed or self.shown():
+            return
+        area, place = self.probe.area, self.probe.place
+        self.hush()
+        self.open(area, place)
 
     def watch(self, point, down, now):
         if self.host.radar.sending:
@@ -661,6 +725,10 @@ class Spot(QObject):
 
     def shutdown(self):
         self.timer.stop()
+        if self.probe:
+            self.probe.hide()
+            self.probe.deleteLater()
+            self.probe = None
         if self.goo:
             self.goo.hide()
             self.goo.deleteLater()

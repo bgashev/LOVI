@@ -225,6 +225,49 @@ class Actions(unittest.TestCase):
                 many = trim.cut(path, parts, False, folder, info, lambda v: None, lambda: False)
                 self.assertEqual(len(set(many)), 2)
 
+    def test_pressing_again_makes_no_copies(self):
+        page = Page(tempfile.mkdtemp())
+        made = {"files": [self.video]}
+        card = cards.build("trim", made, page)
+        card.show()
+        self.assertTrue(wait(lambda: card.info is not None))
+        card.cut()
+        card.cut()                                              # пока режет, второй раз не начинает
+        self.assertTrue(wait(lambda: not card.cutting))
+        for _ in range(10):
+            card.cut_key.click()
+        wait(lambda: False, .3)
+        self.assertEqual(len(os.listdir(page.folder)), 1)
+        self.assertEqual(card.cut_key.text(), "Сохранено")
+        self.assertFalse(card.saved.isHidden())
+        self.assertEqual(card.saved.head, "Готово, сохранено")
+        self.assertTrue(page.saved)                             # переживёт перезапуск
+
+        again = cards.build("trim", made, page)                 # разговор открыли заново
+        self.assertTrue(wait(lambda: again.info is not None))
+        self.assertEqual(again.cut_key.text(), "Сохранено")
+
+        card.strip.parts[0][1] -= 1                             # другой отрезок — можно сохранить
+        card.marks()
+        self.assertEqual(card.cut_key.text(), "Обрезать")
+        self.assertTrue(card.saved.isHidden())
+        card.cut_key.click()
+        self.assertTrue(wait(lambda: not card.cutting))
+        self.assertEqual(len(os.listdir(page.folder)), 2)
+
+        photos = Page(tempfile.mkdtemp())
+        developed = cards.build("develop", {"files": [self.photo]}, photos)
+        self.assertTrue(wait(lambda: developed.compare.after is not None))
+        developed.turn()
+        developed.save()
+        self.assertTrue(wait(lambda: developed.save_key.isEnabled()))
+        developed.save()
+        wait(lambda: False, .3)
+        self.assertEqual(len(os.listdir(photos.folder)), 1)
+        self.assertEqual(developed.save_key.text(), "Сохранено")
+        developed.turn()
+        self.assertEqual(developed.save_key.text(), "Сохранить копию")
+
     def test_key_helpers(self):
         self.assertEqual(track.camelot("Am"), "8A")
         self.assertEqual(track.camelot("C"), "8B")

@@ -316,6 +316,22 @@ class Toggle(Base):
         page.desk.pet_set.assert_called_once_with(on=True)
 
 
+class TrayMenu(Base):
+    def test_every_row_has_a_sign_and_switches(self):
+        life = background.Life.__new__(background.Life)
+        life.host = mock.Mock(settings={background.KEY: ["pet"]})
+        life.keep_part = mock.Mock()
+        menu = life.tray_menu()
+        rows = {action.text(): action for action in menu.actions() if not action.isSeparator()}
+        self.assertEqual(list(rows), ["Открыть LOVI", "Dock", "Виджеты", "Персонаж  ·  вкл", "HotKey", "Закрыть всё"])
+        self.assertFalse(any(action.icon().isNull() for action in rows.values()))
+        self.assertTrue(menu.testAttribute(Qt.WA_TranslucentBackground))      # углы скруглены
+        rows["Персонаж  ·  вкл"].trigger()
+        life.keep_part.assert_called_with("pet", False)
+        rows["Dock"].trigger()
+        life.keep_part.assert_called_with("dock", True)
+
+
 class Light(unittest.TestCase):
     def test_no_tools_are_loaded(self):
         """Ради этого и затевалось: в лёгком процессе нет инструментов."""

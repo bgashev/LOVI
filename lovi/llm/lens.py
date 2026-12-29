@@ -522,7 +522,11 @@ class Capsule(QAbstractButton):
         if self.isDown():
             box = box.adjusted(1.5, 1, -1.5, -1)
         hot = self.underMouse() or self.hasFocus()
-        if self.kind == "bare" and not self.isChecked():
+        if self.kind == "done":        # дело сделано: зелёная, чтобы не нажимали ещё раз
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(T["ok"]).lighter(110) if hot else QColor(T["ok"]))
+            ink = QColor("#ffffff")
+        elif self.kind == "bare" and not self.isChecked():
             p.setPen(Qt.NoPen)
             p.setBrush(tint("fg", .07) if hot else Qt.NoBrush)
             ink = QColor(T["fg"] if hot else T["mu"])

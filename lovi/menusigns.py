@@ -36,13 +36,20 @@ SIGNS = {
     "Открывать такие файлы всегда в LOVI…": "lens:check", "Открывать .torrent и magnet в LOVI…": "lens:check",
     "Окно LOVI Studio": "lens:window",
 }
+# части фонового режима («part:…»): те же значки, что у переключателей «Оставлять после выхода» (alone.py)
+PARTS = {
+    "dock": "M3 14h18v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM6 16.5h.1M10 16.5h4M5 6h4v4H5zM15 6h4v4h-4z",
+    "widgets": "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
+    "pet": "M5 10V4l4 3h6l4-3v6a7 8 0 0 1 0 2a7 7 0 0 1-14 0a7 8 0 0 1 0-2zM9.5 12h.1M14.5 12h.1M11 15.5h2",
+    "hotkey": "M13 3L5 14h6l-1 7l8-11h-6z",
+}
 STARTS = (("Звук: ", "lens:speaker"), ("Встроенные субтитры: ", "lens:subs"))
 LOOK = "QMenu::item { padding: 8px 22px 8px 12px; } QMenu::icon { padding-left: 12px; }"
 
 
 def name_of(title):
     title = title.split("\t")[0]
-    if title.startswith("lens:") or title in ("qr", "exit"):
+    if title.startswith(("lens:", "part:")) or title in ("qr", "exit"):
         return title                # значок назван прямо
     return SIGNS.get(title) or next((sign for start, sign in STARTS if title.startswith(start)), None)
 
@@ -65,6 +72,13 @@ def sign(title, ratio=1.0, colour=None):
             p.drawPolyline(QPolygonF([QPointF(11.5, 3.5), QPointF(4, 3.5), QPointF(4, 16.5), QPointF(11.5, 16.5)]))
             p.drawPolyline(QPolygonF([QPointF(13.5, 6.8), QPointF(16.8, 10), QPointF(13.5, 13.2)]))
             p.drawLine(QPointF(8.5, 10), QPointF(16.5, 10))
+        elif name.startswith("part:"):
+            from .hotkey.art import trace
+            p.setPen(QPen(tone, 1.9, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.setBrush(Qt.NoBrush)
+            p.translate(1, 1)
+            p.scale(.75, .75)                       # рисунок в клетке 24, строка в клетке 20
+            p.drawPath(trace(PARTS[name[5:]]))
         elif name.startswith("lens:"):
             lens.draw(p, name[5:], QPointF(10, 10), 18, tone)
         else:
