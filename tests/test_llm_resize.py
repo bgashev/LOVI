@@ -39,12 +39,31 @@ class Stretch(unittest.TestCase):
             left = page.dock.mapTo(page.stack, QPoint(0, 0)).x()
             self.assertEqual((left, page.dock.width()), (70 + (room - column) // 2, column), width)
         # микрофон и отправка: на одной оси и по середине высоты поля
+        page.gate.locked = False           # без модели поле закрыто капсулой «Скачать»: открываем
+        page.gate.unlock()
+        page.resize(1100, high)
+        page.dock.layout().activate()
         for _ in range(10):
             app.processEvents()
         mic, send = (b.geometry().center().y() for b in (page.mic_btn, page.send_btn))
-        self.assertLessEqual(abs(mic - send), 1)
+        self.assertLessEqual(abs(mic - send), 1, (page.mic_btn.geometry(), page.send_btn.geometry(), page.dock.size()))
         self.assertLessEqual(abs(send - page.dock.height() / 2), 1.5)
         self.assertEqual(page.send_btn.goal, 0.0)          # пусто: стрелка тихая
+        # временно: снимок поля с сугробом в журнал сборки, чтобы увидеть глазами
+        import base64
+        from PySide6.QtCore import QBuffer, QByteArray, QRect
+        page.drift.place()
+        page.drift.heights = list(page.drift.limit)
+        page.drift.changed()
+        for _ in range(10):
+            app.processEvents()
+        at = page.dock.mapTo(w, QPoint(0, 0))
+        shot = w.grab(QRect(at.x() - 20, at.y() - 30, page.dock.width() + 40, page.dock.height() + 45))
+        data = QByteArray()
+        box = QBuffer(data)
+        box.open(QBuffer.WriteOnly)
+        shot.save(box, "PNG")
+        print("SNAP" + base64.b64encode(bytes(data)).decode())
         page.input.setPlainText("привет")
         self.assertEqual(page.send_btn.goal, 1.0)
 

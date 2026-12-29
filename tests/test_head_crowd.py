@@ -121,7 +121,7 @@ class Crowd(unittest.TestCase):
             elif screen in ("chat", "talk"):
                 page = window.tools.open_chat(True)
                 page.chat["messages"] = [{"role": "user", "content": "привет"}] if screen == "talk" else []
-                page.rail.setFixedSize(116 if screen == "talk" else 82, 36)
+                page.size_rail(screen == "talk")
                 page.rail.show()
         window.sync_switch()
         app.processEvents()

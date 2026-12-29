@@ -927,7 +927,7 @@ class Message(QFrame):
 
 
 RAIL_X = 162      # сразу за «LOVI Studio» в шапке
-RAIL_WIDE = 82, 116   # ширина капсулы «Разговоры · Масштаб»: без «Нового разговора» и с ним
+RAIL_ROOMY = 860   # в окне уже этого капсуле с просторными полями тесно в шапке
 SYSTEM = persona.PERSONA
 SQUASH = "Сжимаю начало разговора в конспект"
 
@@ -1198,9 +1198,7 @@ class LlmPage(FullPage):
         self.look_btn = lens.Round("typesize", "Масштаб чата", self.open_look, 30)
         self.rail = flow.Pill(self.history_btn, self.plus_btn, self.look_btn)
         self.rail.setParent(self)
-        self.rail.layout().setContentsMargins(9, 3, 9, 3)   # значкам не тесно у скруглённых краёв
-        self.rail.layout().setSpacing(4)
-        self.rail.setFixedSize(RAIL_WIDE[0], 36)
+        self.size_rail(False)
         chatlook.load(self.box.host.settings)
         self.look = None
         for keys, way in (("Ctrl+=", 1), ("Ctrl++", 1), ("Ctrl+-", -1), ("Ctrl+0", 0)):
@@ -1551,6 +1549,15 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             self.show_chat()
         self.talk_parts()
 
+    def size_rail(self, talk):
+        """Капсула «Разговоры · Новый · Масштаб»: значкам не тесно у скруглённых краёв."""
+        side, gap = (9, 4) if self.window().width() >= RAIL_ROOMY else (3, 2)
+        row = self.rail.layout()
+        row.setContentsMargins(side, 3, side, 3)
+        row.setSpacing(gap)
+        buttons = 3 if talk else 2
+        self.rail.setFixedSize(2 * side + 30 * buttons + gap * (buttons - 1), 36)
+
     def talk_parts(self):
         """Что видно только во время разговора."""
         if getattr(self, "mini", None) is None:
@@ -1559,7 +1566,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         talk = bool(self.chat["messages"])
         self.mini.setVisible(talk and not busy and not self.drawer_open)
         self.plus_btn.setVisible(talk)   # на пустом экране начинать заново нечего
-        self.rail.setFixedSize(RAIL_WIDE[talk], 36)
+        self.size_rail(talk)
         self.rail.setVisible(not busy)
         self.settle_rail()
         self.marks_soon()

@@ -767,7 +767,8 @@ class Flight(QWidget):
 # --- сугроб ---------------------------------------------------------------------------------
 COLS = 220            # столбиков в сугробе при любой ширине поля: растянули окно, а рисунок тот же
 DEEP = 15.0           # выше этого не растёт
-END = .3              # доля радиуса угла: дальше по скруглению снег не спускается
+END = .14             # доля радиуса угла: дальше по скруглению снег не спускается
+CRUST = .55           # смахнутое и голые места зарастают до этой доли за несколько секунд
 HURL = 1300           # снеговика швырнули, а не просто отпустили (точек в секунду)
 SIDE = 48             # запас по бокам: снеговик у самого края свешивает руку за поле
 HEAD = 150            # запас над полем внутри виджета: под сугроб, лежащие снежки и снеговика
@@ -955,8 +956,8 @@ class Drift(QWidget):
             k, f = int(u), u % 1
             f = f * f * (3 - 2 * f)
             bump = knots[k] * (1 - f) + knots[k + 1] * f
-            near = math.exp(-((x - 48) / 40) ** 2) + math.exp(-((wide - x - 48) / 40) ** 2)
-            end = smooth((min(x, wide - x) - END * self.radius()) / 40)
+            near = math.exp(-((x - 30) / 44) ** 2) + math.exp(-((wide - x - 30) / 44) ** 2)
+            end = smooth((min(x, wide - x) - END * self.radius()) / 16)
             limit.append(DEEP * min(1.0, bump * .8 + near * .5) * end)
         return limit
 
@@ -1010,7 +1011,7 @@ class Drift(QWidget):
                 bases = self.base(x), self.base(x + span)
                 # с запасом во все стороны: маска режет и рисование, впритык она давала ступеньки на углах
                 top, bottom = int(HEAD + min(bases) - h - 9), int(HEAD + max(bases) + 9)
-                region += QRect(int(x) - 8, top, int(span) + 18, bottom - top)
+                region += QRect(int(x) - 16, top, int(span) + 34, bottom - top)
         for x, r, _ in self.resting:
             y = HEAD + self.base(x) - r
             region += QRegion(QRect(int(x - r - 3), int(y - r - 3), int(r * 2 + 6), int(r * 2 + 8)), QRegion.Ellipse)
@@ -1226,6 +1227,17 @@ class Drift(QWidget):
         else:
             self.anim.setInterval(16 if moving else 40)
 
+    def heal(self, gap) -> bool:
+        """Голые места снова затягивает снегом: сугроб лежит по всей длине, а не клочьями."""
+        share, grew = min(1.0, gap * .35), False
+        first = int(200 / self.span()) if getattr(self.page, "net_down", False) else 0
+        for i in range(first, len(self.heights)):
+            want = self.limit[i] * CRUST - self.heights[i]
+            if want > .3:
+                self.heights[i] += want * share
+                grew = True
+        return grew
+
     def add(self, x, amount, spread=4):
         mid = int(x // self.span())
         for i in range(mid - spread, mid + spread + 1):
@@ -1272,6 +1284,9 @@ class Drift(QWidget):
         now = time.monotonic()
         gap, self.flowed = min(.1, now - self.flowed), now
         moving = not self.window().isMinimized() and self.flow(gap)
+        if not self.window().isMinimized() and self.heal(gap):
+            self.remask()
+            self.update()
         self.clock.setInterval(33 if moving else 100)
         if moving:
             self.remask()
@@ -1348,12 +1363,15 @@ class Drift(QWidget):
             at = min(last, max(0.0, x / span - .5))
             i = int(at)
             h = heights[i] + (heights[min(last, i + 1)] - heights[i]) * (at - i)
-            h *= smooth(min(x - start, stop - x) / 10)
+            d = min(x, wide - x)             # от ближнего края: при растягивании комки не переливаются
+            h *= 1 + .15 * math.sin(d / 13) + .09 * math.sin(d / 5.3 + 2)
+            k = min(1.0, max(0.0, min(x - start, stop - x)) / 14)
+            h *= math.sqrt(1 - (1 - k) ** 2)                 # конец круглый, а не клином
             if h > .2:
                 y = self.base(x)
                 cx = r if x < r else wide - r if x > wide - r else x
                 nx, ny = (x - cx) / r, (y - r) / r           # наружу от кромки
-                sink = min(1.5, h * .6)                      # чуть утоплен в поле, чтобы не было щели
+                sink = min(h * .6, 2.0 + 2.8 * max(0.0, math.sin(d / 17 + .6)) ** 2 + .7 * math.sin(d / 6.5))
                 tops.append(QPointF(x + nx * h, HEAD + y + ny * h))
                 bottoms.append(QPointF(x - nx * sink, HEAD + y - ny * sink))
             elif tops:
@@ -1364,23 +1382,50 @@ class Drift(QWidget):
             pieces.append((tops, bottoms))
         return pieces
 
+    def paint_cap(self, p, tops, bottoms):
+        """Шапка снега с объёмом: тень на поле, пушистый край, холодный низ и комки."""
+        dark = night()
+        path = QPainterPath(tops[0])
+        for point in tops[1:] + bottoms[::-1]:
+            path.lineTo(point)
+        path.closeSubpath()
+        under, over = QPainterPath(bottoms[0]), QPainterPath(tops[0])
+        for line, points in ((under, bottoms), (over, tops)):
+            for point in points[1:]:
+                line.lineTo(point)
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor(70, 96, 150, 55), 3, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.drawPath(under.translated(0, 1.8))
+        p.setPen(QPen(QColor(214, 228, 255, 55) if dark else QColor(155, 182, 220), 3.5 if dark else 2,
+                      Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.drawPath(over)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(249, 251, 255) if dark else QColor(232, 240, 253))
+        p.drawPath(path)
+        p.save()
+        p.setClipPath(path)
+        p.setBrush(Qt.NoBrush)
+        for width, alpha in ((11, 45), (7, 60), (3.5, 85)):      # тень идёт вдоль низа и на скруглениях
+            p.setPen(QPen(QColor(128, 156, 214, alpha), width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.drawPath(under)
+        p.setPen(Qt.NoPen)
+        for j in range(9, len(tops) - 9, 19):                    # комки: тень и блик между буграми
+            top, low = tops[j], bottoms[j]
+            thick = math.hypot(top.x() - low.x(), top.y() - low.y())
+            if thick > 6:
+                p.setBrush(QColor(176, 198, 240, 75))
+                p.drawEllipse((top + low * 1.4) / 2.4, 8.0, thick * .3)
+                p.setBrush(QColor(255, 255, 255, 235))
+                p.drawEllipse((top * 1.8 + low) / 2.8 + QPointF(7, 0), 6.0, thick * .2)
+        p.restore()
+
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.translate(SIDE, 0)
-        fill = QLinearGradient(0, HEAD - DEEP, 0, HEAD + 6)
-        fill.setColorAt(0, QColor(255, 255, 255))
-        fill.setColorAt(1, QColor(183, 200, 232) if night() else QColor(208, 222, 245))
-        p.setPen(Qt.NoPen if night() else QPen(QColor(155, 182, 220), 1))
-        p.setBrush(fill)
         for tops, bottoms in self.outline():
-            if len(tops) < 3:
-                continue
-            path = QPainterPath(tops[0])
-            for point in tops[1:] + bottoms[::-1]:
-                path.lineTo(point)
-            path.closeSubpath()
-            p.drawPath(path)
+            if len(tops) >= 3:
+                self.paint_cap(p, tops, bottoms)
         for x, r, angle in self.resting:
             y = HEAD + self.base(x) - r + 1
             p.setPen(Qt.NoPen)
