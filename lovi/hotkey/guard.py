@@ -152,6 +152,7 @@ class Guard(QObject):
     TWICE, USUAL = .35, 3               # секунд между двумя Shift; сколько раз набрать слово, чтобы оно стало своим
     ENDS = {0x20: " ", 0x0D: "\n", 0x09: "\t"}
     TAIL = 4                            # короче этого набранное после щелчка или стирания само не правим: вдруг это конец слова
+    WHOLE = 6                           # с такой длины опечатку чиним и в первом слове после щелчка или смены окна
     LONG = .7                           # дольше этого клавиши не держим ни при каких обстоятельствах
     REHOOK = 30                         # раз во столько секунд ставим перехват клавиш заново
     LOCKS = (0x10, 0xA0, 0xA1, 0x14)    # Shift и Caps слово не рвут
@@ -193,7 +194,7 @@ class Guard(QObject):
         self.thread = threading.Thread(target=self.listen, daemon=True)
         self.thread.start()
         threading.Thread(target=self.fix, daemon=True).start()
-        threading.Thread(target=lambda: (spell.data(), spell.shaky()), daemon=True).start()      # словари заранее, чтобы первое слово не ждало
+        threading.Thread(target=lambda: (spell.data(), spell.shaky(), spell.stems()), daemon=True).start()      # словари заранее, чтобы первое слово не ждало
         return True
     def stop(self):
         self.on, self.word, self.last = False, "", None
@@ -289,8 +290,13 @@ class Guard(QObject):
             return False
         calm = self.mode == "calm"                      # «осторожно»: правим только то, в чём уверены
         made = correct(word, self.kazakh, trail[-1] if trail else "", (.5 if sign != " " else 0.0) + (1.6 if calm else 0))
-        if not made and self.typos and not calm and not loose and sign == " ":
-            fixed = typo(word, self.kazakh)
+        if not made and self.typos and not calm and sign == " ":
+            before = self.line[:-1]
+            start = not loose and (not before or before[-1].endswith((".", "!", "?", "…")))
+            fixed = typo(word, self.kazakh, start=start)
+            # после щелчка это может быть хвост чужого слова: берём только длинное слово с той же первой буквой
+            if fixed and loose and (sum(c.isalpha() for c in word) < self.WHOLE or fixed[0].lower() != word[0].lower()):
+                fixed = None
             made, trail = (fixed, False) if fixed else None, [] if fixed else trail
         if not made:
             if self.learn and not loose and not again and sign == " " and self.known is not None and self.known[1]:
