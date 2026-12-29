@@ -11,7 +11,8 @@ import weakref
 from datetime import date
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient, QRegion
+from PySide6.QtGui import (QColor, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QPolygonF,
+                           QRadialGradient, QRegion)
 from PySide6.QtWidgets import QMenu, QWidget
 
 from . import pace, snowman
@@ -771,6 +772,7 @@ END = .14             # доля радиуса угла: дальше по ск
 CRUST = .55           # смахнутое и голые места зарастают до этой доли за несколько секунд
 HURL = 1300           # снеговика швырнули, а не просто отпустили (точек в секунду)
 SIDE = 48             # запас по бокам: снеговик у самого края свешивает руку за поле
+RISE = 30             # на столько сугроб поднимается над полем в своей картинке
 HEAD = 150            # запас над полем внутри виджета: под сугроб, лежащие снежки и снеговика
 BALL_MIN, BALL_MAX = 5.0, 18.0
 THROW = 380.0         # быстрее этого отпустил — бросил
@@ -892,6 +894,7 @@ class Drift(QWidget):
         self.trail = []              # (время, точка окна) — из них скорость броска
         self.hover = None            # (время, x, y): смахивание быстрым движением
         self.masked = QRegion()
+        self.baked, self.baked_for = None, None      # готовая картинка сугроба: кромка под ним моргает 60 раз в секунду
         self.fitted = 0              # под какую ширину посчитаны пределы высоты
         self.shed = None             # снег, свалившийся при сворачивании окна: вернётся, когда развернут
         self.tower, self.tower_at = [], 0.5     # шары друг на друге [r, угол] и где стоят (доля ширины)
@@ -1382,55 +1385,66 @@ class Drift(QWidget):
             elif tops:
                 pieces.append((tops, bottoms))
                 tops, bottoms = [], []
-            x += 1.5
+            x += 2.5
         if tops:
             pieces.append((tops, bottoms))
         return pieces
 
     def paint_cap(self, p, tops, bottoms):
-        """Шапка снега с объёмом: тень на поле, пушистый край, холодный низ и комки."""
+        """Шапка снега с объёмом: холодный низ двумя слоями и комки. Только заливки многоугольников:
+        обрезка по контуру и толстые перья стоили десятки миллисекунд на кадр, и окно тянулось рывками."""
         dark = night()
-        path = QPainterPath(tops[0])
-        for point in tops[1:] + bottoms[::-1]:
-            path.lineTo(point)
-        path.closeSubpath()
-        under, over = QPainterPath(bottoms[0]), QPainterPath(tops[0])
-        for line, points in ((under, bottoms), (over, tops)):
-            for point in points[1:]:
-                line.lineTo(point)
-        p.setBrush(Qt.NoBrush)
-        p.setPen(QPen(QColor(70, 96, 150, 55), 3, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-        p.drawPath(under.translated(0, 1.8))
-        p.setPen(QPen(QColor(214, 228, 255, 55) if dark else QColor(155, 182, 220), 3.5 if dark else 2,
-                      Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-        p.drawPath(over)
+
+        def band(share):          # полоса от низа вверх на эту долю толщины
+            upper = [low + (top - low) * share for top, low in zip(tops, bottoms)]
+            return QPolygonF(bottoms + upper[::-1])
+
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(249, 251, 255) if dark else QColor(232, 240, 253))
-        p.drawPath(path)
-        p.save()
-        p.setClipPath(path)
-        p.setBrush(Qt.NoBrush)
-        for width, alpha in ((11, 45), (7, 60), (3.5, 85)):      # тень идёт вдоль низа и на скруглениях
-            p.setPen(QPen(QColor(128, 156, 214, alpha), width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-            p.drawPath(under)
-        p.setPen(Qt.NoPen)
-        for j in range(9, len(tops) - 9, 19):                    # комки: тень и блик между буграми
+        p.drawPolygon(band(1.0))
+        p.setBrush(QColor(128, 156, 214, 60))
+        p.drawPolygon(band(.46))
+        p.setBrush(QColor(128, 156, 214, 80))
+        p.drawPolygon(band(.22))
+        for j in range(6, len(tops) - 6, 11):                    # комки: тень и блик между буграми
             top, low = tops[j], bottoms[j]
             thick = math.hypot(top.x() - low.x(), top.y() - low.y())
             if thick > 6:
                 p.setBrush(QColor(176, 198, 240, 75))
-                p.drawEllipse((top + low * 1.4) / 2.4, 8.0, thick * .3)
+                p.drawEllipse(low + (top - low) * .45, 8.0, thick * .2)
                 p.setBrush(QColor(255, 255, 255, 235))
-                p.drawEllipse((top * 1.8 + low) / 2.8 + QPointF(7, 0), 6.0, thick * .2)
-        p.restore()
+                p.drawEllipse(low + (top - low) * .66 + QPointF(7, 0), 6.0, thick * .18)
+        line = QPen(QColor(214, 228, 255, 110) if dark else QColor(155, 182, 220), 1)
+        line.setCosmetic(True)
+        p.setPen(line)
+        p.setBrush(Qt.NoBrush)
+        p.drawPolyline(QPolygonF(tops))
+
+    def cap(self) -> QPixmap:
+        """Картинка сугроба; заново рисуется, только когда поменялись форма, ширина или тема."""
+        ratio = self.devicePixelRatioF()
+        want = (self.wide(), self.radius(), night(), ratio,
+                tuple(int(min(h, top) * 4) for h, top in zip(self.heights, self.limit)))
+        if want != self.baked_for:
+            size = self.wide() + 2 * SIDE, RISE + int(self.radius()) + 8
+            pix = QPixmap(math.ceil(size[0] * ratio), math.ceil(size[1] * ratio))
+            pix.setDevicePixelRatio(ratio)
+            pix.fill(Qt.transparent)
+            q = QPainter(pix)
+            q.setRenderHint(QPainter.Antialiasing)
+            q.translate(SIDE, RISE - HEAD)
+            for tops, bottoms in self.outline():
+                if len(tops) >= 3:
+                    self.paint_cap(q, tops, bottoms)
+            q.end()
+            self.baked, self.baked_for = pix, want
+        return self.baked
 
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.translate(SIDE, 0)
-        for tops, bottoms in self.outline():
-            if len(tops) >= 3:
-                self.paint_cap(p, tops, bottoms)
+        p.drawPixmap(QPointF(-SIDE, HEAD - RISE), self.cap())
         for x, r, angle in self.resting:
             y = HEAD + self.base(x) - r + 1
             p.setPen(Qt.NoPen)
