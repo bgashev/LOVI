@@ -1005,16 +1005,31 @@ class Drift(QWidget):
         i = int(x // self.span())
         return self.level(i) if 0 <= i < len(self.heights) else 0.0
 
+    def strip(self, run, span, bases=(0.0, 0.0)) -> QRect:
+        """Кусок маски над соседними столбиками сугроба."""
+        # с запасом во все стороны: маска режет и рисование, впритык она давала ступеньки на углах
+        x, wide = run[0][0] * span, len(run) * span
+        top = int(HEAD + min(bases) - max(h for _, h in run) - 9)
+        return QRect(int(x) - 16, top, int(wide) + 34, int(HEAD + max(bases) + 9) - top)
+
     def remask(self):
         region, span = QRegion(), self.span()
-        for i in range(len(self.heights)):
-            h = self.level(i)
-            if h > .35:
-                x = i * span
-                bases = self.base(x), self.base(x + span)
-                # с запасом во все стороны: маска режет и рисование, впритык она давала ступеньки на углах
-                top, bottom = int(HEAD + min(bases) - h - 9), int(HEAD + max(bases) + 9)
-                region += QRect(int(x) - 16, top, int(span) + 34, bottom - top)
+        run = []                       # ровная середина идёт крупными кусками: из сотен полосок маска
+        for i in range(len(self.heights)):     # выходила изрезанной, и Qt долго обрезал по ней каждый кадр
+            h, x = self.level(i), i * span
+            if h <= .35:
+                continue
+            bases = self.base(x), self.base(x + span)
+            flat = max(bases) == 0
+            if run and (not flat or i - run[0][0] >= 14 or i != run[-1][0] + 1):
+                region += self.strip(run, span)
+                run = []
+            if flat:
+                run.append((i, h))
+            else:
+                region += self.strip([(i, h)], span, bases)
+        if run:
+            region += self.strip(run, span)
         for x, r, _ in self.resting:
             y = HEAD + self.base(x) - r
             region += QRegion(QRect(int(x - r - 3), int(y - r - 3), int(r * 2 + 6), int(r * 2 + 8)), QRegion.Ellipse)
