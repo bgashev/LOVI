@@ -309,8 +309,15 @@ class Room(QWidget):
         for item in (self.styles, self.sizes, self.moods, self.faces, self.builds, self.area):
             item.setVisible(not on)
         self.forge.setVisible(on)
+        arrange = getattr(self.page, "arrange", None)
+        if arrange:
+            arrange()                                   # на чистом экране создания вкладки и нижняя строка спрятаны
         self.page.tabs.raise_()
         self.update()
+
+    def solo(self):
+        """Идёт создание героя с чистого листа: лишнее на странице прячется."""
+        return self.forge is not None and not self.forge.isHidden() and self.forge.solo()
 
     def create(self):
         self.workshop().clean()
