@@ -384,6 +384,8 @@ class Round(QAbstractButton):
         super().__init__()
         self.icon_name, self.kind, self.on = icon, kind, False
         self.ring = None   # 0..1: прогресс по контуру кнопки; None — нет
+        self.halo = 0      # «go»: поле вокруг круга под мягкое свечение
+        self.lit = self.goal = 1.0   # «go»: 1 — горит, 0 — тихая (нечего отправлять)
         self.slash = 1.0 if icon == "globe" else 0.0   # штрих «сеть выключена»
         self.setFixedSize(size, size)
         self.setToolTip(tip)
@@ -408,6 +410,29 @@ class Round(QAbstractButton):
             self.fade.start()
         self.update()
 
+    def light(self, on):
+        """Отправка загорается, когда есть что отправить."""
+        goal = 1.0 if on else 0.0
+        if goal == self.goal:
+            return
+        self.goal = goal
+        if getattr(self, "warm", None) is not None:
+            self.warm.stop()
+        if not self.isVisible():
+            self.lit = goal
+            return self.update()
+        self.warm = QVariantAnimation(self)
+        self.warm.setDuration(300)
+        self.warm.setEasingCurve(QEasingCurve.OutCubic)
+        self.warm.setStartValue(float(self.lit))
+        self.warm.setEndValue(goal)
+        self.warm.valueChanged.connect(self.warmed)
+        self.warm.start()
+
+    def warmed(self, value):
+        self.lit = float(value)
+        self.update()
+
     def slashed(self, value):
         self.slash = float(value)
         self.update()
@@ -427,7 +452,8 @@ class Round(QAbstractButton):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        box = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        edge = self.halo or 1
+        box = QRectF(self.rect()).adjusted(edge, edge, -edge, -edge)
         if self.ring is not None:
             p.setOpacity(.55)
         if self.isDown():
@@ -443,9 +469,19 @@ class Round(QAbstractButton):
         elif self.kind == "go":
             from . import swarm
             main = swarm.accent()
-            p.setBrush(main.lighter(112) if self.underMouse() else main)
+            for grow, alpha in ((self.halo, .10), (self.halo / 2, .18)):
+                glow = QColor(main)
+                glow.setAlphaF(alpha * self.lit)
+                p.setBrush(glow)
+                p.drawEllipse(box.adjusted(-grow, -grow, grow, grow))
+            face = QColor(main.lighter(112) if self.underMouse() else main)
+            quiet = .28 if self.underMouse() else .16
+            face.setAlphaF(quiet + (1 - quiet) * self.lit)
+            p.setBrush(face)
             p.drawEllipse(box)
-            ink = QColor("#ffffff")
+            white = QColor("#ffffff")   # на тихой кнопке стрелка цвета программы, на горящей белая
+            ink = QColor(*(round(a + (b - a) * self.lit) for a, b in
+                           zip(main.getRgb()[:3], white.getRgb()[:3])))
         elif self.on:
             if self.icon_name in ("think", "globe"):   # включённый режим светится акцентным ореолом
                 p.setBrush(tint("ac", .24))

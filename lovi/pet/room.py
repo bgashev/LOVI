@@ -16,7 +16,8 @@ from ..voiceparts import cool
 from ..widgets import T, reduced_motion
 from ..widget import folds
 from ..widget.create import HIGH as MAKE_HIGH, WIDE as MAKE_WIDE, Sketch
-from . import builds, faces, body, looks, own, roam, signs  # noqa: F401  signs раздаёт значки
+from . import faces, body, looks, own, roam, signs  # noqa: F401  signs раздаёт значки
+from .facepick import FacePick, eyes_at
 
 LEFT = Qt.AlignLeft | Qt.AlignVCenter
 SIZES = (("usual", "Обычный"), ("big", "Побольше"), ("huge", "Крупный"))
@@ -25,14 +26,14 @@ GAP, TOP = 10, 52
 SHOW = ("walk", "sit", "own0", "dance", "own1", "ball", "own2", "own3", "sleep", "own4")       # чем занят крупный, пока ничего не выбрали
 
 
-def someone(p, box, n, st, t, k, look, ratio):
+def someone(p, box, n, st, t, k, look, ratio, feet=None):
     """Персонаж в рамке: ноги чуть ниже середины."""
     o = body.Hero(st=st, t=1.0, sq=1.0, dir=1, ph=t * 8, blink=-1 if math.sin(t * 1.3 + n) > .985 else 1, vx=0, look=True, gz=(math.sin(t + n) * 2, -.4), flip=0.0, par=0.0, x=0, y=0)
     p.save()
     path = QPainterPath()
     path.addRoundedRect(box, 18, 18)
     p.setClipPath(path, Qt.IntersectClip)
-    p.translate(box.center().x(), box.top() + box.height() * .5 + 24 * k)
+    p.translate(box.center().x(), box.top() + box.height() * .5 + 24 * k if feet is None else feet)
     p.scale(k, k)
     looks.draw(p, n, o, t, look, k * ratio)
     p.restore()
@@ -162,7 +163,7 @@ class Cast(QWidget):
 
     def quiet(self, n, size, k):
         """Неподвижный портрет: рисуем один раз и держим."""
-        key = body.HEROES[n].key, self.room.kept["look"], self.room.kept["face"], self.room.kept["build"], round(size.width()), round(size.height())
+        key = body.HEROES[n].key, self.room.kept["look"], self.room.kept["face"], round(size.width()), round(size.height())
         if key not in self.still:
             d = self.devicePixelRatioF()
             image = QImage(round(size.width() * d), round(size.height() * d), QImage.Format_ARGB32_Premultiplied)
@@ -219,10 +220,10 @@ class Room(QWidget):
         self.styles = voiceparts.Marked([(k, "", "look:" + k) for k, _ in looks.LOOKS], self.kept["look"], 36)
         self.moods = voiceparts.Marked([(k, "", "mood:" + k) for k, _ in MOODS], self.kept["mood"], 42)
         self.sizes = voiceparts.Marked([(k, "", "size:" + k) for k, _ in SIZES], self.kept["size"], 34)
-        self.faces = voiceparts.Marked([(k, "", "face:" + k) for k, _ in faces.KINDS], self.kept["face"], 34)
-        self.builds = voiceparts.Marked([(k, "", "build:" + k) for k, _ in builds.NAMES], self.kept["build"], 34)
-        self.bars = (self.styles, "look"), (self.sizes, "size"), (self.moods, "mood"), (self.faces, "face"), (self.builds, "build")
-        for item, names in ((self.styles, looks.LOOKS), (self.sizes, SIZES), (self.moods, MOODS), (self.faces, faces.KINDS), (self.builds, builds.NAMES)):
+        self.faces = FacePick(self, self.kept["face"], self.try_face, self.face_spot)
+        self.faces.slid.connect(lambda: self.update(self.boxes["stage"].toAlignedRect()))
+        self.bars = (self.styles, "look"), (self.sizes, "size"), (self.moods, "mood"), (self.faces, "face")
+        for item, names in ((self.styles, looks.LOOKS), (self.sizes, SIZES), (self.moods, MOODS)):
             for part, (_, words) in zip(item.buttons, names):
                 part.setToolTip(words)
                 part.setAccessibleName(words)
@@ -247,6 +248,14 @@ class Room(QWidget):
         return roam.index(self.kept["who"])
 
     # --- разметка ---
+    def try_face(self, p, ratio):
+        """Тот, кто выбран, стоя и без взгляда по сторонам: по нему видно, какое лицо ему идёт."""
+        o = body.Hero(st="sit", t=1.0, sq=1.0, dir=1, ph=0.0, blink=1, vx=0, look=False, gz=(0, 0), flip=0.0, par=0.0, x=0, y=0)
+        looks.draw(p, self.who, o, .5, "flat", ratio)
+
+    def face_spot(self):
+        return eyes_at(body.HEROES[self.who])
+
     def resizeEvent(self, _):
         word = round(QFontMetricsF(face(13, 600)).horizontalAdvance("Отрисовка")) + 14
         self.named = self.width() / 2 - 135 > word + self.styles.width()       # посередине вкладки: в узком окне остаются одни значки
@@ -266,18 +275,10 @@ class Room(QWidget):
         self.sizes.move(round(stage.center().x() - self.sizes.width() / 2), round(stage.bottom()) - 48)        # прямо под тем, кто растёт
         data, away = body.HEROES[self.who].data, self.forge is not None and self.forge.isVisible()
         self.free = bool((data or {}).get("free"))                  # нарисован ИИ как есть: менять стиль и лицо нечего
-        shaped, top = bool(data) and not self.free, round(stage.top()) + 12        # над головой — лицо и телосложение
+        top = round(stage.top()) + 12                               # над головой — лицо
         self.styles.setVisible(not (self.free or away))
         self.faces.setVisible(not (self.free or away))
-        self.builds.setVisible(shaped and not away)           # первые десять — один комок
-        pair = self.faces.width() + 8 + self.builds.width()
-        if shaped and pair <= stage.width() - 8:
-            left = round(stage.center().x() - pair / 2)
-            self.builds.move(left, top)
-            self.faces.move(left + self.builds.width() + 8, top)
-        else:
-            self.faces.move(round(stage.center().x() - self.faces.width() / 2), top)
-            self.builds.move(round(stage.center().x() - self.builds.width() / 2), top + self.faces.height() + 6)
+        self.faces.place(stage.center().x(), top)
         y = stage.bottom() + 70
         for row in rows:
             x = 10.0
@@ -306,7 +307,7 @@ class Room(QWidget):
     def swap(self, on):
         """Мастерская вместо списка и обратно: снимок старого тает поверх нового."""
         voiceparts.melt(self, 0)
-        for item in (self.styles, self.sizes, self.moods, self.faces, self.builds, self.area):
+        for item in (self.styles, self.sizes, self.moods, self.faces, self.area):
             item.setVisible(not on)
         self.forge.setVisible(on)
         arrange = getattr(self.page, "arrange", None)
@@ -434,7 +435,12 @@ class Room(QWidget):
         p.drawRoundedRect(hero, 26, 26)
         scene(p, stage, paper)
         st = f"own{self.act}" if self.act >= 0 else SHOW[int(self.clock / 3) % len(SHOW)]
-        someone(p, stage, self.who, st, self.clock, min(2.5, stage.height() / 124, stage.width() / 118) * (.68 + .32 * (looks.SIZES[self.kept["size"]] - 1) / .3), self.kept["look"], self.devicePixelRatioF())
+        k = min(2.5, stage.height() / 124, stage.width() / 118) * (.68 + .32 * (looks.SIZES[self.kept["size"]] - 1) / .3)
+        feet = stage.top() + stage.height() * .5 + 24 * k
+        if self.faces.slide:                                         # выбирают лицо: сидит смирно под плитками, над размерами
+            st = "sit"
+            feet, k = self.faces.stand(feet, k, self.sizes.y() - 6)
+        someone(p, stage, self.who, st, self.clock, k, self.kept["look"], self.devicePixelRatioF(), feet)
         if not stage.contains(seen):
             text(p, QRectF(20, stage.bottom() + 12, hero.width() - 40, 28), now.name, 21, T["fg"], 800, True, LEFT)
             text(p, QRectF(20, stage.bottom() + 39, hero.width() - 40, 20), now.note, 13, T["mu"], 500, align=LEFT)

@@ -70,8 +70,8 @@ class Man:
     def reach(self):
         """Насколько снеговик с деталями выступает влево и вправо от своей середины."""
         left = right = self.r[0] + 3
-        for part in self.parts:
-            if part["on"] is None or part["kind"] in HATS:
+        for _, part in (seen for hold in (0, -1, 1) for seen in self.shown(hold)):   # и когда ветка переехала
+            if part["kind"] in HATS:
                 continue
             long = (CARROT if part["kind"] == "carrot" else STICK) + 7
             x, end = self.anchor(part).x(), math.cos(part["angle"]) * long
@@ -93,25 +93,42 @@ class Man:
         c, r = self.centres()[i], self.r[i]
         return QPointF(c.x() + part["dx"] * r, c.y() + part["dy"] * r)
 
-    def part_at(self, point):
+    def shown(self, hold=0):
+        """Воткнутые детали так, как их видно: [(деталь, как нарисована)]. hold — с какой стороны пара
+        (-1 или 1). Там рука уже есть, поэтому одна ветка уходит в неё, а вторая, если была там же,
+        переезжает напротив: рук не больше двух. Расцепились — ветки там, куда их воткнули."""
+        stuck = [q for q in self.parts if q["on"] is not None]
+        if not hold:
+            return [(q, q) for q in stuck]
+
+        def facing(q):
+            return q["on"] < 2 and math.cos(q["angle"]) * hold > .1
+        sticks = [q for q in stuck if q["kind"] == "stick"]
+        taken = None
+        if len(sticks) > 1 or any(map(facing, sticks)):
+            taken = max(sticks, key=lambda q: (facing(q), q["on"] < 2, q["on"] == 1))
+        return [(q, dict(q, dx=-q["dx"], angle=math.pi - q["angle"]) if q["kind"] == "stick" and facing(q) else q)
+                for q in stuck if q is not taken]
+
+    def part_at(self, point, hold=0):
         """Воткнутая деталь под точкой (верхняя)."""
         r = self.r[2]
-        for part in reversed([p for p in self.parts if p["on"] is not None]):
+        for real, part in reversed(self.shown(hold)):
             base = self.anchor(part)
             if part["kind"] == "bucket":
                 if QRectF(base.x() - r, base.y() - r * 1.2, r * 2, r * 1.4).contains(point):
-                    return part
+                    return real
                 continue
             if part["kind"] == "muffs":              # берут за наушник или дужку, лицо под ними свободно
                 far = math.hypot(point.x() - base.x(), point.y() - base.y())
                 if r * .72 <= far <= r * 1.5 and point.y() <= base.y() + r * .45:
-                    return part
+                    return real
                 continue
             long = CARROT if part["kind"] == "carrot" else STICK
             dx, dy = math.cos(part["angle"]), math.sin(part["angle"])
             along = max(0.0, min(long, (point.x() - base.x()) * dx + (point.y() - base.y()) * dy))
             if along > 3 and math.hypot(point.x() - base.x() - dx * along, point.y() - base.y() - dy * along) <= 6:
-                return part
+                return real
         return None
 
     def attach(self, part, point) -> bool:
@@ -355,7 +372,7 @@ def face(p, man, head, r, blink, crying, now):
 
 def draw(p, man, ground, dark, blink=False, tilt=0.0, squash=1.0, hide=0, crying=False, now=0.0):
     """Весь снеговик с воткнутыми деталями; ground — точка под нижним шаром.
-    hide — с какой стороны не рисовать ветки: там они держатся за ручки."""
+    hide — с какой стороны пара держит за руку (см. Man.shown)."""
     p.save()
     p.translate(ground)
     p.rotate(math.degrees(tilt))
@@ -370,7 +387,7 @@ def draw(p, man, ground, dark, blink=False, tilt=0.0, squash=1.0, hide=0, crying
     face(p, man, centres[2], man.r[2], blink, crying, now)
     scarf(p, man, centres)
     order = {"stick": 0, "carrot": 1, "bucket": 2, "muffs": 2}
-    for part in sorted((q for q in man.parts if q["on"] is not None), key=lambda q: order[q["kind"]]):
+    for _, part in sorted(man.shown(hide), key=lambda q: order[q[1]["kind"]]):
         at = man.anchor(part)
         if part["kind"] == "bucket":
             bucket(p, at, man.r[2], part["angle"])
@@ -378,7 +395,7 @@ def draw(p, man, ground, dark, blink=False, tilt=0.0, squash=1.0, hide=0, crying
             muffs(p, at, man.r[2], part["angle"])
         elif part["kind"] == "carrot":
             carrot(p, at, part["angle"])
-        elif not (hide and part["on"] < 2 and math.cos(part["angle"]) * hide > .1):
+        else:
             stick(p, at, part["angle"])
     p.restore()
 

@@ -927,6 +927,7 @@ class Message(QFrame):
 
 
 RAIL_X = 162      # сразу за «LOVI Studio» в шапке
+RAIL_ROOMY = 860   # в окне уже этого капсуле с просторными полями тесно в шапке
 SYSTEM = persona.PERSONA
 SQUASH = "Сжимаю начало разговора в конспект"
 
@@ -1126,7 +1127,7 @@ class LlmPage(FullPage):
         self.dock = lens.Glass(32)
         self.dock.black = True
         dock = QVBoxLayout(self.dock)
-        dock.setContentsMargins(10, 10, 10, 10)
+        dock.setContentsMargins(10, 10, 14, 10)
         dock.setSpacing(6)
         self.files_btn = QWidget()  # лоток приложенных файлов
         self.tray = QHBoxLayout(self.files_btn)
@@ -1152,19 +1153,29 @@ class LlmPage(FullPage):
         self.warm_timer.setSingleShot(True)
         self.warm_timer.timeout.connect(self.warm_up)
         self.input.textChanged.connect(lambda: self.warm_timer.start(700))
-        self.send_btn = lens.Round("send", "Отправить", self.press_send, 44, "go")
+        self.send_btn = lens.Round("send", "Отправить", self.press_send, 48, "go")
+        self.send_btn.halo = 3      # круг прежний, вокруг место под свечение
+        self.send_btn.lit = self.send_btn.goal = 0.0   # пустое поле: стрелка тихая
         self.ctx_ring = ctxring.CtxRing(self.compress_now)
         top.addWidget(self.ctx_ring, 0, Qt.AlignBottom)
         top.addWidget(self.attach_btn, 0, Qt.AlignVCenter)
         top.addWidget(self.input, 1)
-        self.mic_btn = lens.Round("mic", "Сказать голосом", self.listen)
-        top.addWidget(self.mic_btn, 0, Qt.AlignBottom)
-        top.addWidget(self.send_btn, 0, Qt.AlignBottom)
-        dock.addLayout(top)
+        self.mic_btn = lens.Round("mic", "Сказать голосом", self.listen, 44)
         spacer = QWidget()
         spacer.setFixedSize(1, 30)   # строка под полем: слева в ней живёт плашка модели
         self.under_row = UnderRow(spacer, ())
-        dock.addWidget(self.under_row)
+        # микрофон и отправка стоят по середине высоты обеих строк, а не прижаты к верхней
+        rows = QVBoxLayout()
+        rows.setSpacing(6)
+        rows.addLayout(top)
+        rows.addWidget(self.under_row)
+        bottom = QHBoxLayout()
+        bottom.setSpacing(8)
+        bottom.addLayout(rows, 1)
+        bottom.addWidget(self.mic_btn, 0, Qt.AlignVCenter)
+        bottom.addSpacing(-4)
+        bottom.addWidget(self.send_btn, 0, Qt.AlignVCenter)
+        dock.addLayout(bottom)
         hold.addWidget(self.dock)
         main.addWidget(self.holder)
         self.input.setAcceptDrops(False)  # брошенный файл — вложение, а не текст с путём
@@ -1187,7 +1198,7 @@ class LlmPage(FullPage):
         self.look_btn = lens.Round("typesize", "Масштаб чата", self.open_look, 30)
         self.rail = flow.Pill(self.history_btn, self.plus_btn, self.look_btn)
         self.rail.setParent(self)
-        self.rail.setFixedSize(68, 36)
+        self.size_rail(False)
         chatlook.load(self.box.host.settings)
         self.look = None
         for keys, way in (("Ctrl+=", 1), ("Ctrl++", 1), ("Ctrl+-", -1), ("Ctrl+0", 0)):
@@ -1279,15 +1290,19 @@ class LlmPage(FullPage):
         column = min(round(760 + 140 * roomy), room)
         x = 70 + (room - column) // 2
         self.chip.move(x + column // 2, 0)
-        self.center.setGeometry(70, 4, wide - 70, high - 4)
-        sky = getattr(self, "sky", None)
-        if sky is not None and sky.isVisible():
-            sky.setGeometry(self.rect())
+        # сначала поля колонки, потом размер: окно рисуется прямо из изменения размера, и со старыми
+        # полями правый край поля ввода на каждом шаге забегал вперёд и тут же возвращался
         left_pad, right_pad = x - 70, max(0, wide - x - column)
         if (left_pad, right_pad) != getattr(self, "pads", None):
             self.pads = (left_pad, right_pad)
             self.holder.layout().setContentsMargins(left_pad, 0, right_pad, 0)
             self.feed.setContentsMargins(left_pad + flow.GUTTER, 0, right_pad + 8, 0)
+        self.center.setGeometry(70, 4, wide - 70, high - 4)
+        for layout in (self.center.layout(), self.holder.layout()):
+            layout.activate()      # в этом же кадре, а не отложенным запросом
+        sky = getattr(self, "sky", None)
+        if sky is not None and sky.isVisible():
+            sky.setGeometry(self.rect())
         mini = getattr(self, "mini", None)
         if mini is not None and mini.isVisible() and getattr(self, "mini_goal", None):
             # колонка поехала вместе с окном: рой в том же кадре, не дожидаясь перекладки текста
@@ -1534,6 +1549,15 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             self.show_chat()
         self.talk_parts()
 
+    def size_rail(self, talk):
+        """Капсула «Разговоры · Новый · Масштаб»: значкам не тесно у скруглённых краёв."""
+        side, gap = (9, 4) if self.window().width() >= RAIL_ROOMY else (3, 2)
+        row = self.rail.layout()
+        row.setContentsMargins(side, 3, side, 3)
+        row.setSpacing(gap)
+        buttons = 3 if talk else 2
+        self.rail.setFixedSize(2 * side + 30 * buttons + gap * (buttons - 1), 36)
+
     def talk_parts(self):
         """Что видно только во время разговора."""
         if getattr(self, "mini", None) is None:
@@ -1542,7 +1566,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         talk = bool(self.chat["messages"])
         self.mini.setVisible(talk and not busy and not self.drawer_open)
         self.plus_btn.setVisible(talk)   # на пустом экране начинать заново нечего
-        self.rail.setFixedSize(100 if talk else 68, 36)
+        self.size_rail(talk)
         self.rail.setVisible(not busy)
         self.settle_rail()
         self.marks_soon()
@@ -1718,12 +1742,15 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.send_btn.set(icon)
         self.send_btn.setToolTip(tip)
         self.send_btn.setAccessibleName(tip)
+        self.send_btn.light(bool(self.reply.running or self.input.toPlainText().strip()
+                                 or self.attached or self.loose))
 
     def show_files(self):
         shown = getattr(self, "shown_files", None)
         names = [(name, len(text)) for name, text in self.attached]
         names += [(os.path.basename(path), weight(path)) for path in self.loose]
         self.files_btn.setVisible(bool(names))
+        self.send_face()
         self.dock.accent = bool(names)
         self.dock.update()
         if names == shown:

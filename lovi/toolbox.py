@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (QFileDialog, QFrame, QGridLayout, QHBoxLayout, QL
 
 from .dropline import DropLine
 from .lightpass import LightPass, shots
-from . import pindock
+from . import frost, pindock
 from .widgets import corner, reduced_motion
 from .rail import HomeBack, NoNav
 from . import snow, warmup
@@ -3837,8 +3837,11 @@ class Toolbox(QWidget):
             crumb.clicked.connect(lambda _=False, key=key: self.enter(key))
             self.crumbs.append(crumb)
         # зимний снег на витрине: над плитками, но под полем поиска; открытый инструмент его закрывает
-        self.snow = snow.Snowfall(self, on=lambda: not self.page and self.picking is None)
+        self.snow = snow.Snowfall(self, on=lambda: not self.page and self.picking is None and not (getattr(self, "frost", None) and self.frost.showing()))
         self.pins = pindock.Pins(self)
+        # «Иней»: лишнее убирают с витрины; режимы внутри «Photo» и спрятанное системой в нём не показываем
+        self.frost = frost.Frost(self, [(name, [k for k in inside if k not in HIDDEN and k not in INSIDE_PHOTO])
+                                        for _key, name, _note, _icon, inside in CATEGORIES])
         self.drop_line = DropLine(self)
         self.light = LightPass(self)
         self.group = None  # открытая категория
@@ -3876,8 +3879,8 @@ class Toolbox(QWidget):
         return self.pages[key]
 
     def deep(self):
-        """Есть куда вернуться: открыт инструмент, категория или выбор для файла."""
-        return bool(self.page or self.waiting or self.group)
+        """Есть куда вернуться: открыт инструмент, категория, выбор для файла или режим «Иней»."""
+        return bool(self.page or self.waiting or self.group or self.frost.showing())
 
     # --- поиск ---
     def query(self):
@@ -3951,7 +3954,7 @@ class Toolbox(QWidget):
 
     def keyPressEvent(self, event):
         text = event.text()
-        if (not self.page and self.picking is None and text.strip() and text.isprintable()
+        if (not self.page and self.picking is None and not self.frost.showing() and text.strip() and text.isprintable()
                 and not event.modifiers() & (Qt.ControlModifier | Qt.MetaModifier)):
             self.search.setFocus()  # просто начни печатать
             self.search.insert(text)
@@ -4003,7 +4006,8 @@ class Toolbox(QWidget):
             return [by_key[k] for k in self.offer if k in by_key]
         if self.group:
             inside = next(c[4] for c in CATEGORIES if c[0] == self.group)
-            return [by_key[k] for k in inside]
+            away = set(self.frost.keys())
+            return [by_key[k] for k in inside if k not in away]
         return list(self.tiles)
 
     def press_card(self, key):
@@ -4106,6 +4110,7 @@ class Toolbox(QWidget):
             key = "lphoto"
         elif key in INSIDE_PHOTO:  # правки, увеличение и фон — режимы одного инструмента
             key, mode = "lphoto", key
+        self.frost.close(show=False)
         self.pin_mode(False)
         self.search.clear()
         if key in PDF_OLD:   # бывшие PDF-инструменты ведут в PDF (пока плашка «В разработке»)
@@ -4218,6 +4223,7 @@ class Toolbox(QWidget):
 
     def open_chat(self, start=False):
         """LOVI AI — своя страница рядом с инструментами: переключатель в шапке."""
+        self.frost.close(show=False)
         window, before = self.window(), None
         if self.isVisible() and window is not self:
             before = window.grab(QRect(self.mapTo(window, QPoint(0, 0)), self.size()))
@@ -4254,6 +4260,7 @@ class Toolbox(QWidget):
             return
         if self.curtain is not None:
             self.curtain.finish()
+        self.frost.close(show=False)
         self.search.clear()
         self.drop_ghost()
         leaving = bool(self.page)
@@ -4319,6 +4326,7 @@ class Toolbox(QWidget):
         pdfs = sum(suits("viewpdf", p) for p in paths)
         if pdfs > 1:
             keys = ["viewpdf"]
+        keys = [k for k in keys if not self.frost.hidden(k)] or keys   # убранное не предлагаем, если есть чем открыть
         self.back(len(keys) > 1)
         self.waiting = paths
         if len(keys) == 1:
@@ -4392,6 +4400,8 @@ class Toolbox(QWidget):
 
     def escape(self):
         """Esc внутри раздела: сначала закрывает кисть, потом сам инструмент."""
+        if self.frost.showing():
+            return self.frost.close()
         if not self.page and self.search.text():
             self.search.clear()
             return self.setFocus()
@@ -4434,8 +4444,13 @@ class Toolbox(QWidget):
     def arrange(self):
         self.light.finish()   # раскладка меняется: недосмотренный «Свет» уступает
         items = self.shown()
+        away = set(self.frost.keys())
+        for card in self.cards:
+            card.set_frozen(card.key in away)   # в поиске убранное видно с пометкой
         for card in (*self.cards, *self.tiles):
             card.setVisible(card in items)
+        for tile, (_key, name, _note, _icon, inside) in zip(self.tiles, CATEGORIES):
+            tile.setToolTip(f"{name}: {len([k for k in inside if k not in away])}")
         showcase = not self.page and self.picking is None
         root = showcase and not (self.group or self.waiting or self.query())
         inside = showcase and bool(self.group) and not (self.waiting or self.query())
@@ -4453,6 +4468,7 @@ class Toolbox(QWidget):
         self.ask.setGeometry((wide - column) // 2, high - 82, column, 52)
         self.ask.paint_style()
         self.pins.place()
+        self.frost.place(showcase and not (self.waiting or self.query()))
         top = self.root_top()
         x = (wide - sum(c.fontMetrics().horizontalAdvance(c.text()) + 26 for c in self.crumbs)) // 2
         for crumb in self.crumbs:
@@ -4518,6 +4534,7 @@ class Toolbox(QWidget):
 
     def hideEvent(self, event):
         self.land()
+        self.frost.close(show=False)
         self.pins.halt()
         self.pin_mode(False)
         super().hideEvent(event)
@@ -4554,6 +4571,11 @@ class Toolbox(QWidget):
                                          wide, 118), 28, 28)
             return
         if self.sight == "inside":
+            if not self.shown():
+                p.setFont(font(13, False))
+                p.setPen(QColor(T["mu"]))
+                p.drawText(QRectF(0, 190, self.width(), 22), Qt.AlignCenter,
+                           "Здесь всё под инеем. Глазик справа вернёт")
             if self.message:
                 p.setFont(font(13, False))
                 p.setPen(QColor(T["ac"]))

@@ -351,6 +351,28 @@ class Desktop(unittest.TestCase):
         spin(3.0)
         self.assertIsNone(d.dust)
 
+    def test_remove_one_by_one(self):
+        from lovi import haze
+        d = self.desk
+        for _ in range(3):
+            d.add("clock", "S")
+        first, second, third = list(d.tiles.values())
+        spin(.3)
+        with mock.patch.object(haze, "reduced_motion", lambda: False):
+            d.remove(first)
+            smoke = d.dust
+            d.remove(second)
+            d.remove(third)
+            d.remove(third)                                     # двойной щелчок не в счёт
+            self.assertIs(d.dust, smoke)                        # прежний дымок не оборвали
+            self.assertEqual(d.leaving, [second, third])
+            self.assertEqual(shelf.load()["all"], [])           # записано сразу, не дожидаясь очереди
+            d.back()                                            # вернули тот, что ещё ждёт
+            self.assertEqual(d.leaving, [second])
+            self.assertTrue(third.isEnabled())
+            spin(8.0, lambda: d.dust is None and not d.leaving)
+        self.assertEqual(list(d.tiles.values()), [third])
+
     def test_hide_and_show(self):
         self.desk.add("clock", "M")
         self.desk.turn(False)

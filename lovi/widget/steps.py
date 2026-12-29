@@ -21,6 +21,8 @@ CHATS = (("ChatGPT", "https://chatgpt.com/", "t:brand-openai"), ("Claude", "http
 class Half(Flat):
     """Половина общей капсулы: снаружи круглая, у стыка почти прямая. Значок цветом программы, всё по центру."""
 
+    bare = False                                            # тихой ссылкой, без половинки капсулы
+
     def __init__(self, words, icon, side, slot):
         self.side = side                                     # -1 левая, 1 правая
         super().__init__(words, icon, slot=slot, high=40)
@@ -29,7 +31,9 @@ class Half(Flat):
         QAbstractButton.setText(self, words)                 # ширину задаёт раскладка, а не слова
         self.update()
 
-    def paintEvent(self, _):
+    def paintEvent(self, event):
+        if self.bare:
+            return Bare.paintEvent(self, event)
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
         box, hot = QRectF(self.rect()), self.underMouse() or self.hasFocus()

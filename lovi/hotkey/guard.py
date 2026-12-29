@@ -266,6 +266,7 @@ class Guard(QObject):
         """Слово кончилось. True — есть что исправить, клавишу придержать."""
         word, self.word = self.word, ""
         loose, self.loose = self.loose, False
+        prev = self.line[-1] if self.line else ""         # слово перед этим: по нему видно, начало ли это предложения
         again, self.again = self.again, False
         if sign == " " and word:
             self.line = [*self.line, word][-40:]
@@ -290,10 +291,9 @@ class Guard(QObject):
             return False
         calm = self.mode == "calm"                      # «осторожно»: правим только то, в чём уверены
         made = correct(word, self.kazakh, trail[-1] if trail else "", (.5 if sign != " " else 0.0) + (1.6 if calm else 0))
-        if not made and self.typos and not calm and sign == " ":
-            before = self.line[:-1]
-            start = not loose and (not before or before[-1].endswith((".", "!", "?", "…")))
-            fixed = typo(word, self.kazakh, start=start)
+        if not made and self.typos and not calm and sign != "\t":
+            start = not loose and (not prev or prev.endswith((".", "!", "?", "…")))
+            fixed = typo(word, self.kazakh, .3 if sign == "\n" else 0.0, start=start)     # Enter отправит сразу: нужна уверенность чуть повыше
             # после щелчка это может быть хвост чужого слова: берём только длинное слово с той же первой буквой
             if fixed and loose and (sum(c.isalpha() for c in word) < self.WHOLE or fixed[0].lower() != word[0].lower()):
                 fixed = None

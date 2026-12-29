@@ -1,6 +1,7 @@
 """Мастерская своего персонажа: идея, ответ ИИ, проявление, проверка всех состояний и «Выпустить на стол»."""
 import math
 import re
+import sys
 import time
 
 from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QTimer, Signal
@@ -15,14 +16,15 @@ from ..pace import tune
 from ..smart import halt
 from ..studio import face, text
 from ..toolparts import painter
-from ..voiceparts import Marked, cool
+from ..voiceparts import cool
 from ..widget import lesson
 from ..widget import satellite
 from ..widget.shop import Muse, Wide, Wish, scene
 from ..widget.steps import CHATS, Bare, Half, Steps
 from ..widgets import T, animate, reduced_motion
 from .. import mirror
-from . import body, builder, builds, dream, faces, kin, looks, own, rights, tell
+from . import body, builder, dream, faces, kin, looks, own, rights, tell
+from .facepick import FacePick, eyes_at
 
 GAP = 14
 STATES = (("walk", "Идёт", "mood:usual"), ("sit", "Стоит", "person"), ("dance", "Танцует", "music"), ("ball", "С мячом", "aim"), ("sleep", "Спит", "moon"), ("para", "Парашют", "chute"))
@@ -62,7 +64,7 @@ class Scene(QWidget):
     def appear(self):
         """Свет обводит контур, детали слетаются, персонаж открывает глаза."""
         halt(self.anim)
-        self.contour, self.clock = kin.edge(builds.of(self.forge.data)), 0.0
+        self.contour, self.clock = kin.edge(self.forge.data), 0.0
         if reduced_motion() or not self.isVisible():
             self.birth = None
             return self.update()
@@ -96,7 +98,10 @@ class Scene(QWidget):
             p.fillPath(veil, QColor(14, 12, 18, 120))
             return lesson.draw(p, box, *forge.scene_now())
         k = min(4.2, box.height() / 118, box.width() / 150)
-        foot = QPointF(box.center().x(), box.top() + box.height() * .5 + 31 * k)
+        feet, choosing = box.top() + box.height() * .5 + 31 * k, forge.hero is not None and forge.faces.slide
+        if choosing:                                       # выбирают лицо: уступает место плиткам
+            feet, k = forge.faces.stand(feet, k, box.bottom() - 10, self.y())
+        foot = QPointF(box.center().x(), feet)
         shade = QColor(0, 0, 0, 34)
         p.setPen(Qt.NoPen)
         p.setBrush(shade)
@@ -112,7 +117,7 @@ class Scene(QWidget):
         p.scale(k, k)
         if self.birth is not None:
             self.contour_light(p, k)
-        forge.someone(p, self.clock, forge.pose if self.birth is None else "sit", forge.look, k * self.devicePixelRatioF(),
+        forge.someone(p, self.clock, forge.pose if self.birth is None and not choosing else "sit", forge.look, k * self.devicePixelRatioF(),
                       1.0 if self.birth is None else max(0.0, (self.birth - .26) / .74))
         p.restore()
         if self.birth is not None and self.birth < .42:
@@ -198,22 +203,22 @@ class Forge(Steps, QWidget):
         self.idea.limit = 1500                              # подробное описание — точнее персонаж
         self.idea.typed.connect(self.stretch)
         self.make = Wide("Скопировать промпт", "copy", True, self.copy_task)
-        self.was_solo, self.col, self.box, self.chips_at, self.title_y = False, QRectF(), QRectF(), None, 0
+        self.was_solo, self.chips_at, self.title_y = False, None, 0
+        self.catching, self.beacon, self.track_y = False, QRectF(), 0   # ответ пойман и вот-вот соберётся; где маяк и шаги
         self.picks = builder.Picks()                        # что выбрано наклейками и в шторке: по желанию
         self.stickers = builder.Stickers(self, self.picks)
         self.stickers.changed.connect(self.picked)
-        self.more = Bare("Собрать по деталям", "ai", slot=self.details, high=34)
-        self.more.setParent(self)
         self.prev = Bare("Назад", "back", slot=lambda: self.open_step(0), high=34)
         self.prev.setParent(self)
+        self.visit = Wide("Открыть ChatGPT", "pc:out", True, lambda: self.browse(self.asked or self.ai))
+        self.visit.setParent(self)
         self.dream, self.writing = dream.Dream(), None
         self.muse = Muse(self.invent)
         self.again = Half("Задание ещё раз", "copy", -1, self.copy_again)
         self.again.setParent(self)
         self.hand = Half("Вставить вручную", "code", 1, self.flip_raw)
         self.hand.setParent(self)
-        self.drawer = builder.Drawer(self, self.picks)
-        self.drawer.changed.connect(self.picked)
+
         self.muse.setParent(self)
         self.idea.taken.connect(lambda: self.hush())
         self.code = SmoothInput(self)
@@ -225,18 +230,9 @@ class Forge(Steps, QWidget):
         self.wish.returnPressed.connect(self.copy_wish)
         self.mend = Wide("Скопировать правку для ИИ", "copy", False, self.copy_wish)
         self.anew = Flat("Заменить", "paste", slot=self.start_over, high=34)
-        self.faces = Marked([(k, "", "face:" + k) for k, _ in faces.KINDS], room.kept["face"], 34, 34)
-        self.faces.setParent(self)
-        for part, (_, words) in zip(self.faces.buttons, faces.KINDS):
-            part.setToolTip(words)
-            part.setAccessibleName(words)
+        self.faces = FacePick(self, room.kept["face"], lambda p, ratio: self.someone(p, .5, "sit", "flat", ratio), lambda: eyes_at(self.hero))
         self.faces.changed.connect(lambda key: self.wear("face", key))
-        self.builds = Marked([(k, "", "build:" + k) for k, _ in builds.NAMES], room.kept["build"], 34, 34)
-        self.builds.setParent(self)
-        for part, (_, words) in zip(self.builds.buttons, builds.NAMES):
-            part.setToolTip(words)
-            part.setAccessibleName(words)
-        self.builds.changed.connect(lambda key: self.wear("build", key))
+        self.faces.slid.connect(lambda: self.scene.update())
         self.back = Flat("К персонажам", "back", slot=self.left_.emit, high=38)
         self.go = Flat("Выпустить на стол", "ok", True, self.finish, 44)
         self.fix = Flat("Переделать через ИИ", "copy", slot=self.copy_fix, high=44)
@@ -296,7 +292,17 @@ class Forge(Steps, QWidget):
     def keep_time(self):
         if not self.solo():
             return super().keep_time()
-        self.clockwork.stop()                               # на чистом экране ничего не плывёт
+        if self.step == 1 and not self.raw_field() and not self.catching and not reduced_motion():
+            if not self.clockwork.isActive():
+                self.clockwork.start()                      # расходятся круги маяка
+        else:
+            self.clockwork.stop()
+
+    def tock(self):
+        if not self.solo():
+            return super().tock()
+        if self.isVisible() and not self.window().isMinimized():
+            self.update(self.beacon.toAlignedRect().adjusted(-4, -4, 4, 4))
 
     def has_answer(self):
         return self.data is not None
@@ -349,9 +355,10 @@ class Forge(Steps, QWidget):
                 arrange()
         if solo:
             return self.lay_solo()
-        for item in (self.stickers, self.drawer, self.more, self.prev):
+        for item in (self.stickers, self.prev, self.visit):
             item.hide()
-        self.drawer.opened = False
+        self.back.show()
+        self.again.bare = self.hand.bare = False
         good, l, (first, chat, last) = self.data is not None, self.left, self.cards()
         fits = lambda item, box: item.geometry().top() >= box.top() + 50 and item.geometry().bottom() <= box.bottom() - 6
         put = lambda item, on, box: item.setVisible(on and fits(item, box))
@@ -392,9 +399,9 @@ class Forge(Steps, QWidget):
         self.scene.setVisible(True)
         self.fond.setVisible(self.data is not None)
         right = self.scene.x() + self.scene.width() - 12
-        for item, name in ((self.faces, "face"), (self.builds, "build")):       # в углу предпросмотра: видно сразу, что изменилось
+        for item, name in ((self.faces, "face"),):                           # в углу предпросмотра: видно сразу, что изменилось
             item.setVisible(good and not self.data.get("free"))
-            item.move(right - item.width(), self.scene.y() + 12)
+            item.place(right, self.scene.y() + 12, "right")
             item.raise_()
             right -= item.width() + 8
             if item.key() != self.room.kept[name]:
@@ -409,16 +416,20 @@ class Forge(Steps, QWidget):
         wide = min(540, w - 32)
         x0, mid = (w - wide) // 2, w // 2
         first = self.step == 0
-        for item in (self.scene, self.fond, self.faces, self.builds, self.wish, self.mend, self.anew, self.go, self.show_ai):
+        for item in (self.scene, self.fond, self.faces, self.wish, self.mend, self.anew, self.go, self.show_ai):
             item.hide()
-        for item in (self.idea, self.make, self.muse, self.stickers, self.more, self.ready):
+        for item in (self.idea, self.make, self.muse, self.stickers, self.ready):
             item.setVisible(first)
-        for item in (self.paste, self.prev, self.hand):
-            item.setVisible(not first)
-        self.again.setVisible(not first and bool(self.sent))
-        self.fix.setVisible(not first and bool(self.bad and self.raw))
         raw = not first and self.raw_field()
-        self.code.setVisible(raw)
+        wait = not first and not self.catching                  # поймали: кнопки больше не нужны
+        self.back.setVisible(first)                             # на втором экране слева «Назад»
+        self.prev.setVisible(not first)
+        for item in (self.paste, self.hand):
+            item.setVisible(wait)
+        self.again.setVisible(wait and bool(self.sent))
+        self.visit.setVisible(wait and not raw and bool(self.sent))
+        self.fix.setVisible(wait and bool(self.bad and self.raw))
+        self.code.setVisible(raw and wait)
         if first:
             self.idea.setViewportMargins(0, 0, 52, 0)
             tall = self.field_tall(h - 340)
@@ -437,39 +448,127 @@ class Forge(Steps, QWidget):
             self.chips_at = mid - row // 2, y
             self.make.setGeometry(mid - row // 2 + 264, y, need, 46)
             y += 56
-            both = self.more.width() + 8 + self.ready.width()
-            self.more.move(mid - both // 2, y)
-            self.ready.move(mid - both // 2 + self.more.width() + 8, y)
-            if self.drawer.opened or self.drawer.t > 0:
-                self.drawer.place()
-                self.drawer.raise_()
+            self.ready.move(mid - self.ready.width() // 2, y)
         else:
-            self.drawer.opened, self.drawer.t = False, 0.0
-            self.drawer.hide()
-            deep = min(360, h - 90) if raw else 148
-            top = max(4, (h - 76 - deep) // 2)
-            self.title_y = top
-            self.box = QRectF(x0, top + 76, wide, deep)
-            low = round(self.box.bottom())
-            if raw:
-                self.code.setGeometry(x0 + 14, round(self.box.top()) + 14, wide - 28, max(40, deep - 132))
-            main = [self.paste] + ([self.fix] if not self.fix.isHidden() else [])
-            self.paste.setFixedSize(220, 46)
-            row = sum(item.width() for item in main) + 10 * (len(main) - 1)
-            x = mid - row // 2
-            for item in main:
-                item.move(x, low - (108 if raw else 116) + (0 if item is self.paste else 1))
-                x += item.width() + 10
-            links = [item for item in (self.prev, self.again, self.hand) if not item.isHidden()]
-            for item in (self.again, self.hand):
-                item.setFixedWidth(178)
-            row = sum(item.width() for item in links) + 8 * (len(links) - 1)
-            x = mid - row // 2
-            for item in links:
-                item.move(x, low - 54 + (0 if item is not self.prev else 3))
-                x += item.width() + 8
-        self.clockwork.stop()
+            self.lay_wait(raw)
+        self.keep_time()
         self.update()
+
+    def lay_wait(self, raw):
+        """Второй экран: маяк, что происходит, шаги и две кнопки. Для ручной вставки вместо маяка поле."""
+        w, h = self.width(), self.height()
+        wide, mid = min(540, w - 32), w // 2
+        self.prev.move(0, 2)
+        round_ = 0 if raw else max(64, min(128, h - 300))
+        deep = max(60, min(200, h - 230)) if raw else 0
+        block = (deep if raw else round_ + 14) + 58 + (16 if raw else 68) + 46 + 10 + 34
+        top = max(40, (h - block) // 2)
+        self.beacon = QRectF(mid - round_ / 2, top, round_, round_)
+        self.title_y = top + (round_ + 14 if not raw else 0)
+        y = self.title_y + 58
+        if raw:
+            self.code.setGeometry(mid - wide // 2, y + 10, wide, deep)
+            y += deep + 22
+        else:
+            self.track_y = y + 18
+            y += 68
+        self.visit.usual = f"Открыть {self.asked or self.ai}", "pc:out"
+        self.visit.say(*self.visit.usual)
+        self.visit.main = not self.fresh                        # ответ уже в буфере: главной становится «Вставить»
+        main = [item for item in (self.visit, self.paste, self.fix) if not item.isHidden()]
+        letters = QFontMetricsF(face(13.5, 700))
+        for item in (self.visit, self.paste):
+            item.setFixedSize(round(letters.horizontalAdvance(item.text())) + 74, 44)
+        x = mid - (sum(item.width() for item in main) + 10 * (len(main) - 1)) // 2
+        for item in main:
+            item.move(x, y)
+            x += item.width() + 10
+        y += 54
+        links = [item for item in (self.again, self.hand) if not item.isHidden()]
+        for item in links:
+            item.bare = True
+            item.setFixedWidth(item.needs(item.text()))
+        x = mid - (sum(item.width() for item in links) + 8 * (len(links) - 1)) // 2
+        for item in links:
+            item.move(x, y)
+            x += item.width() + 8
+
+    def paint_wait(self, p):
+        wide, y, who = self.width(), self.title_y, self.asked or self.ai
+        done, raw = self.catching, self.raw_field()
+        if done or not raw:
+            self.paint_beacon(p, done)
+        if done:
+            first, second, line = "Поймал!", "Собираю героя", "Через секунду он выйдет на сцену."
+        elif self.bad:
+            first, second, line = "Не получилось", "прочитать", self.bad
+        elif raw:
+            first, second, line = "Вставь ответ", "вручную", "Весь ответ ИИ целиком, вместе с кодом."
+        elif self.sent:
+            first, second = "Жду ответ из", who
+            line = "Скопируй ответ целиком и вернись сюда: заберу сам." if sys.platform == "darwin" else "Как только скопируешь ответ, заберу его сам."
+        else:
+            first, second, line = "Жду", "ответ ИИ", "Скопируй ответ целиком, и я его заберу."
+        metrics = QFontMetricsF(face(26, 800, True))
+        a, b = metrics.horizontalAdvance(first + " "), metrics.horizontalAdvance(second)
+        x = (wide - a - b) / 2
+        text(p, QRectF(x, y, a + 6, 34), first, 26, T["fg"], 800, True, LEFT)
+        text(p, QRectF(x + a, y, b + 12, 34), second, 26, T["ac"], 800, True, LEFT)
+        text(p, QRectF(16, y + 36, wide - 32, 20), line, 13, T["mu"], 500, elide=True)
+        if done or not raw:
+            self.paint_track(p, done)
+
+    def paint_beacon(self, p, done):
+        c, r = self.beacon.center(), self.beacon.width() / 2
+        if not r:
+            return
+        tone = QColor(T["ok" if done else "ac"])
+        if not done:
+            p.setBrush(Qt.NoBrush)
+            for n in range(3):                                  # круги расходятся по очереди
+                v = .45 if reduced_motion() else ((time.monotonic() - self.born) / 2.4 + n / 3) % 1
+                ring = QColor(tone)
+                ring.setAlphaF(.75 * (1 - v))
+                p.setPen(QPen(ring, 1.5))
+                k = r * (.45 + .55 * v)
+                p.drawEllipse(c, k, k)
+        p.setPen(Qt.NoPen)
+        p.setBrush(tone)
+        core = r * .47
+        p.drawEllipse(c, core, core)
+        art.sign(p, "ok" if done else "paste", QRectF(c.x() - core * .48, c.y() - core * .48, core * .96, core * .96), T["on"], 2.1)
+
+    def paint_track(self, p, done):
+        """Три шага: что уже сделано, чего ждём и что будет."""
+        names = ["Задание скопировано" if self.sent else "Задание у ИИ", "Ответ из чата", "Твой герой"]
+        now = 2 if done else 1
+        metrics = QFontMetricsF(face(12.5, 600))
+        widths = [32 + metrics.horizontalAdvance(n) for n in names]
+        bar = max(14.0, min(44.0, (self.width() - 24 - sum(widths)) / 2 - 20))
+        x, y = (self.width() - sum(widths) - 2 * (bar + 20)) / 2, self.track_y
+        soft = QColor(T["ok"])
+        soft.setAlphaF(.2)
+        halo = QColor(T["ac"])
+        halo.setAlphaF(.2)
+        for n, name in enumerate(names):
+            p.setPen(Qt.NoPen)
+            if n:
+                p.setBrush(QColor(T["ok"]) if n <= now else cool())
+                p.drawRoundedRect(QRectF(x + 10, y - 1.5, bar, 3), 1.5, 1.5)
+                x += bar + 20
+            dot = QRectF(x, y - 12, 24, 24)
+            passed, here = n < now, n == now
+            if here:
+                p.setBrush(halo)
+                p.drawEllipse(dot.adjusted(-5, -5, 5, 5))
+            p.setBrush(QColor(T["ac"]) if here else soft if passed else cool())
+            p.drawEllipse(dot)
+            if passed:
+                art.sign(p, "ok", dot.adjusted(6, 6, -6, -6), T["ok"], 2.4)
+            else:
+                text(p, dot, str(n + 1), 11.5, T["on"] if here else T["mu"], 800)
+            text(p, QRectF(x + 32, y - 11, widths[n] - 26, 22), name, 12.5, T["fg" if here else "mu"], 600, align=LEFT)
+            x += widths[n]
 
     def paint_solo(self, p):
         wide, y = self.width(), self.title_y
@@ -480,41 +579,31 @@ class Forge(Steps, QWidget):
             x = (wide - a - b) / 2
             text(p, QRectF(x, y, a + 6, 40), first, 30, T["fg"], 800, True, LEFT)
             text(p, QRectF(x + a, y, b + 12, 40), second, 30, T["ac"], 800, True, LEFT)
-            text(p, QRectF(0, y + 40, wide, 20), "Напиши пару слов, этого хватит.", 13, T["mu"], 500)
-            text(p, QRectF(0, self.stickers.y() - 24, wide, 20), "или приклей идею", 12, T["mu"], 500)
+            text(p, QRectF(0, y + 40, wide, 20), "Можно копировать хоть сейчас." if self.lucky() else "Напиши пару слов, этого хватит.", 13, T["mu"], 500)
+            lucky = self.lucky()
+            text(p, QRectF(0, self.stickers.y() - 24, wide, 20), lucky or "или приклей идею", 12.5 if lucky else 12, T["ac" if lucky else "mu"], 600 if lucky else 500, elide=True)
             return self.chips_painted(p)
-        text(p, QRectF(0, y, wide, 36), "Теперь вставь ответ ИИ", 24, T["fg"], 800, True)
-        if self.bad:
-            line, ink = f"Не получилось прочитать: {self.bad}", T["ac"]
-        elif self.sent:
-            line, ink = f"Задание скопировано. Отправь его в {self.asked or self.ai} и скопируй весь ответ.", T["mu"]
-        else:
-            line, ink = "Скопируй ответ ИИ целиком и нажми «Вставить ответ».", T["mu"]
-        text(p, QRectF(16, y + 40, wide - 32, 20), line, 13, ink, 500, elide=True)
-        soft = QColor(T["ac"])
-        soft.setAlphaF(.07)
-        p.setBrush(soft)
-        rim = QColor(T["ac"])
-        rim.setAlphaF(.45)
-        p.setPen(QPen(rim, 1.6, Qt.DashLine))
-        p.drawRoundedRect(self.box, 26, 26)
-
-    def details(self):
-        self.drawer.open_up()
+        self.paint_wait(p)
 
     def picked(self):
-        """Наклейка или деталь: кнопка просыпается, в ссылке видно, сколько набрано."""
-        count = self.picks.count()
-        self.more.setText(f"Собрать по деталям · {count}" if count else "Собрать по деталям")
+        """Наклейку приклеили или сняли: кнопка просыпается."""
         self.weigh()
         self.sync()
+
+    def lucky(self):
+        """Строка под полем: выбрана только наклейка, так что герой выйдет случайным."""
+        if not self.picks.kind or self.idea.text().strip():
+            return ""
+        said, mine = builder.LUCKY[self.picks.kind]
+        return f"{said}. Напиши пару слов, чтобы задать {mine}"
 
     def words(self):
         """Что уйдёт в задание: своими словами и всё выбранное."""
         own_words, chosen = self.idea.text().strip(), self.picks.describe()
         if own_words and chosen and own_words[-1] not in ".!?…":
             own_words += "."
-        return " ".join(filter(None, (own_words, chosen)))[:1800]
+        lucky = "Кто именно это будет, придумай сам и каждый раз по-новому." if self.lucky() else ""
+        return " ".join(filter(None, (own_words, chosen, lucky)))[:1800]
 
     # --- мышь ---
     def where(self, at):
@@ -538,8 +627,6 @@ class Forge(Steps, QWidget):
         self.update()
 
     def mousePressEvent(self, event):
-        if self.drawer.opened:                              # щелчок мимо шторки закрывает её
-            return self.drawer.close_up()
         key = self.where(event.position())
         if key[:1] == "s":
             self.pose, self.scene.clock = key[1:], 0.0
@@ -552,7 +639,7 @@ class Forge(Steps, QWidget):
         self.update()
 
     def wear(self, name, key):
-        """Лицо и телосложение выбирают прямо здесь: они же будут и на столе."""
+        """Лицо выбирают прямо здесь: оно же будет и на столе."""
         if key != self.room.kept[name]:
             self.room.desk.pet_set(**{name: key})
         self.update()
@@ -599,6 +686,7 @@ class Forge(Steps, QWidget):
         self.make.setToolTip(self.banned or ("" if good else "Напиши пару слов или приклей наклейку"))
         if hasattr(self, "scene"):
             self.scene.update()
+        self.update()                                       # строка под полем зависит от того, есть ли свои слова
 
     def send(self, words):
         self.sent = words
@@ -677,14 +765,12 @@ class Forge(Steps, QWidget):
     def copy_shot(self):
         """ИИ рисует вслепую: показываем ему, что вышло."""
         self.sent, self.waiting = "", True
-        worn = faces.chosen, builds.chosen                     # ИИ должен видеть то, что нарисовал сам, без выбранных лица и сложения
+        worn = faces.chosen                                    # ИИ должен видеть то, что нарисовал сам, без выбранного лица
         faces.use("usual")
-        builds.use("puffy")
         try:
             QGuiApplication.clipboard().setImage(self.portrait())
         finally:
-            faces.use(worn[0])
-            builds.use(worn[1])
+            faces.use(worn)
         if self.asked:
             self.open_step(1)
             self.show_chat(self.asked)
@@ -706,11 +792,16 @@ class Forge(Steps, QWidget):
             self.paste.say(*self.paste.usual)
             halt(self.glow_anim)
             self.glow_anim = animate(self, self.glow, float(good), 420, self.shine, QEasingCurve.OutCubic)
+            if self.solo():
+                self.sync()                                 # у кнопки другие слова, а значит, и ширина
             if good and self.isVisible() and (self.step == 1 and self.data is None or self.waiting):      # ждали именно его: подхватываем сами
                 self.paste.say("Поймал ответ", "ok")
+                self.catching = True
                 QTimer.singleShot(650, self, self.catch)
+                self.sync()
 
     def catch(self):
+        self.catching = False
         if self.fresh and (self.step == 1 and self.data is None or self.waiting):
             self.waiting = False
             self.paste_code()
@@ -783,9 +874,7 @@ class Forge(Steps, QWidget):
         self.edits = ""
         self.writing = None
         self.picks.clear()
-        self.drawer.opened, self.drawer.t, self.sent = False, 0.0, ""
-        self.drawer.hide()
-        self.more.setText("Собрать по деталям")
+        self.sent, self.catching = "", False
         self.idea.setText("")
         self.wish.setText("")
         self.code.clear()
@@ -892,7 +981,7 @@ class Forge(Steps, QWidget):
             named = high >= 66
             room = high - (26 if named else 6)
             p.save()
-            k = min(wide / max(78, kin.bounds(builds.of(self.data)).height() * 1.24), room / max(62, kin.bounds(builds.of(self.data)).height() * 1.12))
+            k = min(wide / max(78, kin.bounds(self.data).height() * 1.24), room / max(62, kin.bounds(self.data).height() * 1.12))
             p.translate(box.center().x(), box.top() + 3 + room * .9)
             p.scale(k, k)
             self.someone(p, 2.0, "sit", key, k * self.devicePixelRatioF())
