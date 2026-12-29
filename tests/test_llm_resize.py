@@ -49,6 +49,12 @@ class Stretch(unittest.TestCase):
         self.assertLessEqual(abs(mic - send), 1, (page.mic_btn.geometry(), page.send_btn.geometry(), page.dock.size()))
         self.assertLessEqual(abs(send - page.dock.height() / 2), 1.5)
         self.assertEqual(page.send_btn.goal, 0.0)          # пусто: стрелка тихая
+        # сугроб: кромка под ним моргает десятки раз в секунду, поэтому он берётся готовой картинкой
+        page.drift.fit()
+        first = page.drift.cap()
+        self.assertIs(page.drift.cap(), first)
+        page.drift.heights = [h * .5 for h in page.drift.heights]
+        self.assertIsNot(page.drift.cap(), first)
         page.input.setPlainText("привет")
         self.assertEqual(page.send_btn.goal, 1.0)
 
