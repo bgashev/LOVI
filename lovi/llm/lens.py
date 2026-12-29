@@ -318,6 +318,8 @@ ICONS = {
               (9.5, 20.5), (8, 17), (10, 13.5)), ((12, 9), (12, 17))),
     "drop": (_teardrop(),),
     "metro": (((8.5, 3), (15.5, 3), (18.5, 21), (5.5, 21), (8.5, 3)), ((12, 15), (17, 6)), ((8, 17), (16, 17))),
+    "pin": (((8.5, 3.5), (15.5, 3.5)), ((9.5, 3.5), (9.5, 10), (6.5, 13.5), (6.5, 15), (17.5, 15), (17.5, 13.5), (14.5, 10), (14.5, 3.5)),
+            ((12, 15), (12, 21))),
     "trash": (((4, 7), (20, 7)), ((9, 7), (9, 4), (15, 4), (15, 7)),
               ((6.5, 7), (7.5, 20), (16.5, 20), (17.5, 7)), ((10, 11), (10, 16)), ((14, 11), (14, 16))),
     "copy": (((9, 9), (20, 9), (20, 20), (9, 20), (9, 9)), ((15, 9), (15, 4), (4, 4), (4, 15),
@@ -599,14 +601,14 @@ def capsule(text, kind="", slot=None, wide=0):
 class _Choice(QAbstractButton):
     """Строка выпадающего списка; выбранная лежит в чернильной капсуле."""
 
-    def __init__(self, text, current):
+    def __init__(self, text, current, icon=""):
         super().__init__()
-        self.current = current
+        self.current, self.icon_name = current, icon
         self.setText(text)
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setFixedHeight(34)
-        self.setMinimumWidth(QFontMetrics(font(13, True)).horizontalAdvance(text) + 44)
+        self.setMinimumWidth(QFontMetrics(font(13, True)).horizontalAdvance(text) + (70 if icon else 44))
 
     def enterEvent(self, _):
         self.update()
@@ -628,12 +630,16 @@ class _Choice(QAbstractButton):
             p.drawRoundedRect(box.adjusted(.5, 0, -.5, 0), 16, 16)
         p.setPen(QColor(T["bg"] if self.current else T["fg"]))
         p.setFont(font(13, True))
-        p.drawText(box.adjusted(16, 0, -12, 0), Qt.AlignVCenter | Qt.AlignLeft, self.text())
+        left = 16
+        if self.icon_name:
+            draw(p, self.icon_name, QPointF(box.left() + 22, box.center().y()), 16, T["bg"] if self.current else T["fg"])
+            left = 40
+        p.drawText(box.adjusted(left, 0, -12, 0), Qt.AlignVCenter | Qt.AlignLeft, self.text())
         p.end()
 
 
 class Menu(QFrame):
-    """Выпадающий список LOVI AI: items — [(подпись, действие[, выбрано])]."""
+    """Выпадающий список LOVI AI: items — [(подпись, действие[, выбрано[, значок]])]."""
 
     def __init__(self, parent, items):
         super().__init__(parent, Qt.Popup | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
@@ -643,8 +649,8 @@ class Menu(QFrame):
         box.setContentsMargins(6, 6, 6, 6)
         box.setSpacing(1)
         self.rows = []
-        for text, slot, *current in items:
-            row = _Choice(text, bool(current and current[0]))
+        for text, slot, *more in items:
+            row = _Choice(text, bool(more and more[0]), more[1] if len(more) > 1 else "")
             row.clicked.connect(lambda _=False, slot=slot: (self.close(), slot()))
             box.addWidget(row)
             self.rows.append(row)
