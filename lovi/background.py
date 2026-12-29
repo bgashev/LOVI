@@ -58,6 +58,16 @@ def lock_for(name):
     return lock
 
 
+def take(lock, seconds=2.0):
+    """Взять замок. На Windows файл, который сторож в этот миг удаляет, даёт отказ сразу, без ожидания: пробуем снова."""
+    end = time.monotonic() + seconds
+    while not lock.tryLock(100):
+        if time.monotonic() > end:
+            return False
+        time.sleep(.03)
+    return True
+
+
 def held(name):
     lock = lock_for(name)
     if lock.tryLock(0):
@@ -599,7 +609,7 @@ def main(argv=None):
             spawn(False, "--tray")
         return 0
     lock = lock_for(light_name())
-    if not lock.tryLock(2000):        # не 0: сторож и главная на миг берут замок, проверяя, жив ли кто
+    if not take(lock):                # не с одной попытки: сторож и главная на миг берут замок, проверяя, жив ли кто
         return 0
     from PySide6.QtCore import QCoreApplication, Qt
     from PySide6.QtGui import QFont
