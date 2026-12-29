@@ -1004,26 +1004,28 @@ class Scenes:
             art.sign(p, "ok", QRectF(c.x() - 12, c.y() - 12, 24, 24), QColor("#B4583C"), 2.6)
             Scenes.hills(p, box, box.height() * .7, 6, QColor(0, 0, 0, 64), 1)
             return text(p, QRectF(box.left(), box.bottom() - 40, box.width(), 20), "Всё сделано", 14, WHITE, 700)
+        # «Кольца»: каждое дело — своя плашка с маленьким круговым индикатором (30 дек 2026)
+        Scenes.canvas(p, box, "#2A2433", "#1C1822", "#141217")
         p.save()
         p.setClipPath(rounded(box, ROUND), Qt.IntersectClip)
-        h = box.height() / max(len(rows), 2)
+        Scenes.glow(p, QPointF(box.right() - 30, box.top() + 10), 150, "#FF6A4D", .34)
+        count = max(3, len(rows))
+        step = (box.height() - 20) / count
+        high = min(68.0, step - 8)
+        top = box.top() + (box.height() - len(rows) * (high + 8) + 8) / 2
         for n, (name, share) in enumerate(rows):
-            row = QRectF(box.left(), box.top() + n * h, box.width(), h)
-            a, b = (("#A63A3F", "#FF7A55"), ("#7A3350", "#D0564F"), ("#4B2B4A", "#8A4058"))[n % 3]
-            run = QRectF(row.left() + (k.beat * .12 % 1.3 - .3) * row.width(), row.top(), row.width() * .3, h) if share is None else QRectF(row.left(), row.top(), max(4, row.width() * share), h)
-            p.fillRect(run, fade(run, a, b, across=True))
-            p.fillRect(QRectF(run.right() - 2, row.top(), 2, h), QColor("#FFD9C8"))
-            if n:
-                p.fillRect(QRectF(row.left(), row.top(), row.width(), 1), look.soft)
-            for area, ink in ((run, WHITE), (None, look.fg)):          # поверх заливки пишем белым, дальше обычным
-                p.save()
-                if area is not None:
-                    p.setClipRect(area, Qt.IntersectClip)
-                else:
-                    p.setClipPath(rounded(row, 0).subtracted(rounded(run, 0)), Qt.IntersectClip)
-                text(p, row.adjusted(PAD, 0, -70, 0), name, 13, ink, 700, align=LEFT, elide=True)
-                text(p, row.adjusted(0, 0, -PAD, 0), k.percent(share), 13, ink, 700, align=RIGHT)
-                p.restore()
+            row = QRectF(box.left() + 14, top + n * (high + 8), box.width() - 28, high)
+            slab(p, row, min(20.0, high / 2), QColor(255, 255, 255, 20))
+            r = min(16.0, high / 2 - 8)
+            c = QPointF(row.left() + 14 + r, row.center().y())
+            ink = QColor(("#FF8A5C", "#FF6A75", "#D476B0")[n % 3])
+            arc(p, c, r, 0, .9999, QColor(255, 255, 255, 34), 4)
+            if share is None:                    # сколько осталось, неизвестно: кусочек ходит по кругу
+                arc(p, c, r, (k.beat * .08) % 1, .22, ink, 4)
+            else:
+                arc(p, c, r, 0, share, ink, 4)
+            text(p, row.adjusted(r * 2 + 28, 0, -66, 0), name, 13, WHITE, 700, align=LEFT, elide=True)
+            text(p, row.adjusted(0, 0, -16, 0), k.percent(share), 16, WHITE, 700, align=RIGHT)
         p.restore()
 
     @staticmethod
