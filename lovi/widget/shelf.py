@@ -66,16 +66,16 @@ def shapes(names):
     return out
 
 
-PET = {"on": False, "who": "cat", "look": "comic", "mood": "usual", "size": "usual", "face": "usual", "build": "puffy", "folders": True, "finder": False}      # finder: на Mac о доступе к значкам уже спрашивали
+PET = {"on": False, "who": "cat", "look": "comic", "mood": "usual", "size": "usual", "face": "usual", "folders": True, "finder": False}      # finder: на Mac о доступе к значкам уже спрашивали
 
 
 def pet(kept):
     """Персонаж: что сохранено, а испорченное — по умолчанию."""
-    from ..pet import body, builds, faces, looks, mind, own  # noqa: F401  own добавляет своих
+    from ..pet import body, faces, looks, mind, own  # noqa: F401  own добавляет своих
     kept = dict(kept) if isinstance(kept, dict) else {}
     if kept.get("look") == "clay":                 # «Пластилина» больше нет
         kept["look"] = "flat"
-    skip = {"finder"}
+    skip = {"finder", "build"}                     # "build": прежнее телосложение, выбора больше нет
     if sys.platform == "darwin" and not kept.get("finder"):
         skip.add("folders")                        # на Mac значки включала и выключала сама программа
     was = {k: v for k, v in {**PET, "look": "pixel"}.items() if k not in skip}
@@ -83,7 +83,7 @@ def pet(kept):
         kept["look"] = PET["look"]
     if sys.platform == "darwin" and not kept.get("finder"):    # прежнее «значки выключены» поставила программа, а не человек
         kept["folders"] = True
-    known = {"who": [h.key for h in body.HEROES], "look": [k for k, _ in looks.LOOKS], "mood": list(mind.SPEED), "size": list(looks.SIZES), "face": [k for k, _ in faces.KINDS], "build": [k for k, _ in builds.NAMES]}
+    known = {"who": [h.key for h in body.HEROES], "look": [k for k, _ in looks.LOOKS], "mood": list(mind.SPEED), "size": list(looks.SIZES), "face": [k for k, _ in faces.KINDS]}
     return {k: (kept[k] if kept.get(k) in known[k] else usual) if k in known else bool(kept.get(k, usual)) for k, usual in PET.items()}
 
 

@@ -6,10 +6,12 @@ LOOKS = {"flat": CIRCLE, "comic": "M12 2.500l2.6 4.700l5-1.800l-1.4 5.200l4 3.20
          "knit": "M4 5l4 4l4-4l4 4l4-4M4 11l4 4l4-4l4 4l4-4M4 17l4 4l4-4l4 4l4-4", "paper": "M5 3h9l5 5v13H5zM14 3v5h5", "pencil": "M4 20l1.2-4.700L16 4.500l3.500 3.500L8.700 18.800zM13.500 7l3.500 3.500"}
 SIZES = {"usual": "M14.500 12a2.500 2.500 0 1 1-5 0a2.500 2.500 0 0 1 5 0z", "big": "M17 12a5 5 0 1 1-10 0a5 5 0 0 1 10 0z", "huge": "M20 12a8 8 0 1 1-16 0a8 8 0 0 1 16 0z"}
 FACES = {"usual": CIRCLE + "M9 10v1.500M15 10v1.500M9 15.500h6", "volume": "M3 12c4-7 14-7 18 0c-4 7-14 7-18 0zM15 12a3 3 0 1 1-6 0a3 3 0 0 1 6 0zM4 7c4-4 12-4 16 0",
-         "spark": "M12 3l2.200 6.800L21 12l-6.800 2.200L12 21l-2.200-6.800L3 12l6.800-2.200zM19 3v4M17 5h4"}
-BUILDS = {"puffy": "M15 6a3 3 0 1 1-6 0a3 3 0 0 1 6 0zM18 16a6 5.500 0 1 1-12 0a6 5.500 0 0 1 12 0z",
-          "slim": "M14.500 5a2.500 2.500 0 1 1-5 0a2.500 2.500 0 0 1 5 0zM12 8v8M9 21l3-5l3 5M9 12l3-3l3 3",
-          "athlete": "M14.500 5a2.500 2.500 0 1 1-5 0a2.500 2.500 0 0 1 5 0zM4 10h16l-6 6h-4zM10 16l-1 5M14 16l1 5"}
+         "spark": "M12 3l2.200 6.800L21 12l-6.800 2.200L12 21l-2.200-6.800L3 12l6.800-2.200zM19 3v4M17 5h4",
+         "candy": "M18 14a6 6 0 1 1-12 0a6 6 0 0 1 12 0zM10 12v.5M6 8L4 6M12 8V4M18 8l2-2", "button": "M20 12a8 8 0 1 1-16 0a8 8 0 0 1 16 0zM9 9l6 6M15 9l-6 6",
+         "stars": "M21 12a9 9 0 1 1-18 0a9 9 0 0 1 18 0zM12 7l1.400 3.600L17 12l-3.600 1.400L12 17l-1.400-3.600L7 12l3.600-1.400z",
+         "hearts": "M12 20C4 14 3 10 5 7.500C7 5 10.500 5.500 12 8.500C13.500 5.500 17 5 19 7.500C21 10 20 14 12 20z",
+         "visor": "M3 10c0-2 2-4 9-4s9 2 9 4v3c0 2-2 4-9 4s-9-2-9-4zM8 10.500v2M16 10.500v2", "retro": "M17 12a5 8 0 1 1-10 0a5 8 0 0 1 10 0zM12 14v5M12 14l4.500-2",
+         "googly": "M11 13a4.500 4.500 0 1 1-9 0a4.500 4.500 0 0 1 9 0zM22 11a4 4 0 1 1-8 0a4 4 0 0 1 8 0zM5.500 14v.5M19 9.500v.5"}
 MOODS = {"lazy": "M4 12V8a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v4M3 12h18v5H3zM5 17v2M19 17v2", "usual": "M8 20l2.5-6L8 11.500L9.5 7l4 .5L15 11l3 1M10.5 14l4 1.500L16 20M13 4.200a1.2 1.2 0 1 1-2.4 0a1.2 1.2 0 0 1 2.4 0z", "quick": "M13 3L5 13.500h6L10 21l8-10.500h-6z"}
 TABS = {"pet": CIRCLE + "M9 9.500v1M15 9.500v1M8.5 14.500a4.5 4.5 0 0 0 7 0", "walk": MOODS["usual"]}
 ACTS = {
@@ -41,7 +43,7 @@ SHELF = {"gauge": "M5.600 18.400a9 9 0 1 1 12.800 0M12 14l4-5M12 14v.1", "thing"
 def enroll():
     """Отдать значки общей кисти: дальше их зовут по имени, как все остальные."""
     from ..hotkey import art
-    for kind, table in (("look", LOOKS), ("size", SIZES), ("mood", MOODS), ("tab", TABS), ("shelf", SHELF), ("face", FACES), ("build", BUILDS)):
+    for kind, table in (("look", LOOKS), ("size", SIZES), ("mood", MOODS), ("tab", TABS), ("shelf", SHELF), ("face", FACES)):
         art.PATHS.update({f"{kind}:{key}": path for key, path in table.items()})
     for key, five in ACTS.items():
         art.PATHS.update({f"act:{key}{n}": path for n, path in enumerate(five)})

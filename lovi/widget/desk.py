@@ -714,9 +714,8 @@ class Desk(QObject):
     # --- персонаж ---
     def pet_sync(self):
         """Выпустить на стол или убрать."""
-        from ..pet import builds, faces
-        faces.use(self.state["pet"]["face"])                  # лицо и сложение одни и на столе, и в карточках
-        builds.use(self.state["pet"]["build"])
+        from ..pet import faces
+        faces.use(self.state["pet"]["face"])                  # лицо одно и на столе, и в карточках
         on = self.state["pet"]["on"] and self.wants("pet")
         if on and self.pet is None:
             from ..pet.roam import Roam
