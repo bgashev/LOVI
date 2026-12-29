@@ -17,6 +17,9 @@ jobs:
         run: |
           git worktree add ../old 61fc778
           git worktree add ../now origin/main
-          echo "=== fix"; python bench.py . --shot
-          echo "=== 3.169"; python bench.py ../now
+          echo "=== warmup"; python bench.py ../now > /dev/null
+          for n in 1 2; do
           echo "=== 3.168"; python bench.py ../old
+          echo "=== 3.169"; python bench.py ../now
+          echo "=== fix"; python bench.py .
+          done
