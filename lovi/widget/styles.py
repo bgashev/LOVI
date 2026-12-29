@@ -952,20 +952,33 @@ class Scenes:
             if many:
                 k.pill(p, "next", QRectF(box.right() - 42, box.bottom() - 42, 28, 28), QColor(255, 255, 255, 38), WHITE, "again")
             return
-        p.setClipPath(rounded(box, ROUND), Qt.IntersectClip)
-        n = min(4, len(k.plans_))
+        # «Свет»: сценарии строками, у каждого свой цветной значок и мягкое свечение (30 дек 2026)
+        Scenes.canvas(p, box, "#2A2433", "#1C1822", "#141217")
+        Scenes.glow(p, QPointF(box.right() - 10, box.top()), 170, "#FF6A4D", .18)
+        high = (box.height() - 24 - 3 * 7) / 4
+        top = box.top() + 12 + (4 - len(k.plans_[:4])) * (high + 7) / 2
         for i, one in enumerate(k.plans_[:4]):
-            w, h = box.width() / (2 if n > 1 else 1), box.height() / (2 if n > 2 else 1)
-            place = QRectF(box.left() + i % 2 * w, box.top() + i // 2 * h, w if not (n == 3 and i == 2) else box.width(), h)
-            busy = one["id"] in k.running
+            row = QRectF(box.left() + 12, top + i * (high + 7), box.width() - 24, high)
+            ink, busy = QColor(("#FF6A75", "#A58CFF", "#FF9A5C", "#6FD3A0")[i]), one["id"] in k.running
+            round_ = min(17.0, high / 2)
             p.save()
-            p.setClipRect(place, Qt.IntersectClip)
-            p.fillRect(place, fade(place, *Scenes.TONES[i], across=True))
-            Scenes.rays(p, k, place)
+            p.setClipPath(rounded(row, round_), Qt.IntersectClip)
+            slab(p, row, round_, QColor(255, 255, 255, 18))
+            Scenes.glow(p, QPointF(row.left() + 14, row.center().y()), 48, ink.name(), .36)
+            if busy:                             # идёт: по строке бежит цветной свет
+                at = row.left() + (k.beat * .12 % 1.4 - .4) * row.width()
+                run = QRectF(at, row.top(), row.width() * .4, row.height())
+                p.fillRect(run, fade(run, tint(ink, 0), tint(ink, .55), tint(ink, 0), across=True))
             p.restore()
-            art.sign(p, "stop" if busy else "play", QRectF(place.left() + 18, place.center().y() - 8, 16, 16), WHITE)
-            text(p, place.adjusted(44, 0, -12, 0), one["name"], 13, WHITE, 700, align=LEFT, elide=True)
-            k.mark("go:" + one["id"], place, p, look, 0)
+            side = min(34.0, high - 12)
+            chip = QRectF(row.left() + 8, row.center().y() - side / 2, side, side)
+            slab(p, chip, side * .36, ink)
+            art.sign(p, k.icons(one)[0], chip.adjusted(side * .23, side * .23, -side * .23, -side * .23), QColor("#17121A"), 2.0)
+            text(p, row.adjusted(side + 20, 0, -side - 16, 0), one["name"], 13.5, WHITE, 700, align=LEFT, elide=True)
+            c = QPointF(row.right() - 8 - side / 2, row.center().y())
+            dot(p, c, side / 2, ink if busy else QColor(255, 255, 255, 24))
+            art.sign(p, "stop" if busy else "play", QRectF(c.x() - 7, c.y() - 7, 14, 14), QColor("#17121A") if busy else WHITE)
+            k.mark("go:" + one["id"], row, p, look, round_)
 
     @staticmethod
     def link(k, p, box, size, look):
