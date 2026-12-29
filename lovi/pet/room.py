@@ -26,14 +26,14 @@ GAP, TOP = 10, 52
 SHOW = ("walk", "sit", "own0", "dance", "own1", "ball", "own2", "own3", "sleep", "own4")       # чем занят крупный, пока ничего не выбрали
 
 
-def someone(p, box, n, st, t, k, look, ratio):
+def someone(p, box, n, st, t, k, look, ratio, feet=None):
     """Персонаж в рамке: ноги чуть ниже середины."""
     o = body.Hero(st=st, t=1.0, sq=1.0, dir=1, ph=t * 8, blink=-1 if math.sin(t * 1.3 + n) > .985 else 1, vx=0, look=True, gz=(math.sin(t + n) * 2, -.4), flip=0.0, par=0.0, x=0, y=0)
     p.save()
     path = QPainterPath()
     path.addRoundedRect(box, 18, 18)
     p.setClipPath(path, Qt.IntersectClip)
-    p.translate(box.center().x(), box.top() + box.height() * .5 + 24 * k)
+    p.translate(box.center().x(), box.top() + box.height() * .5 + 24 * k if feet is None else feet)
     p.scale(k, k)
     looks.draw(p, n, o, t, look, k * ratio)
     p.restore()
@@ -221,6 +221,7 @@ class Room(QWidget):
         self.moods = voiceparts.Marked([(k, "", "mood:" + k) for k, _ in MOODS], self.kept["mood"], 42)
         self.sizes = voiceparts.Marked([(k, "", "size:" + k) for k, _ in SIZES], self.kept["size"], 34)
         self.faces = FacePick(self, self.kept["face"], self.try_face, self.face_spot)
+        self.faces.slid.connect(lambda: self.update(self.boxes["stage"].toAlignedRect()))
         self.bars = (self.styles, "look"), (self.sizes, "size"), (self.moods, "mood"), (self.faces, "face")
         for item, names in ((self.styles, looks.LOOKS), (self.sizes, SIZES), (self.moods, MOODS)):
             for part, (_, words) in zip(item.buttons, names):
@@ -434,7 +435,12 @@ class Room(QWidget):
         p.drawRoundedRect(hero, 26, 26)
         scene(p, stage, paper)
         st = f"own{self.act}" if self.act >= 0 else SHOW[int(self.clock / 3) % len(SHOW)]
-        someone(p, stage, self.who, st, self.clock, min(2.5, stage.height() / 124, stage.width() / 118) * (.68 + .32 * (looks.SIZES[self.kept["size"]] - 1) / .3), self.kept["look"], self.devicePixelRatioF())
+        k = min(2.5, stage.height() / 124, stage.width() / 118) * (.68 + .32 * (looks.SIZES[self.kept["size"]] - 1) / .3)
+        feet = stage.top() + stage.height() * .5 + 24 * k
+        if self.faces.slide:                                         # выбирают лицо: сидит смирно под плитками, над размерами
+            st = "sit"
+            feet, k = self.faces.stand(feet, k, self.sizes.y() - 6)
+        someone(p, stage, self.who, st, self.clock, k, self.kept["look"], self.devicePixelRatioF(), feet)
         if not stage.contains(seen):
             text(p, QRectF(20, stage.bottom() + 12, hero.width() - 40, 28), now.name, 21, T["fg"], 800, True, LEFT)
             text(p, QRectF(20, stage.bottom() + 39, hero.width() - 40, 20), now.note, 13, T["mu"], 500, align=LEFT)

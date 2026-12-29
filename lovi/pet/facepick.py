@@ -1,18 +1,19 @@
 """Выбор лица: маленькая капсула «‹ Обычное ▾ ›», а по нажатию — плитки, где то же лицо надето на самого героя.
 
 Лиц десять, ряд значков в окно не помещается, а плитки показывают не значок, а то, что получится."""
-from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QEasingCurve, QPoint, QPointF, QRectF, Qt, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QWidget
 
 from ..hotkey import art
 from ..studio import face, text
 from ..toolparts import painter
-from ..widgets import T
+from ..widgets import T, reduced_motion
 from . import faces, signs  # noqa: F401  signs раздаёт значки
 
 WIDE, HIGH, ARROW = 200, 34, 30
 COLS, TILE, GAP = 5, 50, 6
+TALL = 72                                                    # рост сидящего героя в его единицах, с запасом
 
 
 def eyes_at(hero):
@@ -25,6 +26,7 @@ def eyes_at(hero):
 
 class FacePick(QWidget):
     changed = Signal(str)
+    slid = Signal()                                          # герою пора подвинуться: перерисуйте его
 
     def __init__(self, parent, current, draw, spot):
         """draw(p, ratio) рисует героя ногами в (0, 0); spot() — (x, y) между его глазами в тех же точках."""
@@ -32,6 +34,11 @@ class FacePick(QWidget):
         self.current, self.draw, self.spot = current, draw, spot
         self.opened, self.hot, self.tiles = False, -1, {}
         self.home = (0, 0, "left")                       # где стоит капсула: (x, y, за какой край держать)
+        self.slide = 0.0                                 # 0 — герой на своём месте, 1 — уступил место плиткам
+        self.glide = QVariantAnimation(self)
+        self.glide.setDuration(300)
+        self.glide.setEasingCurve(QEasingCurve.InOutCubic)
+        self.glide.valueChanged.connect(self.shift)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setMouseTracking(True)
         self.setAccessibleName("Лицо персонажа")
@@ -93,6 +100,28 @@ class FacePick(QWidget):
             self.fit()
             if on:
                 self.raise_()
+            self.glide.stop()
+            goal = 1.0 if on else 0.0
+            if reduced_motion() or not self.isVisible():
+                self.shift(goal)
+            else:
+                self.glide.setStartValue(self.slide)
+                self.glide.setEndValue(goal)
+                self.glide.start()
+
+    def shift(self, value):
+        self.slide = float(value)
+        self.slid.emit()
+
+    def stand(self, feet, k, floor, origin=0):
+        """(где ноги, масштаб) героя, чтобы открытые плитки его не закрывали: съезжает вниз, а где тесно —
+        ещё и чуть меньше. feet и k — обычные, floor — ниже нельзя, origin — верх его холста в окне выбора."""
+        if not self.slide:
+            return feet, k
+        under = self.home[1] - origin + HIGH + GAP + self.panel()[1] + 6
+        small = max(.5, min(k, (floor - under) / TALL))
+        low = min(max(feet, under + (TALL - 3) * small), floor - 2 * small)
+        return feet + (low - feet) * self.slide, k + (small - k) * self.slide
 
     def choose(self, key):
         if key != self.current:

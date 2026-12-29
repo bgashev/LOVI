@@ -98,7 +98,10 @@ class Scene(QWidget):
             p.fillPath(veil, QColor(14, 12, 18, 120))
             return lesson.draw(p, box, *forge.scene_now())
         k = min(4.2, box.height() / 118, box.width() / 150)
-        foot = QPointF(box.center().x(), box.top() + box.height() * .5 + 31 * k)
+        feet, choosing = box.top() + box.height() * .5 + 31 * k, forge.hero is not None and forge.faces.slide
+        if choosing:                                       # выбирают лицо: уступает место плиткам
+            feet, k = forge.faces.stand(feet, k, box.bottom() - 10, self.y())
+        foot = QPointF(box.center().x(), feet)
         shade = QColor(0, 0, 0, 34)
         p.setPen(Qt.NoPen)
         p.setBrush(shade)
@@ -114,7 +117,7 @@ class Scene(QWidget):
         p.scale(k, k)
         if self.birth is not None:
             self.contour_light(p, k)
-        forge.someone(p, self.clock, forge.pose if self.birth is None else "sit", forge.look, k * self.devicePixelRatioF(),
+        forge.someone(p, self.clock, forge.pose if self.birth is None and not choosing else "sit", forge.look, k * self.devicePixelRatioF(),
                       1.0 if self.birth is None else max(0.0, (self.birth - .26) / .74))
         p.restore()
         if self.birth is not None and self.birth < .42:
@@ -229,6 +232,7 @@ class Forge(Steps, QWidget):
         self.anew = Flat("Заменить", "paste", slot=self.start_over, high=34)
         self.faces = FacePick(self, room.kept["face"], lambda p, ratio: self.someone(p, .5, "sit", "flat", ratio), lambda: eyes_at(self.hero))
         self.faces.changed.connect(lambda key: self.wear("face", key))
+        self.faces.slid.connect(lambda: self.scene.update())
         self.back = Flat("К персонажам", "back", slot=self.left_.emit, high=38)
         self.go = Flat("Выпустить на стол", "ok", True, self.finish, 44)
         self.fix = Flat("Переделать через ИИ", "copy", slot=self.copy_fix, high=44)
