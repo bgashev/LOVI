@@ -17,6 +17,7 @@ from ..widgets import T, reduced_motion
 from ..widget import folds
 from ..widget.create import HIGH as MAKE_HIGH, WIDE as MAKE_WIDE, Sketch
 from . import faces, body, looks, own, roam, signs  # noqa: F401  signs раздаёт значки
+from .facepick import FacePick, eyes_at
 
 LEFT = Qt.AlignLeft | Qt.AlignVCenter
 SIZES = (("usual", "Обычный"), ("big", "Побольше"), ("huge", "Крупный"))
@@ -219,9 +220,9 @@ class Room(QWidget):
         self.styles = voiceparts.Marked([(k, "", "look:" + k) for k, _ in looks.LOOKS], self.kept["look"], 36)
         self.moods = voiceparts.Marked([(k, "", "mood:" + k) for k, _ in MOODS], self.kept["mood"], 42)
         self.sizes = voiceparts.Marked([(k, "", "size:" + k) for k, _ in SIZES], self.kept["size"], 34)
-        self.faces = voiceparts.Marked([(k, "", "face:" + k) for k, _ in faces.KINDS], self.kept["face"], 34)
+        self.faces = FacePick(self, self.kept["face"], self.try_face, self.face_spot)
         self.bars = (self.styles, "look"), (self.sizes, "size"), (self.moods, "mood"), (self.faces, "face")
-        for item, names in ((self.styles, looks.LOOKS), (self.sizes, SIZES), (self.moods, MOODS), (self.faces, faces.KINDS)):
+        for item, names in ((self.styles, looks.LOOKS), (self.sizes, SIZES), (self.moods, MOODS)):
             for part, (_, words) in zip(item.buttons, names):
                 part.setToolTip(words)
                 part.setAccessibleName(words)
@@ -246,6 +247,14 @@ class Room(QWidget):
         return roam.index(self.kept["who"])
 
     # --- разметка ---
+    def try_face(self, p, ratio):
+        """Тот, кто выбран, стоя и без взгляда по сторонам: по нему видно, какое лицо ему идёт."""
+        o = body.Hero(st="sit", t=1.0, sq=1.0, dir=1, ph=0.0, blink=1, vx=0, look=False, gz=(0, 0), flip=0.0, par=0.0, x=0, y=0)
+        looks.draw(p, self.who, o, .5, "flat", ratio)
+
+    def face_spot(self):
+        return eyes_at(body.HEROES[self.who])
+
     def resizeEvent(self, _):
         word = round(QFontMetricsF(face(13, 600)).horizontalAdvance("Отрисовка")) + 14
         self.named = self.width() / 2 - 135 > word + self.styles.width()       # посередине вкладки: в узком окне остаются одни значки
@@ -268,7 +277,7 @@ class Room(QWidget):
         top = round(stage.top()) + 12                               # над головой — лицо
         self.styles.setVisible(not (self.free or away))
         self.faces.setVisible(not (self.free or away))
-        self.faces.move(round(stage.center().x() - self.faces.width() / 2), top)
+        self.faces.place(stage.center().x(), top)
         y = stage.bottom() + 70
         for row in rows:
             x = 10.0

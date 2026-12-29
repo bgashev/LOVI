@@ -15,7 +15,7 @@ from ..pace import tune
 from ..smart import halt
 from ..studio import face, text
 from ..toolparts import painter
-from ..voiceparts import Marked, cool
+from ..voiceparts import cool
 from ..widget import lesson
 from ..widget import satellite
 from ..widget.shop import Muse, Wide, Wish, scene
@@ -23,6 +23,7 @@ from ..widget.steps import CHATS, Bare, Half, Steps
 from ..widgets import T, animate, reduced_motion
 from .. import mirror
 from . import body, builder, dream, faces, kin, looks, own, rights, tell
+from .facepick import FacePick, eyes_at
 
 GAP = 14
 STATES = (("walk", "Идёт", "mood:usual"), ("sit", "Стоит", "person"), ("dance", "Танцует", "music"), ("ball", "С мячом", "aim"), ("sleep", "Спит", "moon"), ("para", "Парашют", "chute"))
@@ -225,11 +226,7 @@ class Forge(Steps, QWidget):
         self.wish.returnPressed.connect(self.copy_wish)
         self.mend = Wide("Скопировать правку для ИИ", "copy", False, self.copy_wish)
         self.anew = Flat("Заменить", "paste", slot=self.start_over, high=34)
-        self.faces = Marked([(k, "", "face:" + k) for k, _ in faces.KINDS], room.kept["face"], 34, 34)
-        self.faces.setParent(self)
-        for part, (_, words) in zip(self.faces.buttons, faces.KINDS):
-            part.setToolTip(words)
-            part.setAccessibleName(words)
+        self.faces = FacePick(self, room.kept["face"], lambda p, ratio: self.someone(p, .5, "sit", "flat", ratio), lambda: eyes_at(self.hero))
         self.faces.changed.connect(lambda key: self.wear("face", key))
         self.back = Flat("К персонажам", "back", slot=self.left_.emit, high=38)
         self.go = Flat("Выпустить на стол", "ok", True, self.finish, 44)
@@ -388,7 +385,7 @@ class Forge(Steps, QWidget):
         right = self.scene.x() + self.scene.width() - 12
         for item, name in ((self.faces, "face"),):                           # в углу предпросмотра: видно сразу, что изменилось
             item.setVisible(good and not self.data.get("free"))
-            item.move(right - item.width(), self.scene.y() + 12)
+            item.place(right, self.scene.y() + 12, "right")
             item.raise_()
             right -= item.width() + 8
             if item.key() != self.room.kept[name]:
