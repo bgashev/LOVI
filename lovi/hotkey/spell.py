@@ -386,12 +386,39 @@ VOWELS = {"ru": "аеёиоуыэюя", "en": ""}      # в английском
 CONFUSED = 1.1               # цена чужой гласной: «дургается», «харошо»
 
 
+PAIRS = {"ru": {a + b for one, two in zip("бвгджз", "пфктшс") for a, b in ((one, two), (two, one))}, "en": set()}
+# безударные гласные, которые пишут на слух: «мошына», «кампаненты»
+HEARD = {"о": "а", "а": "о", "е": "и", "и": "еы", "ы": "и", "я": "е", "э": "е"}
+
+
+def alike(a, b, lang):
+    """Буквы, которые путают на слух."""
+    return a in VOWELS[lang] and b in VOWELS[lang] or a + b in PAIRS[lang]
+
+
 def swapped(low, made, lang):
-    """Отличаются одной гласной: там, где набрана одна, в слове стоит другая."""
+    """Отличаются одной такой буквой."""
     if len(low) != len(made):
         return False
     off = [(a, b) for a, b in zip(low, made) if a != b]
-    return len(off) == 1 and off[0][0] in VOWELS[lang] and off[0][1] in VOWELS[lang]
+    return len(off) == 1 and alike(*off[0], lang)
+
+
+def two_heard(low):
+    """Две безударные гласные на слух сразу. Только длинное слово и только если подходящее слово одно."""
+    if len(low) < 6:
+        return None
+    least = 4.0 if len(low) == 6 else 3.0
+    table, found = data()["ru"], set()
+    at = [i for i in range(1, len(low)) if low[i] in HEARD]
+    for n, i in enumerate(at):
+        for j in at[n + 1:]:
+            for a in HEARD[low[i]]:
+                for b in HEARD[low[j]]:
+                    made = low[:i] + a + low[i + 1:j] + b + low[j + 1:]
+                    if table.get(made, 0.0) >= least:
+                        found.add(made)
+    return found.pop() if len(found) == 1 else None
 
 
 def slips(word, lang):
@@ -409,7 +436,7 @@ def slips(word, lang):
         if i + 1 < n:
             put(a + word[i + 1] + b + word[i + 2:], .6, i)
         for c in LETTERS[lang]:
-            sound = CONFUSED if b in VOWELS[lang] and c in VOWELS[lang] else 1.5      # гласную путают чаще, чем согласную
+            sound = CONFUSED if alike(b, c, lang) else 1.5     # гласную или пару «звонкая — глухая» путают чаще прочих букв
             put(a + c + rest, .8 if c in by.get(b, ()) else sound, i)
     for i in range(1, n + 1):
         for c in LETTERS[lang]:
@@ -503,6 +530,9 @@ def typo(word, kazakh=False, calm=0.0, start=False):
                 dotted = next((w for w in [best, *twin] if any(a != b and b == "ё" for a, b in zip(low, w))), best)
                 ranked = [(ranked[0][0], dotted, ranked[0][2]), *[r for r in ranked[1:] if r[1].replace("ё", "е") != plainly]]
         extra = calm + (1.2 if core != low and not start else 0)         # с большой буквы посреди фразы чаще имя, чем ошибка
+        both = two_heard(low) if lang == "ru" and not (doubt or guess or extra) else None
+        if both and (not ranked or ranked[0][2] > CONFUSED):               # одна похожая на промах пальца правка важнее
+            ranked = [(9.0, both, 0.0)]
         need = {4: 3.1, 5: 2.3, 6: 1.6}.get(len(low), 1.1) + extra
         if ranked and dropped(low, ranked[0][1]):
             need = {4: 3.1, 5: 2.0, 6: 1.2}.get(len(low), .6) + extra
