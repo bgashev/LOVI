@@ -67,7 +67,6 @@ def main():
         for got in concurrent.futures.as_completed([pool.submit(run, name) for name in mine]):
             name, good, text, spent = got.result()
             slow.append((spent, name))
-            print(*(line[line.index('SNAP'):] for line in text.splitlines() if 'SNAP' in line), sep='\n')   # временно
             print(f"{'ok  ' if good else 'FAIL'} {name} {spent:.0f}s", flush=True)
             if not good:
                 bad.append(name)
@@ -75,7 +74,6 @@ def main():
     broken = []
     for name in bad:
         _, good, text, spent = run(name)
-        print(*(line[line.index('SNAP'):] for line in text.splitlines() if 'SNAP' in line), sep='\n')   # временно
         if good:
             print(f"::warning::{name}: прошёл только со второго раза")
         else:
