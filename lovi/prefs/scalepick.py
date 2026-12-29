@@ -21,14 +21,14 @@ class ScalePick(QWidget):
         """now — в каком размере программа запущена сейчас."""
         super().__init__()
         self.now, self.value, self.live, self.anim = now, now, float(now), None
-        self.pick = voiceparts.Segments([(str(v), f"{v}%") for v in scale.CHOICES], str(now), 70, 34)
+        self.pick = voiceparts.Wide([(str(v), f"{v}%") for v in scale.CHOICES], str(now), 34, 56)
         self.pick.setParent(self)
         self.pick.changed.connect(lambda key: self.choose(int(key)))
         self.go = Flat("Перезапустить", "again", True, self.again.emit, 38)
         self.go.setParent(self)
         self.go.hide()
-        self.setFixedHeight(142)
-        self.setMinimumWidth(self.pick.width())
+        self.setFixedHeight(112)
+        self.setMinimumWidth(self.pick.minimumWidth())
 
     def room(self):
         area = (self.screen() or QGuiApplication.primaryScreen()).availableGeometry()
@@ -52,8 +52,8 @@ class ScalePick(QWidget):
         self.update()
 
     def resizeEvent(self, _):
-        self.pick.move(0, 0)
-        self.go.move(self.width() - self.go.width() - 14, 46 + (96 - self.go.height()) // 2)
+        self.pick.setGeometry(0, 0, self.width(), 34)
+        self.go.move(self.width() - self.go.width() - 14, 44 + (68 - self.go.height()) // 2)
 
     def words(self):
         if self.value == self.now:
@@ -64,15 +64,15 @@ class ScalePick(QWidget):
 
     def paintEvent(self, _):
         p = painter(self)
-        box = QRectF(0, 46, self.width(), 96)
+        box = QRectF(0, 44, self.width(), 68)
         p.setPen(Qt.NoPen)
         p.setBrush(voiceparts.cool())
         p.drawRoundedRect(box, 18, 18)
         k = self.live / self.now
         p.save()
         p.setClipRect(box)
-        side = 40 * k
-        disc = QRectF(box.left() + 18, box.center().y() - side / 2, side, side)
+        side = 34 * k
+        disc = QRectF(box.left() + 16, box.center().y() - side / 2, side, side)
         p.setBrush(blend(T["ac"], T["bg"], 0))
         p.drawEllipse(disc)
         text(p, disc, "Аа", 14 * k, T["on"], 700)

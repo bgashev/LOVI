@@ -164,13 +164,15 @@ class IconRow(QWidget):
     def __init__(self, tone):
         super().__init__()
         self.tone = tone
-        self.setFixedSize(336, 48)
+        self.setMinimumSize(336, 48)
+        self.setFixedHeight(48)
 
     def paintEvent(self, _):
         p = QPainter(self)
+        step = (self.width() - 44) / (len(fileicons.TYPES) - 1)     # значки от края до края
         for i, kind in enumerate(fileicons.TYPES):
             p.save()
-            p.translate(i * 48 + 2, 2)
+            p.translate(i * step, 2)
             fileicons.paint(p, kind, self.tone(), 44)
             p.restore()
         p.end()
@@ -4085,30 +4087,29 @@ class Window(QWidget):
         self.id_page.models_size = lambda: self.models_page.status() if hasattr(self, "models_page") else ""
         page.addWidget(self.id_page)
 
-        page = sheet.add_page("Тема")
+        page = sheet.add_page("Оформление")
         tone = prefs.kit.TONES["theme"]
         card = prefs.Card("moon", "Тема", "Светлая, тёмная или как в системе", tone)
         self.theme_pick = prefs.ThemeTiles(self.settings["theme"])
         self.theme_pick.changed.connect(self.set_theme)
+        card.gap(8)
         card.add(self.theme_pick)
         card.gap(10)
-        page.addWidget(card)
-        card = prefs.Card("spark", "", tone=tone, header=False)
-        self.season_switch = prefs.SwitchRow("spark", "Сезонное оформление", "",
-                                             bool(self.settings.get("season", True)), top=False)
+        self.season_switch = prefs.SwitchRow("spark", "Сезонное оформление", "Праздничные украшения по сезону",
+                                             bool(self.settings.get("season", True)))
         self.season_switch.toggled.connect(self.set_season)
         card.add(self.season_switch)
-        card.gap(6)
         page.addWidget(card)
         hue = accent.clean(self.settings.get("hue"))
         card = prefs.Card("drop", "Цвет программы", accent.name(hue), tone)
         self.hue_name = card.note   # подпись карточки: название цвета
         self.hue_slider = accent.HueSlider(hue, 250)
         self.hue_slider.picked.connect(self.hue_picked)
+        card.gap(8)
         card.add(self.hue_slider)
         card.gap(10)
-        card.add(prefs.Presets(self.hue_slider), Qt.AlignLeft)
-        card.gap(12)
+        card.add(prefs.Presets(self.hue_slider))
+        card.gap(10)
         page.addWidget(card)
         from .prefs.scalepick import ScalePick
         now = scale.clean(self.settings.get(scale.KEY)) if os.environ.get("QT_SCALE_FACTOR") else 100
@@ -4116,8 +4117,9 @@ class Window(QWidget):
         self.scale_pick = ScalePick(now)
         self.scale_pick.changed.connect(lambda value: self.set_option(scale.KEY, value))
         self.scale_pick.again.connect(self.start_again)
+        card.gap(8)
         card.add(self.scale_pick)
-        card.gap(12)
+        card.gap(10)
         page.addWidget(card)
         # перекраска всей программы не чаще раза за кадр-другой
         self.hue_timer = QTimer(self)
@@ -4129,14 +4131,15 @@ class Window(QWidget):
             card = prefs.Card("file", "Значки файлов",
                               "«Программа» и «Система» меняются вместе с темой", tone)
             self.icon_row = IconRow(self.icon_tone)
+            card.gap(8)
             card.add(self.icon_row)
-            card.gap(10)
-            self.icon_pick = voiceparts.Segments([("dark", "Тёмные"), ("light", "Светлые"),
-                                                  ("app", "Программа"), ("system", "Система")],
-                                                 self.settings["file_icons"], 92, 34)
-            self.icon_pick.changed.connect(self.set_file_icons)
-            card.add(self.icon_pick, Qt.AlignLeft)
             card.gap(12)
+            self.icon_pick = voiceparts.Wide([("dark", "Тёмные"), ("light", "Светлые"),
+                                              ("app", "Программа"), ("system", "Система")],
+                                             self.settings["file_icons"])
+            self.icon_pick.changed.connect(self.set_file_icons)
+            card.add(self.icon_pick)
+            card.gap(10)
             page.addWidget(card)
 
         page = sheet.add_page("Папка")
@@ -4254,7 +4257,7 @@ class Window(QWidget):
                            top=False))
         page.addWidget(card)
 
-        sheet.set_status("Тема", lambda: {"light": "Светлая", "dark": "Тёмная",
+        sheet.set_status("Оформление", lambda: {"light": "Светлая", "dark": "Тёмная",
                                           "system": "Авто"}.get(self.settings["theme"], ""))
         sheet.set_status("Папка", lambda: Path(self.settings["folder"]).name)
         sheet.set_status("LOVI ID", lambda: (account_session.who() or {}).get("name")

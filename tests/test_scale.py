@@ -59,7 +59,7 @@ class Settings(unittest.TestCase):
         spin(.3)
         w.sheet.set_open(True)
         self.assertFalse(w.taskdock.allowed())                   # капсула над настройками не висит
-        w.sheet.show_page(w.sheet.keys.index("Тема"))
+        w.sheet.show_page(w.sheet.keys.index("Оформление"))
         spin(.8)
         pick = w.scale_pick
         self.assertTrue(pick.go.isHidden())

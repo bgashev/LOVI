@@ -71,6 +71,20 @@ class Snowman(unittest.TestCase):
         tip = man.anchor(seen) + QPointF(math.cos(seen["angle"]), math.sin(seen["angle"])) * 15
         self.assertIs(man.part_at(tip, -1), left[0][0])               # берётся там, где нарисована
 
+    def test_one_nose_and_two_arms(self):
+        man, other = snowman.Man.build([18, 14, 11], .3), snowman.Man.build([17, 13, 10], .6)
+        for each in (man, other):
+            each.offer(760)
+        spare = [p for p in other.parts if p["kind"] in ("carrot", "stick")]
+        for part in [p for p in man.parts if p["kind"] in ("carrot", "stick")]:
+            self.assertTrue(man.attach(part, man.centres()[1]))
+        for part in spare:                                            # чужие запасные уже не воткнуть
+            self.assertFalse(man.attach(part, man.centres()[1]))
+        man.parts += [dict(p, on=1) for p in spare]                   # старое сохранение с лишним
+        saved = snowman.read(man.data())
+        kinds = [p["kind"] for p in saved.parts if p["on"] is not None]
+        self.assertEqual((kinds.count("carrot"), kinds.count("stick")), (1, 2))
+
     def test_input_field_is_solid(self):
         field = QRectF(100, 500, 760, 100)
         x, y, nx, ny = snow.push_out(field, 32, 400, 495, 12)

@@ -952,20 +952,33 @@ class Scenes:
             if many:
                 k.pill(p, "next", QRectF(box.right() - 42, box.bottom() - 42, 28, 28), QColor(255, 255, 255, 38), WHITE, "again")
             return
-        p.setClipPath(rounded(box, ROUND), Qt.IntersectClip)
-        n = min(4, len(k.plans_))
+        # «Свет»: сценарии строками, у каждого свой цветной значок и мягкое свечение (30 дек 2026)
+        Scenes.canvas(p, box, "#2A2433", "#1C1822", "#141217")
+        Scenes.glow(p, QPointF(box.right() - 10, box.top()), 170, "#FF6A4D", .18)
+        high = (box.height() - 24 - 3 * 7) / 4
+        top = box.top() + 12 + (4 - len(k.plans_[:4])) * (high + 7) / 2
         for i, one in enumerate(k.plans_[:4]):
-            w, h = box.width() / (2 if n > 1 else 1), box.height() / (2 if n > 2 else 1)
-            place = QRectF(box.left() + i % 2 * w, box.top() + i // 2 * h, w if not (n == 3 and i == 2) else box.width(), h)
-            busy = one["id"] in k.running
+            row = QRectF(box.left() + 12, top + i * (high + 7), box.width() - 24, high)
+            ink, busy = QColor(("#FF6A75", "#A58CFF", "#FF9A5C", "#6FD3A0")[i]), one["id"] in k.running
+            round_ = min(17.0, high / 2)
             p.save()
-            p.setClipRect(place, Qt.IntersectClip)
-            p.fillRect(place, fade(place, *Scenes.TONES[i], across=True))
-            Scenes.rays(p, k, place)
+            p.setClipPath(rounded(row, round_), Qt.IntersectClip)
+            slab(p, row, round_, QColor(255, 255, 255, 18))
+            Scenes.glow(p, QPointF(row.left() + 14, row.center().y()), 48, ink.name(), .36)
+            if busy:                             # идёт: по строке бежит цветной свет
+                at = row.left() + (k.beat * .12 % 1.4 - .4) * row.width()
+                run = QRectF(at, row.top(), row.width() * .4, row.height())
+                p.fillRect(run, fade(run, tint(ink, 0), tint(ink, .55), tint(ink, 0), across=True))
             p.restore()
-            art.sign(p, "stop" if busy else "play", QRectF(place.left() + 18, place.center().y() - 8, 16, 16), WHITE)
-            text(p, place.adjusted(44, 0, -12, 0), one["name"], 13, WHITE, 700, align=LEFT, elide=True)
-            k.mark("go:" + one["id"], place, p, look, 0)
+            side = min(34.0, high - 12)
+            chip = QRectF(row.left() + 8, row.center().y() - side / 2, side, side)
+            slab(p, chip, side * .36, ink)
+            art.sign(p, k.icons(one)[0], chip.adjusted(side * .23, side * .23, -side * .23, -side * .23), QColor("#17121A"), 2.0)
+            text(p, row.adjusted(side + 20, 0, -side - 16, 0), one["name"], 13.5, WHITE, 700, align=LEFT, elide=True)
+            c = QPointF(row.right() - 8 - side / 2, row.center().y())
+            dot(p, c, side / 2, ink if busy else QColor(255, 255, 255, 24))
+            art.sign(p, "stop" if busy else "play", QRectF(c.x() - 7, c.y() - 7, 14, 14), QColor("#17121A") if busy else WHITE)
+            k.mark("go:" + one["id"], row, p, look, round_)
 
     @staticmethod
     def link(k, p, box, size, look):
@@ -1004,26 +1017,28 @@ class Scenes:
             art.sign(p, "ok", QRectF(c.x() - 12, c.y() - 12, 24, 24), QColor("#B4583C"), 2.6)
             Scenes.hills(p, box, box.height() * .7, 6, QColor(0, 0, 0, 64), 1)
             return text(p, QRectF(box.left(), box.bottom() - 40, box.width(), 20), "Всё сделано", 14, WHITE, 700)
+        # «Кольца»: каждое дело — своя плашка с маленьким круговым индикатором (30 дек 2026)
+        Scenes.canvas(p, box, "#2A2433", "#1C1822", "#141217")
         p.save()
         p.setClipPath(rounded(box, ROUND), Qt.IntersectClip)
-        h = box.height() / max(len(rows), 2)
+        Scenes.glow(p, QPointF(box.right() - 30, box.top() + 10), 150, "#FF6A4D", .34)
+        count = max(3, len(rows))
+        step = (box.height() - 20) / count
+        high = min(68.0, step - 8)
+        top = box.top() + (box.height() - len(rows) * (high + 8) + 8) / 2
         for n, (name, share) in enumerate(rows):
-            row = QRectF(box.left(), box.top() + n * h, box.width(), h)
-            a, b = (("#A63A3F", "#FF7A55"), ("#7A3350", "#D0564F"), ("#4B2B4A", "#8A4058"))[n % 3]
-            run = QRectF(row.left() + (k.beat * .12 % 1.3 - .3) * row.width(), row.top(), row.width() * .3, h) if share is None else QRectF(row.left(), row.top(), max(4, row.width() * share), h)
-            p.fillRect(run, fade(run, a, b, across=True))
-            p.fillRect(QRectF(run.right() - 2, row.top(), 2, h), QColor("#FFD9C8"))
-            if n:
-                p.fillRect(QRectF(row.left(), row.top(), row.width(), 1), look.soft)
-            for area, ink in ((run, WHITE), (None, look.fg)):          # поверх заливки пишем белым, дальше обычным
-                p.save()
-                if area is not None:
-                    p.setClipRect(area, Qt.IntersectClip)
-                else:
-                    p.setClipPath(rounded(row, 0).subtracted(rounded(run, 0)), Qt.IntersectClip)
-                text(p, row.adjusted(PAD, 0, -70, 0), name, 13, ink, 700, align=LEFT, elide=True)
-                text(p, row.adjusted(0, 0, -PAD, 0), k.percent(share), 13, ink, 700, align=RIGHT)
-                p.restore()
+            row = QRectF(box.left() + 14, top + n * (high + 8), box.width() - 28, high)
+            slab(p, row, min(20.0, high / 2), QColor(255, 255, 255, 20))
+            r = min(16.0, high / 2 - 8)
+            c = QPointF(row.left() + 14 + r, row.center().y())
+            ink = QColor(("#FF8A5C", "#FF6A75", "#D476B0")[n % 3])
+            arc(p, c, r, 0, .9999, QColor(255, 255, 255, 34), 4)
+            if share is None:                    # сколько осталось, неизвестно: кусочек ходит по кругу
+                arc(p, c, r, (k.beat * .08) % 1, .22, ink, 4)
+            else:
+                arc(p, c, r, 0, share, ink, 4)
+            text(p, row.adjusted(r * 2 + 28, 0, -66, 0), name, 13, WHITE, 700, align=LEFT, elide=True)
+            text(p, row.adjusted(0, 0, -16, 0), k.percent(share), 16, WHITE, 700, align=RIGHT)
         p.restore()
 
     @staticmethod

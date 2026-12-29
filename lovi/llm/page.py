@@ -1193,9 +1193,9 @@ class LlmPage(FullPage):
         self.chip.hide()   # название модели теперь на плашке у поля ввода
 
         # «Разговоры» и «Новый» стоят в шапке рядом с названием, а не посреди переписки
-        self.history_btn = lens.Round("talks", "Разговоры", self.toggle_history, 30)
-        self.plus_btn = lens.Round("compose", "Новый разговор", self.new_chat, 30)
-        self.look_btn = lens.Round("typesize", "Масштаб чата", self.open_look, 30)
+        self.history_btn = lens.Round("talks", "Разговоры", self.toggle_history, 26)
+        self.plus_btn = lens.Round("compose", "Новый разговор", self.new_chat, 26)
+        self.look_btn = lens.Round("typesize", "Масштаб чата", self.open_look, 26)
         self.rail = flow.Pill(self.history_btn, self.plus_btn, self.look_btn)
         self.rail.setParent(self)
         self.size_rail(False)
@@ -1274,13 +1274,13 @@ class LlmPage(FullPage):
         if head is not None:
             head.arrange()
         else:
-            self.rail.move(RAIL_X, 9)
+            self.rail.move(RAIL_X, 12)
 
     def place_parts(self):
         """Расставить всё внутри рабочего поля: колонка стоит по центру окна."""
         wide, high = self.stack.width(), self.stack.height()
         self.pulled = time.monotonic()         # окно тянут: рой доплывает, а не прыгает за каждой строкой
-        self.rail.move(self.rail.x() or RAIL_X, 9)
+        self.rail.move(self.rail.x() or RAIL_X, 12)
         self.settle_rail()
         self.rail.raise_()
         self.place_drawer()
@@ -1551,12 +1551,12 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
 
     def size_rail(self, talk):
         """Капсула «Разговоры · Новый · Масштаб»: значкам не тесно у скруглённых краёв."""
-        side, gap = (9, 4) if self.window().width() >= RAIL_ROOMY else (3, 2)
+        side, gap = (6, 2) if self.window().width() >= RAIL_ROOMY else (2, 1)
         row = self.rail.layout()
-        row.setContentsMargins(side, 3, side, 3)
+        row.setContentsMargins(side, 2, side, 2)
         row.setSpacing(gap)
         buttons = 3 if talk else 2
-        self.rail.setFixedSize(2 * side + 30 * buttons + gap * (buttons - 1), 36)
+        self.rail.setFixedSize(2 * side + 26 * buttons + gap * (buttons - 1), 30)
 
     def talk_parts(self):
         """Что видно только во время разговора."""

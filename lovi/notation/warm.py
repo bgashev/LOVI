@@ -15,7 +15,7 @@ from ..widgets import T
 
 done = threading.Event()
 work = None
-LEAST = .9        # с: заставка не мелькает, даже если всё готово почти сразу
+LEAST = 2.5       # с: заставку успевают рассмотреть, даже если всё готово сразу
 
 
 def load():

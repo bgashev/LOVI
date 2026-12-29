@@ -20,6 +20,7 @@ HERS = {"Не впечатлён.": "Не впечатлена."}        # он�
 CARROT, STICK = 17.0, 25.0      # длина морковки и ветки
 KINDS = ("bucket", "muffs", "carrot", "stick")
 HATS = ("bucket", "muffs")      # надеваются только на голову
+MOST = {"carrot": 1, "stick": 2}      # нос один, рук две
 CRY = 7.0                       # столько плачет тот, чью пару разбили
 RED, PINK = QColor(216, 52, 62), QColor(255, 120, 178)
 
@@ -144,6 +145,8 @@ class Man:
             else:
                 part.update(on=2, dx=0.0, dy=0.0, angle=random.uniform(-.08, .08))
             return True
+        if self.full(part["kind"]):
+            return False                             # лишнее не втыкается, падает на поле
         i = self.ball_at(point, 9.0)
         if i is None:
             return False
@@ -159,6 +162,9 @@ class Man:
         part.update(on=i, dx=dx, dy=dy, angle=angle)
         return True
 
+    def full(self, kind):
+        return sum(p["on"] is not None and p["kind"] == kind for p in self.parts) >= MOST.get(kind, 1)
+
     # --- хранение ---------------------------------------------------------------------------
     def data(self):
         return {"r": self.r, "at": self.at, "parts": self.parts, "floor": self.floor, "girl": self.girl}
@@ -171,8 +177,12 @@ def read(saved):
         parts = [{"kind": str(p["kind"]), "on": p["on"], "at": float(p["at"]), "dx": float(p["dx"]),
                   "dy": float(p["dy"]), "angle": float(p["angle"])} for p in saved["parts"]
                  if p["kind"] in KINDS and p["on"] in (None, 0, 1, 2)]
-        return Man(saved["r"], float(saved["at"]), parts, "bottom" if saved.get("floor") == "bottom" else "field",
-                   bool(saved.get("girl")))
+        man = Man(saved["r"], float(saved["at"]), [], "bottom" if saved.get("floor") == "bottom" else "field",
+                  bool(saved.get("girl")))
+        for part in parts:                           # лишние руки и носы из старого сохранения убираются
+            if part["on"] is None or part["kind"] in HATS or not man.full(part["kind"]):
+                man.parts.append(part)
+        return man
     except (KeyError, TypeError, ValueError):
         return None
 

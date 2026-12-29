@@ -84,6 +84,11 @@ def trim(chats, keep=KEEP):
             chats.remove(chat)
 
 
+def dim() -> QColor:
+    """Плашки на чёрной полке: ночью тёмные, днём как везде."""
+    return QColor("#171615" if QColor(T["bg"]).lightness() < 128 else T["soft"])
+
+
 class Row(QAbstractButton):
     menu = Signal()
 
@@ -135,7 +140,7 @@ class Row(QAbstractButton):
             soft.setAlphaF(.65)
         if self.current or hot:
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor(T["fg"] if self.current else T["soft"]))
+            p.setBrush(QColor(T["fg"]) if self.current else dim())
             p.drawRoundedRect(QRectF(self.rect()), 16, 16)
         edge = QColor(ink)
         edge.setAlphaF(.16)
@@ -305,9 +310,9 @@ class Shelf(lens.Glass):
 
     def menu(self, row):
         chat = row.chat
-        lens.drop(row, [("Открепить" if chat.get("pin") else "Закрепить", lambda: self.pin_chat(chat)),
-                        ("Переименовать", lambda: self.edit(chat)),
-                        ("Удалить разговор", lambda: self.melt(row))])
+        lens.drop(row, [("Открепить" if chat.get("pin") else "Закрепить", lambda: self.pin_chat(chat), False, "pin"),
+                        ("Переименовать", lambda: self.edit(chat), False, "pencil"),
+                        ("Удалить разговор", lambda: self.melt(row), False, "trash")])
 
     def melt(self, row):
         """Разговор уходит «Дымкой», остальные подтягиваются."""
@@ -343,15 +348,16 @@ class Shelf(lens.Glass):
 
     def restyle_shelf(self, base=""):
         """base — стиль страницы: полка лежит не внутри переписки, а у края окна."""
+        plate = dim().name()                            # поиск и «Новый разговор»
         self.setStyleSheet(base + f"""
 QScrollArea, QScrollArea > QWidget > QWidget {{ background: transparent; }}
-QLineEdit#find {{ background: {T['soft']}; border: 1px solid transparent; border-radius: 16px;
+QLineEdit#find {{ background: {plate}; border: 1px solid transparent; border-radius: 16px;
   min-height: 32px; padding: 0 12px; font-size: 13px; color: {T['fg']}; }}
 QLineEdit#find:focus {{ border-color: {T['ac']}; }}
 QLineEdit#rename {{ background: {T['card']}; border: 1px solid {T['ac']}; border-radius: 10px;
   padding: 0 8px; font-size: 13px; font-weight: 700; color: {T['fg']}; }}
 QLabel#when {{ color: {T['mu']}; font-size: 10px; font-weight: 800; padding: 10px 10px 3px; }}
-QPushButton#newtalk {{ background: {T['soft']}; border: 1px solid transparent; border-radius: 19px;
+QPushButton#newtalk {{ background: {plate}; border: 1px solid transparent; border-radius: 19px;
   min-height: 36px; font-weight: 800; color: {T['fg']}; }}
 QPushButton#newtalk:hover {{ border-color: {T['ac']}; }}
 """)
