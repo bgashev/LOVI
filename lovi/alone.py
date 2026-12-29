@@ -6,7 +6,7 @@ from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QFontMetricsF, QPen, QTransform
 from PySide6.QtWidgets import QAbstractButton, QWidget
 
-from . import background, voiceparts
+from . import background, menusigns, voiceparts
 from .hotkey.art import trace
 from .prefs.kit import glass_switch
 from .studio import SIDE, TOP, face, text
@@ -14,10 +14,7 @@ from .toolparts import painter
 from .widgets import Knobs, T, animate, reduced_motion
 
 ICONS = {
-    "dock": "M3 14h18v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM6 16.5h.1M10 16.5h4M5 6h4v4H5zM15 6h4v4h-4z",
-    "widgets": "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
-    "pet": "M5 10V4l4 3h6l4-3v6a7 8 0 0 1 0 2a7 7 0 0 1-14 0a7 8 0 0 1 0-2zM9.5 12h.1M14.5 12h.1M11 15.5h2",
-    "hotkey": "M13 3L5 14h6l-1 7l8-11h-6z",
+    **menusigns.PARTS,
     "yes": "M5 12.5l4.5 4.5L19 7", "no": "M6 6l12 12M18 6L6 18",
     "toggle": "M8 7h8a5 5 0 0 1 0 10H8a5 5 0 0 1 0-10zM16 10a2 2 0 1 0 0 4a2 2 0 1 0 0-4z",
     "out": "M14 4H5v16h9M10 12h11M17 8l4 4l-4 4", "desk": "M3 4h18v12H3zM8 20h8M12 16v4M7 12.5h10",

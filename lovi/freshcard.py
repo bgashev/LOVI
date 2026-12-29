@@ -15,6 +15,8 @@ from .toolparts import heading
 from .widgets import T, reduced_motion
 
 WIDE, LOW = 430, 116
+LINE = 16               # на столько карточка подрастает, когда строке под номером нужны две
+TEXT_WIDE = WIDE - 139  # от точки до круглой кнопки
 BUTTON = {"offer": "Скачать обновление", "load": "Качаю…", "ready": "Установить и перезапустить",
           "install": "Обновляю…", "error": "Повторить обновление"}
 HEADS = {"offer": "Вышла", "load": "Качаю обновление", "ready": "Всё скачано",
@@ -51,7 +53,7 @@ class VersionCard(QAbstractButton):
         self.light = QPointF(HOME)
         self.near = QPointF(HOME)   # куда свет едет
         # то, что видно сейчас и доезжает до нужного
-        self.hover = self.press = self.ok = self.calm = self.bad = self.wave = self.tab = 0.0
+        self.hover = self.press = self.ok = self.calm = self.bad = self.wave = self.tab = self.tall = 0.0
         self.spin, self.speed = 0.0, 0.0                  # поворот стрелки и его скорость, градусы
         self.start, self.span, self.ring = 90.0, 0.0, 0.0  # кольцо: начало, длина, видимость
         self.faces = [("check", -10.0), ("check", -10.0)]  # значок до и значок сейчас: (какой, когда пришёл)
@@ -115,7 +117,25 @@ class VersionCard(QAbstractButton):
         return {"hover": hover, "press": float(self.isDown()), "ring": float(ringed),
                 "ok": float(self.fresh(now)),                                                  # кнопка зелёная, пока горит галочка
                 "calm": float(self.fresh(now) or (quiet and self.note.endswith("самая свежая"))),   # точка — пока ответ в силе
-                "bad": float(self.stage == "error"), "wave": float(self.stage == "offer"), "tab": float(self.stage == "offer")}
+                "bad": float(self.stage == "error"), "wave": float(self.stage == "offer"), "tab": float(self.stage == "offer"),
+                "tall": float(len(self.rows(self.words())) > 1)}
+
+    def rows(self, words):
+        """Строка под номером в одну или две. Что не вошло и в две — многоточием."""
+        metrics = QFontMetricsF(font(12, False))
+        rows = [""]
+        for word in words.split():
+            longer = f"{rows[-1]} {word}".lstrip()
+            if rows[-1] and len(rows) < 2 and metrics.horizontalAdvance(longer) > TEXT_WIDE:
+                rows.append(word)
+            else:
+                rows[-1] = longer
+        return [metrics.elidedText(row, Qt.ElideRight, TEXT_WIDE) for row in rows]
+
+    def fit(self):
+        high = LOW + round(LINE * self.tall)
+        if high != self.height():
+            self.setFixedSize(WIDE, high)
 
     def settle(self, dt):
         """Один шаг к цели. True — ещё не доехали."""
@@ -128,6 +148,7 @@ class VersionCard(QAbstractButton):
             step = k if name != "tab" or still else 1 - math.exp(-dt * 6)      # плашка выезжает не спеша
             setattr(self, name, goal if abs(left) < .004 else have + left * step)
             moving |= abs(left) >= .004
+        self.fit()
         gap = self.near - self.light
         if gap.manhattanLength() > .5:
             self.light += gap * (1.0 if still else 1 - math.exp(-dt * 9))
@@ -211,6 +232,7 @@ class VersionCard(QAbstractButton):
         now = time.monotonic()
         for name, goal in self.goals(now).items():
             setattr(self, name, goal)
+        self.fit()
         if not reduced_motion():
             self.tab = 0.0                  # плашка выезжает на глазах, а не стоит уже готовой
         self.light, self.near, self.shown = QPointF(HOME), QPointF(HOME), self.progress
@@ -317,7 +339,8 @@ class VersionCard(QAbstractButton):
             if seen > .01:
                 p.setOpacity(seen)
                 p.setPen(QColor(T["mu"]))
-                p.drawText(QPointF(39, 102 + lift), QFontMetricsF(p.font()).elidedText(words, Qt.ElideRight, orb.left() - 50))
+                for n, row in enumerate(self.rows(words)):
+                    p.drawText(QPointF(39, 102 + n * LINE + lift), row)
         p.setOpacity(1)
         self.paint_tab(p, orb)
         self.paint_orb(p, orb, now)
@@ -328,7 +351,7 @@ class VersionCard(QAbstractButton):
             return
         spot = QRectF(orb.left() - 4 - TAB, orb.center().y() - 20, TAB, 40).translated((TAB + 14) * (1 - self.tab), 0)
         p.save()
-        p.setClipRect(QRectF(0, 0, orb.left() + 2, LOW))
+        p.setClipRect(QRectF(0, 0, orb.left() + 2, self.height()))
         p.setOpacity(min(1.0, self.tab * 1.5))
         p.setPen(Qt.NoPen)
         p.setBrush(mix(self.tone(), "#FFFFFF", .10 * self.hover))

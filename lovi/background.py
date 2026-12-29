@@ -20,9 +20,11 @@ from PySide6.QtCore import QDir, QLockFile, QObject, QTimer
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon, QWidget
 
-from . import roles, store
+from . import menusigns, roles, store
+from .widgets import T, round_menu
 
 PARTS = ("dock", "widgets", "pet", "hotkey")
+NAMES = ("Dock", "Виджеты", "Персонаж", "HotKey")
 KEY, BOOT = "alone", "alone_boot"
 TIMER = "alone_timer"
 # что лёгкий процесс мог записать, когда главная уже прочитала настройки
@@ -457,20 +459,38 @@ class Life(QObject):
         from . import trayicon
         tray = self.host.tray = QSystemTrayIcon(trayicon.make(self.host.settings.get("tray_icon")), self.host)
         tray.setToolTip("LOVI работает в фоне")
-        menu = QMenu()
-        menu.addAction("Открыть LOVI", self.host.wake)
-        menu.addSeparator()
-        for part, name in zip(PARTS, ("Dock", "Виджеты", "Персонаж", "HotKey")):
-            one = menu.addAction(name)
-            one.setCheckable(True)
-            one.setChecked(part in picked(self.host.settings))
-            one.toggled.connect(lambda on, part=part: self.keep_part(part, on))
-        menu.addSeparator()
-        menu.addAction("Закрыть всё", lambda: self.leave(handover=False))
-        self.host.menu = menu
+        menu = self.host.menu = self.tray_menu()
         tray.setContextMenu(menu)
         tray.activated.connect(lambda why: why == QSystemTrayIcon.Trigger and self.host.wake())
         tray.show()
+
+    def tray_menu(self):
+        """Меню у часов: скруглённое, со значками. Оставленное горит цветом программы и подписано «вкл»."""
+        menu = round_menu(QMenu())
+        menu.addAction("Открыть LOVI", self.host.wake).setData("lens:window")
+        menu.addSeparator()
+        for part, name in zip(PARTS, NAMES):
+            one = menu.addAction(name)
+            one.setData("part:" + part)
+            one.triggered.connect(lambda _=False, part=part: self.keep_part(part, part not in picked(self.host.settings)))
+        menu.addSeparator()
+        menu.addAction("Закрыть всё", lambda: self.leave(handover=False)).setData("exit")
+        menu.aboutToShow.connect(lambda: self.paint_menu(menu))     # тема и цвет могли смениться
+        self.paint_menu(menu)
+        return menu
+
+    def paint_menu(self, menu):
+        ratio = menu.devicePixelRatioF()
+        menu.setStyleSheet("QMenu::item { padding: 8px 26px 8px 12px; } QMenu::icon { padding-left: 12px; }")
+        kept = picked(self.host.settings)
+        for action in menu.actions():
+            sign = action.data()
+            if not sign:
+                continue
+            on = sign.startswith("part:") and sign[5:] in kept
+            if sign.startswith("part:"):
+                action.setText(NAMES[PARTS.index(sign[5:])] + ("  ·  вкл" if on else ""))
+            action.setIcon(menusigns.sign(sign, ratio, T["ac"] if on else None))
 
     def keep_part(self, part, on):
         """Из меню у часов: оставить или убрать одно из четырёх прямо сейчас."""
