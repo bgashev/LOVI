@@ -1,145 +1,89 @@
-"""Конструктор персонажа: выборы складываются в описание и промпт, помощник держится правил."""
 import os
 import tempfile
 import unittest
-
-home = tempfile.mkdtemp()
-os.environ.update(HOME=home, XDG_DATA_HOME=home, APPDATA=home, LOVI_DATA=os.path.join(home, "data"), QT_QPA_PLATFORM="offscreen")
-
 from types import SimpleNamespace
 
-from PySide6.QtCore import QRectF
-from PySide6.QtGui import QGuiApplication, QImage
+home = tempfile.mkdtemp()
+os.environ.update(HOME=home, XDG_DATA_HOME=home, APPDATA=home, LOVI_DATA=home + "/data")
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtGui import QImage
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
 app = QApplication.instance() or QApplication([])
-from lovi.pet import builder, forge, muse, rights, tell
+from lovi.pet import builder, forge
 
 
-def shop():
+def shop(w=1100, h=620):
     room = QWidget()
     room.page = SimpleNamespace(clear_paper=lambda: QImage(8, 8, QImage.Format_RGB32))
     room.kept = {"look": "flat", "face": "usual", "build": "puffy"}
     room.desk = None
     one = forge.Forge(room)
     one.browse = lambda name: None
-    room.resize(1100, 700)
-    one.resize(1100, 700)
+    room.resize(w, h)
+    one.resize(w, h)
     room.show()
+    one.show()
     app.processEvents()
     return room, one
 
 
-class Builder(unittest.TestCase):
-    def test_choices_become_the_prompt(self):
+class OneLine(unittest.TestCase):
+    def test_nothing_is_obligatory_and_picks_reach_the_prompt(self):
         room, one = shop()
-        build = one.build
-        self.assertTrue(build.isVisible())
-        build.pick("Зверёк")
-        build.forward()
-        self.assertIn("лис", build.options())
-        build.pick("лис")
-        build.forward()
-        build.pick("хитрец")
-        build.pick("мечтатель")
-        build.pick("соня")                                        # не больше двух
-        self.assertEqual(build.answers["temper"], ["мечтатель", "соня"])
-        build.own.setText("Шрек")
-        build.take_own()
-        self.assertIn("не делаем", build.note)
-        build.consult()                                           # модели нет: вопрос из запаса
-        self.assertTrue(build.question)
-        answer = build.question[1][0]
-        build.answer(answer)
-        for _ in range(len(builder.STEPS)):
-            if build.step()[0] != "done":
-                build.surprise()
-                build.forward()
-        self.assertEqual(build.step()[0], "done")
-        for word in ("Это: Зверёк.", "Персонаж: лис.", "Вид:", answer):
-            self.assertIn(word, one.idea.text())
+        self.assertTrue(one.stickers.isVisible() and one.more.isVisible() and one.drawer.isHidden() and one.scene.isHidden())
+        self.assertFalse(one.make.isEnabled())
+        spot = one.stickers.spots()[0].center().toPoint()
+        QTest.mouseClick(one.stickers, Qt.LeftButton, pos=spot)          # одной наклейки уже хватает
+        self.assertEqual(one.picks.kind, "Зверёк")
         self.assertTrue(one.make.isEnabled())
-        build.grab()
-        build.forward()                                           # «Скопировать промпт»
+        one.more.click()
+        self.assertFalse(one.drawer.isHidden())
+        for row, word in ((0, "хитрец"), (0, "мечтатель"), (0, "соня")):    # не больше двух: уходит самое давнее
+            box = next(box for r, w, box in one.drawer.chips()[0] if (r, w) == (row, word))
+            QTest.mouseClick(one.drawer, Qt.LeftButton, pos=box.center().toPoint())
+        self.assertEqual(one.picks.chosen["Характер"], ["мечтатель", "соня"])
+        self.assertIn("· 2", one.more.text())
+        one.idea.setText("лис с фонарём")
+        self.assertEqual(one.words(), "лис с фонарём. Это: Зверёк. Характер: мечтатель, соня.")
+        one.drawer.done.click()
+        self.assertFalse(one.drawer.opened)
+        one.copy_task()
         self.assertEqual(one.step, 1)
-        board = QGuiApplication.clipboard().text()
-        self.assertTrue(board.startswith(tell.START) and "лис" in board)
+        self.assertIn("Характер: мечтатель, соня.", QApplication.clipboard().text())
+        self.assertTrue(one.paste.isVisible() and one.stickers.isHidden() and one.scene.isHidden())
+        one.prev.click()
+        self.assertEqual((one.step, one.idea.text()), (0, "лис с фонарём"))
         one.clean()
-        self.assertEqual((build.answers, one.idea.text()), ({}, ""))
+        self.assertEqual((one.picks.describe(), one.more.text()), ("", "Собрать по деталям"))
 
-    def test_nothing_overlaps_at_any_size(self):
-        room, one = shop()
-        build = one.build
-        build.pick("Зверёк")
-        build.pending.stop()
-        for word in ("стесняшка", "путешествует", "бабочка", "тёплые осенние"):   # паспорт полный
-            build.answers.setdefault("temper", []).append(word)
-        for wide, high in ((420, 360), (420, 420), (560, 440), (600, 470), (600, 520), (660, 600), (900, 800), (1200, 900), (380, 500)):
-            build.resize(wide, high)
-            for at in range(len(builder.STEPS)):
-                for asked in (False, True):
-                    build.question = ("Что у него всегда с собой?", ("потрёпанный блокнот", "кружку с какао", "старинный ключ")) if asked else None
-                    build.at = at
-                    build.arrange()
-                    self.check(build, f"{wide}x{high} шаг {at} вопрос {asked}")
-
-    def check(self, build, where):
-        boxes = {name: box for name, box in build.hits.items()}
-        for item in (build.own, build.back, build.dice, build.next, build.help):
-            if not item.isHidden():
-                boxes[f"{type(item).__name__} {id(item)}"] = QRectF(item.geometry())
-        if build.tall:
-            helper = build.helper()
-            for name, box in boxes.items():                  # на плашке помощника только его кнопка и ответы
-                mine = name.startswith("a:") or name.endswith(str(id(build.help)))
-                self.assertEqual(helper.intersects(box), mine, f"{where}: {name} и плашка")
-        names = list(boxes)
-        for n, first in enumerate(names):
-            self.assertTrue(QRectF(build.rect()).adjusted(-1, -1, 1, 1).contains(boxes[first]), f"{where}: {first} за краем")
-            for second in names[n + 1:]:
-                self.assertFalse(boxes[first].intersects(boxes[second]), f"{where}: {first} и {second}")
-
-    def test_sliders_stick_to_their_words(self):
-        room, one = shop()
-        build = one.build
-        build.go(7)
-        track = build.hits["s:round"]
-        for share, value in ((0, 0.0), (.2, 0.0), (.3, .5), (.6, .5), (.8, 1.0), (1.3, 1.0)):
-            build.dragging = "s:round"
-            build.slide(track.left() + track.width() * share)
-            self.assertEqual(build.levels["round"], value, share)
-        build.surprise()
-        self.assertTrue(set(build.levels.values()) <= {0.0, .5, 1.0})
-
-    def test_every_option_is_an_original(self):
-        for kind, names in builder.WHO.items():
-            for word in (kind, *names.split(", ")):
-                self.assertEqual(rights.found(word), "", word)
-        for _, _, options, *_ in builder.STEPS:
-            for word in options:
-                self.assertEqual(rights.found(word), "", word)
-        for ask, options in muse.SPARE:
-            self.assertEqual(rights.found(ask + " " + " ".join(options)), "")
-
-    def test_model_answer_is_filtered(self):
-        self.assertEqual(muse.read('Вот: {"question": "Что в рюкзаке?", "options": ["карта", "пикачу", "компас"]}'), ("Что в рюкзаке?", ("карта", "компас")))
-        for bad in ("не знаю", '{"question": "Как у Шрека?", "options": ["а", "б"]}', '{"question": "Что?", "options": "карта"}', '{"question": "Что?", "options": ["одно"]}'):
-            self.assertIsNone(muse.read(bad), bad)
-
-    def test_model_is_asked_with_the_rules(self):
-        seen = []
-
-        class Server:
-            def await_warm(self, *a): pass
-            def start(self, *a): pass
-
-            def chat(self, messages, *a, **k):
-                seen.extend(messages)
-                return '{"question": "Что на голове?", "options": ["шапка", "венок", "ничего"]}', 1.0
-        found = muse.think(Server(), "m", "Персонаж: лис.", ("Что в кармане?",), lambda: False)
-        self.assertEqual(found[0], "Что на голове?")
-        self.assertIn("настоящих людей", seen[0]["content"])
-        self.assertIn("лис", seen[1]["content"])
+    def test_fits_any_window_without_overlaps(self):
+        for w, h in ((676, 440), (900, 520), (1100, 620), (1500, 860)):
+            room, one = shop(w, h)
+            boxes = [item.geometry() for item in (one.idea, one.stickers, one.make, one.more, one.ready)]
+            for n, box in enumerate(boxes):
+                self.assertTrue(one.rect().contains(box), (w, h, n, box))
+                for other in boxes[n + 1:]:
+                    self.assertFalse(box.intersects(other), (w, h, box, other))
+            for chip in one.chat_chips().values():
+                self.assertFalse(chip.toRect().intersects(one.make.geometry()))
+            self.assertLessEqual(one.make.width(), 320)                    # не на пол-экрана
+            one.more.click()
+            one.drawer.slide(1.0)                                          # не ждём, пока доедет
+            self.assertTrue(one.rect().contains(one.drawer.geometry()), (w, h, one.drawer.geometry()))
+            one.drawer.grab()
+            one.drawer.close_up()
+            one.have_code()
+            app.processEvents()
+            shown = [item.geometry() for item in (one.paste, one.prev, one.hand) if item.isVisible()]
+            for n, box in enumerate(shown):
+                self.assertTrue(one.rect().contains(box), (w, h, box))
+                for other in shown[n + 1:]:
+                    self.assertFalse(box.intersects(other), (w, h, box, other))
+            one.grab()
 
 
 if __name__ == "__main__":

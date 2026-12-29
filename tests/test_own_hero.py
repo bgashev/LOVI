@@ -336,7 +336,7 @@ class Workshop(unittest.TestCase):
         self.wait(.7)
         self.assertEqual(forge.step, 1)
         self.assertIn("claude.ai", loaded.call_args[0][0].toString())   # чат открыт в браузере, рядом спутник
-        self.assertTrue(forge.scene.isVisible() and forge.chat_chips() == {})
+        self.assertTrue(forge.solo() and forge.paste.isVisible() and forge.scene.isHidden() and forge.chat_chips() == {})
         self.shot("forge_where")
         QGuiApplication.clipboard().setText("{ это не персонаж }" * 5)
         forge.paste_code()
