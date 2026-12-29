@@ -3,12 +3,12 @@ import math
 import time
 
 from PySide6.QtCore import QEasingCurve, QPointF, QRectF, QSize, Qt, QTimer, QVariantAnimation, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QIcon, QPainter, QPen, QPixmap, QRadialGradient
+from PySide6.QtGui import QColor, QConicalGradient, QFont, QIcon, QPainter, QPen, QPixmap, QRadialGradient
 from PySide6.QtWidgets import (QAbstractButton, QFileDialog, QGraphicsOpacityEffect, QHBoxLayout, QLineEdit, QVBoxLayout,
                                QWidget)
 
 from .. import pace
-from .. import typeface, voiceparts
+from .. import tips, typeface, voiceparts
 from ..llm import lens
 from ..parts import font
 from ..prefs import kit
@@ -27,10 +27,11 @@ class CardKey(QAbstractButton):
     def __init__(self, icon, tip, parent, slot):
         super().__init__(parent)
         self.icon_name = icon
-        self.setFixedSize(32, 32)
+        self.setFixedSize(40, 40)
         self.setCursor(Qt.PointingHandCursor)
         self.setAttribute(Qt.WA_Hover)
         self.setToolTip(tip)
+        tips.own(self)        # подсказка — аккуратная капсула, а не системный прямоугольник
         self.setAccessibleName(tip)
         self.clicked.connect(lambda _=False: slot())
 
@@ -38,11 +39,10 @@ class CardKey(QAbstractButton):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         hot = self.underMouse() or self.hasFocus()
-        if hot:
-            p.setPen(Qt.NoPen)
-            p.setBrush(kit.ink("fg", .12))
-            p.drawEllipse(self.rect())
-        lens.draw(p, self.icon_name, QPointF(16, 16), 17, kit.ink("fg", 1.0 if hot else .7))
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(255, 90, 99, 80) if hot and self.icon_name == "trash" else kit.ink("fg", .2 if hot else .08))
+        p.drawEllipse(self.rect())
+        lens.draw(p, self.icon_name, QPointF(20, 20), 17, kit.ink("fg", 1.0 if hot else .8))
 
 
 class NameEdit(QLineEdit):
@@ -61,7 +61,7 @@ class IdCard(QWidget):
     clicked = Signal()
     dropped = Signal()          # убрать фото
     named = Signal(str)
-    HIGH, SPOT = 136, QRectF(22, 22, 92, 92)
+    HIGH, SPOT = 176, QRectF(38, 40, 96, 96)
 
     def __init__(self):
         super().__init__()
@@ -84,6 +84,9 @@ class IdCard(QWidget):
         pace.tune(self.clock)
         self.clock.timeout.connect(self.glide)
         self.stamp = 0.0
+        self.aurora = QTimer(self)                 # сияние и кольцо живут, пока карточку видно
+        pace.tune(self.aurora)
+        self.aurora.timeout.connect(self.update)
         self.setFixedHeight(self.HIGH)
         self.setMouseTracking(True)
         self.edit = NameEdit(self)
@@ -125,7 +128,7 @@ class IdCard(QWidget):
 
     # --- имя ---
     def name_box(self):
-        return QRectF(136, 38, self.width() - 136 - 92, 34)
+        return QRectF(164, 58, self.width() - 164 - 176, 34)
 
     def rename(self):
         box = self.name_box().toRect()
@@ -154,14 +157,23 @@ class IdCard(QWidget):
 
     # --- мышь и свет ---
     def place(self):
-        self.photo.move(self.width() - 46, 14)
-        self.bin.move(self.width() - 80, 14)
-        wide = QFontMetricsF(typeface.display(22, QFont.Black)).horizontalAdvance(self.name or "Без имени")
-        box = self.name_box()
-        self.pen.move(int(min(box.right() - 30, box.left() + wide + 8)), int(box.top() + 1))
+        y, right = (self.HIGH - 40) // 2, self.width() - 28 - 40
+        self.bin.move(right, y)                  # без фото корзины нет: камера встаёт на её место
+        right -= 48 if self.pix is not None else 0
+        self.photo.move(right, y)
+        self.pen.move(right - 48, y)
 
     def resizeEvent(self, _):
         self.place()
+
+    def showEvent(self, event):
+        if not reduced_motion():
+            self.aurora.start()
+        super().showEvent(event)
+
+    def hideEvent(self, event):
+        self.aurora.stop()
+        super().hideEvent(event)
 
     def mouseMoveEvent(self, event):
         spot = event.position()
@@ -204,13 +216,26 @@ class IdCard(QWidget):
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
         card = QRectF(self.rect())
         p.setPen(Qt.NoPen)
-        p.setBrush(face.card_fill(card))
-        p.drawRoundedRect(card, 28, 28)
-        glow = QRadialGradient(self.light, 210)
-        for at, alpha in ((0, .34), (.5, .12), (1, 0)):
-            glow.setColorAt(at, kit.ink("ac", alpha))
-        p.setBrush(glow)
-        p.drawRoundedRect(card, 28, 28)
+        # «Аврора»: ровная карточка, по углам медленно плывёт цветное сияние, вокруг фото крутится кольцо (30 дек 2026)
+        p.setBrush(QColor(T["card"]))
+        p.drawRoundedRect(card, 30, 30)
+        now = 0.0 if reduced_motion() else time.monotonic()
+        drift = math.sin(now * .35)
+        for centre, colour in ((QPointF(70 + 70 * drift, 6 + 30 * drift), QColor(143, 145, 255)),
+                               (QPointF(card.right() - 80 - 70 * drift, card.bottom() + 16 - 30 * drift), QColor(255, 122, 168))):
+            glow = QRadialGradient(centre, 260)
+            for at, alpha in ((0, 100), (.5, 40), (1, 0)):
+                colour.setAlpha(alpha)
+                glow.setColorAt(at, colour)
+            p.setBrush(glow)
+            p.drawRoundedRect(card, 30, 30)
+        ring = QConicalGradient(self.SPOT.center(), -(now % 6) * 60)
+        for at, colour in ((0, "#8F91FF"), (.33, "#FF7AA8"), (.66, "#FFC06A"), (1, "#8F91FF")):
+            ring.setColorAt(at, QColor(colour))
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(ring, 3))
+        p.drawEllipse(self.SPOT.adjusted(-7, -7, 7, 7))
+        p.setPen(Qt.NoPen)
         spot = self.SPOT
         if self.mix < 1.0:   # прежнее гаснет, новое вырастает из чуть меньшего и проявляется
             p.setOpacity(1.0 - self.mix)
@@ -245,17 +270,17 @@ class IdCard(QWidget):
         if self.turn.state() == QVariantAnimation.Running:
             p.setBrush(Qt.NoBrush)
             p.setPen(QPen(QColor(T["fg"]), 2.4, Qt.SolidLine, Qt.RoundCap))
-            p.drawArc(spot.adjusted(-5, -5, 5, 5), -int(self.turn.currentValue() * 16), 100 * 16)
+            p.drawArc(spot.adjusted(-13, -13, 13, 13), -int(self.turn.currentValue() * 16), 100 * 16)
         box = self.name_box()
         if self.edit.isHidden():
             p.setPen(QColor(T["fg"]))
             p.setFont(typeface.display(22, QFont.Black))
-            p.drawText(box.adjusted(0, 0, -34, 0), Qt.AlignVCenter | Qt.AlignLeft,
-                       p.fontMetrics().elidedText(self.name or "Без имени", Qt.ElideRight, int(box.width() - 34)))
+            p.drawText(box, Qt.AlignVCenter | Qt.AlignLeft,
+                       p.fontMetrics().elidedText(self.name or "Без имени", Qt.ElideRight, int(box.width())))
         p.setFont(typeface.display(13, QFont.Bold))
         p.setPen(QColor(T["mu"]))
-        p.drawText(QRectF(box.left(), box.bottom() + 2, self.width() - 160, 22), Qt.AlignVCenter | Qt.AlignLeft,
-                   p.fontMetrics().elidedText(self.email, Qt.ElideRight, self.width() - 160))
+        p.drawText(QRectF(box.left(), box.bottom() + 2, box.width(), 22), Qt.AlignVCenter | Qt.AlignLeft,
+                   p.fontMetrics().elidedText(self.email, Qt.ElideRight, int(box.width())))
 
 
 class Path(QAbstractButton):
