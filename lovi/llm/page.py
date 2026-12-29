@@ -1279,15 +1279,19 @@ class LlmPage(FullPage):
         column = min(round(760 + 140 * roomy), room)
         x = 70 + (room - column) // 2
         self.chip.move(x + column // 2, 0)
-        self.center.setGeometry(70, 4, wide - 70, high - 4)
-        sky = getattr(self, "sky", None)
-        if sky is not None and sky.isVisible():
-            sky.setGeometry(self.rect())
+        # сначала поля колонки, потом размер: окно рисуется прямо из изменения размера, и со старыми
+        # полями правый край поля ввода на каждом шаге забегал вперёд и тут же возвращался
         left_pad, right_pad = x - 70, max(0, wide - x - column)
         if (left_pad, right_pad) != getattr(self, "pads", None):
             self.pads = (left_pad, right_pad)
             self.holder.layout().setContentsMargins(left_pad, 0, right_pad, 0)
             self.feed.setContentsMargins(left_pad + flow.GUTTER, 0, right_pad + 8, 0)
+        self.center.setGeometry(70, 4, wide - 70, high - 4)
+        for layout in (self.center.layout(), self.holder.layout()):
+            layout.activate()      # в этом же кадре, а не отложенным запросом
+        sky = getattr(self, "sky", None)
+        if sky is not None and sky.isVisible():
+            sky.setGeometry(self.rect())
         mini = getattr(self, "mini", None)
         if mini is not None and mini.isVisible() and getattr(self, "mini_goal", None):
             # колонка поехала вместе с окном: рой в том же кадре, не дожидаясь перекладки текста

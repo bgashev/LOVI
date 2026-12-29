@@ -1,0 +1,44 @@
+"""LOVI AI: при растягивании окна поле ввода стоит на месте в том же кадре, без отложенной перекладки."""
+import os
+import sys
+import tempfile
+import unittest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", "--no-sandbox")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+home = tempfile.mkdtemp()
+os.environ["HOME"] = os.environ["LOCALAPPDATA"] = home
+
+from PySide6.QtCore import QPoint  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
+app = QApplication.instance() or QApplication([])
+
+
+class Stretch(unittest.TestCase):
+    def test_dock_is_final_right_after_resize(self):
+        from lovi import ui
+        from lovi.llm.page import LlmPage
+        w = ui.Window()
+        w.resize(1100, 760)
+        w.show()
+        self.addCleanup(w.hide)
+        w.open_target("llm")
+        for _ in range(20):
+            app.processEvents()
+        page = w.findChild(LlmPage)
+        high = page.height()
+        # вверх и вниз, в том числе там, где колонка стоит по центру (правый край и дёргался)
+        for width in (1100, 1140, 1200, 1330, 1500, 1800, 1470, 1210, 1050, 960, 1300):
+            page.resize(width, high)          # без processEvents: так же рисует Windows при растягивании
+            wide = page.stack.width()
+            room = wide - 140
+            roomy = max(0.0, min(1.0, (wide - 1240) / 460))
+            column = min(round(760 + 140 * roomy), room)
+            left = page.dock.mapTo(page.stack, QPoint(0, 0)).x()
+            self.assertEqual((left, page.dock.width()), (70 + (room - column) // 2, column), width)
+
+
+if __name__ == "__main__":
+    unittest.main()
