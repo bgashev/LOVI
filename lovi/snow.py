@@ -20,7 +20,8 @@ from .widgets import T, corner, reduced_motion, window_shape
 ON = True                       # тумблер «Сезонное оформление» в настройках
 # Сезонные оформления включаются и выключаются сами: имя -> (с, по), оба дня включительно, (месяц, день).
 # Окно может переходить через Новый год. Новый сезон добавляется строкой здесь.
-SEASONS = {"winter": ((12, 1), (2, 15))}
+SEASONS = {"winter": ((12, 1), (2, 15)),
+           "garland": ((12, 30), (1, 3))}     # новогодняя гирлянда поверх зимнего оформления
 _live = weakref.WeakSet()       # кого разбудить, когда тумблер переключили
 
 
@@ -117,6 +118,88 @@ class Flake:
         return QRect(int(x - side), int(y - side), int(side * 2) + 2, int(side * 2) + 2)
 
 
+# --- гирлянда -------------------------------------------------------------------------------
+BULBS = ("#ff5a63", "#ffc53d", "#46d98a", "#4fb0ff", "#ff80c8", "#a987ff")
+WIRE_UP, SAG, SWAG = 17, 4, 96       # провод над нижним краем окна, провис и длина одной дуги
+GLOW = 11
+
+
+class Garland:
+    """Гирлянда вдоль нижнего края окна. Рисует её Snowfall: это добавка к зиме, а не отдельный слой."""
+
+    def __init__(self):
+        self.t, self.fit_for = 0.0, None
+        self.wire, self.bulbs = QPainterPath(), []
+
+    def fit(self, wide, high, radius):
+        if self.fit_for == (wide, high, radius):
+            return
+        self.fit_for = wide, high, radius
+        start, stop = 10.0, wide - 10.0
+        count = max(1, round((stop - start) / SWAG))
+        span = (stop - start) / count
+
+        def height(x):
+            near = min(x, wide - x)                      # провод повторяет скругления окна
+            edge = radius - math.sqrt(max(0.0, radius * radius - (radius - near) ** 2)) if near < radius else 0.0
+            return high - edge - WIRE_UP + SAG * math.sin(math.pi * (((x - start) / span) % 1.0))
+
+        self.wire = QPainterPath(QPointF(start, height(start)))
+        x = start
+        while x < stop:
+            x = min(stop, x + 4)
+            self.wire.lineTo(x, height(x))
+        self.bulbs = [QPointF(x, height(x)) for x in
+                      (start + span * (k + at) for k in range(count) for at in (1 / 6, 1 / 2, 5 / 6))]
+
+    def boxes(self) -> QRegion:
+        region = QRegion()
+        for at in self.bulbs:
+            region += QRect(int(at.x()) - GLOW - 1, int(at.y()) + 7 - GLOW - 1, GLOW * 2 + 3, GLOW * 2 + 3)
+        return region
+
+    def colour(self, i) -> QColor:
+        """Цвета перетекают по кругу: половину времени лампочка держит свой, потом мягко берёт следующий."""
+        turn = self.t / 2.2
+        k, f = i + int(turn), smooth(turn % 1.0 * 2 - 1)
+        a, b = QColor(BULBS[k % len(BULBS)]), QColor(BULBS[(k + 1) % len(BULBS)])
+        return QColor(*(round(x + (y - x) * f) for x, y in
+                        ((a.red(), b.red()), (a.green(), b.green()), (a.blue(), b.blue()))))
+
+    def paint(self, p, share):
+        p.save()
+        p.setOpacity(share)
+        dark = night()
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor(92, 128, 104) if dark else QColor(72, 112, 88), 1.3, Qt.SolidLine, Qt.RoundCap))
+        p.drawPath(self.wire)
+        for i, at in enumerate(self.bulbs):
+            wave = .5 + .5 * math.sin(self.t * 2.4 - i * .55)          # свет бежит волной
+            spark = .5 + .5 * math.sin(self.t * 1.3 + i * 2.1)
+            level = .45 + .55 * (.7 * wave + .3 * spark)
+            colour = self.colour(i)
+            x, y = at.x(), at.y()
+            glow = QRadialGradient(QPointF(x, y + 7), GLOW)
+            near, far = QColor(colour), QColor(colour)
+            near.setAlphaF((.55 if dark else .38) * level)
+            far.setAlphaF(0)
+            glow.setColorAt(0, near)
+            glow.setColorAt(1, far)
+            p.setPen(Qt.NoPen)
+            p.setBrush(glow)
+            p.drawEllipse(QPointF(x, y + 7), GLOW, GLOW)
+            body = QPainterPath(QPointF(x, y + 2.5))                  # капелька носиком к проводу
+            body.cubicTo(x + 4.6, y + 3.5, x + 4.6, y + 12.5, x, y + 12.5)
+            body.cubicTo(x - 4.6, y + 12.5, x - 4.6, y + 3.5, x, y + 2.5)
+            p.setBrush(colour.darker(int(150 - 50 * level)).lighter(int(100 + 22 * level)))
+            p.drawPath(body)
+            p.setBrush(QColor(255, 255, 255, int(70 + 150 * level)))
+            p.drawEllipse(QPointF(x - 1.4, y + 6.2), 1.1, 1.6)
+            p.setBrush(QColor(96, 108, 104))
+            p.drawRoundedRect(QRectF(x - 2.2, y - .6, 4.4, 3.6), 1, 1)
+        p.restore()
+
+
 class Snowfall(QWidget):
     """Снегопад во весь родительский виджет. on() — идёт ли сейчас, busy() — компьютер занят моделью."""
 
@@ -127,6 +210,7 @@ class Snowfall(QWidget):
         self.setAttribute(Qt.WA_NoSystemBackground)
         self.setFocusPolicy(Qt.NoFocus)
         self.flakes, self.share, self.last = [], 0.0, time.monotonic()
+        self.garland, self.lit = Garland(), False
         self.clock = QTimer(self)
         self.clock.setTimerType(Qt.PreciseTimer)
         self.clock.timeout.connect(self.tick)
@@ -189,6 +273,14 @@ class Snowfall(QWidget):
         if len(self.flakes) < want:
             self.flakes += [Flake(wide, high) for _ in range(want - len(self.flakes))]
         self.share = min(1.0, self.share + gap / .8)
+        lit = season("garland")
+        if lit != self.lit:                       # гирлянду повесили или сняли: перерисовать низ
+            self.lit = lit
+            dirty += self.rect()
+        if lit:
+            self.garland.t += gap
+            self.garland.fit(wide, high, corner(self.window()))
+            dirty += self.garland.boxes()
         drift = self.drift() if self.drift is not None else None
         for i, flake in enumerate(self.flakes):
             dirty += flake.box()
@@ -228,6 +320,8 @@ class Snowfall(QWidget):
                 for side in (-.8, .8):
                     p.drawLine(mid, QPointF(mid.x() + math.cos(a + side) * arm * .35,
                                             mid.y() + math.sin(a + side) * arm * .35))
+        if self.lit and self.garland.bulbs:
+            self.garland.paint(p, self.share)
 
 
 # --- снежок ---------------------------------------------------------------------------------
