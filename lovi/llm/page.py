@@ -927,6 +927,7 @@ class Message(QFrame):
 
 
 RAIL_X = 162      # сразу за «LOVI Studio» в шапке
+RAIL_WIDE = 82, 116   # ширина капсулы «Разговоры · Масштаб»: без «Нового разговора» и с ним
 SYSTEM = persona.PERSONA
 SQUASH = "Сжимаю начало разговора в конспект"
 
@@ -1187,7 +1188,9 @@ class LlmPage(FullPage):
         self.look_btn = lens.Round("typesize", "Масштаб чата", self.open_look, 30)
         self.rail = flow.Pill(self.history_btn, self.plus_btn, self.look_btn)
         self.rail.setParent(self)
-        self.rail.setFixedSize(68, 36)
+        self.rail.layout().setContentsMargins(9, 3, 9, 3)   # значкам не тесно у скруглённых краёв
+        self.rail.layout().setSpacing(4)
+        self.rail.setFixedSize(RAIL_WIDE[0], 36)
         chatlook.load(self.box.host.settings)
         self.look = None
         for keys, way in (("Ctrl+=", 1), ("Ctrl++", 1), ("Ctrl+-", -1), ("Ctrl+0", 0)):
@@ -1546,7 +1549,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         talk = bool(self.chat["messages"])
         self.mini.setVisible(talk and not busy and not self.drawer_open)
         self.plus_btn.setVisible(talk)   # на пустом экране начинать заново нечего
-        self.rail.setFixedSize(100 if talk else 68, 36)
+        self.rail.setFixedSize(RAIL_WIDE[talk], 36)
         self.rail.setVisible(not busy)
         self.settle_rail()
         self.marks_soon()
