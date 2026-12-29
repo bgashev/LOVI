@@ -66,7 +66,7 @@ def shapes(names):
     return out
 
 
-PET = {"on": False, "who": "cat", "look": "pixel", "mood": "usual", "size": "usual", "face": "usual", "build": "puffy", "folders": sys.platform != "darwin"}      # на Mac о значках сначала спросит система
+PET = {"on": False, "who": "cat", "look": "pixel", "mood": "usual", "size": "usual", "face": "usual", "build": "puffy", "folders": True, "finder": False}      # finder: на Mac о доступе к значкам уже спрашивали
 
 
 def pet(kept):
@@ -75,6 +75,8 @@ def pet(kept):
     kept = dict(kept) if isinstance(kept, dict) else {}
     if kept.get("look") == "clay":                 # «Пластилина» больше нет
         kept["look"] = "flat"
+    if sys.platform == "darwin" and not kept.get("finder"):    # прежнее «значки выключены» поставила программа, а не человек
+        kept["folders"] = True
     known = {"who": [h.key for h in body.HEROES], "look": [k for k, _ in looks.LOOKS], "mood": list(mind.SPEED), "size": list(looks.SIZES), "face": [k for k, _ in faces.KINDS], "build": [k for k, _ in builds.NAMES]}
     return {k: (kept[k] if kept.get(k) in known[k] else usual) if k in known else bool(kept.get(k, usual)) for k, usual in PET.items()}
 

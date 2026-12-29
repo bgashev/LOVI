@@ -4,14 +4,14 @@ import os
 import threading
 import time
 
-from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QCursor, QGuiApplication, QPainter
+from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QCursor, QDesktopServices, QGuiApplication, QPainter
 from PySide6.QtWidgets import QWidget
 
 from .. import pace, quiet
 from ..hotkey import art
 from ..studio import menu
-from . import body, builds, faces, looks, mind, own, props, scenes, signs, things  # noqa: F401  own добавляет своих
+from . import access, body, builds, faces, looks, mind, own, props, scenes, signs, things  # noqa: F401  own добавляет своих
 
 SIZE = 1.25                     # точек экрана в единице рисунка, если размер обычный
 BUSY = ("walk", "slide", "air", "push", "crouch", "held", "squish", "poof", "pop", "scene")
@@ -22,7 +22,7 @@ def index(key):
 
 
 class Roam(QWidget):
-    found = Signal(list)
+    found = Signal(object)
     weighed = Signal(object, object)
 
     def __init__(self, desk):
@@ -42,6 +42,7 @@ class Roam(QWidget):
         self.boxes, self.asking, self.asked, self.checked = [], False, -99.0, 0.0
         self.held, self.trail, self.covered, self.leaving, self.slack = None, [], False, False, QPointF()
         self.paused, self.put_away = "", False        # пауза: "here", "away" (программа на весь экран) или "idle"
+        self.card, self.refused = None, False         # Mac: вопрос о значках и был ли уже отказ системы
         self.clock, self.last, self.point = 0.0, time.monotonic(), QCursor.pos()
         self.found.connect(self.placed)
         self.weighed.connect(self.learn)
@@ -85,8 +86,11 @@ class Roam(QWidget):
 
     def ask_icons(self, now):
         """Значки читаем в стороне: Проводник может задуматься."""
-        if self.asking or now - self.asked < (2.5 if things.WINDOWS else 15) or not self.state["folders"]:
+        if self.asking or now - self.asked < (2.5 if things.WINDOWS else 6) or not self.state["folders"]:
             return
+        if things.MAC and not self.state["finder"]:                     # сначала объясняем, потом спросит macOS
+            self.asked = now
+            return self.explain("ask")
         self.asking, self.asked = True, now
 
         def work():
@@ -102,6 +106,12 @@ class Roam(QWidget):
         self.asking = False
         if not self.state["folders"]:
             self.boxes, self.known = [], None
+            return
+        if boxes is None:                                               # система не пустила: говорим один раз
+            self.boxes, self.known = [], None
+            if not self.refused:
+                self.refused = True
+                self.explain("denied")
             return
         spots = [self.logical(*box) for box in boxes]
         old, keys = dict(self.boxes), [None] * len(spots)
@@ -119,6 +129,20 @@ class Roam(QWidget):
             new = next((s for s in self.mind.icons if s.key == keys[fresh[-1]]), None)
             if new is not None:
                 self.mind.notice(new)
+
+    def explain(self, kind):
+        """Mac: карточка «нужно разрешение» с тем, что делать."""
+        if self.card is not None and self.card.isVisible():
+            return
+        quit_ = lambda: self.desk.pet_set(folders=False, finder=True)
+        if kind == "ask":
+            def agree():
+                self.desk.pet_set(finder=True)
+                self.asked = -99.0
+        else:
+            agree = lambda: QDesktopServices.openUrl(QUrl(access.SETTINGS))
+        self.card = access.Card(kind, agree, quit_)
+        self.card.open()
 
     def serial(self):
         self.last_key = getattr(self, "last_key", 0) + 1
@@ -178,6 +202,8 @@ class Roam(QWidget):
             ours = any(t.isVisible() and t.geometry().contains(at.toPoint()) for t in self.desk.tiles.values())
             self.grip = at if box and not ours and not self.covered and not self.buried() else None
         elif not down:
+            if self.grip is not None and things.MAC:                    # отпустили значок: перечитать места сразу
+                self.asked = -99.0
             self.grip = None
         self.down = down
         if self.grip is None:
@@ -347,9 +373,9 @@ class Roam(QWidget):
                 ("Настроить", self.desk.pet_open, sign("gear")),
                 *([("Изменить", lambda: self.desk.pet_open(self.state["who"]), sign("edit"))] if self.state["who"].startswith("own-") else []),
                 ("Спрятать", lambda: self.desk.pet_set(on=False), sign("x"))]
-        if things.MAC:                                                 # Finder спросит разрешение, поэтому включают сами
+        if things.MAC:                                                 # на Mac значки можно выключить: для них нужен доступ к Finder
             on = self.state["folders"]
-            rows.insert(5 if body.HEROES[self.mind.hero].data else 4, ("Не замечать значки" if on else "Ходить по значкам", lambda: self.desk.pet_set(folders=not on), sign("grid")))
+            rows.insert(5 if body.HEROES[self.mind.hero].data else 4, ("Не замечать значки" if on else "Ходить по значкам", lambda: self.desk.pet_set(folders=not on, finder=True), sign("grid")))
         self.menu = menu(self, rows)
         self.menu.popup(event.globalPos())
 
@@ -378,13 +404,17 @@ class Roam(QWidget):
         self.mind.mood = self.state["mood"]
         self.measure()                                          # другое сложение — другой рост
         if not self.state["folders"]:
-            self.boxes, self.known = [], None
+            self.boxes, self.known, self.refused = [], None, False
+            if self.card is not None:
+                self.card.close()
         self.update()
 
     def farewell(self):
         """Спрятали: хлопок, и нет его."""
         if not self.leaving:
             self.leaving, self.mind.scene, self.mind.errand = True, None, None
+            if self.card is not None:
+                self.card.close()
             self.mind.puff()
             self.mind.go("poof", .2)
 
