@@ -3,7 +3,7 @@ import math
 import time
 
 from PySide6.QtCore import QEasingCurve, QPointF, QRect, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFontMetrics, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
+from PySide6.QtGui import QColor, QFontMetrics, QFontMetricsF, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
 from PySide6.QtWidgets import QAbstractButton, QAbstractSlider, QWidget
 
 from ..cutoutparts import Switch
@@ -32,6 +32,22 @@ def plate(p, box, colour, radius):
     p.setPen(Qt.NoPen)
     p.setBrush(QColor(colour))
     p.drawRoundedRect(box, radius, radius)
+
+
+def wrapped(words, metrics, room):
+    """Разложить подсказку по строкам не шире room: сначала по « · », потом по словам."""
+    if metrics.horizontalAdvance(words) <= room:
+        return [words]
+    if " · " in words:
+        return [line for part in words.split(" · ") for line in wrapped(part, metrics, room)]
+    lines = [""]
+    for word in words.split():
+        longer = f"{lines[-1]} {word}".lstrip()
+        if lines[-1] and metrics.horizontalAdvance(longer) > room:
+            lines.append(word)
+        else:
+            lines[-1] = longer
+    return lines
 
 
 def dragged(zone, what, dx, dy, limit):
@@ -245,11 +261,13 @@ class View(QWidget):
         p.restore()
         text(p, QRectF(0, cy + 82, box.width(), 30), "Visor не запустился" if self.problem else "Visor спит", 20,
              None, 800, True)
-        lines = ([self.problem] if self.problem else
-                 ["Включи и покажи камере ладонь на одну секунду.", "Кадры никуда не уходят и не сохраняются."])
+        lines = ["Включи и покажи камере ладонь на одну секунду.", "Кадры никуда не уходят и не сохраняются."]
+        if self.problem:                # причина бывает длинной: переносим, а не обрезаем
+            text(p, QRectF(20, cy + 118, box.width() - 40, 60), self.problem, 13, T["bad"], 500,
+                 align=Qt.AlignHCenter | Qt.AlignTop | Qt.TextWordWrap)
+            return
         for i, line in enumerate(lines):
-            text(p, QRectF(20, cy + 118 + i * 20, box.width() - 40, 20), line, 13,
-                 T["bad"] if self.problem else T["mu"], 500, elide=True)
+            text(p, QRectF(20, cy + 118 + i * 20, box.width() - 40, 20), line, 13, T["mu"], 500, elide=True)
 
     def living(self, p, box):
         p.fillRect(box, QColor(NIGHT))
@@ -283,7 +301,6 @@ class View(QWidget):
             art.skeleton(p, second, place)
         self.pill(p, shot)
         self.corner(p)
-        self.stats(p, box)
         share = self.gauge.value
         if share and self.gauge.state:
             centre = QPointF(box.center().x(), box.height() * .5)
@@ -297,13 +314,22 @@ class View(QWidget):
             p.setOpacity(1)
         hint = ("Покажи ладонь на секунду, чтобы разбудить" if not shot["awake"] else
                 "Кулак на секунду: уснуть · Esc или два кулака: выключить")
-        wide = p.fontMetrics().horizontalAdvance(hint) + 36
-        pill = QRectF((box.width() - wide) / 2, box.height() - 44, wide, 30)
-        plate(p, pill, QColor(20, 18, 16, 190), 15)
-        text(p, pill, hint, 12, "#B8F4F0E9", 600)
+        self.stats(p, box, self.hint(p, box, hint))
 
-    def stats(self, p, box):
-        """Что на самом деле даёт камера и сколько кадров успеваем разобрать."""
+    def hint(self, p, box, words):
+        """Подсказка внизу кадра: плашка по мерке своего шрифта, в узком окне в две строки."""
+        metrics = QFontMetricsF(face(12, 600))
+        lines = wrapped(words, metrics, box.width() - 56)
+        wide = max(metrics.horizontalAdvance(line) for line in lines) + 36
+        high = 30 if len(lines) == 1 else 14 + 17 * len(lines)
+        pill = QRectF((box.width() - wide) / 2, box.height() - 14 - high, wide, high)
+        plate(p, pill, QColor(20, 18, 16, 190), 15)
+        text(p, pill, "\n".join(lines), 12, "#B8F4F0E9", 600)
+        return pill
+
+    def stats(self, p, box, taken):
+        """Что на самом деле даёт камера и сколько кадров успеваем разобрать.
+        taken — плашка подсказки: если строке рядом с ней тесно, она встаёт выше."""
         width, height = self.engine.full
         camera, work = self.engine.rate
         if not width or not camera:
@@ -311,7 +337,9 @@ class View(QWidget):
         words = f"{width}×{height} · {round(camera)} к/с"
         if box.width() > 700:
             words += f" · разбор {round(work)}"
-        text(p, QRectF(18, box.height() - 40, 210, 22), words, 10, "#99F4F0E9", 700, align=LEFT)
+        wide = QFontMetricsF(face(10, 700)).horizontalAdvance(words) + 2
+        top = box.height() - 40 if 18 + wide + 10 <= taken.left() else taken.top() - 26
+        text(p, QRectF(18, top, wide, 22), words, 10, "#99F4F0E9", 700, align=LEFT)
 
     def zone(self, p, place):
         x0, y0, x1, y1 = self.engine.settings()["zone"]
@@ -329,10 +357,11 @@ class View(QWidget):
             path.lineTo(corner + QPointF(0, 26 * j))
             p.drawPath(path)
         words = "Тяни рамку: это твой экран"
-        wide = min(QFontMetrics(face(11, 700)).horizontalAdvance(words) + 24, box.width() - 12)
-        label = QRectF(box.center().x() - wide / 2, box.top() + 10, wide, 24)
+        wide = QFontMetricsF(face(11, 700)).horizontalAdvance(words) + 24       # целиком, даже у узкой рамки
+        left = max(6.0, min(box.center().x() - wide / 2, self.width() - wide - 6))
+        label = QRectF(left, box.top() + 10, wide, 24)
         plate(p, label, QColor(20, 18, 16, 180), 12)
-        text(p, label, words, 11, INK, 700, elide=True)
+        text(p, label, words, 11, INK, 700)
 
     def corner(self, p):
         """Справа вверху: в тачпаде — что рамка не нужна, в указке — вернуть рамку на место."""

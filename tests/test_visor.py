@@ -718,3 +718,15 @@ def test_remember_me_takes_only_the_camera_and_gives_it_back(monkeypatch):
     monkeypatch.setattr(eng.Engine, "start", lambda self: self.broke.emit("Камера не найдена"))
     one.remember()
     assert not one.on and not one.borrowed and one.enrolling() is None
+
+
+def test_hints_wrap_instead_of_being_cut():
+    from PySide6.QtGui import QFontMetricsF
+    from lovi.studio import face as font
+    metrics = QFontMetricsF(font(12, 600))
+    words = "Кулак на секунду: уснуть · Esc или два кулака: выключить"
+    assert page.wrapped(words, metrics, 2000) == [words]
+    for room in (260, 180):
+        lines = page.wrapped(words, metrics, room)
+        assert len(lines) > 1 and all(metrics.horizontalAdvance(line) <= room for line in lines)
+        assert " ".join(lines).split() == words.replace("·", " ").split()      # ни слова не потерялось
