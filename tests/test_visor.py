@@ -9,7 +9,7 @@ import numpy as np
 from PIL import Image
 from PySide6.QtWidgets import QApplication
 
-from lovi.visor import art, gestures, mouse, tracker, page
+from lovi.visor import art, face, gestures, lesson, magnet, mouse, tracker, page
 from lovi.visor.mover import Glide
 
 app = QApplication.instance() or QApplication([])
@@ -132,10 +132,122 @@ class Flow(unittest.TestCase):
         self.assertEqual(page.dragged(zone, "lt", .9, .9, limit), [.54, .64, .7, .8])
         self.assertEqual(page.dragged(zone, "rb", -.1, .1, limit), [.3, .4, .6, .9])
 
+    def test_shush_toggles_once(self):
+        self.wake()
+        def lips(frames, on):
+            out = []
+            for _ in range(frames):
+                self.now += 1 / 30
+                out += self.brain.update(hand(), self.now, 1 / 30, lips=on)
+            return out
+        self.assertEqual(lips(30, True), [("mute",)])
+        self.assertEqual(lips(30, True), [])                   # держит дальше: не переключает
+        lips(5, False)
+        self.assertEqual(lips(30, True), [("mute",)])          # убрал и поднёс снова
+
+    def test_lips_need_a_finger_across_the_mouth(self):
+        points = np.zeros((21, 2))
+        points[5], points[6], points[8] = (500, 480), (500, 420), (500, 350)
+        mouth = (505.0, 370.0, 200.0, 250.0)
+        self.assertTrue(face.at_lips(points, mouth))
+        self.assertFalse(face.at_lips(points, (700.0, 370.0, 200.0, 250.0)))     # палец в стороне
+        self.assertFalse(face.at_lips(points, None))
+        points[8] = (640, 470)
+        self.assertFalse(face.at_lips(points, mouth))                            # лежит боком
+
     def test_calibration_hushes_mouse(self):
         self.wake()
         self.brain.hush = True
         self.assertEqual(self.feed(hand(pinch=8), 5), [])
+
+
+class Magnet(unittest.TestCase):
+    button = (500, 400, 600, 440)
+
+    def test_pull(self):
+        self.assertEqual(magnet.pull(550, 420, self.button, 0), (0, 0))        # уже на кнопке
+        dx, dy = magnet.pull(490, 420, self.button, 0)                         # рядом: тянет внутрь
+        self.assertGreater(dx, 8)
+        self.assertLessEqual(dx, magnet.MOST)
+        self.assertEqual(dy, 0)
+        self.assertEqual(magnet.pull(460, 420, self.button, 0), (0, 0))        # далеко
+        self.assertEqual(magnet.pull(490, 420, self.button, 900), (0, 0))      # пролетаем мимо
+        self.assertEqual(magnet.pull(490, 420, None, 0), (0, 0))
+
+    def test_only_buttons(self):
+        self.assertTrue(magnet.fits(50000, self.button))
+        self.assertFalse(magnet.fits(50033, self.button))                      # окно
+        self.assertFalse(magnet.fits(50000, (0, 0, 1900, 1000)))
+        self.assertFalse(magnet.fits(50020, (0, 0, 600, 300)))                 # большой текст
+        look = lambda x, y: (50000, self.button) if x > 500 else (50033, (0, 0, 1900, 1000))
+        self.assertEqual(magnet.nearest(look, 492, 420), self.button)
+
+    def test_cursor_lands_on_button_and_lets_go(self):
+        system = mouse.Record()
+        system.at = [400, 420]
+        glide = Glide(system)
+        near = type("Near", (), {"rect": self.button})()
+        glide.magnet = near
+        def run(x, start, steps=60):
+            for i in range(steps):
+                now = start + i / 120
+                if not i % 4:
+                    glide.push(("to", x, 420))
+                    glide.frame(now)
+                glide.tick(now, 1 / 120)
+        run(492, 1.0, 120)
+        self.assertGreater(system.at[0], 505)
+        glide.push(("down", "left"))
+        run(492, 2.0, 12)
+        self.assertGreater(system.at[0], 505)                                 # пока зажата, не сползает
+        glide.push(("up", "left"))
+        run(300, 3.0, 120)
+        self.assertEqual(tuple(system.at), (300, 420))                        # ушли: ни капли сдвига
+
+    @unittest.skipUnless(magnet.AVAILABLE, "только Windows")
+    def test_windows_names_what_is_under(self):
+        automation = magnet.Automation()
+        try:
+            found = automation.under(40, 40)
+        finally:
+            automation.close()
+        print("UI Automation под курсором:", found)     # видно в журнале сборки
+        if found is not None:
+            kind, (left, top, right, bottom) = found
+            self.assertTrue(50000 <= kind <= 50040)
+            self.assertTrue(left <= 40 <= right and top <= 40 <= bottom)
+
+
+class Learning(unittest.TestCase):
+    def test_every_step_can_be_passed(self):
+        p = lesson.Practice((900, 460))
+        def hold(state="move", awake=True, at=None, seconds=1.0):
+            for _ in range(int(seconds * 60)):
+                p.tick(1 / 60, at or p.at, state, awake)
+        self.assertEqual({s[0] for s in lesson.STEPS}, {g[0] for g in art.GESTURES})   # урок на каждый жест
+        p.begin(0); hold("sleep", False); self.assertFalse(p.done); hold(); self.assertTrue(p.done)
+        p.begin(1)
+        for _ in range(3):
+            hold(at=p.spot()[:2], seconds=.4)
+        self.assertTrue(p.done)
+        p.begin(2)
+        for _ in range(3):
+            p.at = p.spot()[:2]; p.act(("down", "left")); p.act(("up", "left"))
+        self.assertTrue(p.done)
+        p.begin(3); p.at = (450, 230); p.act(("click", "right")); self.assertTrue(p.done)
+        p.begin(4); p.at = tuple(p.file); p.act(("down", "left"))
+        hold("drag", at=(300, 100), seconds=.1); p.act(("up", "left")); self.assertFalse(p.done)
+        p.at = tuple(p.file); p.act(("down", "left"))
+        hold("drag", at=(p.folder().center().x(), p.folder().center().y()), seconds=.1); p.act(("up", "left"))
+        self.assertTrue(p.done)
+        p.begin(5); hold("scroll"); self.assertFalse(p.done)
+        p.act(("scroll", 0.0, -(p.star() - 230))); hold("scroll"); self.assertTrue(p.done)
+        p.begin(6); hold("move", at=p.spot()[:2]); self.assertFalse(p.done)    # без снайпера не считается
+        for _ in range(2):
+            hold("snipe", at=p.spot()[:2], seconds=.8)
+        self.assertTrue(p.done)
+        p.begin(7); p.act(("mute",)); self.assertTrue(p.done)
+        p.begin(8); hold("rest", True); self.assertFalse(p.done); hold("sleep", False); self.assertTrue(p.done)
 
 
 class Nets(unittest.TestCase):

@@ -85,7 +85,8 @@ class Euro:
 
 
 PAD = (.6, .5)      # тачпад: мера движения в долях кадра; рамка на скорость не влияет
-DEFAULTS = {"mode": "pad", "smooth": .55, "speed": .45, "freeze": True, "snipe": True, "nap": True,
+HUSH = .6           # сколько держать палец у губ
+DEFAULTS = {"mode": "pad", "smooth": .55, "speed": .45, "freeze": True, "snipe": True, "nap": True, "shush": True,
             "zone": [.29, .42, .71, .82]}
 
 
@@ -112,6 +113,7 @@ class Brain:
         self.progress = 0.0         # 0..1 кольцо удержания
         self.seen = 0.0
         self.wait_open = False      # после кулака ладонь должна сначала убраться
+        self.shushed = False        # «тсс» уже сработал, ждём, пока палец уйдёт от губ
         self.euro.reset()
 
     def let_go(self):
@@ -125,14 +127,15 @@ class Brain:
         self.awake, self.state, self.since, self.progress = False, "sleep", 0.0, 0.0
         return out
 
-    def _hold(self, now):
+    def _hold(self, now, long=HOLD):
         if not self.since:
             self.since = now
-        self.progress = min((now - self.since) / HOLD, 1.0)
+        self.progress = min((now - self.since) / long, 1.0)
         return self.progress >= 1.0
 
-    def update(self, hand, now, dt, cursor=(0, 0)):
-        """hand — (points 21×2 в долях кадра, world 21×3) или None. cursor — где мышь сейчас."""
+    def update(self, hand, now, dt, cursor=(0, 0), lips=False):
+        """hand — (points 21×2 в долях кадра, world 21×3) или None. cursor — где мышь сейчас.
+        lips — указательный лежит поперёк губ (это видно только вместе с лицом)."""
         dt = min(max(dt, 1 / 120), .1)
         if hand is None:
             self.pose, self.pinch_frames = "none", [0, 0]
@@ -164,6 +167,18 @@ class Brain:
             return []
 
         out = []
+        if lips and self.settings["shush"] and not self.held and not self.right:
+            if self.state != "shush":
+                self.since = 0.0
+            self.pose, self.state, self.pinch_frames = "shush", "shush", [0, 0]
+            self.last, self.base = None, None
+            if self._hold(now, HUSH) and not self.shushed:
+                self.shushed = True
+                out.append(("mute",))
+            return out
+        if self.state == "shush":
+            self.since, self.state = 0.0, "move"
+        self.shushed = False
         # щипки: двумя кадрами подряд, отпускание с запасом
         first = 0 if near[0] <= near[1] else 1
         for i in (0, 1):

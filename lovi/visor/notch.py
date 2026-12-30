@@ -28,9 +28,11 @@ WORDS = {"sleep": ("Сплю", "Покажи ладонь, чтобы разбу
          "scroll": ("Прокрутка", "Два пальца вверх или вниз"), "snipe": ("Снайпер", "В 4 раза точнее"),
          "pause": ("Пауза", "Ты взял мышь или клавиши"), "lost": ("Жду руку", "Подними её в кадр"),
          "rest": ("Жду", "Подними указательный"), "tosleep": ("Засыпаю", "Держи кулак"),
-         "off": ("Выключен", "Камера закрыта")}
+         "off": ("Выключен", "Камера закрыта"), "shush": ("Тсс", "Держи палец у губ"),
+         "muted": ("Без звука", "Ещё раз «тсс», чтобы вернуть"), "loud": ("Звук включён", "Слышно снова")}
 # что вспыхивает, когда состояние началось
-FLASHES = {"click": "click", "right": "right", "drag": "drag", "scroll": "scroll", "snipe": "snipe"}
+FLASHES = {"click": "click", "right": "right", "drag": "drag", "scroll": "scroll", "snipe": "snipe",
+           "muted": "shush", "loud": "shush"}
 SMALL = ("sleep", "lost", "off", "pause")        # тут чёлка поменьше
 
 
@@ -220,7 +222,7 @@ class Notch(QWidget):
         hand = self.stage(box)
         self.hand(p, hand, now, age if flashing else None)
         self.words(p, box, hand)
-        if self.state in ("wake", "tosleep"):
+        if self.state in ("wake", "tosleep", "shush"):
             line = QRectF(box.left() + 26, box.bottom() - 6, box.width() - 52, 3)
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(FAINT))
@@ -288,7 +290,7 @@ class Notch(QWidget):
         room = box.right() - x - 18
         if room < 30:
             return
-        mid = box.center().y() - (2 if self.state in ("wake", "tosleep") else 0)
+        mid = box.center().y() - (2 if self.state in ("wake", "tosleep", "shush") else 0)
         # старая надпись уходит вверх и тает, новая поднимается снизу: без мигания
         leaving = max(0.0, 1 - self.text_in / .4)
         coming = max(0.0, (self.text_in - .3) / .7)

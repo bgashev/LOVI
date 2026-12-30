@@ -512,7 +512,9 @@ def run_selftest(report_path) -> int:
 
     def visor():
         from PIL import Image
-        from .visor import art, tracker
+        from .visor import art, face, tracker
+        if face.Faces().find(Image.new("RGB", (640, 480))) is not None:
+            raise RuntimeError("на пустом кадре нашлось лицо")
         if tracker.Tracker().find(Image.new("RGB", (640, 480))) is not None:
             raise RuntimeError("на пустом кадре нашлась рука")
         for key, *_ in art.GESTURES:       # без окна QPixmap не открыть: проверяем сам файл

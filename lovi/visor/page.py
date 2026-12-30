@@ -13,7 +13,8 @@ from ..studio import SIDE, TOP, FullPage, drop_menu, face, text
 from ..toolparts import painter
 from ..voiceparts import cool
 from ..widgets import T, animate, button, raised, reduced_motion
-from . import art, engine as eng, gestures
+from . import art, engine as eng, gestures, magnet
+from .lesson import Lesson
 from .notch import WORDS
 from .overlay import Calibration, Overlay
 
@@ -266,13 +267,13 @@ class View(QWidget):
             art.skeleton(p, points, place)
         self.pill(p, shot)
         self.corner(p)
-        if shot["state"] in ("wake", "tosleep"):
+        if shot["state"] in ("wake", "tosleep", "shush"):
             centre = QPointF(box.center().x(), box.height() * .5)
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(20, 18, 16, 170))
             p.drawEllipse(centre, 52, 52)
             art.ring(p, centre, 42, shot["progress"], 6)
-            art.hand(p, "wake" if shot["state"] == "wake" else "sleep",
+            art.hand(p, {"tosleep": "sleep"}.get(shot["state"], shot["state"]),
                      QRectF(centre.x() - 24, centre.y() - 24, 48, 48), with_badge=False)
         hint = ("Покажи ладонь на секунду, чтобы разбудить" if not shot["awake"] else
                 "Кулак на секунду: уснуть · Esc или два кулака: выключить")
@@ -518,7 +519,8 @@ class Bar(QWidget):
 
 
 class Cards(QWidget):
-    """Вкладка «Жесты»: восемь карточек, руки двигаются так, как их надо показывать."""
+    """Вкладка «Жесты»: по карточке на жест, руки двигаются так, как их надо показывать."""
+    COLUMNS = 5
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -527,13 +529,13 @@ class Cards(QWidget):
         self.setAccessibleName("Все жесты")
 
     def box(self, i):
-        columns = 4
-        wide = (self.width() - 3 * 12) / columns
+        columns = self.COLUMNS
+        wide = (self.width() - (columns - 1) * 12) / columns
         high = min(196, (self.height() - 12 - 40) / 2)
         return QRectF((i % columns) * (wide + 12), (i // columns) * (high + 12), wide, high)
 
     def mouseMoveEvent(self, event):
-        self.over = next((i for i in range(8) if self.box(i).contains(event.position())), -1)
+        self.over = next((i for i in range(len(art.GESTURES)) if self.box(i).contains(event.position())), -1)
 
     def leaveEvent(self, _):
         self.over = -1
@@ -552,14 +554,14 @@ class Cards(QWidget):
             side = min(88, box.height() - 82)
             icon = QRectF(box.center().x() - side / 2, box.top() + 18, side, side)
             art.hand(p, key, icon, self.t + i * .17)
-            if key in ("wake", "sleep"):
+            if key in ("wake", "sleep", "shush"):
                 art.ring(p, QPointF(box.right() - 24, box.top() + 24), 9, max(0.0, min(((self.t % 2.6) - .5) / 1.2, 1)), 3,
                          T["soft"])
             text(p, QRectF(box.left() + 14, box.bottom() - 48, box.width() - 28, 20), title, 14, None, 800, align=LEFT)
             text(p, QRectF(box.left() + 14, box.bottom() - 28, box.width() - 28, 18), note, 11, T["mu"], 500,
                  align=LEFT, elide=True)
         p.setOpacity(1)
-        bottom = self.box(7).bottom()
+        bottom = self.box(len(art.GESTURES) - 1).bottom()
         text(p, QRectF(0, bottom + 14, self.width(), 20),
              "Свои жесты появятся здесь на следующем этапе: покажешь пару секунд, и Visor запомнит", 12, T["mu"], 500,
              elide=True)
@@ -571,18 +573,23 @@ class Settings(QWidget):
                  ("snipe", "Снайпер", "Отведи большой палец: курсор в 4 раза медленнее"),
                  ("ring", "Кольцо у курсора", "Показывает, как смыкаются пальцы"),
                  ("sound", "Звук щипка", "Тихий щелчок на клик"))
-    RIGHT_ROWS = (("yield", "Уступать настоящей мыши", "Тронул мышь или клавиши: пауза"),
+    RIGHT_ROWS = (("shush", "Жест «тсс»", "Палец к губам выключает и возвращает звук"),
+                  ("yield", "Уступать настоящей мыши", "Тронул мышь или клавиши: пауза"),
                   ("nap", "Засыпать без руки", "Через 2 минуты тишины"),
                   ("", "Паника", "Выключает сразу: Esc или два кулака"),
                   ("camera", "Камера", ""))
     ROW = 58
-    SIGNS = {"freeze": "flake", "snipe": "aim", "ring": "halo", "sound": "sound", "yield": "mouse",
-             "nap": "moon", "": "power", "camera": "cam"}
+    SIGNS = {"freeze": "flake", "snipe": "aim", "ring": "halo", "sound": "bell", "yield": "mouse",
+             "nap": "moon", "": "power", "camera": "cam", "magnet": "magnet", "shush": "sound"}
+    MAGNET = (("magnet", "Магнит", "Слегка подтягивает курсор к кнопкам"),)
 
     def __init__(self, page):
         super().__init__(page)
         self.page = page
         settings = page.engine.settings()
+        if magnet.AVAILABLE:
+            self.LEFT_ROWS = (*self.LEFT_ROWS[:2], *self.MAGNET, *self.LEFT_ROWS[2:])
+        self.tall = 52 + self.ROW * max(len(self.LEFT_ROWS), len(self.RIGHT_ROWS))
         self.switches = {}
         for key, title, _note in (*self.LEFT_ROWS, *self.RIGHT_ROWS):
             if key and key != "camera":
@@ -601,7 +608,7 @@ class Settings(QWidget):
         wide = min(self.width(), 880)
         left = (self.width() - wide) / 2
         half = (wide - 14) / 2
-        return QRectF(left, 0, half, 52 + self.ROW * 4), QRectF(left + half + 14, 0, half, 52 + self.ROW * 4)
+        return QRectF(left, 0, half, self.tall), QRectF(left + half + 14, 0, half, self.tall)
 
     def row(self, column, i):
         return QRectF(column.left() + 16, column.top() + 46 + i * self.ROW, column.width() - 32, self.ROW)
@@ -683,6 +690,13 @@ class VisorPage(FullPage):
         self.bar = Bar(self)
         self.cards = Cards(self)
         self.settings = Settings(self)
+        self.lesson = None
+        self.study = button("Обучение", "soft", self.teach)
+        self.study.setParent(self)
+        self.study.setAccessibleName("Пройти обучение")
+        self.study.setFixedSize(92, 26)
+        self.study.setStyleSheet(f"QPushButton {{ background: {T['soft']}; color: {T['fg']}; border-radius: 13px; "
+                                 "min-height: 26px; max-height: 26px; padding: 0; font-size: 11px; font-weight: 800; }")
         self.clock = QTimer(self)
         self.clock.setTimerType(Qt.PreciseTimer)
         self.clock.setInterval(16)
@@ -709,6 +723,7 @@ class VisorPage(FullPage):
         self.keep.move(width - SIDE - self.keep.width(), TOP + 1)
         self.keep.setVisible(width - SIDE - self.keep.width() > middle + self.tab.width() + 8)
         self.go.move(SIDE, top)
+        self.study.move(SIDE + COLUMN - self.study.width(), top + 52)
         self.rows.setGeometry(SIDE, top + 82, COLUMN, max(0, height - top - 82 - GAP))
         left = SIDE + COLUMN + GAP
         self.view.setGeometry(QRect(left, top, width - left - SIDE, height - top - BAR - 2 * GAP))
@@ -716,17 +731,19 @@ class VisorPage(FullPage):
         body = QRect(SIDE, top + 2, width - 2 * SIDE, height - top - GAP - 2)
         self.cards.setGeometry(body)
         self.settings.setGeometry(body.adjusted(0, 6, 0, 0))
+        if self.lesson is not None:
+            self.lesson.setGeometry(self.lesson_box())
 
     def paintEvent(self, _):
         p = painter(self)
         text(p, QRectF(SIDE + 52, TOP - 1, 150, 26), "Visor", 20, None, 800, True, align=LEFT)
         text(p, QRectF(SIDE + 52, TOP + 24, 190, 16), "Рука вместо мыши", 11, T["mu"], 500, align=LEFT)
         if self.tab.key() == "cam":
-            text(p, QRectF(SIDE + 6, TOP + HEAD + 56, COLUMN, 18), "Жесты мыши · наведи, покажу", 11, T["mu"], 700,
+            text(p, QRectF(SIDE + 6, TOP + HEAD + 56, COLUMN - 100, 18), "Жесты · наведи, покажу", 11, T["mu"], 700,
                  align=LEFT)
 
     def show_tab(self, key):
-        for item in (self.go, self.rows, self.view, self.bar):
+        for item in (self.go, self.study, self.rows, self.view, self.bar):
             item.setVisible(key == "cam")
         self.cards.setVisible(key == "ges")
         self.settings.setVisible(key == "set")
@@ -737,7 +754,34 @@ class VisorPage(FullPage):
         self.update()
 
     # --- работа ---
+    # --- обучение ---
+    def lesson_box(self):
+        return QRect(0, TOP - 8, self.width(), self.height() - TOP + 8)
+
+    def teach(self):
+        """Обучение поверх страницы: в первый раз обязательно, потом по кнопке."""
+        if self.lesson is not None:
+            return
+        self.lesson = Lesson(self, self.engine, self.taught)
+        self.lesson.setGeometry(self.lesson_box())
+        self.lesson.show()
+        self.lesson.raise_()
+        self.lesson.setFocus()
+
+    def taught(self, passed):
+        lesson, self.lesson = self.lesson, None
+        if lesson is not None:
+            lesson.shutdown()
+            lesson.hide()
+            lesson.deleteLater()
+        self.update()
+
+    def fresh(self):
+        return not self.engine.settings()["taught"]
+
     def toggle(self):
+        if not self.engine.on and self.fresh():
+            return self.teach()
         if self.engine.on:
             self.engine.stop()
         else:
@@ -747,6 +791,8 @@ class VisorPage(FullPage):
     def switched(self, on):
         self.go.set_on(on)
         self.view.wake(on)
+        if not on and self.lesson is not None and self.lesson.stage == "steps":
+            self.taught(False)          # Esc или два кулака посреди урока
         if not on:
             self.rows.active = ""
             if self.calibration is not None:
@@ -787,6 +833,8 @@ class VisorPage(FullPage):
         self.view.update()
 
     def calibrate(self):
+        if self.fresh():
+            return self.teach()
         if not self.engine.on:
             self.engine.start()
         if not self.engine.on:
@@ -810,9 +858,17 @@ class VisorPage(FullPage):
     def showEvent(self, event):
         self.clock.start()
         super().showEvent(event)
+        if self.fresh() and not self.engine.on and not event.spontaneous():
+            QTimer.singleShot(450, self.greet)
+
+    def greet(self):
+        if self.isVisible() and self.fresh() and not self.engine.on:
+            self.teach()
 
     def hideEvent(self, event):
         self.clock.stop()
+        if self.lesson is not None and not event.spontaneous():     # ушли со страницы, а не свернули окно
+            self.lesson.quit()
         super().hideEvent(event)
 
     def status(self):

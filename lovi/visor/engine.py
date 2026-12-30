@@ -14,7 +14,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QImage
 
-from . import gestures, mouse
+from . import face, gestures, magnet, mouse
 from .mover import Mover
 
 WIDE = 640                 # ширина кадра для сетей
@@ -28,7 +28,8 @@ def settings_of(host):
     saved = getattr(host, "settings", None) or {}
     kept = saved.get("visor")
     kept = dict(kept) if isinstance(kept, dict) else {}
-    out = {**gestures.DEFAULTS, "yield": True, "ring": True, "sound": False, "background": False, "camera": ""}
+    out = {**gestures.DEFAULTS, "yield": True, "ring": True, "sound": False, "background": False, "camera": "",
+           "magnet": True, "taught": False}
     for key, value in out.items():
         got = kept.get(key, value)
         if isinstance(value, bool):
@@ -71,6 +72,24 @@ class Worker(threading.Thread):
         self.fists = 0.0
         self.count = 0
         self.last = 0.0
+        self.faces, self.mouth, self.looked = None, None, 0.0
+        self.told = ("", 0.0)       # после «тсс» чёлка недолго говорит, что стало со звуком
+
+    def lips(self, picture, found, width, height):
+        """Палец у губ? Лицо ищем только когда рука похожа на «тсс», и не на каждом кадре."""
+        brain = self.engine.brain
+        if not brain.awake or not brain.settings["shush"] or found is None:
+            return False
+        points = found.points
+        if not (gestures.straight(found.world, gestures.FINGERS[0]) and points[8][1] < points[5][1]
+                and not gestures.straight(found.world, gestures.FINGERS[2])):
+            return False
+        now = time.monotonic()
+        if now - self.looked > .15:
+            if self.faces is None:
+                self.faces = face.Faces()
+            self.mouth, self.looked = self.faces.find(picture), now
+        return face.at_lips(points, self.mouth)
 
     def give(self, image):
         with self.lock:
@@ -134,6 +153,14 @@ class Worker(threading.Thread):
                     return
             else:
                 self.fists = 0.0
+        lips = self.lips(picture, found, width, height)
+        school = engine.school
+        if school is not None:          # обучение: жесты идут в учебное поле, настоящую мышь не трогаем
+            actions = brain.update(hand, now, dt, school.at, lips)
+            engine.seen.emit({"image": image, "points": None if hand is None else hand[0], "state": brain.state,
+                              "pose": brain.pose, "progress": brain.progress, "awake": brain.awake,
+                              "click": any(a[0] in ("down", "click") for a in actions), "actions": actions})
+            return
         paused = False
         if brain.awake and settings["yield"]:
             moved = mover.take()
@@ -148,12 +175,18 @@ class Worker(threading.Thread):
             brain.last = None
             mover.halt()
         else:
-            actions = brain.update(hand, now, dt, mover.target())
+            actions = brain.update(hand, now, dt, mover.target(), lips)
             if self.over:
                 return
+            if any(action[0] == "mute" for action in actions):
+                actions = [action for action in actions if action[0] != "mute"]
+                quiet = engine.toggle_sound()
+                if quiet is not None:
+                    self.told = ("muted" if quiet else "loud", now + 1.8)
             mover.apply(actions, now)
             click = any(action[0] in ("down", "click") for action in actions)
-        engine.seen.emit({"image": image, "points": None if hand is None else hand[0], "state": "pause" if paused else brain.state,
+        state = "pause" if paused else self.told[0] if now < self.told[1] else brain.state
+        engine.seen.emit({"image": image, "points": None if hand is None else hand[0], "state": state,
                           "pose": brain.pose, "progress": brain.progress, "awake": brain.awake,
                           "click": click})
 
@@ -171,6 +204,7 @@ class Engine(QObject):
         self.brain = None
         self.on = False
         self.camera = self.session = self.sink = self.worker = self.mover = None
+        self.school = self.magnet = None
         self.last_frame = 0.0
         self.given = 0.0
         self.shot = None
@@ -256,6 +290,10 @@ class Engine(QObject):
         self.brain = gestures.Brain(settings_of(self.host), self.mouse.screen())
         self.mover = Mover(self.mouse, stiffness(self.brain.settings["smooth"]))
         self.mover.start()
+        if magnet.AVAILABLE:
+            self.magnet = magnet.Magnet(lambda glide=self.mover.glide: (glide.x, glide.y), self._pulling)
+            self.mover.glide.magnet = self.magnet
+            self.magnet.start()
         self.worker = Worker(self)
         self.worker.start()
         self.on = True
@@ -277,14 +315,38 @@ class Engine(QObject):
             if self.worker.is_alive() and threading.current_thread() is not self.worker:
                 self.worker.join(1.5)
             self.worker = None
+        if self.magnet is not None:
+            self.magnet.stop()
+            self.magnet = None
         if self.mover is not None:
             self.mover.stop()
             self.mover = None
         if self.mouse is not None:
             self.mouse.release()
-        self.brain, self.shot = None, None
+        self.brain, self.shot, self.school = None, None, None
         if was:
             self.changed.emit(False)
+
+    def _pulling(self):
+        brain = self.brain
+        return bool(brain and brain.awake and brain.settings["magnet"] and self.school is None)
+
+    def practise(self, school):
+        """Обучение: school с полями size (ширина, высота) и at (где учебный курсор) или None — вернуть мышь."""
+        self.school = school
+        if self.brain is None:
+            return
+        held = self.brain.let_go()
+        self.brain.screen = (0, 0, *school.size) if school is not None else self.mouse.screen()
+        self.mover.halt(held)
+
+    def toggle_sound(self):
+        """«Тсс»: выключить или вернуть звук компьютера. Возвращает, выключен ли он теперь."""
+        try:
+            from ..hotkey import system
+            return system.set_mute(None)
+        except Exception:               # динамиков нет или система не дала
+            return None
 
     def _silence(self):
         if self.on and time.monotonic() - self.last_frame > SILENT:

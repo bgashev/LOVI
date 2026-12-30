@@ -31,7 +31,7 @@ class Ring(QWidget):
 
     def follow(self, state, progress):
         self.state, self.share = state, progress
-        show = state not in ("sleep", "off", "pause", "lost", "rest", "")
+        show = state not in ("sleep", "off", "pause", "lost", "rest", "muted", "loud", "")
         if show and not self.isVisible():
             self.step()
             self.show()
@@ -62,7 +62,7 @@ class Ring(QWidget):
     def paintEvent(self, _):
         p = painter(self)
         centre = QPointF(self.SIDE / 2, self.SIDE / 2)
-        if self.state in ("wake", "tosleep"):
+        if self.state in ("wake", "tosleep", "shush"):
             return art.ring(p, centre, 22, self.shown_share, 3.5, "#00000000")
         pinch = self.state in ("click", "right", "drag")
         colour = QColor(T["ac"])
@@ -252,6 +252,9 @@ class Overlay(QObject):
         if not self.engine.on:
             return
         self.notch.take(shot)
+        if self.engine.school is not None:       # в обучении свой курсор: кольцо у настоящего не нужно
+            self.ring.hide()
+            return
         if self.engine.settings()["ring"]:
             self.ring.follow(shot["state"], shot["progress"])
         else:

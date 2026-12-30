@@ -3,3 +3,6 @@ palm.onnx, hand.onnx: MediaPipe palm detection and hand landmark models, ONNX fr
 
 icons/*.png: Fluent Emoji by Microsoft (https://github.com/microsoft/fluentui-emoji), MIT License,
 Copyright (c) Microsoft Corporation. Colour slightly shifted.
+
+face.onnx: YuNet face detector by Shiqi Yu (OpenCV Zoo, face_detection_yunet_2023mar).
+MIT License, Copyright (c) 2020 Shiqi Yu.
