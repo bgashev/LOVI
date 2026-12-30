@@ -61,6 +61,14 @@ def look(image, task, faces, mesh, numbers, now):
                               image.bytesPerLine())
     found = faces.every(picture)
     points = mesh.follow(picture, found)
+    if points is not None and found:
+        # сетка ведёт своё лицо сама: она обязана лежать на том же, которое узнаём, иначе одно лицо
+        # могло бы отвечать за движения, а другое (например снимок) — за похожесть
+        left, top, width, height = found[0]["box"]
+        x, y = points.mean(0)
+        if not (left < x < left + width and top < y < top + height):
+            mesh.points = None
+            points = mesh.follow(picture, found)
     shot = {"image": image, "skin": None if points is None else points / (picture.width, picture.height)}
 
     def vector(marks):
