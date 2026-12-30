@@ -138,12 +138,8 @@ namespace Lovi
             foreach (var who in new[] { WellKnownSidType.LocalSystemSid, WellKnownSidType.BuiltinAdministratorsSid })
                 rights.AddAccessRule(new RegistryAccessRule(new SecurityIdentifier(who, null), RegistryRights.FullControl,
                     InheritanceFlags.ContainerInherit, PropagationFlags.None, AccessControlType.Allow));
-            using (var hive = Names.Machine())
-            {
-                var key = hive.CreateSubKey(Names.Key, RegistryKeyPermissionCheck.ReadWriteSubTree, RegistryOptions.None, rights);
-                key.SetAccessControl(rights);
-                return key;
-            }
+            using (var hive = Names.Machine())      // права задаются при создании: ключ создаём только мы
+                return hive.CreateSubKey(Names.Key, RegistryKeyPermissionCheck.ReadWriteSubTree, RegistryOptions.None, rights);
         }
 
         public void Load()

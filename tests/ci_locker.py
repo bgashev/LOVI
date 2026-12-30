@@ -31,7 +31,8 @@ def main():
     from lovi.locker import guard
     from lovi.locker.vault import Refused
 
-    work = Path(tempfile.mkdtemp(prefix="lockprobe "))       # с пробелом: проверяем кавычки
+    # с пробелом: проверяем кавычки; realpath разворачивает короткие имена вида RUNNER~1
+    work = Path(os.path.realpath(tempfile.mkdtemp(prefix="lockprobe ")))
     csc = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
     for name, code in (("probe", TARGET), ("recorder", RECORDER)):
         (work / f"{name}.cs").write_text(code, encoding="utf-8-sig")
