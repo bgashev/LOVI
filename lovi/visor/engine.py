@@ -49,13 +49,9 @@ def settings_of(host):
         elif key == "views":            # образцы с поворотом головы: слева, справа, сверху, снизу
             out[key] = [list(one) for one in got[:4] if isinstance(one, list) and len(one) == owner.SIZE
                         and all(isinstance(v, (int, float)) for v in one)] if isinstance(got, list) else []
-        elif key == "zone":
-            good = (isinstance(got, list) and len(got) == 4 and all(isinstance(v, (int, float)) for v in got)
-                    and got[2] - got[0] >= .05 and got[3] - got[1] >= .05)
-            out[key] = list(got) if good else list(value)
         else:
             out[key] = got if isinstance(got, str) else value
-    out["mode"] = out["mode"] if out["mode"] in ("point", "media") else "pad"
+    out["mode"] = "media" if out["mode"] == "media" else "pad"      # «указку» с рамкой убрали: она стала тачпадом
     return out
 
 

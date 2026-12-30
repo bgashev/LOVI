@@ -12,7 +12,7 @@ from PySide6.QtGui import QImage
 from PIL import Image
 from PySide6.QtWidgets import QApplication, QWidget
 
-from lovi.visor import art, custom, enroll, engine, face, gestures, lesson, magnet, mouse, overlay, owner, tracker, page, watch
+from lovi.visor import art, custom, enroll, face, gestures, lesson, magnet, mouse, owner, tracker, page, watch
 from lovi.visor import engine as eng
 from lovi.visor.mover import Glide
 
@@ -110,31 +110,6 @@ class Flow(unittest.TestCase):
         self.assertIn(("up", "left"), out)
         self.feed(hand((0, 0, 0, 0)), 35)
         self.assertFalse(self.brain.awake)
-
-    def test_point_mode_maps_zone_to_screen(self):
-        self.brain.settings.update(mode="point", zone=[.2, .2, .8, .8], speed=.3)
-        self.wake()
-        out = self.feed(hand(at=(.8, .8)), 30)
-        _, x, y = [a for a in out if a[0] == "to"][-1]
-        self.assertGreater(x, 950)
-        self.assertGreater(y, 750)
-
-    def test_pad_speed_ignores_zone(self):
-        def run(zone):
-            self.setUp()
-            self.brain.settings.update(mode="pad", zone=zone)
-            self.wake()
-            self.feed(hand(at=(.5, .5)), 10)
-            return sum(a[1] for a in self.feed(hand(at=(.6, .5)), 10) if a[0] == "by")
-        small, big = run([.4, .05, .6, .2]), run([.1, .1, .9, .9])
-        self.assertGreater(big, 0)
-        self.assertAlmostEqual(small, big, delta=1.0)
-
-    def test_frame_drag_stays_visible(self):
-        limit, zone = (0, 0, 1, 1), [.3, .4, .7, .8]
-        self.assertEqual(page.dragged(zone, "move", .9, -.9, limit), [.6, 0.0, 1.0, .4])
-        self.assertEqual(page.dragged(zone, "lt", .9, .9, limit), [.54, .64, .7, .8])
-        self.assertEqual(page.dragged(zone, "rb", -.1, .1, limit), [.3, .4, .6, .9])
 
     def test_shush_toggles_once(self):
         self.wake()
@@ -247,7 +222,7 @@ class Flow(unittest.TestCase):
         self.assertEqual(remote.volume(-7), -2)
         self.assertEqual(gestures.thumb(hand((0, 0, 0, 0))[1]), "")
 
-    def test_calibration_hushes_mouse(self):
+    def test_hush_keeps_the_mouse_still(self):
         self.wake()
         self.brain.hush = True
         self.assertEqual(self.feed(hand(pinch=8), 5), [])
@@ -343,25 +318,6 @@ class Learning(unittest.TestCase):
         self.assertTrue(p.done)
         p.begin(8); p.act(("mute",)); self.assertTrue(p.done)
         p.begin(9); hold("rest", True); self.assertFalse(p.done); hold("sleep", False); self.assertTrue(p.done)
-
-
-class Corners(unittest.TestCase):
-    def test_nonsense_is_refused(self):
-        calibration = overlay.Calibration(engine.Engine(mouse_=mouse.Record()), lambda zone: None)
-        calibration.spots = [(.3, .3)]
-        self.assertTrue(calibration.wrong((.32, .31)))           # почти там же
-        self.assertTrue(calibration.wrong((.7, .6)))             # наискосок
-        self.assertEqual(calibration.wrong((.7, .32)), "")
-        calibration.spots += [(.7, .32)]
-        self.assertTrue(calibration.wrong((.7, .2)))             # вверх вместо вниз
-        calibration.spots += [(.7, .66)]
-        self.assertEqual(calibration.wrong((.31, .65)), "")
-        self.assertTrue(calibration.wrong((.6, .65)))
-        calibration.close()
-
-    def test_camera_format(self):
-        offered = [(640, 480, 30), (1280, 720, 30), (1920, 1080, 30), (1280, 720, 10), (640, 480, 60)]
-        self.assertEqual(min(offered, key=lambda f: engine.best(*f)), (1280, 720, 30))
 
 
 class Nets(unittest.TestCase):

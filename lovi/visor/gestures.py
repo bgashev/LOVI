@@ -97,8 +97,7 @@ HUSH = .8           # сколько неподвижно держать пал�
 DRIVING = ("move", "snipe", "scroll", "drag", "click")   # в этих состояниях человек уже ведёт мышь
 STEP_AWAY, SETTLED = .03, .8      # сдвиг (в долях кадра), считающийся движением, и пауза, после которой рука «встала»
 STIR = .014         # сдвинулся сильнее (в долях кадра) — это не «тсс», а возня у лица
-DEFAULTS = {"mode": "pad", "smooth": .55, "speed": .45, "freeze": True, "snipe": True, "nap": True, "shush": True,
-            "zone": [.29, .42, .71, .82]}
+DEFAULTS = {"mode": "pad", "smooth": .55, "speed": .45, "freeze": True, "snipe": True, "nap": True, "shush": True}
 
 
 def thumb(world):
@@ -567,21 +566,8 @@ class Brain:
         return [("scroll", 0.0, -y)] if y else []      # рука вверх — страница вверх
 
     def _move(self, anchor, cursor, slow):
-        left, top, width, height = self.screen
-        x0, y0, x1, y1 = self.settings["zone"]
-        zw, zh = max(x1 - x0, .05), max(y1 - y0, .05)
+        width, height = self.screen[2:]
         speed = self.settings["speed"]
-        if self.settings["mode"] == "point":
-            gain = .85 + .5 * speed
-            x = left + width * (.5 + (float(anchor[0]) - (x0 + x1) / 2) / zw * gain)
-            y = top + height * (.5 + (float(anchor[1]) - (y0 + y1) / 2) / zh * gain)
-            if slow:
-                if self.base is None or self.base[0] != "snipe":
-                    self.base = ("snipe", np.array((x, y)), np.array(cursor, np.float64))
-                x, y = self.base[2] + (np.array((x, y)) - self.base[1]) * .25
-            else:
-                self.base = None
-            return [("to", float(min(max(x, left), left + width - 1)), float(min(max(y, top), top + height - 1)))]
         self.base = None
         if self.last is None:
             self.last = anchor

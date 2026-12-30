@@ -419,7 +419,7 @@ class Notch(QWidget):
         p.drawEllipse(spot, 3.2, 3.2)
         shown = min(max((box.height() - 64) / 16, 0.0), 1.0)       # режим проступает, когда чёлка выросла
         if shown:
-            mode = {"point": "указка", "media": "пульт"}.get(self.engine.settings()["mode"], "тачпад")
+            mode = {"media": "пульт"}.get(self.engine.settings()["mode"], "тачпад")
             p.setOpacity(shown)
             text(p, QRectF(x, box.bottom() - 23, room - 6, 14), mode, 9, "#5E5851", 800,
                  align=Qt.AlignRight | Qt.AlignVCenter)
