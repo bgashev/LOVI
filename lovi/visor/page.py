@@ -1,4 +1,5 @@
 """Visor: рука вместо мыши. Вкладки «Камера», «Жесты» и «Настройки»; пока включён, сверху экрана чёлка."""
+import math
 import time
 
 from PySide6.QtCore import QEasingCurve, QPointF, QRect, QRectF, Qt, QTimer, Signal
@@ -9,12 +10,13 @@ from ..cutoutparts import Switch
 from ..prefs.kit import tile
 from ..showcase import GlassSegmented, glass_lens
 from ..smart import halt
-from ..studio import SIDE, TOP, FullPage, drop_menu, face, text
+from ..studio import SIDE, TOP, FullPage, drop_menu, face, menu, text
 from ..toolparts import painter
 from ..voiceparts import cool
 from ..widgets import T, animate, button, raised, reduced_motion
-from . import art, engine as eng, gestures, magnet, sound
+from . import art, custom, engine as eng, gestures, magnet, sound
 from .lesson import Lesson
+from .teach import Teach
 from .notch import WORDS
 from .overlay import Calibration, Overlay
 
@@ -566,18 +568,49 @@ class Cards(QWidget):
     def __init__(self, parent):
         super().__init__(parent)
         self.t, self.over, self.born = 0.0, -1, 0.0
+        self.page = parent
         self.items = art.GESTURES
         self.setMouseTracking(True)
         self.setAccessibleName("Все жесты")
 
+    def entries(self):
+        """Родные жесты, свои и плитка «добавить»."""
+        kept = self.page.engine.settings()["custom"]
+        out = [*self.items, *(("own", one) for one in kept)]
+        if len(kept) < custom.LIMIT:
+            out.append(("plus",))
+        return out
+
     def box(self, i):
         columns = self.COLUMNS
+        rows = max(2, math.ceil(len(self.entries()) / columns))
         wide = (self.width() - (columns - 1) * 12) / columns
-        high = min(196, (self.height() - 12 - 40) / 2)
+        high = min(196, (self.height() - 40 - (rows - 1) * 12) / rows)
         return QRectF((i % columns) * (wide + 12), (i // columns) * (high + 12), wide, high)
 
     def mouseMoveEvent(self, event):
-        self.over = next((i for i in range(len(self.items)) if self.box(i).contains(event.position())), -1)
+        entries = self.entries()
+        self.over = next((i for i in range(len(entries)) if self.box(i).contains(event.position())), -1)
+        hand = 0 <= self.over < len(entries) and entries[self.over][0] in art.OWN
+        self.setCursor(Qt.PointingHandCursor if hand else Qt.ArrowCursor)
+
+    def mousePressEvent(self, event):
+        entries = self.entries()
+        i = next((i for i in range(len(entries)) if self.box(i).contains(event.position())), -1)
+        if i < 0 or event.button() not in (Qt.LeftButton, Qt.RightButton):
+            return
+        if entries[i][0] == "plus":
+            self.page.teach_gesture()
+        elif entries[i][0] == "own":
+            one = entries[i][1]
+            box = menu(self, [("Сменить действие", lambda: self.page.teach_gesture(one)),
+                              ("Удалить жест", lambda: self.drop(one))])
+            box.popup(event.globalPosition().toPoint())
+
+    def drop(self, one):
+        engine = self.page.engine
+        engine.set("custom", [other for other in engine.settings()["custom"] if other["id"] != one["id"]])
+        self.update()
 
     def leaveEvent(self, _):
         self.over = -1
@@ -585,7 +618,10 @@ class Cards(QWidget):
     def paintEvent(self, _):
         p = painter(self)
         since = time.monotonic() - self.born
-        for i, (key, title, note) in enumerate(self.items):
+        entries = self.entries()
+        names = self.page.engine.scenarios() if any(e[0] == "own" for e in entries) else []
+        for i, entry in enumerate(entries):
+            key = entry[0]
             share = 1.0 if reduced_motion() else min(max((since - i * .045) / .4, 0), 1)
             share = 1 - (1 - share) ** 3
             box = self.box(i).translated(0, 16 * (1 - share) - (4 if i == self.over else 0))
@@ -595,7 +631,21 @@ class Cards(QWidget):
                 edge(p, box, 22)
             side = min(88, box.height() - 82)
             icon = QRectF(box.center().x() - side / 2, box.top() + 18, side, side)
-            art.hand(p, key, icon, self.t + i * .17)
+            if key == "plus":
+                title, note = "Свой жест", "покажи и назначь действие"
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(T["soft"]))
+                p.drawEllipse(icon.center(), side * .34, side * .34)
+                p.setPen(QPen(QColor(T["ac"]), 3, Qt.SolidLine, Qt.RoundCap))
+                reach = side * .14
+                p.drawLine(icon.center() - QPointF(reach, 0), icon.center() + QPointF(reach, 0))
+                p.drawLine(icon.center() - QPointF(0, reach), icon.center() + QPointF(0, reach))
+            elif key == "own":
+                title, note = custom.title(entry[1]["action"], names), "свой жест: держать полсекунды"
+                art.dots(p, icon, entry[1]["dots"])
+            else:
+                title, note = entry[1], entry[2]
+                art.hand(p, key, icon, self.t + i * .17)
             if key in ("wake", "sleep", "shush"):
                 art.ring(p, QPointF(box.right() - 24, box.top() + 24), 9, max(0.0, min(((self.t % 2.6) - .5) / 1.2, 1)), 3,
                          T["soft"])
@@ -603,10 +653,10 @@ class Cards(QWidget):
             text(p, QRectF(box.left() + 14, box.bottom() - 28, box.width() - 28, 18), note, 11, T["mu"], 500,
                  align=LEFT, elide=True)
         p.setOpacity(1)
-        bottom = self.box(len(self.items) - 1).bottom()
+        bottom = self.box(len(entries) - 1).bottom()
         words = ("Пульт жмёт клавиши плеера: окно YouTube должно быть активным. Лайк и дизлайк только на Windows"
                  if self.items is art.MEDIA else
-                 "Свои жесты появятся здесь на следующем этапе: покажешь пару секунд, и Visor запомнит")
+                 "Щёлкни по своей карточке, чтобы сменить действие или удалить жест")
         text(p, QRectF(0, bottom + 14, self.width(), 20), words, 12, T["mu"], 500, elide=True)
 
 
@@ -823,7 +873,7 @@ class VisorPage(FullPage):
         self.settings = Settings(self)
         self.engine.look_screens()
         self.faces = Face(self)
-        self.lesson = None
+        self.lesson = self.teaching = None
         self.study = button("Обучение", "soft", self.teach)
         self.study.setParent(self)
         self.study.setAccessibleName("Пройти обучение")
@@ -867,6 +917,8 @@ class VisorPage(FullPage):
         self.faces.setGeometry(body.adjusted(0, 6, 0, 0))
         if self.lesson is not None:
             self.lesson.setGeometry(self.lesson_box())
+        if self.teaching is not None:
+            self.teaching.setGeometry(self.lesson_box())
 
     def paintEvent(self, _):
         p = painter(self)
@@ -877,6 +929,8 @@ class VisorPage(FullPage):
                  align=LEFT)
 
     def show_tab(self, key):
+        if getattr(self, "teaching", None) is not None:
+            self.teaching.quit()
         for item in (self.go, self.study, self.rows, self.view, self.bar):
             item.setVisible(key == "cam")
         self.cards.setVisible(key == "ges")
@@ -893,6 +947,23 @@ class VisorPage(FullPage):
 
     # --- работа ---
     # --- обучение ---
+    def teach_gesture(self, one=None):
+        """Записать свой жест или сменить ему действие."""
+        if self.teaching is not None or self.lesson is not None:
+            return
+        self.teaching = Teach(self, self.engine, self.gesture_taught, one)
+        self.teaching.setGeometry(self.lesson_box())
+        self.teaching.show()
+        self.teaching.raise_()
+        self.teaching.setFocus()
+
+    def gesture_taught(self):
+        screen, self.teaching = self.teaching, None
+        if screen is not None:
+            screen.hide()
+            screen.deleteLater()
+        self.cards.update()
+
     def lesson_box(self):
         return QRect(0, TOP - 8, self.width(), self.height() - TOP + 8)
 
@@ -929,6 +1000,8 @@ class VisorPage(FullPage):
     def switched(self, on):
         self.go.set_on(on)
         self.view.wake(on)
+        if not on and self.teaching is not None and self.teaching.one is None:
+            self.teaching.quit()        # Esc посреди записи жеста
         if not on and self.lesson is not None and self.lesson.stage == "steps":
             self.taught(False)          # Esc или два кулака посреди урока
         if not on:
@@ -1012,6 +1085,8 @@ class VisorPage(FullPage):
         self.clock.stop()
         if self.lesson is not None and not event.spontaneous():     # ушли со страницы, а не свернули окно
             self.lesson.quit()
+        if self.teaching is not None and not event.spontaneous():
+            self.teaching.quit()
         super().hideEvent(event)
 
     def status(self):

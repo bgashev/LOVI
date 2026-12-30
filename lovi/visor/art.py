@@ -12,6 +12,7 @@ from ..widgets import T
 
 ICONS = Path(__file__).parent / "icons"
 # ключ, название, подсказка
+OWN = ("own", "plus")        # карточки своих жестов и «добавить»
 GESTURES = (("move", "Вести курсор", "указательный палец"), ("click", "Клик", "щипок большим и указательным"),
             ("right", "Правый клик", "большой и средний"), ("drag", "Перетащить", "щипнул и повёл"),
             ("scroll", "Прокрутка", "два пальца вверх-вниз"), ("snipe", "Снайпер", "отведи большой палец"),
@@ -248,6 +249,30 @@ def _turned(points, yaw, pitch):
     x, z = x * np.cos(yaw) + z * np.sin(yaw), -x * np.sin(yaw) + z * np.cos(yaw)
     y, z = y * np.cos(pitch) - z * np.sin(pitch), y * np.sin(pitch) + z * np.cos(pitch)
     return np.stack([x, y, z], -1)
+
+
+def dots(p, box, points):
+    """Свой жест точками: points — 42 числа (x, y в долях кадра), вписываются в квадрат box."""
+    spots = np.array(points, np.float64).reshape(21, 2) * (16, 9)      # доли кадра → пропорции камеры
+    low, high = spots.min(0), spots.max(0)
+    side = max(float((high - low).max()), 1e-6)
+    spots = (spots - (low + high) / 2) / side * box.width() * .9
+    at = [box.center() + QPointF(x, y) for x, y in spots]
+    k = box.width() / 88
+    p.save()
+    colour = QColor(T["mu"])
+    colour.setAlphaF(.55)
+    p.setPen(QPen(colour, 2.2 * k, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    for chain in BONES:
+        for one, two in zip(chain, chain[1:]):
+            p.drawLine(at[one], at[two])
+    p.setPen(Qt.NoPen)
+    for i, spot in enumerate(at):
+        tip = i in (4, 8, 12, 16, 20)
+        p.setBrush(QColor(T["ac"] if tip else T["fg"]))
+        size = (3.6 if tip else 2.4) * k
+        p.drawEllipse(spot, size, size)
+    p.restore()
 
 
 def head(p, box, yaw, pitch, now, mood="", alpha=1.0):

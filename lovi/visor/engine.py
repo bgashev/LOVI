@@ -14,7 +14,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QImage
 
-from . import face, gestures, magnet, mouse, owner, sound, watch, youtube
+from . import custom, face, gestures, magnet, mouse, owner, sound, watch, youtube
 from .mover import Mover
 
 WIDE = 640                 # ширина кадра для сетей
@@ -33,13 +33,16 @@ def settings_of(host):
     kept = dict(kept) if isinstance(kept, dict) else {}
     out = {**gestures.DEFAULTS, "yield": True, "ring": True, "sound": False, "background": False, "camera": "",
            "magnet": True, "taught": False,
-           "owner": [], "onlyme": True, "eyes": True, "lock": False, "blur": False, "pause": False, "screens": False}
+           "owner": [], "onlyme": True, "eyes": True, "lock": False, "blur": False, "pause": False, "screens": False,
+           "custom": []}
     for key, value in out.items():
         got = kept.get(key, value)
         if isinstance(value, bool):
             out[key] = got if isinstance(got, bool) else value
         elif isinstance(value, float):
             out[key] = float(got) if isinstance(got, (int, float)) and 0 <= got <= 1 else value
+        elif key == "custom":
+            out[key] = [dict(one) for one in got if custom.good(one)][:custom.LIMIT] if isinstance(got, list) else []
         elif key == "owner":
             good = isinstance(got, list) and len(got) == owner.SIZE and all(isinstance(v, (int, float)) for v in got)
             out[key] = list(got) if good else []
@@ -98,6 +101,7 @@ class Worker(threading.Thread):
         self.loud, self.listened = sound.Loud(), 0.0
         self.note = ("", 0.0)       # короткая новость про лицо: что и до какого мига
         self.places = {}            # где был курсор на каждом мониторе
+        self.did = ""               # что сделал свой жест
 
     def see(self, picture, found, now):
         """Лица кадра: пять раз в секунду, а пока Visor ждёт кивка, вдвое чаще."""
@@ -193,6 +197,32 @@ class Worker(threading.Thread):
             elif kind in ("yes", "no"):
                 self.note = (kind, now + 1.5)
 
+    def own(self, actions, now):
+        """Свой жест сработал: превращаем его действие в нажатия, остальное делаем сами."""
+        engine, out = self.engine, []
+        for action in actions:
+            if action[0] != "custom":
+                out.append(action)
+                continue
+            what = action[1]
+            self.note = ("did", now + 1.6)
+            self.did = custom.title(what, engine.scenarios())
+            self.mine = now + .5
+            if what.startswith("hot:"):
+                engine.scenario.emit(what[4:])
+            elif what == "mute":
+                engine.toggle_sound()
+            elif what == "lock":
+                engine.mover.halt(engine.brain.let_go())
+                engine.lock()
+            elif what in ("play", "next", "prev"):
+                engine.mover.apply([("media", what)], now)
+            elif what in ("desktop", "app_next", "overview"):
+                engine.mover.apply([("action", what)], now)
+            elif what in ("enter", "space", "esc"):
+                engine.mover.apply([("key", what)], now)
+        return out
+
     def jump(self, side, now):
         """Голова повернулась к другому монитору: курсор туда, где был там в прошлый раз."""
         engine, mover = self.engine, self.engine.mover
@@ -217,6 +247,8 @@ class Worker(threading.Thread):
             return "stranger", ""
         if self.watch.countdown:
             return "leaving", f"Замок через {self.watch.countdown} с"
+        if self.note[0] == "did" and now < self.note[1]:
+            return "did", self.did
         if state in QUIET:
             if now < self.note[1]:
                 return self.note[0], ""
@@ -343,6 +375,7 @@ class Worker(threading.Thread):
                 quiet = engine.toggle_sound()
                 if quiet is not None:
                     self.told = ("muted" if quiet else "loud", now + 1.8)
+            actions = self.own(actions, now)
             for action in actions:
                 if action[0] in ("like", "dislike"):
                     youtube.press_later(action[0])
@@ -361,6 +394,7 @@ class Worker(threading.Thread):
         if stranger:
             hand = found_hand
         engine.seen.emit({"image": image, "points": None if hand is None else hand[0], "state": state,
+                          "world": None if hand is None else hand[1],
                           "face": self.head(), "veil": self.watch.veil, "note": words, **extra,
                           "pose": brain.pose, "progress": brain.progress, "awake": brain.awake,
                           "click": click, "since": brain.since, "long": brain.long, "other": other,
@@ -373,6 +407,7 @@ class Engine(QObject):
     broke = Signal(str)          # не получилось: причина словами
     panicked = Signal()          # Esc или два кулака
     learned = Signal(bool)       # «запомнить меня» закончилось: получилось или нет
+    scenario = Signal(str)       # свой жест зовёт сценарий HotKey: запускать из главного потока
 
     def __init__(self, host=None, mouse_=None, tracker=None):
         super().__init__()
@@ -398,6 +433,7 @@ class Engine(QObject):
         self.broke.connect(lambda _: self.stop())
         self.panicked.connect(self.stop)
         self.seen.connect(self._keep)
+        self.scenario.connect(self._scenario)
 
     # --- настройки ---
     def settings(self):
@@ -419,6 +455,23 @@ class Engine(QObject):
             self.brain.settings[key] = value
         if key == "smooth" and self.mover:
             self.mover.glide.stiff = stiffness(value)
+
+    # --- свои жесты ---
+    def scenarios(self):
+        """[(id, название)] сценариев HotKey: ими можно занять свой жест."""
+        try:
+            from ..hotkey import ready
+            return [(one["id"], one["name"]) for one in ready.load() if one.get("steps")]
+        except Exception:               # настройки HotKey не прочитались: жесты работают и без них
+            return []
+
+    def _scenario(self, ident):
+        try:
+            from ..hotkey import service
+            service.shared(self.host).pressed(ident)
+        except Exception as error:      # сценарий не запустился: Visor продолжает
+            if self.host is not None:
+                self.host.notice(f"Сценарий не запустился: {error}")
 
     # --- лицо ---
     def enroll(self):

@@ -192,6 +192,7 @@ class Brain:
         self.quiet_at = None        # где был кончик пальца, когда начали считать «тсс»
         self.remote = Remote()
         self.zoom, self.rearm = None, False      # расстояние между щипками; ждём, пока разожмут
+        self.made, self.fired = "", ""           # свой жест: какой держат и какой уже сработал
         self.euro.reset()
 
     def let_go(self):
@@ -212,11 +213,33 @@ class Brain:
         self.progress = min((now - self.since) / long, 1.0)
         return self.progress >= 1.0
 
+    def _custom(self, world, near, now):
+        """Свой жест: держать полсекунды; пока рука не сменит позу, второй раз не срабатывает."""
+        from . import custom
+        kept = self.settings.get("custom") or []
+        found = None
+        if kept and not self.held and not self.right and min(near) > PINCH_ON:
+            found = custom.closest(world, kept)
+        if found is None:
+            if self.made:
+                self.since, self.progress, self.made, self.fired = 0.0, 0.0, "", ""
+            return None
+        if found["id"] != self.made:
+            self.made, self.since = found["id"], 0.0
+        self.pose, self.state, self.pinch_frames = "custom", "custom", [0, 0]
+        self.last, self.base = None, None
+        if self._hold(now, .7) and self.fired != found["id"]:
+            self.fired = found["id"]
+            return [("custom", found["action"])]
+        return []
+
     def update(self, hand, now, dt, cursor=(0, 0), lips=False, face=False, aspect=16 / 9, other=None):
         """hand — (points 21×2 в долях кадра, world 21×3) или None. cursor — где мышь сейчас.
         lips — указательный лежит поперёк губ, face — рука у самого лица (и то и то видно вместе с лицом)."""
         dt = min(max(dt, 1 / 120), .1)
         if hand is None:
+            if now - self.seen > LOST:
+                self.made = self.fired = ""
             self.pose, self.pinch_frames = "none", [0, 0]
             self.since, self.progress = 0.0, 0.0
             out = []
@@ -271,6 +294,9 @@ class Brain:
         if self.state == "shush":
             self.since, self.state = 0.0, "move"
         self.shushed = False
+        made = self._custom(world, near, now)
+        if made is not None:
+            return made
         if media:
             return self._media(points, shape, near, liked, now, aspect)
         out = self._zoom(points, near, other, aspect)

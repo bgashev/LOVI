@@ -1,4 +1,5 @@
 """Visor: позы руки, щипки и действия мыши. Настоящую мышь и камеру не трогаем."""
+import math
 import os
 import tempfile
 import unittest
@@ -9,7 +10,7 @@ import numpy as np
 from PIL import Image
 from PySide6.QtWidgets import QApplication
 
-from lovi.visor import art, engine, face, gestures, lesson, magnet, mouse, overlay, owner, tracker, page, watch
+from lovi.visor import art, custom, engine, face, gestures, lesson, magnet, mouse, overlay, owner, tracker, page, watch
 from lovi.visor import engine as eng
 from lovi.visor.mover import Glide
 
@@ -579,3 +580,95 @@ def test_strangers_hands_do_not_drive(monkeypatch):
     assert worker.told_face("rest", now)[0] == "stranger"
     assert worker.know(None, [person()], now) is True
     assert worker.told_face("rest", now)[0] == "me"
+
+
+# --- свои жесты ------------------------------------------------------------------------------
+def horns(turn=0.0, noise=0.0, mirror=False):
+    """«Коза»: подняты указательный и мизинец. turn — поворот вокруг вертикали, радианы."""
+    w = np.zeros((21, 3))
+    bases = {5: -.03, 9: -.008, 13: .014, 17: .035}
+    for base, x in bases.items():
+        for k in range(4):
+            if base in (5, 17):
+                w[base + k] = (x * (1 + k * .08), -.09 - .028 * k, 0)
+            else:
+                w[base + k] = (x, [-.09, -.11, -.085, -.065][k], [0, -.02, -.035, -.02][k])
+    for k, spot in enumerate([(-.025, -.025, 0), (-.04, -.05, -.01), (-.03, -.07, -.025), (-.012, -.08, -.03)]):
+        w[1 + k] = spot
+    if mirror:
+        w[:, 0] *= -1
+        w[:, 2] *= -1
+    c, s = math.cos(turn), math.sin(turn)
+    w = w @ np.array([[c, 0, -s], [0, 1, 0], [s, 0, c]])
+    return w + np.random.default_rng(3).normal(0, noise, w.shape)
+
+
+def learned(world, action="play", ident="a"):
+    record = custom.Record()
+    flat = world[:, :2] * 2 + .5
+    done, now = None, 10.0
+    while done is None and now < 14:
+        done = record.add(world, flat, now)
+        now += .1
+    return {**done, "id": ident, "action": action}
+
+
+def test_a_custom_pose_is_learned_and_known_again():
+    one = learned(horns())
+    assert custom.good(one) and not custom.taken(horns())
+    for other in (horns(noise=.002), horns(turn=.25), horns(mirror=True)):
+        assert custom.closest(other, [one]) is one
+    open_hand = horns()
+    open_hand[9:17] = horns()[5:9].repeat(2, 0).reshape(8, 3) + (.02, 0, 0)
+    assert custom.closest(open_hand, [one]) is None
+    record = custom.Record([one])
+    assert record.add(horns(), horns()[:, :2], 1.0) is None and "Похоже на твой жест" in record.problem
+
+
+def test_custom_pose_fires_once_after_half_a_second_and_not_in_sleep():
+    one = learned(horns(), "enter")
+    brain = gestures.Brain({"custom": [one]}, (0, 0, 1920, 1080))
+    points = horns()[:, :2] * 2 + (.5, .75)
+    hand = (points, horns())
+    now, got = 5.0, []
+    for _ in range(12):
+        got += brain.update(hand, now, .1)
+        now += .1
+    assert got == []                                  # спит: своих жестов нет
+    brain.awake = True
+    for _ in range(20):
+        got += brain.update(hand, now, .1)
+        now += .1
+    assert got == [("custom", "enter")] and brain.state == "custom"
+    brain.update(None, now, .1)
+    brain.update(None, now + 1, .1)
+    for i in range(12):
+        got += brain.update(hand, now + 2 + i * .1, .1)
+    assert len(got) == 2
+
+
+def test_custom_actions_become_keys(monkeypatch):
+    engine = eng.Engine(None, mouse.Record())
+    engine.brain = gestures.Brain(eng.settings_of(None), (0, 0, 1920, 1080))
+    ran, sent = [], []
+    engine.scenario.disconnect(engine._scenario)
+    engine.scenario.connect(ran.append)
+
+    class Mover:
+        def apply(self, actions, now):
+            sent.extend(actions)
+    engine.mover = Mover()
+    worker = eng.Worker(engine)
+    left = worker.own([("custom", "enter"), ("custom", "next"), ("custom", "desktop"), ("custom", "hot:abc"),
+                       ("click", "right")], 1.0)
+    assert left == [("click", "right")]
+    assert sent == [("key", "enter"), ("media", "next"), ("action", "desktop")] and ran == ["abc"]
+    assert worker.told_face("rest", 1.5) == ("did", "Сценарий HotKey")
+
+
+def test_broken_custom_records_are_dropped_from_settings():
+    good = learned(horns())
+
+    class Host:
+        settings = {"visor": {"custom": [good, {"id": "b"}, 7, {**good, "shape": [1, 2]}]}}
+    assert eng.settings_of(Host())["custom"] == [good]

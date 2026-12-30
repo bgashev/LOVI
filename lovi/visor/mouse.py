@@ -53,6 +53,8 @@ class Base:
                 self.hands.action("zoom_in" if action[1] > 0 else "zoom_out")
         elif kind == "key":
             self.hands.key(action[1])
+        elif kind == "action":
+            self.hands.action(action[1])
         elif kind == "media":
             self.hands.media(action[1])
 
