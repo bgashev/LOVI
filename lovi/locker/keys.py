@@ -20,7 +20,7 @@ from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 from .vault import Refused, b64, public_bytes, unb64
 
 LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"   # без 0, O, 1, I: код переписывают на бумагу
-PIN_LENGTH = (4, 12)
+PIN_LENGTH = (4, 8)             # как у замка LOVI: клавиши общие
 FREE_TRIES, FIRST_WAIT, LONG_WAIT = 5, 30, 900
 
 
@@ -139,16 +139,21 @@ class Keys:
 
     def create(self, pin):
         """Новый сейф. Возвращает (код восстановления, закрытый ключ)."""
+        code, private, data = self.make(pin)
+        self.write(data)
+        return code, private
+
+    def make(self, pin):
+        """Ключи для нового сейфа, ещё не записанные: сначала человек должен увидеть и сохранить код."""
         if self.ready:
             raise Refused("Сейф уже создан")
         if not good_pin(pin):
-            raise Refused("PIN — от 4 до 12 цифр")
+            raise Refused("PIN — от 4 до 8 цифр")
         private, code, salt = X25519PrivateKey.generate(), new_code(), os.urandom(16)
         data = {"v": 1, "pub": b64(public_bytes(private)),
                 "code": {"salt": b64(salt), "blob": b64(_seal(_code_key(code, salt), _raw(private)))}}
         self._put_pin(data, private, pin)
-        self.write(data)
-        return code, private
+        return code, private, data
 
     def _put_pin(self, data, private, pin):
         salt = os.urandom(16)
@@ -195,7 +200,7 @@ class Keys:
         data = self._need()
         private = open_code(data["code"], code)
         if not good_pin(pin):
-            raise Refused("PIN — от 4 до 12 цифр")
+            raise Refused("PIN — от 4 до 8 цифр")
         self._put_pin(data, private, pin)
         self.write(data)
         return private
@@ -203,7 +208,7 @@ class Keys:
     def change_pin(self, old, new):
         private = self.open_pin(old)
         if not good_pin(new):
-            raise Refused("PIN — от 4 до 12 цифр")
+            raise Refused("PIN — от 4 до 8 цифр")
         data = self._need()
         self._put_pin(data, private, new)
         self.write(data)
@@ -214,10 +219,16 @@ class Keys:
     def face(self):
         return bool((self.read() or {}).get("face"))
 
-    def set_face(self, private):
+    def set_face(self, private, token=None):
+        """token — пропуск для службы замка на программы: она лицо не видит, ей нужен свой секрет."""
         data = self._need()
         data["face"] = b64(protect(_raw(private))) if private else None
+        data["token"] = b64(protect(token.encode())) if private and token else None
         self.write(data)
+
+    def face_token(self):
+        blob = (self.read() or {}).get("token")
+        return unprotect(unb64(blob)).decode() if blob else None
 
     def open_face(self):
         """Звать только после того, как камера узнала хозяина."""

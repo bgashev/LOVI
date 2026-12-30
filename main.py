@@ -122,6 +122,13 @@ if __name__ == "__main__":
         from lovi import background
         background.spawn(True)
         sys.exit(0)
+    if len(sys.argv) > 1 and sys.argv[1] == "--locker-keeper":   # сторож Locker: запирает открытое обратно
+        from lovi.locker import keeper
+        sys.exit(keeper.main())
+    if len(sys.argv) > 2 and sys.argv[1] in ("--locker-gate", "--locker-open"):   # окно PIN: запертая программа или файл
+        attach_streams()
+        from lovi.locker import gate
+        sys.exit(gate.main(sys.argv[1:]))
     if len(sys.argv) > 1 and sys.argv[1] == "--light":             # LOVI закрыта, остались Dock, виджеты, персонаж
         attach_streams()
         from lovi import scale, store

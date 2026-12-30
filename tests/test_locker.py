@@ -210,3 +210,28 @@ def test_unsafe_names(tmp_path):
     for rel in ("..", "a/../b", "/etc/passwd", "a//b", "a\\b"):
         with pytest.raises(Refused):
             vault.safe_join(str(tmp_path), rel)
+
+
+def test_keeper_relocks_when_lovi_is_gone(box, monkeypatch):
+    from lovi.locker import keeper
+    said = []
+    monkeypatch.setattr(keeper, "notify", said.append)
+    folder = str(box.work / "Фото")
+    ident, _ = box.lock(folder)
+    box.open(ident, box.private)
+    with store.guard_file(os.path.join(box.folder, "alive"), wait=False):
+        assert keeper.step(box, set()) and os.path.exists(folder)      # LOVI жива, время не вышло
+    assert not keeper.step(box, set()) and not os.path.exists(folder)   # LOVI убили
+    box.open(ident, box.private, minutes=0)
+    with store.guard_file(os.path.join(box.folder, "alive"), wait=False):
+        assert not keeper.step(box, set()) and not os.path.exists(folder)   # вышло время
+    assert not said
+
+
+def test_nothing_is_written_until_the_code_is_seen(tmp_path, monkeypatch):
+    monkeypatch.setattr(keymod, "protect", lambda d: d)
+    safe = keymod.Keys(str(tmp_path))
+    code, _private, data = safe.make("2580")
+    assert not safe.ready and len(code.replace("-", "")) == 24
+    safe.write(data)
+    assert safe.open_pin("2580")
