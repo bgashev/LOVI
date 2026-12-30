@@ -93,6 +93,7 @@ class Worker(threading.Thread):
         self.count = 0
         self.last = 0.0
         self.faces, self.mouth, self.looked = None, None, 0.0
+        self.mouthed = 0.0          # когда лицо видели в последний раз
         self.mesh = None
         self.level, self.levelled = None, 0.0      # как голова стоит обычно: камера не всегда напротив
         self.told = ("", 0.0)       # после «тсс» чёлка недолго говорит, что стало со звуком
@@ -121,7 +122,12 @@ class Worker(threading.Thread):
             if self.faces is None:
                 self.faces = face.Faces()
             self.seen_faces, self.looked = self.faces.every(picture), now
-            self.mouth = face.mouth(self.seen_faces)
+            mouth = face.mouth(self.seen_faces)
+            # рука закрыла лицо, и поиск его потерял: помним, где оно было, иначе чешущая глаз рука станет жестом
+            if mouth is not None:
+                self.mouth, self.mouthed = mouth, now
+            elif now - self.mouthed > 2.0:
+                self.mouth = None
         return self.seen_faces
 
     def skin(self, picture, faces):

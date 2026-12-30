@@ -105,4 +105,4 @@ def touching(points, face):
     if not inside.any():
         return False
     size = max(np.linalg.norm(points[9] - points[0]), 1.15 * np.linalg.norm(points[17] - points[5]))
-    return bool(size < .56 * height)
+    return bool(size < .64 * height)

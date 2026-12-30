@@ -1008,3 +1008,57 @@ def test_notch_head_follows_nods_and_tilts():
     yaw, pitch, roll = facemesh.pose(turned("nod", .3))
     assert abs(pitch - .3) < .01 and abs(yaw) < .01
     assert abs(facemesh.pose(turned("tilt", .25))[2] - .25) < .01
+
+
+def quiet_notch():
+    from lovi.visor import notch
+
+    class Engine:
+        def settings(self):
+            return {"mode": "pad"}
+    return notch.Notch(Engine(), lambda: None)
+
+
+def frame(state, points=None, other=None, head=(0.0, 0.0, 0.0)):
+    return {"state": state, "points": points, "other": other, "face": head, "right": .9, "pose": "none", "progress": 0.0,
+            "awake": True, "since": 0.0, "long": 1.0, "note": ""}
+
+
+def test_notch_stays_calm_while_a_hand_fiddles_with_the_face():
+    one, now = quiet_notch(), 10.0
+    one.show_state("move", now)
+    one.text_in = 1.0
+    seen = []
+    for i in range(20):                       # чешет глаз: камера то видит руку (и вторую), то нет
+        now += .07
+        points = hand()[0] if i % 3 else None
+        other = hand(at=(.2, .5))[0] if i % 5 == 1 else None
+        one.take(frame("face" if i % 4 else "rest", points, other, head=(.9, .9, .5) if i else (0.0, 0.0, 0.0)), now)
+        seen.append((one.goal is not None, one.goal2 is not None, one.state))
+    assert not any(second for _, second, _ in seen)                 # вторая рука так и не выскочила
+    shown = [has for has, _, _ in seen]
+    assert sum(a != b for a, b in zip(shown, shown[1:])) <= 2       # рука не мигает
+    assert len({state for _, _, state in seen}) <= 2
+
+
+def test_notch_shows_a_real_hand_and_keeps_it_through_a_blink():
+    one, now = quiet_notch(), 10.0
+    for i in range(8):
+        now += .07
+        one.take(frame("move", hand()[0]), now)
+    assert one.goal is not None and one.side == 1.0
+    now += .5
+    one.take(frame("lost"), now)
+    assert one.goal is not None                                     # пропала на миг: стоит на месте
+    now += .6
+    one.take(frame("lost"), now)
+    assert one.goal is None
+
+
+def test_hand_at_the_face_stays_ignored_for_a_moment():
+    brain = awake_brain()
+    brain.update(hand(), 10.0, .07, face=True)
+    assert brain.state == "face"
+    for i in range(5):                                              # на кадр-другой «отошла»: всё ещё у лица
+        assert brain.update(hand(pinch=8), 10.07 + i * .07, .07) == []
+    assert brain.state == "face"

@@ -244,6 +244,7 @@ class Brain:
         self.other_since = 0.0      # когда щипнула вторая рука
         self.recent, self.scrolled = [], -1e9      # путь ладони за миг и когда в последний раз листали
         self.shapes = []            # «Пульт»: годилась ли поза для взмаха в последние мгновения
+        self.faced_till = 0.0       # до этого мига рука считается у лица, даже если на кадр отошла
         self.made, self.fired = "", ""           # свой жест: какой держат и какой уже сработал
         self.euro.reset()
 
@@ -283,7 +284,7 @@ class Brain:
         self.right, self.pinch_frames, self.mark, self.wait_open = False, [0, 0], None, False
         self.since, self.progress, self.made, self.fired, self.pose = 0.0, 0.0, "", "", "none"
         self.zoom, self.other_since = None, 0.0
-        self.recent, self.shapes = [], []
+        self.recent, self.shapes, self.faced_till = [], [], 0.0
         self.euro.reset()
         remote = self.remote
         remote.knob, remote.frames, remote.what, remote.done = None, 0, "", False
@@ -360,11 +361,14 @@ class Brain:
         going = (self.awake and self.state in DRIVING and now - self.stirred < SETTLED
                  and (shape in ("point", "snipe", "two") or self.held or shape == "other" and straight(world, FINGERS[0])))
         # случайные движения: рука у лица, лежит боком или вниз — это не команда
-        if not going and not (lips and self.awake) and (face or not self.held and not liked and not upright(points, aspect)):
+        near_face = face or now < self.faced_till
+        if not going and not (lips and self.awake) and (near_face or not self.held and not liked and not upright(points, aspect)):
+            if face and self.awake:
+                self.faced_till = now + .5
             self.since, self.progress, self.pinch_frames = 0.0, 0.0, [0, 0]
             self.last, self.base, self.right = None, None, False
             self.pose = "none"
-            self.state = "sleep" if not self.awake else "face" if face else "rest"
+            self.state = "sleep" if not self.awake else "face" if near_face else "rest"
             if self.held and near[0] > PINCH_OFF:          # тащил и разжал уже у лица: отпускаем
                 self.held, self.still = False, None
                 return [("up", "left")]

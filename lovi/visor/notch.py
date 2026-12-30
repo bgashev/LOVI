@@ -19,6 +19,12 @@ LEFT = Qt.AlignLeft | Qt.AlignVCenter
 EAR, ROUND = 18, 24       # вогнутые «ушки» у кромки экрана и нижние углы
 CURVE = .552              # управляющие точки, чтобы угол был круглым, а не заострённым
 CALM = .3                 # «жду руку» должно продержаться столько: чёлка не дёргается на каждый промах камеры
+QUIET_AFTER = {"lost": CALM, "rest": CALM, "face": .9}      # тихие состояния показываем, только если они не мимолётные
+# чтобы чёлка не мельтешила: рука появляется после HAND_IN и держится ещё HAND_KEEP после пропажи,
+# вторая рука так же, но строже; пропавший на миг поворот головы помним HEAD_KEEP
+HAND_IN, HAND_KEEP = .2, .9
+TWO_IN, TWO_KEEP = .6, .8
+HEAD_KEEP = 1.0
 FLASH = .98              # сколько секунд длится вспышка жеста вместе с возвратом точек
 SHOWN, GONE = .55, .72   # рисунок виден, потом тает; точки возвращаются только после него
 # состояние: заголовок, пояснение
@@ -106,6 +112,8 @@ class Notch(QWidget):
         self.flash, self.flashed = "", 0.0
         self.extra = ""             # пояснение, которое меняется на ходу: отсчёт, сколько снимков
         self.head_goal, self.head_at, self.head_speed, self.head_alpha = None, np.zeros(3), np.zeros(3), 0.0
+        self.hand_since, self.hand_seen = None, -1e9      # с какого мига рука в кадре и когда видели в последний раз
+        self.two_since, self.two_seen, self.head_seen = None, -1e9, -1e9
         self.text_in = 1.0
         self.ticked = time.monotonic()
 
@@ -134,32 +142,60 @@ class Notch(QWidget):
         centre = (low + high) / 2
         return (p - centre) / side + .5
 
-    def take(self, shot):
+    def take(self, shot, now=None):
+        """Что пришло с кадра. Камера то видит руку, то нет, а чёлка должна стоять спокойно: один вид
+        за раз, появление и уход с задержкой."""
+        now = time.monotonic() if now is None else now
         state = shot["state"] if shot["state"] in WORDS else "move"
-        image, points = shot.get("image"), shot.get("points")
+        image = shot.get("image")
         aspect = image.width() / image.height() if image is not None and image.height() else 4 / 3
-        self.goal = None if points is None else self.fit(points, aspect)
-        other = shot.get("other")
-        self.goal2 = None if points is None or other is None else self.fit(other, aspect)
-        if points is not None and shot.get("right") is not None:
-            self.side = float(shot["right"])
-            if self.goal2 is not None:            # две руки: каждая на своей стороне кадра
-                self.side = float(np.mean(points[:, 0]) > np.mean(other[:, 0]))
+        # рука у самого лица (чешет глаз, поправляет волосы) — это не жест, и рисовать её незачем
+        points = None if state == "face" else shot.get("points")
+        other = None if points is None else shot.get("other")
+        if points is not None:
+            if now - self.hand_seen > .3:
+                self.hand_since = now
+            self.hand_seen = now
+            if self.goal is not None or now - self.hand_since >= HAND_IN:
+                self.goal = self.fit(points, aspect)
+                if shot.get("right") is not None and self.goal2 is None:
+                    right = float(shot["right"])
+                    if right > .65 or right < .35:          # «не понять, какая» сторону не меняет
+                        self.side = float(right > .5)
+        elif now - self.hand_seen > HAND_KEEP:
+            self.goal = None
+        if other is not None:
+            if now - self.two_seen > .3:
+                self.two_since = now
+            self.two_seen = now
+            if self.goal is not None and (self.goal2 is not None or now - self.two_since >= TWO_IN):
+                self.goal2 = self.fit(other, aspect)
+                self.side = float(np.mean(points[:, 0]) > np.mean(other[:, 0]))     # каждая на своей стороне кадра
+        elif now - self.two_seen > TWO_KEEP:
+            self.goal2 = None
+        if self.goal is None:
+            self.goal2 = None
         self.gauge.feed(shot)
         head = shot.get("face")
-        self.head_goal = None if head is None else np.clip(np.array(head, np.float64), -1.0, 1.0)
+        if head is not None and (state != "face" or self.head_goal is None):
+            # пока рука закрывает лицо, поворот по нему врёт: держим прежний
+            self.head_goal, self.head_seen = np.clip(np.array(head, np.float64), -1.0, 1.0), now
+        elif head is not None:
+            self.head_seen = now
+        elif now - self.head_seen > HEAD_KEEP:
+            self.head_goal = None
         self.extra = shot.get("note") or ""
-        self.show_state(state)
+        self.show_state(state, now)
 
     def show_state(self, state, now=None):
         now = time.monotonic() if now is None else now
         if state == self.state:
             self.asked = ""
             return
-        if state in ("lost", "rest") and self.state not in ("sleep", "off"):
+        if state in QUIET_AFTER and self.state not in ("sleep", "off"):
             if state != self.asked:
                 self.asked, self.asked_at = state, now
-            if now - self.asked_at < CALM:
+            if now - self.asked_at < QUIET_AFTER[state]:
                 return
         self.asked = ""
         if self.text_in > .5:
