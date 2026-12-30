@@ -270,24 +270,34 @@ def _turned(points, yaw, pitch):
     return np.stack([x, y, z], -1)
 
 
+def both(one):
+    """84 числа: точки обеих рук своего жеста, расставленные так, как их показывали."""
+    first = np.array(one["dots"], np.float64).reshape(21, 2)
+    second = np.array(one["other"]["dots"], np.float64).reshape(21, 2)
+    return [*first.reshape(-1), *second.reshape(-1)]
+
+
 def dots(p, box, points):
-    """Свой жест точками: points — 42 числа (x, y в долях кадра), вписываются в квадрат box."""
-    spots = np.array(points, np.float64).reshape(21, 2) * (16, 9)      # доли кадра → пропорции камеры
+    """Свой жест точками: 42 числа на руку (x, y в долях кадра), вписываются в прямоугольник box."""
+    spots = np.array(points, np.float64).reshape(-1, 2) * (16, 9)      # доли кадра → пропорции камеры
     low, high = spots.min(0), spots.max(0)
-    side = max(float((high - low).max()), 1e-6)
-    spots = (spots - (low + high) / 2) / side * box.width() * .9
-    at = [box.center() + QPointF(x, y) for x, y in spots]
-    k = box.width() / 88
+    wide, high_ = np.maximum(high - low, 1e-6)
+    scale = min(box.width() / float(wide), box.height() / float(high_)) * .9
+    spots = (spots - (low + high) / 2) * scale
+    at = [box.center() + QPointF(float(x), float(y)) for x, y in spots]
+    hands = len(at) // 21
+    k = min(box.width(), box.height()) / 88 * (.8 if hands > 1 else 1.0)
     p.save()
     colour = QColor(T["mu"])
     colour.setAlphaF(.55)
     p.setPen(QPen(colour, 2.2 * k, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-    for chain in BONES:
-        for one, two in zip(chain, chain[1:]):
-            p.drawLine(at[one], at[two])
+    for hand_ in range(hands):
+        for chain in BONES:
+            for one, two in zip(chain, chain[1:]):
+                p.drawLine(at[hand_ * 21 + one], at[hand_ * 21 + two])
     p.setPen(Qt.NoPen)
     for i, spot in enumerate(at):
-        tip = i in (4, 8, 12, 16, 20)
+        tip = i % 21 in (4, 8, 12, 16, 20)
         p.setBrush(QColor(T["ac"] if tip else T["fg"]))
         size = (3.6 if tip else 2.4) * k
         p.drawEllipse(spot, size, size)

@@ -91,6 +91,13 @@ class Overlay(QObject):
         self.gone.timeout.connect(self.notch.hide)
         engine.changed.connect(self.switch)
         engine.seen.connect(self.take)
+        engine.capture.connect(self.blink)
+
+    def blink(self, _what):
+        """Снимок экрана: чёлка и кольцо на миг уходят, чтобы не попасть в картинку."""
+        self.notch.hide()
+        self.ring.hide()
+        QTimer.singleShot(800, self, lambda: self.engine.on and self.notch.show())
 
     def switch(self, on):
         if on:
