@@ -105,7 +105,8 @@ class Screen(unittest.TestCase):
         self.shot("4-confirm")
         self.assertTrue(os.path.isdir(self.work))       # без «Запереть» не трогаем
         self.click("Запереть")
-        self.assertTrue(wait(lambda: not os.path.exists(self.work) and not self.page.working))
+        self.assertTrue(wait(lambda: not os.path.exists(self.work) and not self.page.working),
+                        (self.page.message, self.page.working, self.page.vault.items()))
         self.assertTrue(os.path.isfile(self.work + ".lovilock"))
         (ident,) = self.page.vault.items()
         self.shot("5-locked")

@@ -10,7 +10,6 @@
 Перед любым удалением состояние сначала записывается на диск, и удаляется только то, что совпадает
 с описью зашифрованного."""
 import contextlib
-import json
 import os
 import sys
 import time
@@ -18,7 +17,7 @@ import uuid
 
 from .. import store as app_store
 from . import vault
-from .keys import Keys, write_json
+from .keys import Keys, read_json, write_json
 from .vault import EXT, PART, Refused
 
 OPEN_MINUTES = 10
@@ -112,8 +111,7 @@ class Vault:
     # --- список ---
     def items(self):
         try:
-            with open(self.path, encoding="utf-8") as src:
-                return json.load(src)
+            return read_json(self.path)
         except FileNotFoundError:
             return {}
         except (OSError, ValueError):

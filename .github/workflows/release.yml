@@ -114,13 +114,13 @@ jobs:
       # замок на программы на настоящей Windows: пробная программа, убитая служба, снятие по коду
       - name: Locker check
         shell: pwsh
-        timeout-minutes: 5
+        timeout-minutes: 8
         run: |
-          python tests/ci_locker.py dist/LOVI
-          if ($LASTEXITCODE) { exit 1 }
           $env:LOVI_SHOTS = "$PWD\locker-shots"; $env:QT_QPA_PLATFORM = "offscreen"
           python tests/test_locker_ui.py
-          if ($LASTEXITCODE) { exit 1 }
+          $screen = $LASTEXITCODE
+          python tests/ci_locker.py dist/LOVI
+          if ($LASTEXITCODE -or $screen) { exit 1 }
 
       # только на ветке замка: лишний файл сборки не дал бы main взять проверенную
       - uses: actions/upload-artifact@v4

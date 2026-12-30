@@ -124,8 +124,7 @@ class Keys:
 
     def read(self):
         try:
-            with open(self.path, encoding="utf-8") as src:
-                return json.load(src)
+            return read_json(self.path)
         except FileNotFoundError:
             return None
         except (OSError, ValueError):
@@ -253,6 +252,18 @@ def open_code(blob, code):
             _open(_code_key(code, unb64(blob["salt"])), unb64(blob["blob"])))
     except (InvalidTag, KeyError, ValueError, TypeError):
         raise Refused("Код восстановления не подошёл") from None
+
+
+def read_json(path):
+    """Прочитать. Windows не даёт открыть файл в тот миг, когда его заменяют: тогда чуть подождать."""
+    for attempt in range(40):
+        try:
+            with open(path, encoding="utf-8") as src:
+                return json.load(src)
+        except PermissionError:
+            if attempt == 39:
+                raise
+            time.sleep(.05)
 
 
 def write_json(path, data):

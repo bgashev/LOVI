@@ -24,6 +24,25 @@ static class P { static void Main(string[] a) {
 File.WriteAllText(Path.Combine(Path.GetDirectoryName(System.Reflection.Assembly.GetExecutingAssembly().Location), "gate.txt"), string.Join("\\n", a)); } }'''
 
 
+def investigate(probe, run):
+    import winreg
+    base = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\probe.exe"
+    subprocess.run(["reg", "query", "HKLM\\" + base, "/s"], check=False)
+    print("запускаю:", probe, flush=True)
+    stop = str(Path(os.environ["WINDIR"]) / "System32" / "where.exe")       # «отладчик»: программа не выполнится
+    for label, path in (("полный путь", str(probe)), ("NT-путь", "\\??\\" + str(probe)),
+                        ("прежний", None), ("без фильтра", "")):
+        with winreg.CreateKeyEx(winreg.HKEY_LOCAL_MACHINE, base, 0, winreg.KEY_ALL_ACCESS | winreg.KEY_WOW64_64KEY) as key:
+            if path == "":
+                winreg.SetValueEx(key, "Debugger", 0, winreg.REG_SZ, stop)
+            elif path:
+                winreg.SetValueEx(key, "UseFilter", 0, winreg.REG_DWORD, 1)
+                with winreg.CreateKeyEx(key, "probe-test", 0, winreg.KEY_ALL_ACCESS) as one:
+                    winreg.SetValueEx(one, "FilterFullPath", 0, winreg.REG_SZ, path)
+                    winreg.SetValueEx(one, "Debugger", 0, winreg.REG_SZ, stop)
+        print(label, "-> запустилась" if run(probe, "look").exists() else "-> остановлена", flush=True)
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8")      # на сборке консоль не понимает русские буквы
     assert sys.platform == "win32" and os.environ.get("CI"), "только для сборки"
@@ -82,7 +101,9 @@ def main():
     ident = guard.ask("add", pin="4321", path=str(probe))["id"]
     step("замок поставлен, чужой PIN и системную программу не принял")
 
-    assert not run(probe, "one").exists()
+    if run(probe, "one").exists():          # не заперлось: показать, что в реестре, и какая запись сработала бы
+        investigate(probe, run)
+        raise AssertionError("замок не остановил запуск")
     words = seen_gate()
     assert words and words[0] == "--locker-gate" and words[1] == ident, words
     assert str(work / "one") in base64.b64decode(words[2]).decode()

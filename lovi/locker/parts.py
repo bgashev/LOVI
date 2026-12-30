@@ -3,7 +3,7 @@ import math
 import threading
 import time
 
-from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 from shiboken6 import isValid
@@ -105,6 +105,9 @@ class Lock(QWidget):
         padlock(p, QRectF((side - inner) / 2, (side - inner) / 2, inner, inner), self.at, T[self.tone], T["card"])
 
 
+_running = set()        # дела держим, пока итог не дошёл: иначе объект исчезнет вместе с ним
+
+
 class Task(QObject):
     """Долгое дело в фоне: ход и итог приходят в поток окна, если хозяин ещё жив."""
     progress = Signal(float)
@@ -112,13 +115,24 @@ class Task(QObject):
 
     def __init__(self, owner, work, done, progress=None):
         super().__init__()
-        self.owner = owner
-        self.done.connect(lambda value, why: isValid(owner) and done(value, why), Qt.QueuedConnection)
-        if progress:
-            self.progress.connect(lambda x: isValid(owner) and progress(x), Qt.QueuedConnection)
+        self.owner, self.finished, self.moved = owner, done, progress
+        _running.add(self)
+        self.done.connect(self._deliver, Qt.QueuedConnection)
+        self.progress.connect(self._step, Qt.QueuedConnection)
         self.thread = threading.Thread(target=self._body, args=(work,), daemon=False)
         self._shown = 0.0
         self.thread.start()
+
+    @Slot(object, str)
+    def _deliver(self, value, why):
+        _running.discard(self)
+        if isValid(self.owner):
+            self.finished(value, why)
+
+    @Slot(float)
+    def _step(self, share):
+        if self.moved and isValid(self.owner):
+            self.moved(share)
 
     def report(self, share):
         if share - self._shown >= .005 or share >= 1:

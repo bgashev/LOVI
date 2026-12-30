@@ -170,17 +170,30 @@ namespace Lovi
         // --- запись в Image File Execution Options ---
         static string Leaf(Rule rule) { return System.IO.Path.GetFileName(rule.Path); }
 
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        static extern int GetShortPathName(string path, StringBuilder made, int size);
+
         static void Block(Rule rule)
         {
             using (var hive = Names.Machine())
             using (var key = hive.CreateSubKey(Names.Ifeo + "\\" + Leaf(rule)))
             {
                 key.SetValue("UseFilter", 1, RegistryValueKind.DWord);
-                using (var mine = key.CreateSubKey(Names.Mine + rule.Id))
-                {
-                    mine.SetValue("FilterFullPath", rule.Path);
-                    mine.SetValue("Debugger", "\"" + Names.Exe + "\" gate " + rule.Id);
-                }
+                Filter(key, Names.Mine + rule.Id, rule.Path, rule.Id);
+                // ту же программу можно позвать коротким путём вроде C:\PROGRA~1\…: его тоже закрываем
+                var made = new StringBuilder(32768);
+                if (GetShortPathName(rule.Path, made, made.Capacity) > 0
+                    && !string.Equals(made.ToString(), rule.Path, StringComparison.OrdinalIgnoreCase))
+                    Filter(key, Names.Mine + rule.Id + "_short", made.ToString(), rule.Id);
+            }
+        }
+
+        static void Filter(RegistryKey key, string name, string path, string id)
+        {
+            using (var mine = key.CreateSubKey(name))
+            {
+                mine.SetValue("FilterFullPath", path);
+                mine.SetValue("Debugger", "\"" + Names.Exe + "\" gate " + id);
             }
         }
 
@@ -194,6 +207,7 @@ namespace Lovi
                 {
                     if (key == null) return;
                     key.DeleteSubKeyTree(Names.Mine + rule.Id, false);
+                    key.DeleteSubKeyTree(Names.Mine + rule.Id + "_short", false);
                     if (key.SubKeyCount == 0) key.DeleteValue("UseFilter", false);
                     empty = key.SubKeyCount == 0 && key.ValueCount == 0;
                 }
