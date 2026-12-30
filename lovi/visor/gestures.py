@@ -91,6 +91,70 @@ DEFAULTS = {"mode": "pad", "smooth": .55, "speed": .45, "freeze": True, "snipe":
             "zone": [.29, .42, .71, .82]}
 
 
+def thumb(world):
+    """"up" или "down", если остальные пальцы сжаты, а большой смотрит вверх или вниз; иначе ""."""
+    if any(straight(world, finger) for finger in FINGERS):
+        return ""
+    palm = span(world[0], world[9])
+    tip = world[4] - world[2]
+    if span(world[4], world[5]) < .6 * palm or abs(float(tip[1])) < 1.4 * abs(float(tip[0])):
+        return ""
+    return "up" if tip[1] < 0 else "down"
+
+
+class Remote:
+    """Режим «Пульт»: плеер и YouTube. Ладонь — пауза, палец вверх или вниз — оценка, взмах — перемотка
+    или следующее видео, щипок с поворотом кисти — громкость."""
+    HELD = .6                # сколько держать ладонь или палец
+    SWIPE, SPAN = .17, .3    # взмах: такой путь (в долях высоты кадра) за столько секунд
+    CALM, TURN = .75, 8.0    # пауза после взмаха; градусов поворота на шаг громкости
+
+    def __init__(self):
+        self.path, self.quiet, self.back = [], 0.0, ("", 0.0)
+        self.since, self.what, self.done = 0.0, "", False
+        self.knob, self.turned, self.frames = None, 0.0, 0
+
+    def hold(self, what, now):
+        """Держат одно и то же: True один раз, когда продержали достаточно."""
+        if what != self.what:
+            self.what, self.since, self.done = what, now if what else 0.0, False
+        if not what or self.done or now - self.since < self.HELD:
+            return False
+        self.done = True
+        return True
+
+    def swipe(self, spot, now):
+        """"left", "right", "up", "down" или ""."""
+        self.path = [(t, p) for t, p in self.path if now - t <= self.SPAN] + [(now, spot)]
+        if now < self.quiet:
+            return ""
+        d = spot - self.path[0][1]
+        dx, dy = float(d[0]), float(d[1])
+        if max(abs(dx), abs(dy)) < self.SWIPE or max(abs(dx), abs(dy)) < 1.7 * min(abs(dx), abs(dy)):
+            return ""
+        way = ("right" if dx > 0 else "left") if abs(dx) > abs(dy) else ("down" if dy > 0 else "up")
+        self.path, self.quiet = [], now + self.CALM
+        opposite = {"left": "right", "right": "left", "up": "down", "down": "up"}
+        if way == opposite.get(self.back[0]) and now < self.back[1]:
+            return ""            # рука возвращается на место: это не новый взмах
+        self.back = (way, now + 1.3)
+        return way
+
+    def volume(self, angle):
+        """Шаги громкости за поворот: плюс по часовой."""
+        if self.knob is None:
+            self.knob, self.turned = angle, 0.0
+            return 0
+        self.turned += (angle - self.knob + 180) % 360 - 180
+        self.knob = angle
+        steps = int(self.turned / self.TURN)
+        self.turned -= steps * self.TURN
+        return steps
+
+
+SEEK = {"left": ("key", "left"), "right": ("key", "right"), "up": ("key", "down"), "down": ("key", "up")}
+
+
 def upright(points, aspect=16 / 9):
     """Кисть смотрит вверх, а не лежит боком или вниз, как на животе или коленях. Если рука направлена
     в камеру, наклона не видно: считаем, что всё в порядке."""
@@ -120,12 +184,14 @@ class Brain:
         self.last = None            # прошлая точка руки для режима «тачпад»
         self.base = None            # начало прокрутки или снайпера
         self.pose, self.state = "none", "sleep"
-        self.since = 0.0            # с какого мига держится ладонь или кулак
+        self.since, self.long = 0.0, HOLD      # с какого мига держится ладонь или кулак и сколько нужно
         self.progress = 0.0         # 0..1 кольцо удержания
         self.seen = 0.0
         self.wait_open = False      # после кулака ладонь должна сначала убраться
         self.shushed = False        # «тсс» уже сработал, ждём, пока палец уйдёт от губ
         self.quiet_at = None        # где был кончик пальца, когда начали считать «тсс»
+        self.remote = Remote()
+        self.zoom, self.rearm = None, False      # расстояние между щипками; ждём, пока разожмут
         self.euro.reset()
 
     def let_go(self):
@@ -142,10 +208,11 @@ class Brain:
     def _hold(self, now, long=HOLD):
         if not self.since:
             self.since = now
+        self.long = long
         self.progress = min((now - self.since) / long, 1.0)
         return self.progress >= 1.0
 
-    def update(self, hand, now, dt, cursor=(0, 0), lips=False, face=False, aspect=16 / 9):
+    def update(self, hand, now, dt, cursor=(0, 0), lips=False, face=False, aspect=16 / 9, other=None):
         """hand — (points 21×2 в долях кадра, world 21×3) или None. cursor — где мышь сейчас.
         lips — указательный лежит поперёк губ, face — рука у самого лица (и то и то видно вместе с лицом)."""
         dt = min(max(dt, 1 / 120), .1)
@@ -167,8 +234,10 @@ class Brain:
             return self.let_go()
         shape = pose(world)
         near = pinches(world)
+        media = self.settings["mode"] == "media"
+        liked = thumb(world) if media else ""           # палец вверх держат кистью набок: это не «лежит»
         # случайные движения: рука у лица, лежит боком или вниз — это не команда
-        if not (lips and self.awake) and (face or not self.held and not upright(points, aspect)):
+        if not (lips and self.awake) and (face or not self.held and not liked and not upright(points, aspect)):
             self.since, self.progress, self.pinch_frames = 0.0, 0.0, [0, 0]
             self.last, self.base, self.right = None, None, False
             self.pose = "none"
@@ -202,6 +271,12 @@ class Brain:
         if self.state == "shush":
             self.since, self.state = 0.0, "move"
         self.shushed = False
+        if media:
+            return self._media(points, shape, near, liked, now, aspect)
+        out = self._zoom(points, near, other, aspect)
+        if out is not None:
+            return out
+        out = []
         # щипки: двумя кадрами подряд, отпускание с запасом
         first = 0 if near[0] <= near[1] else 1
         for i in (0, 1):
@@ -258,6 +333,70 @@ class Brain:
             self.last, self.base = None, None
             self.state = "right" if shape == "rpinch" else "rest"
         return out
+
+    def _zoom(self, points, near, other, aspect):
+        """Обе руки щипнули: развёл — крупнее, свёл — мельче. None — щипков на двух руках нет."""
+        second = None if other is None else pinches(other[1])[0]
+        if self.zoom is None:
+            if second is None or second >= PINCH_ON or near[0] >= PINCH_ON:
+                if self.rearm and near[0] <= PINCH_OFF:          # после масштаба щипок не становится кликом
+                    self.state = "rest"
+                    return []
+                self.rearm = False
+                return None
+        elif second is None or second > PINCH_OFF or near[0] > PINCH_OFF:
+            self.zoom, self.rearm, self.state = None, True, "rest"
+            return []
+        out = self.let_go()
+        between = (points[4] + points[8] - other[0][4] - other[0][8]) / 2
+        gap = math.hypot(float(between[0]) * aspect, float(between[1]))
+        self.pose, self.state, self.pinch_frames = "zoom", "zoom", [0, 0]
+        if self.zoom is None:
+            self.zoom = max(gap, .05)
+            return out
+        steps = int(math.log(max(gap, .05) / self.zoom) / math.log(1.12))
+        if steps:
+            self.zoom *= 1.12 ** steps
+            out.append(("zoom", steps))
+        return out
+
+    def _media(self, points, shape, near, liked, now, aspect):
+        remote = self.remote
+        palm = points[[0, 5, 9, 17]].mean(0) * (aspect, 1)
+        first = near[0] <= near[1]
+        if shape != "open":
+            self.wait_open = False
+        if remote.knob is not None and near[0] > PINCH_OFF:
+            remote.knob = None
+        remote.frames = remote.frames + 1 if first and near[0] < PINCH_ON and not liked and shape != "fist" else 0
+        if remote.knob is not None or remote.frames >= 2:
+            across = (points[17] - points[5]) * (aspect, 1)
+            steps = remote.volume(math.degrees(math.atan2(float(across[1]), float(across[0]))))
+            remote.path, remote.what = [], ""
+            self.pose, self.state, self.since, self.progress = "knob", "volume", 0.0, 0.0
+            return [("media", "louder" if steps > 0 else "quieter")] * abs(steps)
+        if shape == "fist" and not liked:
+            self.state = "tosleep"
+            remote.hold("", now)
+            return self.sleep() if self._hold(now) else []
+        way = "" if liked else remote.swipe(palm, now)
+        if way:
+            remote.hold("", now)
+            self.since, self.progress, self.state = 0.0, 0.0, "swipe_" + way
+            return [SEEK[way]]
+        still = len(remote.path) > 1 and float(max(abs(palm - remote.path[0][1]))) < .045
+        what = "like" if liked == "up" else "dislike" if liked == "down" else (
+            "play" if shape == "open" and still and not self.wait_open else "")
+        fired = remote.hold(what, now)
+        self.pose = what or shape
+        if what:
+            self.state, self.since, self.long = what, remote.since, remote.HELD
+            self.progress = min((now - remote.since) / remote.HELD, 1.0)
+        else:
+            self.state, self.since, self.progress = "rest", 0.0, 0.0
+        if not fired:
+            return []
+        return [("media", "play")] if what == "play" else [(what,)]
 
     def _scroll(self, anchor, now, dt):
         self.last = None

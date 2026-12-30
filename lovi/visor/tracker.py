@@ -36,8 +36,10 @@ def open_net(name):
 class Hand:
     """points — 21×2 в точках кадра, world — 21×3 в метрах от середины ладони, score — уверенность."""
 
-    def __init__(self, points, world, score):
+    def __init__(self, points, world, score, hand=0.0):
         self.points, self.world, self.score = points, world, score
+        # кадры зеркальные, поэтому сеть называет правую руку человека «левой» (значение ниже половины)
+        self.right = hand < .5
 
 
 class Roi:
@@ -71,12 +73,20 @@ def overlap(a, b):
     return inner / both if both > 0 else 0
 
 
+def same(one, two):
+    """Это одна и та же рука: середины ладоней ближе половины ладони."""
+    a, b = one[[0, 5, 9, 17]].mean(0), two[[0, 5, 9, 17]].mean(0)
+    size = max(np.linalg.norm(one[9] - one[0]), np.linalg.norm(two[9] - two[0]))
+    return bool(np.linalg.norm(a - b) < .6 * size)
+
+
 class Tracker:
     def __init__(self, palm=None, hand=None):
         self.palm = palm or open_net("palm.onnx")
         self.hand = hand or open_net("hand.onnx")
         self.anchors = anchors()
         self.roi = None
+        self.near = None            # вторая рука: где её ждать
 
     # --- поиск ладоней ---
     def palms(self, image, most=2):
@@ -124,13 +134,13 @@ class Tracker:
                                (float(a[0]), float(a[1]), float(origin[0]),
                                 float(b[0]), float(b[1]), float(origin[1])), Image.BILINEAR)
         blob = np.asarray(crop, np.float32)[None] / 255
-        points, score, world = self.hand.run(["Identity", "Identity_1", "Identity_3"],
-                                             {self.hand.get_inputs()[0].name: blob})
+        points, score, side, world = self.hand.run(["Identity", "Identity_1", "Identity_2", "Identity_3"],
+                                                   {self.hand.get_inputs()[0].name: blob})
         points = points[0].reshape(21, 3)[:, :2]
         world = world[0].reshape(21, 3).copy()
         world[:, :2] = world[:, :2] @ r.T
         back = (points - HAND / 2) * step @ r.T + np.array([roi.cx, roi.cy], np.float32)
-        return Hand(back.astype(np.float32), world, float(score[0, 0]))
+        return Hand(back.astype(np.float32), world, float(score[0, 0]), float(side[0, 0]))
 
     @staticmethod
     def follow(points):
@@ -149,6 +159,25 @@ class Tracker:
             if hand.score >= SURE:
                 self.roi = self.follow(hand.points)
                 return hand
+        return None
+
+    def second(self, image, first, look):
+        """Вторая рука кадра или None. first — главная; look — пора ли искать заново по всему кадру."""
+        if first is None:
+            self.near = None
+            return None
+        if self.near is not None:
+            hand = self.landmarks(image, self.near)
+            if hand.score >= SURE and not same(hand.points, first.points):
+                self.near = self.follow(hand.points)
+                return hand
+            self.near = None
+        if look:
+            for roi, _score in self.palms(image, 2):
+                hand = self.landmarks(image, roi)
+                if hand.score >= SURE and not same(hand.points, first.points):
+                    self.near = self.follow(hand.points)
+                    return hand
         return None
 
     def both(self, image):

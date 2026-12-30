@@ -116,6 +116,11 @@ class Rows(QWidget):
         self.setAccessibleName("Жесты мыши")
         self.items = art.GESTURES[:6]
 
+    def use(self, mode):
+        self.items = art.MEDIA[:6] if mode == "media" else art.GESTURES[:6]
+        self.over = -1
+        self.update()
+
     def shown(self):
         return max(1, min(len(self.items), (self.height() + self.STEP - self.ROW) // self.STEP))
 
@@ -163,12 +168,18 @@ class View(QWidget):
         self.points = None          # скелет, который рисуем: догоняет свежие точки
         self.scaled, self.scaled_key = None, None
         self.frame, self.grab = None, None      # где лежит кадр и что сейчас тянут
+        self.gauge, self.other = art.Gauge(), None
         self.setMouseTracking(True)
         self.setAccessibleName("Камера Visor")
 
     def advance(self, dt):
         """Шаг экрана: скелет идёт к точкам последнего кадра, чтобы не прыгать с частотой камеры."""
         shot = self.engine.shot
+        self.gauge.feed(shot)
+        self.gauge.step()
+        second = shot.get("other") if shot else None
+        self.other = (None if second is None else second.copy() if self.other is None
+                      else self.other + (second - self.other) * min(1.0, dt * 30))
         goal = shot["points"] if shot else None
         if goal is None:
             self.points = None
@@ -244,7 +255,7 @@ class View(QWidget):
         if shot is None:
             text(p, box, "Открываю камеру…", 14, DIM, 600)
             return
-        image = shot["image"]
+        image = self.engine.preview or shot["image"]
         k = max(box.width() / image.width(), box.height() / image.height())
         w, h = image.width() * k, image.height() * k
         frame = QRectF((box.width() - w) / 2, (box.height() - h) / 2, w, h)
@@ -265,22 +276,40 @@ class View(QWidget):
         points = self.points if self.points is not None else shot["points"]
         if shot["points"] is not None:
             art.skeleton(p, points, place)
+        second = self.other if self.other is not None else shot.get("other")
+        if second is not None:
+            art.skeleton(p, second, place)
         self.pill(p, shot)
         self.corner(p)
-        if shot["state"] in ("wake", "tosleep", "shush"):
+        self.stats(p, box)
+        share = self.gauge.value
+        if share and self.gauge.state:
             centre = QPointF(box.center().x(), box.height() * .5)
+            p.setOpacity(min(1.0, share * 8) if not self.gauge.since else 1.0)      # откат тает, а не пропадает
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(20, 18, 16, 170))
             p.drawEllipse(centre, 52, 52)
-            art.ring(p, centre, 42, shot["progress"], 6)
-            art.hand(p, {"tosleep": "sleep"}.get(shot["state"], shot["state"]),
-                     QRectF(centre.x() - 24, centre.y() - 24, 48, 48), with_badge=False)
+            art.ring(p, centre, 42, share, 6)
+            art.hand(p, art.HOLDS[self.gauge.state], QRectF(centre.x() - 24, centre.y() - 24, 48, 48),
+                     with_badge=False)
+            p.setOpacity(1)
         hint = ("Покажи ладонь на секунду, чтобы разбудить" if not shot["awake"] else
                 "Кулак на секунду: уснуть · Esc или два кулака: выключить")
         wide = p.fontMetrics().horizontalAdvance(hint) + 36
         pill = QRectF((box.width() - wide) / 2, box.height() - 44, wide, 30)
         plate(p, pill, QColor(20, 18, 16, 190), 15)
         text(p, pill, hint, 12, "#B8F4F0E9", 600)
+
+    def stats(self, p, box):
+        """Что на самом деле даёт камера и сколько кадров успеваем разобрать."""
+        width, height = self.engine.full
+        camera, work = self.engine.rate
+        if not width or not camera:
+            return
+        words = f"{width}×{height} · {round(camera)} к/с"
+        if box.width() > 700:
+            words += f" · разбор {round(work)}"
+        text(p, QRectF(18, box.height() - 40, 210, 22), words, 10, "#99F4F0E9", 700, align=LEFT)
 
     def zone(self, p, place):
         x0, y0, x1, y1 = self.engine.settings()["zone"]
@@ -309,6 +338,8 @@ class View(QWidget):
             return
         if self.engine.settings()["mode"] == "pad":
             self.chip(p, "Тачпад: веди рукой где удобно", DIM)
+        elif self.engine.settings()["mode"] == "media":
+            self.chip(p, "Пульт: YouTube и музыка", DIM)
         elif self.away():
             self.chip(p, "Вернуть рамку", INK)
 
@@ -472,7 +503,8 @@ class Bar(QWidget):
         super().__init__(page)
         self.page = page
         settings = page.engine.settings()
-        self.mode = GlassSegmented((("pad", "Тачпад"), ("point", "Указка")), settings["mode"], 86, 34)
+        self.mode = GlassSegmented((("pad", "Тачпад"), ("point", "Указка"), ("media", "Пульт")),
+                                   settings["mode"], 86, 34)
         self.mode.setParent(self)
         self.mode.changed.connect(self.pick_mode)
         self.smooth = GlassSlider("Плавность", settings["smooth"], self)
@@ -490,18 +522,27 @@ class Bar(QWidget):
 
     def pick_mode(self, key):
         self.page.engine.set("mode", key)
+        self.page.rows.use(key)
+        self.page.cards.items = art.MEDIA if key == "media" else art.GESTURES
         self.resizeEvent(None)
         self.update()
         self.page.view.update()
 
     def resizeEvent(self, _):
-        pointing = self.page.engine.settings()["mode"] == "point"
+        mode = self.page.engine.settings()["mode"]
+        pointing = mode == "point"
         self.calibrate.setVisible(pointing)        # в тачпаде настраивать нечего
+        for slider in (self.smooth, self.speed):
+            slider.setVisible(mode != "media")     # в пульте курсора нет
         self.mode.move(8, 7)
         self.calibrate.move(self.width() - 130, 7)
         left, right = 8 + self.mode.width() + 18, self.width() - (148 if pointing else 16)
         half = (right - left - 14) / 2
         self.labels = []
+        if mode == "media":
+            self.labels.append((QRectF(left, 0, max(0.0, self.width() - left - 14), BAR),
+                                "Ладонь, большой палец и взмахи управляют плеером"))
+            return
         for i, (words, slider) in enumerate((("Плавность", self.smooth), ("Скорость", self.speed))):
             x = left + i * (half + 14)
             named = half >= 150
@@ -515,7 +556,7 @@ class Bar(QWidget):
         p = painter(self)
         plate(p, QRectF(self.rect()), T["card"], BAR / 2)
         for box, words in self.labels:
-            text(p, box, words, 12, T["mu"], 700, align=LEFT)
+            text(p, box, words, 12, T["mu"], 700, align=LEFT, elide=True)
 
 
 class Cards(QWidget):
@@ -525,6 +566,7 @@ class Cards(QWidget):
     def __init__(self, parent):
         super().__init__(parent)
         self.t, self.over, self.born = 0.0, -1, 0.0
+        self.items = art.GESTURES
         self.setMouseTracking(True)
         self.setAccessibleName("Все жесты")
 
@@ -535,7 +577,7 @@ class Cards(QWidget):
         return QRectF((i % columns) * (wide + 12), (i // columns) * (high + 12), wide, high)
 
     def mouseMoveEvent(self, event):
-        self.over = next((i for i in range(len(art.GESTURES)) if self.box(i).contains(event.position())), -1)
+        self.over = next((i for i in range(len(self.items)) if self.box(i).contains(event.position())), -1)
 
     def leaveEvent(self, _):
         self.over = -1
@@ -543,7 +585,7 @@ class Cards(QWidget):
     def paintEvent(self, _):
         p = painter(self)
         since = time.monotonic() - self.born
-        for i, (key, title, note) in enumerate(art.GESTURES):
+        for i, (key, title, note) in enumerate(self.items):
             share = 1.0 if reduced_motion() else min(max((since - i * .045) / .4, 0), 1)
             share = 1 - (1 - share) ** 3
             box = self.box(i).translated(0, 16 * (1 - share) - (4 if i == self.over else 0))
@@ -561,10 +603,11 @@ class Cards(QWidget):
             text(p, QRectF(box.left() + 14, box.bottom() - 28, box.width() - 28, 18), note, 11, T["mu"], 500,
                  align=LEFT, elide=True)
         p.setOpacity(1)
-        bottom = self.box(len(art.GESTURES) - 1).bottom()
-        text(p, QRectF(0, bottom + 14, self.width(), 20),
-             "Свои жесты появятся здесь на следующем этапе: покажешь пару секунд, и Visor запомнит", 12, T["mu"], 500,
-             elide=True)
+        bottom = self.box(len(self.items) - 1).bottom()
+        words = ("Пульт жмёт клавиши плеера: окно YouTube должно быть активным. Лайк и дизлайк только на Windows"
+                 if self.items is art.MEDIA else
+                 "Свои жесты появятся здесь на следующем этапе: покажешь пару секунд, и Visor запомнит")
+        text(p, QRectF(0, bottom + 14, self.width(), 20), words, 12, T["mu"], 500, elide=True)
 
 
 class Settings(QWidget):
@@ -689,6 +732,9 @@ class VisorPage(FullPage):
         self.rows.pointed.connect(self.demo)
         self.bar = Bar(self)
         self.cards = Cards(self)
+        if self.engine.settings()["mode"] == "media":
+            self.rows.use("media")
+            self.cards.items = art.MEDIA
         self.settings = Settings(self)
         self.lesson = None
         self.study = button("Обучение", "soft", self.teach)
@@ -809,7 +855,8 @@ class VisorPage(FullPage):
         if not self.engine.on:
             return
         state = shot["state"]
-        active = state if state in ("move", "click", "right", "drag", "scroll", "snipe") else ""
+        active = state if state in ("move", "click", "right", "drag", "scroll", "snipe") else {
+            "played": "play", "liked": "like", "disliked": "dislike", "volume": "volume"}.get(state, "")
         if active != self.rows.active:
             self.rows.active = active
             self.rows.update()
@@ -856,6 +903,7 @@ class VisorPage(FullPage):
 
     # --- интерфейс страницы инструмента ---
     def showEvent(self, event):
+        self.engine.watching = True
         self.clock.start()
         super().showEvent(event)
         if self.fresh() and not self.engine.on and not event.spontaneous():
@@ -866,6 +914,7 @@ class VisorPage(FullPage):
             self.teach()
 
     def hideEvent(self, event):
+        self.engine.watching = False
         self.clock.stop()
         if self.lesson is not None and not event.spontaneous():     # ушли со страницы, а не свернули окно
             self.lesson.quit()

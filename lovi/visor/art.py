@@ -1,9 +1,10 @@
 """Рисунки Visor: объёмные руки (Fluent Emoji), коралловые значки действий и скелет руки."""
 import math
+import time
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import QBrush, QColor, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 
 from ..widgets import T
 
@@ -13,7 +14,13 @@ GESTURES = (("move", "Вести курсор", "указательный пал
             ("right", "Правый клик", "большой и средний"), ("drag", "Перетащить", "щипнул и повёл"),
             ("scroll", "Прокрутка", "два пальца вверх-вниз"), ("snipe", "Снайпер", "отведи большой палец"),
             ("wake", "Разбудить", "ладонь на 1 секунду"), ("sleep", "Усыпить", "кулак на 1 секунду"),
-            ("shush", "Тсс", "палец к губам: звук"))
+            ("shush", "Тсс", "палец к губам: звук"),
+            ("zoom", "Масштаб", "два щипка: развести"))
+# режим «Пульт»
+MEDIA = (("play", "Пауза и пуск", "ладонь на полсекунды"), ("like", "Лайк", "палец вверх"),
+         ("dislike", "Дизлайк", "палец вниз"), ("seek", "Перемотка", "взмах вбок: 5 секунд"),
+         ("feed", "Следующее", "взмах вверх или вниз"), ("volume", "Громкость", "щипни и крути"),
+         ("shush", "Тсс", "палец к губам: звук"), ("sleep", "Усыпить", "кулак на 1 секунду"))
 BONES = ((0, 1, 2, 3, 4), (0, 5, 6, 7, 8), (9, 10, 11, 12), (13, 14, 15, 16), (0, 17, 18, 19, 20), (5, 9, 13, 17))
 _cache = {}
 
@@ -42,6 +49,16 @@ def pose_of(key, t):
         return 0, 0, 1, 9 * wave
     if key == "shush":
         return 0, .025 * wave, 1, 0
+    if key == "zoom":
+        return 0, 0, .92 + .1 * wave, 0
+    if key == "seek":
+        return .09 * wave, 0, .95, 0
+    if key == "feed":
+        return 0, .09 * wave, .95, 0
+    if key == "volume":
+        return 0, 0, 1, 14 * wave
+    if key in ("like", "dislike", "play"):
+        return 0, 0, 1 + .04 * wave, 0
     return 0, 0, 1 - .1 * abs(wave), 0
 
 
@@ -92,6 +109,32 @@ def badge(p, key, box):
         line((-6, -2.5), (-3, -2.5), (1, -6), (1, 6), (-3, 2.5), (-6, 2.5), (-6, -2.5))
         line((3.5, -2.5), (7.5, 2.5))
         line((7.5, -2.5), (3.5, 2.5))
+    elif key == "zoom":
+        path.addEllipse(QPointF(-1, -1), 5, 5)
+        line((2.5, 2.5), (7, 7))
+        line((-3.5, -1), (1.5, -1))
+        line((-1, -3.5), (-1, 1.5))
+    elif key == "seek":
+        line((-7, -5), (-1, 0), (-7, 5), (-7, -5))
+        line((1, -5), (7, 0), (1, 5), (1, -5))
+    elif key == "feed":
+        line((-4, -2), (0, -7), (4, -2))
+        line((-4, 2), (0, 7), (4, 2))
+    elif key == "volume":
+        line((-6, -2.5), (-3, -2.5), (1, -6), (1, 6), (-3, 2.5), (-6, 2.5), (-6, -2.5))
+        path.arcMoveTo(QRectF(-4, -5, 10, 10), 45)
+        path.arcTo(QRectF(-4, -5, 10, 10), 45, -90)
+    elif key == "play":
+        line((-3.5, -5.5), (5.5, 0), (-3.5, 5.5), (-3.5, -5.5))
+    elif key == "like":
+        path.moveTo(-6, -1)
+        path.cubicTo(-6, -6, 0, -6, 0, -2)
+        path.cubicTo(0, -6, 6, -6, 6, -1)
+        path.cubicTo(6, 2, 2, 5, 0, 6.5)
+        path.cubicTo(-2, 5, -6, 2, -6, -1)
+    elif key == "dislike":
+        line((-5, -5), (5, 5))
+        line((5, -5), (-5, 5))
     elif key == "wake":
         path.arcMoveTo(QRectF(-6, -5.5, 12, 12), 125)
         path.arcTo(QRectF(-6, -5.5, 12, 12), 125, 290)
@@ -140,6 +183,40 @@ def skeleton(p, points, place, scale=1.0, alpha=1.0):
         p.setBrush(QColor(T["ac"] if tip else "#ffffff"))
         p.drawEllipse(spot, (4.2 if tip else 3.0) * scale, (4.2 if tip else 3.0) * scale)
     p.restore()
+
+
+# что держат и чьим рисунком
+HOLDS = {"wake": "wake", "tosleep": "sleep", "shush": "shush", "like": "like", "dislike": "dislike", "play": "play"}
+
+
+class Gauge:
+    """Заполнение кольца по часам, а не по кадрам камеры: идёт ровно на частоте экрана,
+    а если жест пропал, плавно откатывается."""
+
+    def __init__(self):
+        self.value, self.state = 0.0, ""
+        self.since, self.long, self.ticked = 0.0, 1.0, 0.0
+
+    def feed(self, shot):
+        state = shot.get("state", "") if shot else ""
+        if state in HOLDS and shot.get("since"):
+            self.state, self.since, self.long = state, shot["since"], shot.get("long") or 1.0
+            return
+        if state not in HOLDS and self.value > .85:
+            self.value = 0.0            # додержали: кольцо уходит сразу, дальше вспышка жеста
+        self.since = 0.0
+
+    def step(self, now=None):
+        now = time.monotonic() if now is None else now
+        dt, self.ticked = min(max(now - self.ticked, 0.0), .05), now
+        if self.since:
+            goal = min(max((now - self.since) / self.long, 0.0), 1.0)
+            self.value = goal if goal >= self.value else self.value + (goal - self.value) * (1 - math.exp(-dt * 12))
+        else:
+            self.value *= math.exp(-dt * 7)
+            if self.value < .012:
+                self.value = 0.0
+        return self.value
 
 
 def ring(p, centre, radius, share, width=4.0, track="#40ffffff"):

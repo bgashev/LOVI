@@ -44,6 +44,13 @@ class Base:
             self.hands.click(action[1])
         elif kind == "scroll":
             self.hands.scroll(action[1], action[2])
+        elif kind == "zoom":
+            for _ in range(min(abs(action[1]), 4)):
+                self.hands.action("zoom_in" if action[1] > 0 else "zoom_out")
+        elif kind == "key":
+            self.hands.key(action[1])
+        elif kind == "media":
+            self.hands.media(action[1])
 
     def release(self):
         self.hands.release()

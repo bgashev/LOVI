@@ -14,10 +14,11 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QImage
 
-from . import face, gestures, magnet, mouse
+from . import face, gestures, magnet, mouse, youtube
 from .mover import Mover
 
 WIDE = 640                 # ширина кадра для сетей
+SHOW = 1280                # ширина кадра для окна: картинку не режем до размера сетей
 DOZE = .1                  # спящий смотрит 10 раз в секунду
 PAUSE = 1.5                # тронули настоящую мышь: столько молчим
 SILENT = 5.0               # камера не даёт кадров: ошибка
@@ -42,7 +43,7 @@ def settings_of(host):
             out[key] = list(got) if good else list(value)
         else:
             out[key] = got if isinstance(got, str) else value
-    out["mode"] = "point" if out["mode"] == "point" else "pad"
+    out["mode"] = out["mode"] if out["mode"] in ("point", "media") else "pad"
     return out
 
 
@@ -55,6 +56,13 @@ def cameras():
     """[(id, название)] камер компьютера."""
     from PySide6.QtMultimedia import QMediaDevices
     return [(bytes(c.id()).decode("utf-8", "replace"), c.description()) for c in QMediaDevices.videoInputs()]
+
+
+def best(width, height, fps):
+    """Чем меньше, тем лучше. Сначала плавность (до 30 кадров), потом чёткость (ближе к 1280×720),
+    и из равных тот, где кадров больше (до 60)."""
+    fps = min(round(fps), 60)
+    return -min(fps, 30), abs(width * height - 1280 * 720), -fps
 
 
 class Worker(threading.Thread):
@@ -74,6 +82,8 @@ class Worker(threading.Thread):
         self.last = 0.0
         self.faces, self.mouth, self.looked = None, None, 0.0
         self.told = ("", 0.0)       # после «тсс» чёлка недолго говорит, что стало со звуком
+        self.lean = None            # насколько главная рука похожа на правую
+        self.mine = 0.0             # до этого мига нажатия клавиш наши собственные
 
     def look(self, picture, found):
         """(палец у губ, рука у лица). Лицо ищем, только пока в кадре рука, и пять раз в секунду."""
@@ -135,34 +145,44 @@ class Worker(threading.Thread):
             self.over = True
             return
         found = tracker.find(picture)
-        hand = None
+        hand = pair = None
+        other = None
+        scale = (width, height)
         if found is not None:
-            scale = (width, height)
             hand = (found.points / scale, found.world)
-        # два кулака: выключить совсем
+        # вторая рука: следим за ней так же, а заново по всему кадру ищем раз в восемь кадров
         self.count += 1
-        if brain.awake and found is not None and self.count % 6 == 0:
-            pair = tracker.both(picture)
-            if len(pair) == 2 and all(gestures.pose(h.world) == "fist" for h in pair):
-                self.fists = self.fists or now
-                if now - self.fists >= FISTS:
-                    engine.panicked.emit()
-                    self.over = True
-                    return
-            else:
-                self.fists = 0.0
+        if found is None:
+            self.lean = None
+        else:               # левая или правая: копим несколько кадров, чтобы не мигало
+            self.lean = float(found.right) if self.lean is None else self.lean + .25 * (found.right - self.lean)
+        second = tracker.second(picture, found, self.count % 8 == 0)
+        if second is not None:
+            pair = (second.points / scale, second.world)
+            other = pair[0]
+        # два кулака: выключить совсем
+        if brain.awake and pair and gestures.pose(found.world) == gestures.pose(second.world) == "fist":
+            self.fists = self.fists or now
+            if now - self.fists >= FISTS:
+                engine.panicked.emit()
+                self.over = True
+                return
+        else:
+            self.fists = 0.0
         lips, at_face = self.look(picture, found)
         school = engine.school
         if school is not None:          # обучение: жесты идут в учебное поле, настоящую мышь не трогаем
-            actions = brain.update(hand, now, dt, school.at, lips, at_face, width / height)
+            actions = brain.update(hand, now, dt, school.at, lips, at_face, width / height, pair)
             engine.seen.emit({"image": image, "points": None if hand is None else hand[0], "state": brain.state,
                               "pose": brain.pose, "progress": brain.progress, "awake": brain.awake,
-                              "click": any(a[0] in ("down", "click") for a in actions), "actions": actions})
+                              "click": any(a[0] in ("down", "click") for a in actions), "actions": actions,
+                              "since": brain.since, "long": brain.long, "other": other,
+                              "right": None if self.lean is None else self.lean > .5})
             return
         paused = False
         if brain.awake and settings["yield"]:
             moved = mover.take()
-            if moved or system.typing():
+            if moved or now > self.mine and system.typing():      # свои клавиши за человека не принимаем
                 self.paused_till = now + PAUSE
                 mover.halt(brain.let_go())
             paused = now < self.paused_till
@@ -173,7 +193,7 @@ class Worker(threading.Thread):
             brain.last = None
             mover.halt()
         else:
-            actions = brain.update(hand, now, dt, mover.target(), lips, at_face, width / height)
+            actions = brain.update(hand, now, dt, mover.target(), lips, at_face, width / height, pair)
             if self.over:
                 return
             if any(action[0] == "mute" for action in actions):
@@ -181,12 +201,24 @@ class Worker(threading.Thread):
                 quiet = engine.toggle_sound()
                 if quiet is not None:
                     self.told = ("muted" if quiet else "loud", now + 1.8)
+            for action in actions:
+                if action[0] in ("like", "dislike"):
+                    youtube.press_later(action[0])
+                    self.told = (action[0] + "d", now + 1.4)
+                elif action[0] == "media" and action[1] == "play":
+                    self.told = ("played", now + 1.2)
+                elif action[0] == "key":
+                    self.told = ("sent_" + action[1], now + 1.0)
+            if any(action[0] in ("zoom", "key", "media") for action in actions):
+                self.mine = now + .5
+            actions = [action for action in actions if action[0] not in ("like", "dislike")]
             mover.apply(actions, now)
             click = any(action[0] in ("down", "click") for action in actions)
         state = "pause" if paused else self.told[0] if now < self.told[1] else brain.state
         engine.seen.emit({"image": image, "points": None if hand is None else hand[0], "state": state,
                           "pose": brain.pose, "progress": brain.progress, "awake": brain.awake,
-                          "click": click})
+                          "click": click, "since": brain.since, "long": brain.long, "other": other,
+                          "right": None if self.lean is None else self.lean > .5})
 
 
 class Engine(QObject):
@@ -205,11 +237,15 @@ class Engine(QObject):
         self.school = self.magnet = None
         self.last_frame = 0.0
         self.given = 0.0
-        self.shot = None
+        self.shot = self.preview = None
+        self.watching = False
+        self.full, self.rate = (0, 0), (0.0, 0.0)
+        self.got, self.done, self.measured = 0, 0, 0.0
         self.sound = None
         self.watch = QTimer(self)
         self.watch.setInterval(1000)
         self.watch.timeout.connect(self._silence)
+        self.watch.timeout.connect(self.measure)
         self.broke.connect(lambda _: self.stop())
         self.panicked.connect(self.stop)
         self.seen.connect(self._keep)
@@ -269,11 +305,10 @@ class Engine(QObject):
         device = next((c for c in devices if bytes(c.id()).decode("utf-8", "replace") == wanted),
                       QMediaDevices.defaultVideoInput())
         self.camera = QCamera(device, self)
-        # чем чаще кадры, тем лучше (до 60); из таких берём самый маленький: сетям хватает 640
         formats = [f for f in device.videoFormats() if f.resolution().width() >= 600]
         if formats:
-            self.camera.setCameraFormat(min(formats, key=lambda f: (-min(round(f.maxFrameRate()), 60),
-                                                                   f.resolution().width() * f.resolution().height())))
+            self.camera.setCameraFormat(min(formats, key=lambda f: best(f.resolution().width(),
+                                                                       f.resolution().height(), f.maxFrameRate())))
         self.camera.errorOccurred.connect(lambda _e, text: self.broke.emit(f"Камера не отвечает: {text}"))
         self.session = QMediaCaptureSession(self)
         self.sink = QVideoSink(self)
@@ -321,7 +356,8 @@ class Engine(QObject):
             self.mover = None
         if self.mouse is not None:
             self.mouse.release()
-        self.brain, self.shot, self.school = None, None, None
+        self.brain, self.shot, self.school, self.preview = None, None, None, None
+        self.full, self.rate, self.measured = (0, 0), (0.0, 0.0), 0.0
         if was:
             self.changed.emit(False)
 
@@ -353,20 +389,37 @@ class Engine(QObject):
     def _grab(self, frame):
         now = time.monotonic()
         self.last_frame = now
+        self.got += 1
         worker = self.worker
-        if worker is None or worker.busy or not self.brain.awake and now - self.given < DOZE:
+        if worker is None:
+            return
+        due = not worker.busy and (self.brain.awake or now - self.given >= DOZE)
+        if not due and not self.watching:          # окна не видно: лишние кадры не разбираем совсем
             return
         image = frame.toImage()
         if image.isNull():
             return
-        self.given = now
-        if image.width() > WIDE:
-            image = image.scaledToWidth(WIDE, Qt.FastTransformation)
-        worker.give(image.mirrored(True, False).convertToFormat(QImage.Format_RGB888))
+        self.full = (image.width(), image.height())
+        if image.width() > SHOW:
+            image = image.scaledToWidth(SHOW, Qt.SmoothTransformation)
+        image = image.mirrored(True, False).convertToFormat(QImage.Format_RGB888)
+        self.preview = image              # окно показывает каждый кадр камеры, даже пока Visor спит
+        if due:
+            self.given = now
+            worker.give(image.scaledToWidth(WIDE, Qt.SmoothTransformation) if image.width() > WIDE else image)
+
+    def measure(self):
+        """Раз в секунду: сколько кадров даёт камера и сколько из них успеваем разобрать."""
+        now = time.monotonic()
+        span = now - self.measured
+        if self.measured and span > .2:
+            self.rate = (self.got / span, self.done / span)
+        self.measured, self.got, self.done = now, 0, 0
 
     def _keep(self, shot):
         if not self.on:
             return
+        self.done += 1
         self.shot = shot
         if shot["click"] and self.settings()["sound"]:
             self._tick()

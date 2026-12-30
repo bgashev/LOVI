@@ -9,7 +9,7 @@ import numpy as np
 from PIL import Image
 from PySide6.QtWidgets import QApplication
 
-from lovi.visor import art, face, gestures, lesson, magnet, mouse, tracker, page
+from lovi.visor import art, engine, face, gestures, lesson, magnet, mouse, overlay, tracker, page
 from lovi.visor.mover import Glide
 
 app = QApplication.instance() or QApplication([])
@@ -191,6 +191,44 @@ class Flow(unittest.TestCase):
         points[5], points[8] = (580, 450), (522, 325)            # в ноздрю: сбоку и под углом
         self.assertFalse(face.at_lips(points, mouth))
 
+    def test_two_pinches_zoom(self):
+        self.wake()
+        def both(at):
+            points, world = hand(pinch=8, at=(at, .5))
+            return points, world
+        out = []
+        for i in range(30):
+            self.now += 1 / 30
+            out += self.brain.update(both(.4 - i * .004), self.now, 1 / 30, other=both(.6 + i * .004))
+        self.assertGreater(sum(a[1] for a in out if a[0] == "zoom"), 1)
+        self.assertFalse([a for a in out if a[0] in ("down", "click", "by")])
+
+    def remote(self, frames, shape, at=(.5, .5), step=0.0):
+        out = []
+        for i in range(frames):
+            self.now += 1 / 30
+            out += self.brain.update(hand(*shape, at=(at[0] + i * step, at[1])), self.now, 1 / 30)
+        return out
+
+    def test_remote_mode(self):
+        self.brain.settings["mode"] = "media"
+        self.wake()
+        self.remote(8, ((1, 0, 0, 0),))                                   # убрал ладонь после пробуждения
+        self.assertEqual(self.remote(30, ((1, 1, 1, 1), "out")), [("media", "play")])
+        self.remote(20, ((1, 0, 0, 0),), at=(.3, .5))
+        self.brain.remote.__init__()                                       # рука переставлена мгновенно: забыть путь
+        self.remote(20, ((1, 0, 0, 0),), at=(.3, .5))
+        out = self.remote(9, ((1, 1, 0, 0),), at=(.3, .5), step=.04)
+        self.assertEqual(out, [("key", "right")])                          # один взмах: одна перемотка
+        self.assertEqual(self.remote(9, ((1, 1, 0, 0),), at=(.62, .5), step=-.04), [])   # возврат не считается
+
+    def test_volume_knob(self):
+        remote = gestures.Remote()
+        self.assertEqual(remote.volume(0), 0)
+        self.assertEqual(remote.volume(17), 2)
+        self.assertEqual(remote.volume(-7), -2)
+        self.assertEqual(gestures.thumb(hand((0, 0, 0, 0))[1]), "")
+
     def test_calibration_hushes_mouse(self):
         self.wake()
         self.brain.hush = True
@@ -278,12 +316,32 @@ class Learning(unittest.TestCase):
         self.assertTrue(p.done)
         p.begin(5); hold("scroll"); self.assertFalse(p.done)
         p.act(("scroll", 0.0, -(p.star() - 230))); hold("scroll"); self.assertTrue(p.done)
-        p.begin(6); hold("move", at=p.spot()[:2]); self.assertFalse(p.done)    # без снайпера не считается
+        p.begin(6); p.act(("zoom", 2)); self.assertFalse(p.done); p.act(("zoom", 3)); self.assertTrue(p.done)
+        p.begin(7); hold("move", at=p.spot()[:2]); self.assertFalse(p.done)    # без снайпера не считается
         for _ in range(2):
             hold("snipe", at=p.spot()[:2], seconds=.8)
         self.assertTrue(p.done)
-        p.begin(7); p.act(("mute",)); self.assertTrue(p.done)
-        p.begin(8); hold("rest", True); self.assertFalse(p.done); hold("sleep", False); self.assertTrue(p.done)
+        p.begin(8); p.act(("mute",)); self.assertTrue(p.done)
+        p.begin(9); hold("rest", True); self.assertFalse(p.done); hold("sleep", False); self.assertTrue(p.done)
+
+
+class Corners(unittest.TestCase):
+    def test_nonsense_is_refused(self):
+        calibration = overlay.Calibration(engine.Engine(mouse_=mouse.Record()), lambda zone: None)
+        calibration.spots = [(.3, .3)]
+        self.assertTrue(calibration.wrong((.32, .31)))           # почти там же
+        self.assertTrue(calibration.wrong((.7, .6)))             # наискосок
+        self.assertEqual(calibration.wrong((.7, .32)), "")
+        calibration.spots += [(.7, .32)]
+        self.assertTrue(calibration.wrong((.7, .2)))             # вверх вместо вниз
+        calibration.spots += [(.7, .66)]
+        self.assertEqual(calibration.wrong((.31, .65)), "")
+        self.assertTrue(calibration.wrong((.6, .65)))
+        calibration.close()
+
+    def test_camera_format(self):
+        offered = [(640, 480, 30), (1280, 720, 30), (1920, 1080, 30), (1280, 720, 10), (640, 480, 60)]
+        self.assertEqual(min(offered, key=lambda f: engine.best(*f)), (1280, 720, 30))
 
 
 class Nets(unittest.TestCase):

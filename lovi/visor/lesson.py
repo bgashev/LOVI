@@ -22,6 +22,7 @@ STEPS = (("wake", "Разбуди Visor", "Покажи камере откры�
          ("right", "Правый клик", "Наведи на карточку и соедини большой со средним"),
          ("drag", "Перетащи", "Щипни файл и, не разжимая пальцев, донеси до папки"),
          ("scroll", "Прокрути", "Два пальца вверх или вниз: найди строку со звездой"),
+         ("zoom", "Две руки", "Щипни обеими руками и разведи их, чтобы увеличить картинку"),
          ("snipe", "Прицелься", "Отведи большой палец: курсор замедлится. Задержись на точке"),
          ("shush", "Тсс", "Приложи указательный палец к губам и замри: так выключается звук"),
          ("sleep", "Отпусти", "Сожми кулак на секунду, и Visor уснёт"))
@@ -43,6 +44,7 @@ class Practice:
         self.step, self.key = step, STEPS[step][0]
         self.count, self.stay, self.done = 0, 0.0, False
         self.was_awake, self.carried, self.menu, self.offset = False, None, None, 0.0
+        self.scale = 1.0
         width, height = self.size
         self.file = [width * .2, height * .52]
 
@@ -82,7 +84,10 @@ class Practice:
             self.offset = min(max(self.offset - action[2], 0.0), self.limit())
         if self.done:
             return
-        if kind == "down" and self.key == "click":
+        if kind == "zoom" and self.key == "zoom":
+            self.scale = min(max(self.scale * 1.12 ** action[1], .6), 2.4)
+            self.done = self.scale >= 1.6
+        elif kind == "down" and self.key == "click":
             spot = self.spot()
             if spot and self.near(spot[0], spot[1], spot[2] + 6):
                 self.count += 1
@@ -118,13 +123,13 @@ class Practice:
         elif self.key in ("move", "snipe") and self.spot():
             x, y, radius = self.spot()
             on = self.near(x, y, radius + 9) and (self.key == "move" or state == "snipe")
-            self.stay = self.stay + dt if on else 0.0
+            self.stay = self.stay + dt if on else max(0.0, self.stay - dt * 2)
             if self.stay >= (.25 if self.key == "move" else .6):
                 self.count, self.stay = self.count + 1, 0.0
                 self.done = self.spot() is None
         elif self.key == "scroll":
             on = abs(self.star() - self.size[1] / 2) < ROW * 1.2
-            self.stay = self.stay + dt if on else 0.0
+            self.stay = self.stay + dt if on else max(0.0, self.stay - dt * 2)
             self.done = self.stay >= .7
         return self.done
 
@@ -161,8 +166,9 @@ class Lesson(QWidget):
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.StrongFocus)
         self.stage, self.step = "intro", 0          # intro → steps → done
+        self.kept = "pad"
         self.practice, self.field, self.glide = Practice(), None, None
-        self.shot, self.points = None, None
+        self.shot, self.points, self.gauge = None, None, art.Gauge()
         self.began, self.cheered, self.over = time.monotonic(), 0.0, ""
         self.ticked, self.started_here = self.began, False
         self.clock = QTimer(self)
@@ -201,10 +207,13 @@ class Lesson(QWidget):
             self.engine.start()
         if not self.engine.on:          # камеры нет или нет разрешения: причину покажет страница
             return self.quit()
+        self.kept = self.engine.settings()["mode"]
         board = self.board()
         self.practice = Practice((int(board.width()), int(board.height())))
         self.stage = "steps"
         self.go(0)
+        if self.engine.settings()["mode"] == "media":
+            self.engine.apply("mode", "pad")          # учим жестам мыши; пульт после урока вернётся
         self.engine.practise(Pupil(self))
         if self.engine.brain:
             self.engine.brain.sleep()   # урок начинается с пробуждения
@@ -249,6 +258,8 @@ class Lesson(QWidget):
         now = time.monotonic()
         dt, self.ticked = min(now - self.ticked, .05), now
         if self.stage == "steps" and self.shot is not None:
+            self.gauge.feed(self.shot)
+            self.gauge.step(now)
             goal = self.shot["points"]
             self.points = (None if goal is None else goal.copy() if self.points is None
                            else self.points + (goal - self.points) * min(1.0, dt * 30))
@@ -263,6 +274,8 @@ class Lesson(QWidget):
     def shutdown(self):
         """Убрать урок: мышь вернуть, камеру — как было."""
         self.clock.stop()
+        if self.engine.brain and self.stage != "intro":
+            self.engine.brain.settings.update(mode=self.kept)
         if self.listening:
             self.listening = False
             self.engine.seen.disconnect(self.take)
@@ -403,7 +416,7 @@ class Lesson(QWidget):
         if self.shot is None:
             text(p, view, "Открываю камеру…", 12, "#99F4F0E9", 600)
             return
-        image = self.shot["image"]
+        image = self.engine.preview or self.shot["image"]
         k = max(view.width() / image.width(), view.height() / image.height())
         frame = QRectF(view.center().x() - image.width() * k / 2, view.center().y() - image.height() * k / 2,
                        image.width() * k, image.height() * k)
@@ -413,8 +426,10 @@ class Lesson(QWidget):
         p.setClipPath(clip)
         p.drawImage(frame, image)
         if self.points is not None:
-            art.skeleton(p, self.points,
-                         lambda x, y: (frame.left() + x * frame.width(), frame.top() + y * frame.height()), .6)
+            place = lambda x, y: (frame.left() + x * frame.width(), frame.top() + y * frame.height())
+            art.skeleton(p, self.points, place, .6)
+            if self.shot.get("other") is not None:
+                art.skeleton(p, self.shot["other"], place, .6)
         p.restore()
 
     def status(self, p, board):
@@ -432,7 +447,7 @@ class Lesson(QWidget):
                      "click": "Вижу щипок", "drag": "Тащишь", "scroll": "Вижу: прокрутка",
                      "snipe": "Снайпер включён", "right": "Вижу правый щипок",
                      "face": "Рука у лица: вынеси её чуть вперёд",
-                     "rest": "Подними кисть пальцами вверх"}.get(state, "Вижу руку")
+                     "rest": "Подними кисть пальцами вверх", "zoom": "Вижу два щипка"}.get(state, "Вижу руку")
             colour = T["fg"]
             if state == "shush":
                 words = "Держи палец у губ…"
@@ -443,8 +458,8 @@ class Lesson(QWidget):
         p.setBrush(QColor(T["card"]))
         p.drawRoundedRect(pill, 17, 17)
         text(p, pill, words, 12, colour, 800)
-        if self.shot["state"] in ("wake", "tosleep", "shush") and not self.cheered:
-            art.ring(p, board.center(), 46, self.shot["progress"], 7, T["soft"])
+        if self.gauge.value and not self.cheered:
+            art.ring(p, board.center(), 46, self.gauge.value, 7, T["soft"])
 
     def targets(self, p, key):
         practice, t = self.practice, self.ticked
@@ -514,6 +529,12 @@ class Lesson(QWidget):
                 for i in range(3):
                     p.drawLine(QPointF(sheet.left() + 13, sheet.top() + 24 + i * 14),
                                QPointF(sheet.right() - (13 if i < 2 else 26), sheet.top() + 24 + i * 14))
+        elif key == "zoom":
+            side = 130 * practice.scale
+            art.hand(p, "zoom", QRectF(mid.x() - side / 2, mid.y() - side / 2, side, side), None, with_badge=False)
+            text(p, QRectF(0, 14, width, 20), f"{round(practice.scale * 100)}%", 13, T["mu"], 800)
+            if self.cheered:
+                self.tick_mark(p, mid + QPointF(side * .42, -side * .42), 18)
         elif key == "scroll":
             for i in range(ROWS):
                 y = 12 + i * ROW - practice.offset

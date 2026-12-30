@@ -30,10 +30,19 @@ WORDS = {"sleep": ("Сплю", "Покажи ладонь, чтобы разбу
          "rest": ("Жду", "Подними указательный"), "tosleep": ("Засыпаю", "Держи кулак"),
          "off": ("Выключен", "Камера закрыта"), "shush": ("Тсс", "Держи палец у губ"),
          "face": ("Рука у лица", "Это не жест: не считаю"),
+         "zoom": ("Масштаб", "Разводи или своди руки"), "volume": ("Громкость", "Крути кистью"),
+         "play": ("Пауза или пуск", "Держи ладонь"), "played": ("Пауза или пуск", "Готово"),
+         "like": ("Лайк", "Держи палец вверх"), "liked": ("Лайк", "Нажал на YouTube"),
+         "dislike": ("Дизлайк", "Держи палец вниз"), "disliked": ("Дизлайк", "Нажал на YouTube"),
+         "swipe_left": ("Назад", "5 секунд"), "swipe_right": ("Вперёд", "5 секунд"),
+         "swipe_up": ("Следующее", "Взмах вверх"), "swipe_down": ("Предыдущее", "Взмах вниз"),
+         "sent_left": ("Назад", "5 секунд"), "sent_right": ("Вперёд", "5 секунд"),
+         "sent_down": ("Следующее", "Листаю дальше"), "sent_up": ("Предыдущее", "Листаю назад"),
          "muted": ("Без звука", "Ещё раз «тсс», чтобы вернуть"), "loud": ("Звук включён", "Слышно снова")}
 # что вспыхивает, когда состояние началось
 FLASHES = {"click": "click", "right": "right", "drag": "drag", "scroll": "scroll", "snipe": "snipe",
-           "muted": "shush", "loud": "shush"}
+           "muted": "shush", "loud": "shush", "zoom": "zoom", "volume": "volume", "played": "play", "liked": "like",
+           "disliked": "dislike", "sent_left": "seek", "sent_right": "seek", "sent_up": "feed", "sent_down": "feed"}
 SMALL = ("sleep", "lost", "off", "pause")        # тут чёлка поменьше
 
 
@@ -82,7 +91,9 @@ class Notch(QWidget):
         self.lamp = QColor("#6E675F")
         self.old = None             # прежняя надпись, пока тает
         self.asked, self.asked_at = "", 0.0
-        self.hold = self.shown_hold = 0.0
+        self.gauge, self.shown_hold = art.Gauge(), 0.0
+        self.side, self.place_ = 0.0, 0.0        # где стоит главная рука: 0 слева, 1 справа
+        self.goal2, self.points2, self.speeds2, self.alpha2 = None, None, None, 0.0
         self.flash, self.flashed = "", 0.0
         self.text_in = 1.0
         self.ticked = time.monotonic()
@@ -117,7 +128,13 @@ class Notch(QWidget):
         image, points = shot.get("image"), shot.get("points")
         aspect = image.width() / image.height() if image is not None and image.height() else 4 / 3
         self.goal = None if points is None else self.fit(points, aspect)
-        self.hold = shot.get("progress", 0.0)
+        other = shot.get("other")
+        self.goal2 = None if points is None or other is None else self.fit(other, aspect)
+        if points is not None and shot.get("right") is not None:
+            self.side = float(shot["right"])
+            if self.goal2 is not None:            # две руки: каждая на своей стороне кадра
+                self.side = float(np.mean(points[:, 0]) > np.mean(other[:, 0]))
+        self.gauge.feed(shot)
         self.show_state(state)
 
     def show_state(self, state, now=None):
@@ -156,9 +173,10 @@ class Notch(QWidget):
         title, note = WORDS[self.state]
         words = max(QFontMetricsF(face(14, 800)).horizontalAdvance(title) + 22,
                     QFontMetricsF(face(11, 600)).horizontalAdvance(note))
+        more = 70 if self.goal2 is not None else 0
         if self.state in SMALL:
-            return min(max(66 + words + 44, 282), 410), 60.0
-        return min(max(108 + words + 38, 340), 420), 82.0
+            return min(max(66 + words + 44, 282), 410) + more * .6, 60.0
+        return min(max(108 + words + 38, 340), 420) + more, 82.0
 
     def step(self):
         now = time.monotonic()
@@ -167,7 +185,16 @@ class Notch(QWidget):
         self.wide, self.wide_speed = spring(self.wide, self.wide_speed, wide, 18, dt)
         self.high, self.high_speed = spring(self.high, self.high_speed, high, 18, dt)
         self.text_in = min(1.0, self.text_in + dt / .24)
-        self.shown_hold = approach(self.shown_hold, self.hold, 20, dt)
+        self.shown_hold = self.gauge.step(now)
+        self.place_ = approach(self.place_, self.side, 12, dt)
+        if self.goal2 is None:
+            self.alpha2 = approach(self.alpha2, 0.0, 8, dt)
+        else:
+            if self.points2 is None or self.alpha2 < .02:
+                self.points2, self.speeds2 = self.goal2.copy(), self.goal2 * 0
+            else:
+                self.points2, self.speeds2 = spring(self.points2, self.speeds2, self.goal2, 30, dt)
+            self.alpha2 = approach(self.alpha2, 1.0, 14, dt)
         lamp = QColor({"pause": "#E8B64C", "sleep": "#6E675F", "off": "#6E675F", "lost": "#6E675F"}.get(self.state, "#43BC88"))
         k = 1 - math.exp(-dt * 10)
         self.lamp = QColor.fromRgbF(*(a + (b - a) * k for a, b in zip(self.lamp.getRgbF()[:3], lamp.getRgbF()[:3])))
@@ -206,10 +233,12 @@ class Notch(QWidget):
         path.closeSubpath()
         return path
 
-    def stage(self, box):
-        """Место руки слева."""
+    def stage(self, box, place=None):
+        """Место руки: левая стоит слева, правая справа, посередине переезжает."""
         side = max(box.height() - 16, 1)
-        return QRectF(box.left() + 18, box.top() + 6, side, side)
+        place = self.place_ if place is None else place
+        x = box.left() + 18 + (box.width() - 36 - side) * place
+        return QRectF(x, box.top() + 6, side, side)
 
     def paintEvent(self, _):
         p = painter(self)
@@ -222,8 +251,10 @@ class Notch(QWidget):
         flashing = self.flash and age < FLASH
         hand = self.stage(box)
         self.hand(p, hand, now, age if flashing else None)
+        if self.points2 is not None and self.alpha2 > .02:
+            self.draw_dots(p, self.stage(box, 1.0 - round(self.side)), self.points2, self.alpha2)
         self.words(p, box, hand)
-        if self.state in ("wake", "tosleep", "shush"):
+        if self.shown_hold > 0:
             line = QRectF(box.left() + 26, box.bottom() - 6, box.width() - 52, 3)
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(FAINT))
@@ -240,6 +271,24 @@ class Notch(QWidget):
             return max(0.0, 1 - age / .07)
         return min(1.0, (age - GONE) / (FLASH - GONE))
 
+    def draw_dots(self, p, area, points, alpha):
+        """Кисть точками внутри квадрата area."""
+        spots = [QPointF(area.left() + 4 + x * (area.width() - 8), area.top() + 4 + y * (area.height() - 8))
+                 for x, y in points]
+        k = max(area.height() / 66, .6)
+        p.setOpacity(alpha * (.35 if self.state in ("sleep", "pause") else 1.0))
+        p.setPen(QPen(QColor(255, 255, 255, 70), 1.4 * k, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        for chain in art.BONES:
+            for a, b in zip(chain, chain[1:]):
+                p.drawLine(spots[a], spots[b])
+        p.setPen(Qt.NoPen)
+        for i, spot in enumerate(spots):
+            tip = i in (4, 8, 12, 16, 20)
+            p.setBrush(QColor(T["ac"] if tip else INK))
+            size = (2.6 if tip else 1.7) * k
+            p.drawEllipse(spot, size, size)
+        p.setOpacity(1)
+
     def hand(self, p, area, now, age):
         dots = self.seen_dots
         if self.points is None or self.alpha < .02:
@@ -249,21 +298,7 @@ class Notch(QWidget):
                                                   -area.height() * .2), with_badge=False)
                 p.setOpacity(1)
         elif dots > 0:
-            spots = [QPointF(area.left() + 4 + x * (area.width() - 8), area.top() + 4 + y * (area.height() - 8))
-                     for x, y in self.points]
-            k = max(area.height() / 66, .6)
-            p.setOpacity(self.alpha * dots * (.35 if self.state in ("sleep", "pause") else 1.0))
-            p.setPen(QPen(QColor(255, 255, 255, 70), 1.4 * k, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-            for chain in art.BONES:
-                for a, b in zip(chain, chain[1:]):
-                    p.drawLine(spots[a], spots[b])
-            p.setPen(Qt.NoPen)
-            for i, spot in enumerate(spots):
-                tip = i in (4, 8, 12, 16, 20)
-                p.setBrush(QColor(T["ac"] if tip else INK))
-                size = (2.6 if tip else 1.7) * k
-                p.drawEllipse(spot, size, size)
-            p.setOpacity(1)
+            self.draw_dots(p, area, self.points, self.alpha * dots)
         if age is None or age >= GONE:
             return
         # волна расходится вокруг рисунка, а не поверх него
@@ -287,11 +322,17 @@ class Notch(QWidget):
             p.setOpacity(1)
 
     def words(self, p, box, hand):
-        x = hand.right() + 14
-        room = box.right() - x - 18
+        # слова — там, где нет руки; пока рука переезжает на другую сторону, они гаснут
+        stage = max(box.height() - 16, 1)
+        two = self.alpha2 if self.points2 is not None else 0.0
+        right = self.place_ >= .5
+        x = box.left() + 22 if right and two < .5 else box.left() + 18 + stage + 14
+        end = box.right() - 18 - stage - 14 if right or two >= .5 else box.right() - 18
+        room = end - x
         if room < 30:
             return
-        mid = box.center().y() - (2 if self.state in ("wake", "tosleep", "shush") else 0)
+        sliding = min(1.0, abs(self.place_ - .5) * 3)
+        mid = box.center().y() - (2 if self.state in art.HOLDS else 0)
         # старая надпись уходит вверх и тает, новая поднимается снизу: без мигания
         leaving = max(0.0, 1 - self.text_in / .4)
         coming = max(0.0, (self.text_in - .3) / .7)
@@ -300,17 +341,20 @@ class Notch(QWidget):
         if self.old and leaving > 0:
             layers.append((self.old, leaving, -(1 - leaving) * 6))
         for (title, note), alpha, rise in layers:
-            p.setOpacity(alpha)
+            p.setOpacity(alpha * sliding)
             text(p, QRectF(x, mid - 19 + rise, room - 14, 20), title, 14, INK, 800, align=LEFT)
             text(p, QRectF(x, mid + 2 + rise, room, 17), note, 11, DIM, 600, align=LEFT, elide=True)
         p.setOpacity(1)
         # огонёк камеры, как у телефона: зелёный — вижу и веду, янтарный — пауза, серый — сплю
         p.setPen(Qt.NoPen)
         p.setBrush(self.lamp)
-        p.drawEllipse(QPointF(box.right() - 20, mid - 10), 3.2, 3.2)
+        # огонёк уходит туда, где нет руки
+        spot = (QPointF(box.right() - 12, box.top() + 14) if two >= .5 else
+                QPointF(box.right() - 20 if not right else box.left() + 14, mid - 10))
+        p.drawEllipse(spot, 3.2, 3.2)
         shown = min(max((box.height() - 64) / 16, 0.0), 1.0)       # режим проступает, когда чёлка выросла
         if shown:
-            mode = "указка" if self.engine.settings()["mode"] == "point" else "тачпад"
+            mode = {"point": "указка", "media": "пульт"}.get(self.engine.settings()["mode"], "тачпад")
             p.setOpacity(shown)
             text(p, QRectF(x, box.bottom() - 23, room - 6, 14), mode, 9, "#5E5851", 800,
                  align=Qt.AlignRight | Qt.AlignVCenter)
