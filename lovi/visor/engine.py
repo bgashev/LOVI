@@ -14,16 +14,16 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QImage
 
-from . import custom, face, facemesh, gestures, magnet, mouse, owner, sound, watch, youtube
+from . import custom, enroll, face, facemesh, gestures, magnet, mouse, owner, sound, watch, youtube
 from .mover import Mover
 
 WIDE = 640                 # ширина кадра для сетей
 SHOW = 1280                # ширина кадра для окна: картинку не режем до размера сетей
 DOZE = .1                  # спящий смотрит 10 раз в секунду
+STRICT = .03                # насколько строже сравниваем с образцами, где голова повёрнута
 PAUSE = 1.5                # тронули настоящую мышь: столько молчим
 SILENT = 5.0               # камера не даёт кадров: ошибка
 FISTS = 1.0                # два кулака держать столько
-SAMPLES, ENROLL = 12, 20.0  # «запомнить меня»: столько снимков лица и столько секунд на всё
 QUIET = ("sleep", "lost", "rest")      # пока рука ничего не делает, чёлка может говорить о лице
 
 
@@ -33,7 +33,7 @@ def settings_of(host):
     kept = dict(kept) if isinstance(kept, dict) else {}
     out = {**gestures.DEFAULTS, "yield": True, "ring": True, "sound": False, "background": False, "camera": "",
            "magnet": True, "taught": False, "offered": bool(kept),   # урок уже предлагали: сам не выскакивает
-           "owner": [], "onlyme": True, "eyes": True, "lock": False, "blur": False, "pause": False, "screens": False,
+           "owner": [], "views": [], "onlyme": True, "eyes": True, "lock": False, "blur": False, "pause": False, "screens": False,
            "custom": []}
     for key, value in out.items():
         got = kept.get(key, value)
@@ -46,6 +46,9 @@ def settings_of(host):
         elif key == "owner":
             good = isinstance(got, list) and len(got) == owner.SIZE and all(isinstance(v, (int, float)) for v in got)
             out[key] = list(got) if good else []
+        elif key == "views":            # образцы с поворотом головы: слева, справа, сверху, снизу
+            out[key] = [list(one) for one in got[:4] if isinstance(one, list) and len(one) == owner.SIZE
+                        and all(isinstance(v, (int, float)) for v in one)] if isinstance(got, list) else []
         elif key == "zone":
             good = (isinstance(got, list) and len(got) == 4 and all(isinstance(v, (int, float)) for v in got)
                     and got[2] - got[0] >= .05 and got[3] - got[1] >= .05)
@@ -99,7 +102,7 @@ class Worker(threading.Thread):
         self.seen_faces = []
         self.numbers = None         # сеть, что узнаёт хозяина: открывается, когда есть кого узнавать
         self.me, self.checked, self.strikes, self.gone_at = None, 0.0, 0, 0.0
-        self.samples, self.sampled, self.enrolling = [], 0.0, 0.0
+        self.enrolling = None       # идёт «Запомнить меня»: enroll.Enrollment
         self.loud, self.listened = sound.Loud(), 0.0
         self.note = ("", 0.0)       # короткая новость про лицо: что и до какого мига
         self.places = {}            # где был курсор на каждом мониторе
@@ -154,7 +157,12 @@ class Worker(threading.Thread):
         self.checked = now
         if self.numbers is None:
             self.numbers = owner.Numbers()
-        best = max(owner.like(self.numbers.of(picture, f["marks"]), known) for f in faces[:2])
+        views = self.engine.brain.settings.get("views") or []
+        best = -1.0
+        for found in faces[:2]:
+            vector = self.numbers.of(picture, found["marks"])
+            # образцов несколько, и случайно похожим на один из них чужому стать проще: с ними строже
+            best = max(best, owner.like(vector, known), *(owner.like(vector, view) - STRICT for view in views))
         if best >= owner.SAME:
             if self.me is not True:
                 self.note = ("me", now + 1.8)
@@ -166,21 +174,18 @@ class Worker(threading.Thread):
         return self.me
 
     def enroll(self, picture, faces, now, shot):
-        """«Запомнить меня»: набираем снимки лица прямо, складываем числа в один набор."""
-        if now > self.enrolling:
-            self.enrolling, shot["enroll_failed"] = 0.0, True
-            return
-        if faces and now - self.sampled >= .3:
-            main = faces[0]
-            if main["box"][2] >= 70 and abs(watch.turn(main["marks"])[0]) < .3:
-                if self.numbers is None:
-                    self.numbers = owner.Numbers()
-                self.samples.append(self.numbers.of(picture, main["marks"]))
-                self.sampled = now
-        shot["enroll"] = len(self.samples)
-        if len(self.samples) >= SAMPLES:
-            shot["enrolled"] = owner.average(self.samples)
-            self.enrolling, self.me, self.note = 0.0, True, ("me", now + 2.2)
+        """«Запомнить меня»: лицо прямо и по кругу, см. enroll.py."""
+        def numbers(marks):
+            if self.numbers is None:
+                self.numbers = owner.Numbers()
+            return self.numbers.of(picture, marks)
+        state = self.enrolling.update(faces, now, numbers)
+        shot["enroll"] = state
+        if state["stage"] == "done":
+            shot["enrolled"], shot["views"] = state["owner"], state["views"]
+            self.enrolling, self.me, self.note = None, True, ("me", now + 2.2)
+        elif state["stage"] == "failed":
+            self.enrolling, shot["enroll_failed"] = None, True
 
     def face_step(self, picture, faces, found, stranger, now):
         """Что лицо велит сделать прямо сейчас."""
@@ -254,7 +259,7 @@ class Worker(threading.Thread):
     def told_face(self, state, now):
         """(состояние, пояснение) для чёлки с учётом лица."""
         if self.enrolling:
-            return "enroll", f"Смотри в камеру: {len(self.samples)} из {SAMPLES}"
+            return "enroll", f"Запоминаю лицо: {self.enrolling.count()}%"
         if self.watch.veil:
             return "onlooker", ""
         if self.me is False and self.engine.brain.settings["onlyme"]:
@@ -514,8 +519,7 @@ class Engine(QObject):
     def enroll(self):
         """Начать запоминать лицо хозяина."""
         if self.worker is not None:
-            self.worker.samples, self.worker.sampled = [], 0.0
-            self.worker.enrolling = time.monotonic() + ENROLL
+            self.worker.enrolling = enroll.Enrollment(time.monotonic())
 
     def remember(self):
         """Кнопка «Запомнить меня». Visor выключен: берём камеру только ради лица, без обучения
@@ -526,9 +530,17 @@ class Engine(QObject):
         self.start()
 
     def enrolling(self):
-        if self.worker is not None and self.worker.enrolling:
-            return len(self.worker.samples)
+        """Сколько процентов лица уже запомнено, или None, если запись не идёт."""
+        going = self.worker.enrolling if self.worker is not None else None
+        if going is not None:
+            return going.count()
         return 0 if self.face_wanted else None
+
+    def cancel_enroll(self):
+        if self.worker is not None:
+            self.worker.enrolling = None
+        self._give_back()
+        self.borrowed = self.face_wanted = False
 
     def _give_back(self):
         if self.borrowed:
@@ -540,6 +552,7 @@ class Engine(QObject):
 
     def forget(self):
         self.set("owner", [])
+        self.set("views", [])
 
     def dismiss_veil(self):
         self.veil_off = True
@@ -736,6 +749,7 @@ class Engine(QObject):
         self.shot = shot
         if shot.get("enrolled"):
             self.set("owner", shot["enrolled"])
+            self.set("views", shot.get("views") or [])
             self.learned.emit(True)
         elif shot.get("enroll_failed"):
             self.learned.emit(False)

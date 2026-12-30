@@ -15,6 +15,7 @@ from ..toolparts import painter
 from ..voiceparts import cool
 from ..widgets import T, animate, button, raised, reduced_motion
 from . import art, custom, engine as eng, gestures, magnet, sound
+from .faceid import FaceID
 from .lesson import Lesson
 from .teach import Teach
 from .notch import WORDS
@@ -851,7 +852,7 @@ class Face(Settings):
         if engine.settings()["owner"]:
             engine.forget()
         else:
-            engine.remember()               # камера включится сама, обучение рукам тут ни при чём
+            self.page.remember_face()       # камера включится сама, обучение рукам тут ни при чём
         self.name_button()
 
     def broke(self, words):
@@ -876,10 +877,12 @@ class Face(Settings):
         if key == "owner":
             if self.problem:
                 return self.problem
-            count = engine.enrolling()
-            if count is not None:
-                return f"Смотри в камеру: {count} из {eng.SAMPLES}"
+            share = engine.enrolling()
+            if share is not None:
+                return f"Запоминаю: {share}%"
             if engine.settings()["owner"]:
+                if not engine.settings()["views"]:          # запомнен по-старому, только прямо
+                    return "Помню только прямо: забудь и запомни снова"
                 return "Помню: только числа, без снимков"
             return "Не вышло: сядь ближе и на свет" if self.failed else words
         if key == "screens" and not engine.sides():
@@ -917,7 +920,7 @@ class VisorPage(FullPage):
         self.settings = Settings(self)
         self.engine.look_screens()
         self.faces = Face(self)
-        self.lesson = self.teaching = None
+        self.lesson = self.teaching = self.faceid = None
         self.study = button("Обучение", "soft", self.teach)
         self.study.setParent(self)
         self.study.setAccessibleName("Пройти обучение")
@@ -963,6 +966,8 @@ class VisorPage(FullPage):
             self.lesson.setGeometry(self.lesson_box())
         if self.teaching is not None:
             self.teaching.setGeometry(self.lesson_box())
+        if self.faceid is not None:
+            self.faceid.setGeometry(self.lesson_box())
 
     def paintEvent(self, _):
         p = painter(self)
@@ -975,6 +980,8 @@ class VisorPage(FullPage):
     def show_tab(self, key):
         if getattr(self, "teaching", None) is not None:
             self.teaching.quit()
+        if getattr(self, "faceid", None) is not None:
+            self.faceid.quit()
         for item in (self.go, self.study, self.rows, self.view, self.bar):
             item.setVisible(key == "cam")
         self.cards.setVisible(key == "ges")
@@ -1008,6 +1015,23 @@ class VisorPage(FullPage):
             screen.hide()
             screen.deleteLater()
         self.cards.update()
+
+    def remember_face(self):
+        """Окно «Запомнить меня» поверх страницы."""
+        if self.faceid is not None or self.lesson is not None or self.teaching is not None:
+            return
+        self.faceid = FaceID(self, self.engine, self.face_done)
+        self.faceid.setGeometry(self.lesson_box())
+        self.faceid.show()
+        self.faceid.raise_()
+        self.faceid.setFocus()
+
+    def face_done(self):
+        window, self.faceid = self.faceid, None
+        if window is not None:
+            window.hide()
+            window.deleteLater()
+        self.faces.name_button()
 
     def lesson_box(self):
         return QRect(0, TOP - 8, self.width(), self.height() - TOP + 8)
@@ -1145,6 +1169,8 @@ class VisorPage(FullPage):
             self.lesson.quit()
         if self.teaching is not None and not event.spontaneous():
             self.teaching.quit()
+        if self.faceid is not None and not event.spontaneous():
+            self.faceid.quit()
         super().hideEvent(event)
 
     def status(self):
@@ -1168,6 +1194,8 @@ class VisorPage(FullPage):
             item.update()
 
     def shutdown(self):
+        if self.faceid is not None:
+            self.faceid.quit()
         self.engine.stop()
         self.overlay.close()
         for signal, slot in ((self.engine.changed, self.switched), (self.engine.broke, self.failed),

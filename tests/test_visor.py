@@ -10,9 +10,9 @@ os.environ.update(HOME=home, XDG_DATA_HOME=home, APPDATA=home, QT_QPA_PLATFORM="
 import numpy as np
 from PySide6.QtGui import QImage
 from PIL import Image
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QWidget
 
-from lovi.visor import art, custom, engine, face, gestures, lesson, magnet, mouse, overlay, owner, tracker, page, watch
+from lovi.visor import art, custom, enroll, engine, face, gestures, lesson, magnet, mouse, overlay, owner, tracker, page, watch
 from lovi.visor import engine as eng
 from lovi.visor.mover import Glide
 
@@ -863,3 +863,90 @@ def test_phone_pinch_does_not_turn_a_click_into_zoom():
         out += brain.update(hand(pinch=8 if i > 38 else None, at=(.6, .5)), now, 1 / 30, other=held)
     assert ("down", "left") in out and not [a for a in out if a[0] == "zoom"]
     assert brain.zoom is None
+
+
+def head(yaw=0.0, pitch=0.0, wide=160):
+    """Лицо, повёрнутое носом на yaw (вбок) и pitch (вниз) в долях расстояния между глазами."""
+    marks = np.array([(290, 220), (350, 220), (320 + 60 * yaw, 220 + 70 * (.55 + pitch)), (300, 290), (340, 290)], float)
+    return {"box": (240, 170, wide, wide * 1.2), "marks": marks, "score": .9}
+
+
+def record(numbers, path, start=10.0):
+    """Прогоняет повороты головы, возвращает (последнее состояние, запись)."""
+    made, now, state = enroll.Enrollment(start), start, None
+    for face_ in path:
+        now += .1
+        state = made.update([face_] if face_ else [], now, numbers)
+        if state["stage"] in ("done", "failed"):
+            break
+    return state, made
+
+
+def test_head_circle_records_views_from_every_side():
+    base = np.zeros(128)
+    base[0] = 1
+
+    def numbers(marks):                                   # с поворотом числа чуть другие
+        nose = marks[2] - (320, 220 + 70 * .55)
+        vector = base.copy()
+        vector[1], vector[2] = nose[0] / 40, nose[1] / 40
+        return vector
+    circle = [head(.3 * math.cos(a), .2 * math.sin(a)) for a in np.linspace(0, 4 * math.pi, 120)]
+    state, made = record(numbers, [head()] * 20 + circle)
+    assert state["stage"] == "done" and all(state["lit"]) and state["share"] == 100
+    assert len(state["views"]) == 4 and len(state["owner"]) == 128
+    left = head(-.3)
+    seen = numbers(left["marks"])
+    assert max(owner.like(seen, v) for v in state["views"]) > owner.like(seen, state["owner"]) + .05    # образцы помогают
+
+
+def test_head_circle_needs_real_turns_and_the_same_person():
+    other = lambda marks: np.eye(128)[5 if max(abs(marks[2][0] - 320), abs(marks[2][1] - 258.5)) > 3 else 0]
+    circle = [head(.3 * math.cos(a), .2 * math.sin(a)) for a in np.linspace(0, 4 * math.pi, 120)]
+    state, made = record(other, [head()] * 20 + circle)
+    assert state["stage"] != "done" and not any(made.sides.values())        # чужое лицо в образцы не идёт
+    state, _ = record(lambda m: np.eye(128)[0], [head()] * 400)
+    assert state["stage"] == "failed"                                       # голову не крутят: не засчитано
+    state, made = record(lambda m: np.eye(128)[0], [head(wide=40)] * 30 + [None] * 5)
+    assert made.count() == 0 and state["hint"] == "lost"
+
+
+def test_views_are_stored_and_forgotten():
+    good = [0.1] * 128
+
+    class Host:
+        settings = {"visor": {"owner": good, "views": [good, [1, 2], "x", good]}}
+
+        def set_option(self, key, value):
+            self.settings[key] = value
+    assert eng.settings_of(Host())["views"] == [good, good]
+    one = eng.Engine(Host(), mouse_=mouse.Record())
+    one.forget()
+    assert Host.settings["visor"]["views"] == [] and Host.settings["visor"]["owner"] == []
+
+
+def test_face_window_asks_for_the_camera_and_closes_clean(monkeypatch):
+    from lovi.visor import faceid
+
+    class Host:
+        settings = {}
+
+        def set_option(self, key, value):
+            self.settings[key] = value
+    one = eng.Engine(Host(), mouse_=mouse.Record())
+    monkeypatch.setattr(eng.Worker, "start", lambda self: None)
+    monkeypatch.setattr(eng.Engine, "start", lambda self: self.run())
+    closed = []
+    window = faceid.FaceID(None, one, lambda: closed.append(1))
+    assert one.on and one.borrowed and one.brain.hush
+    window.resize(900, 600)
+    lit = [True] * 20 + [False] * 28
+    window.seen({"enroll": {"stage": "turn", "hint": "", "look": (0.0, 1.0), "box": (240, 170, 160, 190),
+                            "lit": lit, "share": 55, "front": 1.0},
+                 "image": QImage(640, 480, QImage.Format_RGB888), "skin": None})
+    for _ in range(5):
+        window.tick()
+    assert window.share == 55 and window.missing() is not None
+    assert not QWidget.grab(window).isNull()
+    window.quit()
+    assert closed == [1] and not one.on and not one.borrowed and one.enrolling() is None
