@@ -8,6 +8,7 @@ from .body import clamp, ease
 
 HEAVY = 30 * 2 ** 20            # с какого размера файл уже не поднять
 REACH = 130                     # докуда достаёт палка
+FAR = 260                       # файл в руке унесли дальше этого: бежать за ним не будем
 
 
 def seg(t, a, b):
@@ -136,8 +137,10 @@ class Hang(Scene):
             self.dir = 1 if gap > 0 else -1
             if gone:
                 return self.stand(self.base)
+            if abs(gap) > FAR:                          # файл унесли далеко: не гонимся
+                return self.stand(self.base)
             a, b = self.base.edge
-            if abs(gap) > 260 and a < self.x + self.dir * 6 < b:
+            if abs(gap) > 150 and a < self.x + self.dir * 6 < b:
                 self.st, self.pace = "walk", 24.0
                 self.x += self.dir * min(abs(gap), 430 * d)
                 self.words = "Стой!"

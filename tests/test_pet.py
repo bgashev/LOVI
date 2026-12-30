@@ -161,7 +161,7 @@ class Behaviour(unittest.TestCase):
 
 
 class Shows(unittest.TestCase):
-    """Номера: порталы, пушка, фокус, рисунок на стекле, вор курсора, рыбалка и лестница."""
+    """Номера: порталы, пушка, фокус, рисунок на стекле, вор курсора и рыбалка."""
 
     def ready(self, kind, hero=1, seed=1):
         one = mind.Mind(hero, "usual", random.Random(seed))
@@ -217,18 +217,12 @@ class Shows(unittest.TestCase):
             one.grab()
             self.assertIsNone(one.scene)
             self.assertEqual(one.st, "held")
-        one = self.ready("ladder")
-        one.world(0, 0, 1090, FLOOR, [], [])                # виджет убрали из-под лестницы
-        self.assertIsNone(one.scene)
-        for _ in range(600):
-            one.step(1 / 60)
-        self.assertEqual(one.y, FLOOR)
 
     def test_no_room(self):
         one = born(1)
         one.world(0, 0, 160, 200, [], [])
         one.x, one.y, one.on = 80, 200, one.floor
-        for kind in ("portal", "cannon", "ladder", "thief"):
+        for kind in ("portal", "cannon", "thief"):
             self.assertFalse(one.trick(kind), kind)
 
     def test_all_numbers_get_their_turn(self):
@@ -239,7 +233,7 @@ class Shows(unittest.TestCase):
             one.x, one.scene, one.errand, one.on, one.y, one.mouse = 250, None, None, one.floor, FLOOR, (430, FLOOR - 80)
             if one.trick():
                 seen.add(type(one.scene).__name__ if one.scene else one.errand[0])
-        self.assertGreaterEqual(len(seen), 7, seen)
+        self.assertGreaterEqual(len(seen), 6, seen)
 
 
 class Drawing(unittest.TestCase):
@@ -378,6 +372,15 @@ class Scenes(unittest.TestCase):
             flung |= one.miss > 0
             self.assertTrue(-60 < one.x < 1150)
         self.assertTrue(flung)
+
+    def test_does_not_chase_a_far_file(self):
+        """Файл тащат на другом конце экрана: не замечает; унесли далеко, пока бежал, — бросает погоню."""
+        one = self.ready()
+        one.x = 100
+        for _ in range(60 * 3):
+            one.drag = 900, 400
+            one.step(1 / 60)
+            self.assertNotIsInstance(one.scene, scenes.Hang)
 
     def test_easy_to_shake_off(self):
         """Тряхнул файлом туда-обратно, хоть вбок, хоть вверх-вниз: отцепился и за этот файл больше не хватается."""

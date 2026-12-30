@@ -13,6 +13,7 @@ HIGH_DROP = 170                 # с такой высоты уже нужен �
 SOFT = 92                       # скорость под куполом
 STROLL = {"lazy": .3, "usual": .5, "quick": .6}        # как часто после занятия на месте идёт размяться
 SKY = .25                       # верхняя доля экрана, куда сам не лезет: там его теряют из виду
+NEAR, REACH_UP = 240, 420       # за файлом в руке бежит только отсюда (вбок и вверх): дальше не замечает
 AWAY = ("squish", "poof", "pop", "held")
 
 
@@ -81,6 +82,10 @@ class Mind:
     def stands(self):
         """Куда можно встать. Высокие виджеты остаются преградой, но залезть на них нельзя."""
         return [s for s in (*self.icons, *self.walls) if not self.lofty(s)]
+
+    def close(self, x, y):
+        """Файл в руке рядом: за дальним через весь экран не несёмся."""
+        return abs(x - self.x) <= NEAR and self.y - y <= REACH_UP
 
     def under(self):
         """Ближайшая опора под ногами."""
@@ -398,7 +403,8 @@ class Mind:
                 self.words = None
         if self.drag is None:
             self.let = False
-        if self.scene is None and self.drag and not self.let and self.miss <= 0 and self.on is not None and self.st not in AWAY:
+        if (self.scene is None and self.drag and not self.let and self.miss <= 0 and self.on is not None and self.st not in AWAY
+                and self.close(*self.drag)):
             self.errand, self.scene = None, scenes.Hang(self)
         if self.scene is not None:
             now = self.scene

@@ -174,23 +174,6 @@ def item(p, what, x, y, turn):
     p.restore()
 
 
-def ladder(p, s):
-    bottom, top, size, more = s.ladder
-    dx, dy = top[0] - bottom[0], top[1] - bottom[1]
-    flat = abs(dx) > abs(dy)
-    wide, total = 7 if flat else s.wide, math.hypot(dx, dy) * size + more
-    at = lambda far, side, w=wide: s.on((bottom, top), far, side, w)
-    far = 6.0
-    while far < total - 3:
-        road(p, [at(far, -1), at(far, 1)], 3.2, DARK)
-        road(p, [at(far, -1), at(far, 1)], 2, "#C98A4B")
-        far += shows.RUNG
-    for side in (-1, 1):
-        road(p, [at(0, side), at(total, side)], 4.6, DARK)
-        road(p, [at(0, side), at(total, side)], 3, "#B4763C")
-        road(p, [at(0, side, wide - .6), at(total, side, wide - .6)], .9, "#E0A866")
-
-
 # --- лапы --------------------------------------------------------------------
 def limb(p, a, b, bend, wide, ink):
     path = QPainterPath(QPointF(*a))
@@ -212,24 +195,11 @@ def sleeve(one, usual):
     return usual
 
 
-def legs(p, s, data):
-    """Ноги на перекладинах: только у тех, у кого ноги описаны отдельно."""
-    one = data.get("legs")
-    for x, y, side in s.feet if one else ():
-        c, n = math.cos(s.turn), math.sin(s.turn)
-        hx, hy = side * one["x"], -one["h"] - 4
-        limb(p, (s.x + hx * c - hy * n, s.y + hx * n + hy * c), (x, y), (side * 6, 0), min(6.5, one["wide"]), one["ink"][:7])
-        if one["foot"]:
-            dot(p, x + side, y, one["size"] * 1.25, one["size"] * .85, one["foot"][:7], DARK, 1)
-
-
 def hero(p, s, number, clock, look, k):
     """Сам герой: в номере он бывает крупнее, вверх ногами и наполовину в дыре."""
     m = s.m
     pose = m.pose()
     pose.bare = s.bare or props.busy(s)
-    data = body.HEROES[number].data or {}
-    pose.nolegs = s.nolegs and bool(data.get("legs"))
     p.save()
     if s.clip:
         top, low = s.clip
@@ -248,7 +218,7 @@ def hero(p, s, number, clock, look, k):
 
 
 # --- номер целиком -----------------------------------------------------------
-def behind(p, s, clock, look, cuff, data):
+def behind(p, s, clock, look):
     if isinstance(s, shows.Portal):
         portal(p, s.one, s.ground, s.open[0], "#FF9A3C", "#FFE2B0", clock)
         portal(p, s.two, s.high, s.open[1], "#4FC8FF", "#D6F4FF", clock)
@@ -282,12 +252,6 @@ def behind(p, s, clock, look, cuff, data):
         dot(p, fx, .8, 3.4, 1.4, "#0D2A66")
         shape(p, [(fx - way * 3, .8), (fx - way * 6, -.8), (fx - way * 6, 2.4)], "#0D2A66", None)
         p.restore()
-    elif isinstance(s, shows.Ladder) and s.ladder:
-        ladder(p, s)
-        legs(p, s, data)
-        (bx, by), (tx, ty) = s.ladder[:2]
-        if abs(tx - bx) > abs(ty - by):              # лестница над головой: руки за головой
-            reach(p, s, cuff)
 
 
 def ahead(p, s, clock, look, tone, cuff):
@@ -371,11 +335,7 @@ def ahead(p, s, clock, look, tone, cuff):
                 for i in range(3):
                     road(p, [(x - 5 + i * 5 + math.sin(k * 1.8 + clock * 5) * 1.4, y - 12 - k * 3) for k in range(5)], .9, "#A8E063")
             p.setOpacity(1)
-    elif isinstance(s, shows.Ladder) and s.ladder:
-        (bx, by), (tx, ty) = s.ladder[:2]
-        if abs(tx - bx) <= abs(ty - by):
-            reach(p, s, cuff)
-    if isinstance(s, (shows.Fish, shows.Paint)) or isinstance(s, shows.Ladder) and s.ladder:
+    if isinstance(s, (shows.Fish, shows.Paint)):
         for x, y, _ in s.hands:
             props.paw(p, x, y, look, tone)
     for x, y in s.paws:
@@ -385,11 +345,11 @@ def ahead(p, s, clock, look, tone, cuff):
 def act(p, s, number, clock, look, k, frame):
     """Весь номер: что позади, герой, что впереди, и реплика."""
     one = body.HEROES[number]
-    tone, data = props.fur(one), one.data or {}
+    tone = props.fur(one)
     cuff = sleeve(one, tone)
 
     def under(q):
-        behind(q, s, clock, look, cuff, data)
+        behind(q, s, clock, look)
         props.arms(q, s, cuff)
 
     if look == "pixel":

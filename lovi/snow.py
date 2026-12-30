@@ -362,6 +362,57 @@ def draw_ball(p, x, y, r, angle, alpha=1.0, squash=1.0):
     p.restore()
 
 
+def draw_pop(p, x, y, r, angle, age):
+    """Лишний снежок: зажмурился, надулся, задрожал — и лопнул сердечками и искрами."""
+    if age < SWELL:
+        k = age / SWELL
+        grow = 1 + .3 * k * k
+        x += math.sin(age * 55) * 1.8 * k
+        draw_ball(p, x, y, r * grow, angle)
+        p.save()
+        p.translate(x, y)
+        big = r * grow
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(255, 128, 168, int(60 + 130 * k)))
+        for side in (-1, 1):
+            p.drawEllipse(QPointF(side * big * .55, big * .18), big * .2, big * .13)
+        p.setPen(QPen(QColor(38, 44, 66), max(1.2, big * .1), Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setBrush(Qt.NoBrush)
+        eye = big * .16
+        for side in (-1, 1):                                   # глаза > <
+            cx, cy = side * big * .32, -big * .14
+            p.drawPolyline(QPolygonF([QPointF(cx + side * eye, cy - eye), QPointF(cx - side * eye * .6, cy),
+                                      QPointF(cx + side * eye, cy + eye)]))
+        p.drawEllipse(QPointF(0, big * .28), big * .09, big * .1 * (.5 + k))
+        p.restore()
+        return
+    k = (age - SWELL) / (GONE - SWELL)
+    out = 1 - (1 - k) ** 3
+    fade = max(0.0, 1 - k * k)
+    p.save()
+    p.setPen(QPen(QColor(150, 190, 255, int(150 * fade)), 2))
+    p.setBrush(Qt.NoBrush)
+    p.drawEllipse(QPointF(x, y), r * (1 + 2 * out), r * (1 + 2 * out))
+    for i in range(9):                                         # комочки в стороны
+        a = angle + i * math.tau / 9
+        far = r * (.6 + 2.1 * out)
+        p.setPen(Qt.NoPen)
+        p.setBrush(white(int(245 * fade)))
+        p.drawEllipse(QPointF(x + math.cos(a) * far, y + math.sin(a) * far + k * k * 14), r * .26 * (1 - k * .7),
+                      r * .26 * (1 - k * .7))
+    for i in range(5):                                         # сердечки и искры всплывают вверх
+        side = i - 2
+        at = QPointF(x + side * (r * .5 + 9 * out), y - r - (26 - abs(side) * 6) * out)
+        if i % 2:
+            p.setPen(QPen(QColor(255, 197, 61, int(255 * fade)), 1.6, Qt.SolidLine, Qt.RoundCap))
+            arm = 2 + 3 * math.sin(math.pi * min(1.0, k))
+            p.drawLine(at + QPointF(-arm, 0), at + QPointF(arm, 0))
+            p.drawLine(at + QPointF(0, -arm), at + QPointF(0, arm))
+        else:
+            snowman.heart(p, at, 2.4 + 2.2 * math.sin(math.pi * min(1.0, k)), fade)
+    p.restore()
+
+
 class Flight(QWidget):
     """Всё, что летает над окном: снежок в руке, брошенные снежки, крошки и следы ударов."""
     GRAVITY = 1500.0
@@ -564,6 +615,9 @@ class Flight(QWidget):
                 return True
             ball["x"], ball["y"] = centre.x() + nx * (big + r), centre.y() + ny * (big + r)
             ball["vx"] += nx * 60
+        # сверху на лежащий шар: если упал не со всего маху, так и остаётся на нём
+        if ball["vy"] > 0 and speed < 900 and self.world is not None and self.world.caught(x, y, r, ball["a"]):
+            return True
         # поле ввода: сквозь него снежок не проходит ни с какой стороны
         solid = self.solid()
         hit = push_out(*solid, ball["x"], ball["y"], r) if solid else None
@@ -772,7 +826,7 @@ class Flight(QWidget):
 # --- сугроб ---------------------------------------------------------------------------------
 COLS = 220            # столбиков в сугробе при любой ширине поля: растянули окно, а рисунок тот же
 DEEP = 15.0           # выше этого не растёт
-END = .14             # доля радиуса угла: дальше по скруглению снег не спускается
+END = .3              # доля радиуса угла: дальше по скруглению снег не спускается
 CRUST = .55           # смахнутое и голые места зарастают до этой доли за несколько секунд
 HURL = 1300           # снеговика швырнули, а не просто отпустили (точек в секунду)
 SIDE = 48             # запас по бокам: снеговик у самого края свешивает руку за поле
@@ -780,6 +834,9 @@ RISE = 30             # на столько сугроб поднимается 
 HEAD = 150            # запас над полем внутри виджета: под сугроб, лежащие снежки и снеговика
 BALL_MIN, BALL_MAX = 5.0, 18.0
 THROW = 380.0         # быстрее этого отпустил — бросил
+TOUCH = 6.0           # снежок ложится на поле, только когда почти касается его, а не издалека
+LYING = 3             # отдельно лежащих снежков не больше: лишний, самый старый, мило лопается
+SWELL, GONE = .5, 1.15     # сколько он надувается и когда от него ничего не остаётся
 
 
 def smooth(k) -> float:
@@ -901,7 +958,8 @@ class Drift(QWidget):
         self.baked, self.baked_for = None, None      # готовая картинка сугроба: кромка под ним моргает 60 раз в секунду
         self.fitted = 0              # под какую ширину посчитаны пределы высоты
         self.shed = None             # снег, свалившийся при сворачивании окна: вернётся, когда развернут
-        self.tower, self.tower_at = [], 0.5     # шары друг на друге [r, угол] и где стоят (доля ширины)
+        self.towers = []             # шары друг на друге: {"at": доля ширины, "balls": [[r, угол], ...]}
+        self.popping = []            # [x, r, угол, сколько прошло]: лишний снежок лопается
         self.folk = snowman.load()   # снеговики (он и она) стоят, пока их не уберут или не разобьют
         self.away = None             # тот, что в руке или в полёте
         self.owner = None            # чья деталь в руке
@@ -1039,6 +1097,9 @@ class Drift(QWidget):
             region += QRegion(QRect(int(x - r - 3), int(y - r - 3), int(r * 2 + 6), int(r * 2 + 8)), QRegion.Ellipse)
         for x, y, r, _ in self.tower_spots():
             region += QRegion(QRect(int(x - r - 3), int(y - r - 3), int(r * 2 + 6), int(r * 2 + 8)), QRegion.Ellipse)
+        for x, r, _, age in self.popping:
+            reach = int(r * 1.5 + 4 if age < SWELL else r * 3 + 24)
+            region += QRect(int(x) - reach, int(HEAD + self.base(x) - r) - reach, reach * 2, reach * 2)
         for man in self.folk:
             if man.floor != "field":
                 continue
@@ -1108,15 +1169,19 @@ class Drift(QWidget):
         top = min(a.y() - pair[0].height(), b.y() - pair[1].height())
         return QRegion(QRect(int(a.x()), int(top - 42), int(b.x() - a.x()), int(max(a.y(), b.y()) - top + 30)))
 
-    def tower_spots(self):
-        """[(x, y, r, угол)] шаров, поставленных друг на друга, снизу вверх."""
-        spots, x = [], self.tower_at * self.wide()
+    def spots(self, tower):
+        """[(x, y, r, угол)] шаров одной стопки, снизу вверх."""
+        spots, x = [], tower["at"] * self.wide()
         y = HEAD + self.base(x) + 1
-        for r, angle in self.tower:
+        for r, angle in tower["balls"]:
             y -= r
             spots.append((x, y, r, angle))
             y -= r * .72
         return spots
+
+    def tower_spots(self):
+        """Шары всех стопок."""
+        return [spot for tower in self.towers for spot in self.spots(tower)]
 
     def man_circles(self):
         if not self.isVisible():
@@ -1147,13 +1212,13 @@ class Drift(QWidget):
         if not self.anim.isActive():
             self.anim.start(16)
 
-    def build_man(self):
+    def build_man(self, tower):
         """Третий шар на месте: снеговик готов (второй — девочка), рядом появляются его вещи."""
         girl = any(not m.girl for m in self.folk)
-        man = snowman.Man.build([r for r, _ in self.tower], self.tower_at, girl)
-        self.tower = []
+        man = snowman.Man.build([r for r, _ in tower["balls"]], tower["at"], girl)
+        self.towers.remove(tower)
         other = self.folk[0] if self.folk else None
-        man.offer(self.wide(), 0 if other is None else 1 if self.tower_at > other.at else -1)     # вещи — не в его сторону
+        man.offer(self.wide(), 0 if other is None else 1 if tower["at"] > other.at else -1)     # вещи — не в его сторону
         self.folk.append(man)
         self.stand_him(man, man.at * self.wide(), "field")
         for k, part in enumerate(man.parts):
@@ -1242,6 +1307,12 @@ class Drift(QWidget):
                 moving = True
                 man.squash = max(0.0, man.squash - gap * 1.6)
                 man.wobble = max(0.0, man.wobble - gap)
+        for pop in self.popping:
+            if pop[3] < SWELL <= pop[3] + gap:
+                self.burst(*pop[:2])
+            pop[3] += gap
+            moving = True
+        self.popping = [pop for pop in self.popping if pop[3] < GONE]
         soft = self.together() is not None or any(now < m.cry_until for m in self.folk)
         crying_over = self.anim.interval() > 16 and not soft
         if moving or crying_over:
@@ -1394,12 +1465,13 @@ class Drift(QWidget):
             h *= 1 + .15 * math.sin(d / 13) + .09 * math.sin(d / 5.3 + 2)
             k = min(1.0, max(0.0, min(x - start, stop - x)) / 14)
             h *= math.sqrt(1 - (1 - k) ** 2)                 # конец круглый, а не клином
+            y = self.base(x)
+            h *= smooth(((r - y) / r - .3) / .55)            # на крутом боку снег не держится: иначе торчит остриё
             if h > .2:
-                y = self.base(x)
                 cx = r if x < r else wide - r if x > wide - r else x
                 nx, ny = (x - cx) / r, (y - r) / r           # наружу от кромки
                 sink = min(h * .6, 2.0 + 2.8 * max(0.0, math.sin(d / 17 + .6)) ** 2 + .7 * math.sin(d / 6.5))
-                tops.append(QPointF(x + nx * h, HEAD + y + ny * h))
+                tops.append(QPointF(min(max(x + nx * h, 1.5), wide - 1.5), HEAD + y + ny * h))
                 bottoms.append(QPointF(x - nx * sink, HEAD + y - ny * sink))
             elif tops:
                 pieces.append((tops, bottoms))
@@ -1428,7 +1500,8 @@ class Drift(QWidget):
         for j in range(6, len(tops) - 6, 11):                    # комки: тень и блик между буграми
             top, low = tops[j], bottoms[j]
             thick = math.hypot(top.x() - low.x(), top.y() - low.y())
-            if thick > 6:
+            inside = self.radius() + 6 < top.x() < self.wide() - self.radius() - 18     # комок не выглядывает за край
+            if thick > 6 and inside:
                 p.setBrush(QColor(176, 198, 240, 75))
                 p.drawEllipse(low + (top - low) * .45, 8.0, thick * .2)
                 p.setBrush(QColor(255, 255, 255, 235))
@@ -1472,6 +1545,8 @@ class Drift(QWidget):
             draw_ball(p, x, y, r, angle)
         for x, y, r, angle in self.tower_spots():
             draw_ball(p, x, y, r, angle)
+        for x, r, angle, age in self.popping:
+            draw_pop(p, x, HEAD + self.base(x) - r + 1, r, angle, age)
         for man in self.everyone():
             for part in man.parts:
                 if part["on"] is None:
@@ -1555,7 +1630,10 @@ class Drift(QWidget):
         return None
 
     def tower_at_point(self, point):
-        return any(math.hypot(point.x() - x, point.y() - y) <= r + 4 for x, y, r, _ in self.tower_spots())
+        for tower in self.towers:
+            if any(math.hypot(point.x() - x, point.y() - y) <= r + 4 for x, y, r, _ in self.spots(tower)):
+                return tower
+        return None
 
     def contextMenuEvent(self, event):
         what = self.man_part(QPointF(event.pos()) - QPointF(SIDE, 0))
@@ -1577,12 +1655,13 @@ class Drift(QWidget):
             self.grab_man(what, event.scenePosition())
             return event.accept()
         index = self.resting_at(point)
-        if self.tower_at_point(point):               # из башни берётся только верхний
-            x = self.tower_at * self.wide()
-            r, angle = self.tower.pop()
-            if len(self.tower) == 1:
-                self.resting.append([x, self.tower[0][0], self.tower[0][1]])
-                self.tower = []
+        tower = self.tower_at_point(point)
+        if tower is not None:                        # из стопки берётся только верхний
+            x = tower["at"] * self.wide()
+            r, angle = tower["balls"].pop()
+            if len(tower["balls"]) == 1:
+                self.resting.append([x, *tower["balls"][0]])
+                self.towers.remove(tower)
             self.ball = [r, angle, False]
         elif index is not None:
             x, r, angle = self.resting.pop(index)
@@ -1760,7 +1839,7 @@ class Drift(QWidget):
         r, angle, rolling = self.ball
         x = local.x()
         snap = self.stack_spot(local, r)
-        rolling = snap is None and 6 < x < self.wide() - 6 and -46 < local.y() - self.surface(x) < 26
+        rolling = snap is None and 6 < x < self.wide() - 6 and -(r + TOUCH) < local.y() - self.surface(x) < 26
         dx = scene.x() - previous.x()
         angle += dx / max(5, r)
         if rolling:
@@ -1794,28 +1873,48 @@ class Drift(QWidget):
         self.flight().hold(at, r, angle)
         self.changed()
 
-    def stack_spot(self, point, r):
-        """Куда встанет шар, если отпустить его здесь (на другом шаре), или None."""
+    def stack_target(self, point, r):
+        """(куда встанет шар, на что): на лежащий шар (его номер) или на стопку. None — ставить некуда."""
         if len(self.everyone()) >= 2:
             return None                              # их двое, третьего не бывает
-        tops = [(x, HEAD + self.base(x) - br + 1, br) for x, br, _ in self.resting]
-        spots = self.tower_spots()
-        if spots and len(self.tower) < 3:
-            tops.append(spots[-1][:3])
-        for x, y, br in tops:
-            if abs(point.x() - x) < (r + br) * .8 and y - br - r * 2 - 26 < point.y() < y - br * .45:
-                return QPointF(x, y - br * .72 - r)
-        return None
+        tops = []
+        if len(self.everyone()) + len(self.towers) < 2:          # новая стопка: всего их не больше, чем снеговиков
+            tops = [(x, HEAD + self.base(x) - br + 1, br, i) for i, (x, br, _) in enumerate(self.resting)]
+        tops += [(*self.spots(t)[-1][:3], t) for t in self.towers if len(t["balls"]) < 3]
+        found = []
+        for x, y, br, on in tops:
+            spot = QPointF(x, y - br * .72 - r)
+            # магнит только вплотную: почти касается сверху или уже наехал
+            if abs(point.x() - x) <= br * .75 and y - br - r - TOUCH <= point.y() <= spot.y() + br * .35:
+                found.append((abs(point.x() - x), len(found), spot, on))
+        return min(found)[2:] if found else None
 
-    def put_on(self, spot, r, angle):
-        """Поставить шар на другой: собираем башню, на третьем — снеговик."""
-        if not self.tower:
-            index = min(range(len(self.resting)), key=lambda i: abs(self.resting[i][0] - spot.x()))
-            x, br, ba = self.resting.pop(index)
-            self.tower, self.tower_at = [[br, ba]], x / self.wide()
-        self.tower.append([r, angle])
-        if len(self.tower) >= 3:
-            self.build_man()
+    def stack_spot(self, point, r):
+        """Куда встанет шар, если отпустить его здесь (на другом шаре), или None."""
+        target = self.stack_target(point, r)
+        return target[0] if target else None
+
+    def put_on(self, on, r, angle):
+        """Поставить шар на другой: собираем стопку, на третьем — снеговик."""
+        if isinstance(on, int):
+            x, br, ba = self.resting.pop(on)
+            on = {"at": x / self.wide(), "balls": [[br, ba]]}
+            self.towers.append(on)
+        on["balls"].append([r, angle])
+        if len(on["balls"]) >= 3:
+            self.build_man(on)
+
+    def caught(self, x, y, r, angle) -> bool:
+        """Падающий шар (x, y в окне) попал на верхушку другого: остаётся на нём."""
+        if r < 7.5 or not self.isVisible():
+            return False
+        point = QPointF(x, y) - self.origin()
+        target = self.stack_target(point, r)
+        if target is None:
+            return False
+        self.put_on(target[1], r, angle)
+        self.changed()
+        return True
 
     def velocity(self):
         now = time.monotonic()
@@ -1840,10 +1939,10 @@ class Drift(QWidget):
         at = QPointF(flight.held[0]) if flight.held else event.scenePosition()
         fast = math.hypot(vx, vy) > THROW
         local = at - self.origin()
-        spot = self.stack_spot(self.local(event), r)
-        if spot is not None and r >= 7.5 and math.hypot(vx, vy) < THROW * 1.6:
+        target = self.stack_target(self.local(event), r)
+        if target is not None and r >= 7.5 and math.hypot(vx, vy) < THROW * 1.6:
             flight.drop()
-            self.put_on(spot, r, angle)
+            self.put_on(target[1], r, angle)
         elif r < 7.5 and not (fast and abs(vy) > abs(vx) * .5):      # комочек не успел скататься
             flight.drop()
             self.add(local.x(), 3.0)
@@ -1880,7 +1979,13 @@ class Drift(QWidget):
             if abs(x - mid) < edge:
                 x = mid - edge if (x < mid and mid - edge > r + 10) or mid + edge > self.wide() - r - 10 else mid + edge
         self.resting.append([x, r, angle])
-        while len(self.resting) > 3:            # старый тает обратно в сугроб
-            old_x, old_r, _ = self.resting.pop(0)
-            self.add(old_x, old_r * .5, 4)
+        while len(self.resting) > LYING:        # лишний, самый старый, лопается
+            self.popping.append([*self.resting.pop(0), 0.0])
+            self.stir()
         self.changed()
+
+    def burst(self, x, r):
+        """Миг хлопка: крошки разлетаются, снег возвращается в сугроб."""
+        at = self.origin() + QPointF(x, HEAD + self.base(x) - r)
+        self.flight().crumbs(at, int(14 + r), 170, 200, (1.2, 3.6))
+        self.add(x, r * .5, int(r // 2) + 2)
