@@ -86,6 +86,11 @@ def build(version):
                     "/r:System.Windows.Forms.dll", "/r:System.Drawing.dll", f"/out:{out / 'LOVI-Update.exe'}",
                     str(ROOT / "installer" / "rescue.cs")], check=True)
     print("ok", "LOVI-Update.exe")
+    # замок на программы: служба и «привратник» в одном exe, ставится в Program Files из самой LOVI
+    subprocess.run([str(csc), "/nologo", "/target:winexe", "/platform:anycpu", "/optimize+", "/codepage:65001",
+                    f"/win32icon:{ROOT / 'lovi.ico'}", "/r:System.ServiceProcess.dll", "/r:System.Web.Extensions.dll",
+                    f"/out:{out / 'LockerGuard.exe'}", str(ROOT / "installer" / "guard" / "LockerGuard.cs")], check=True)
+    print("ok", "LockerGuard.exe")
     from PySide6.QtGui import QGuiApplication
     from lovi import fileicons
     QGuiApplication.instance() or globals().setdefault("_app", QGuiApplication([]))

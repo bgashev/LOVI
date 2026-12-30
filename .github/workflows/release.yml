@@ -111,6 +111,14 @@ jobs:
           python installer/roles.py build $env:VERSION
           if ($LASTEXITCODE) { exit 1 }
 
+      # замок на программы на настоящей Windows: пробная программа, убитая служба, снятие по коду
+      - name: Locker check
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          python tests/ci_locker.py dist/LOVI
+          if ($LASTEXITCODE) { exit 1 }
+
       - name: Add FFmpeg
         shell: pwsh
         run: |

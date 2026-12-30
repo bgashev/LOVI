@@ -1,0 +1,120 @@
+"""Проверка замка на программы настоящей Windows на сборке GitHub (нужны права администратора).
+
+    python tests/ci_locker.py dist/LOVI
+
+Запирает только крошечную пробную программу, которую сам же собирает во временной папке."""
+import base64
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+TARGET = '''using System;using System.IO;using System.Reflection;using System.Threading;
+[assembly: AssemblyProduct("LockProbe")][assembly: AssemblyCompany("LockProbe")]
+static class P { static void Main(string[] a) { Thread.Sleep(int.Parse(a[1])); File.WriteAllText(a[0], "ran"); } }'''
+RECORDER = '''using System;using System.IO;
+static class P { static void Main(string[] a) {
+File.WriteAllText(Path.Combine(Path.GetDirectoryName(System.Reflection.Assembly.GetExecutingAssembly().Location), "gate.txt"), string.Join("\\n", a)); } }'''
+
+
+def main():
+    assert sys.platform == "win32" and os.environ.get("CI"), "только для сборки"
+    os.environ["LOVI_GUARD_DIR"] = str(Path(sys.argv[1]).resolve())
+    from lovi.locker import guard
+    from lovi.locker.vault import Refused
+
+    work = Path(tempfile.mkdtemp(prefix="lockprobe "))       # с пробелом: проверяем кавычки
+    csc = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+    for name, code in (("probe", TARGET), ("recorder", RECORDER)):
+        (work / f"{name}.cs").write_text(code, encoding="utf-8-sig")
+        subprocess.run([str(csc), "/nologo", f"/out:{work / (name + '.exe')}", str(work / f"{name}.cs")], check=True)
+    probe, gate = work / "probe.exe", work / "gate.txt"
+    import winreg
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, guard.USER_KEY) as key:
+        winreg.SetValueEx(key, "App", 0, winreg.REG_SZ, str(work / "recorder.exe"))
+
+    def run(exe, mark, wait=0):
+        path = work / mark
+        path.unlink(missing_ok=True)
+        try:
+            subprocess.run([str(exe), str(path), str(wait)], timeout=30)
+        except OSError as error:
+            print("запуск отклонён:", error)
+        return path
+
+    def seen_gate():
+        for _ in range(50):
+            if gate.exists():
+                time.sleep(.2)
+                words = gate.read_text().split("\n")
+                gate.unlink()
+                return words
+            time.sleep(.2)
+        return None
+
+    def refused(call):
+        try:
+            call()
+        except Refused as why:
+            return str(why)
+        raise AssertionError("должен был отказать")
+
+    def step(text):
+        print("ok:", text, flush=True)
+
+    code = "ABCD-EFGH-JKLM-NPQR-STUV-WXYZ"
+    guard.install("4321", code)
+    step("служба установлена")
+    refused(lambda: guard.ask("add", pin="0000", path=str(probe)))
+    refused(lambda: guard.ask("add", pin="4321", path=os.path.join(os.environ["WINDIR"], "System32", "whoami.exe")))
+    ident = guard.ask("add", pin="4321", path=str(probe))["id"]
+    step("замок поставлен, чужой PIN и системную программу не принял")
+
+    assert not run(probe, "one").exists()
+    words = seen_gate()
+    assert words and words[0] == "--locker-gate" and words[1] == ident, words
+    assert str(work / "one") in base64.b64decode(words[2]).decode()
+    step("запуск перехвачен и отдан LOVI вместе с исходной строкой")
+
+    copy = work / "renamed copy.exe"
+    shutil.copy(probe, copy)
+    assert not run(copy, "two", 8000).exists()
+    step("переименованную копию сторож закрыл")
+
+    subprocess.run(["taskkill", "/F", "/IM", "LockerGuard.exe"], check=False)
+    assert not run(probe, "three").exists()
+    seen_gate()
+    step("служба убита: программа всё равно заперта")
+    time.sleep(4)
+    assert guard.ask("list", wait=15)["rules"]
+    step("служба поднялась сама")
+
+    refused(lambda: guard.ask("open", pin="1111", id=ident))
+    guard.ask("open", pin="4321", id=ident)
+    assert run(probe, "four").exists()
+    step("после PIN программа запускается")
+    for _ in range(40):
+        time.sleep(1)
+        if not guard.ask("list")["rules"][0]["open"]:
+            break
+    assert not run(probe, "five").exists()
+    seen_gate()
+    step("после закрытия программы замок вернулся")
+
+    refused(lambda: guard.uninstall("0000"))
+    guard.uninstall(code=code)
+    time.sleep(2)
+    assert run(probe, "six").exists()
+    assert not guard.installed()
+    step("служба убрана вместе с замками")
+    shutil.rmtree(work, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    main()
