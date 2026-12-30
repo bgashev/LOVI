@@ -175,7 +175,7 @@ for _key in ICONS:
     voiceparts.EXTRA["pref:" + _key] = _badge_sign  # свои имена: значки инструментов не меняются
 
 # тон шара у бейджа раздела; None — цвет программы
-TONES = {"user": None, "theme": "#B26CE5", "folder": "#F6AA28", "drop": "#20BFDF",
+TONES = {"user": None, "lock": "#EF5F76", "theme": "#B26CE5", "folder": "#F6AA28", "drop": "#20BFDF",
          "tray": "#5184EC", "box": "#7D67E9", "system": "#35B675"}
 
 

@@ -49,6 +49,9 @@ from .portal import Portal
 from .shot import ShotCard
 from . import stats
 from . import dictate
+from .lock import core as core_lock
+from .lock.guard import Guard
+from .lock import prefs as lock_prefs
 from .radar import Radar
 from .toolparts import DropZone
 from .toolbox import SOON, Toolbox
@@ -523,6 +526,7 @@ class Window(QWidget):
         self.strip.picked.connect(self.open_devices)
         self.strip.resized.connect(lambda: self.head.arrange() if hasattr(self, "head") else None)
         self.devices = self.devices_page = None
+        self.guard = self.lock_prefs = None
         self.dock = self.desk = self.hotkey = None   # службы поднимает start_late, а настройки смотрят на них раньше
         self.spot = dropspot.Spot(self)
         self.late_done = False
@@ -574,6 +578,7 @@ class Window(QWidget):
                 pass
         self.after = After(self)  # луна «что сделать после»
         self.build_head()
+        self.guard = Guard(self)
         self.place_drops()
         self.sync_catcher()
         self.start_healing()
@@ -2964,6 +2969,8 @@ class Window(QWidget):
                 self.tray.set_links(bool(self.settings.get("links", True)))
                 self.paint_tray()
                 self.tray.show_window.connect(self.wake)
+                self.tray.can_lock = core_lock.enabled
+                self.tray.lock.connect(lambda: self.guard.lock())
                 self.tray.quit.connect(self.ask_quit)
                 self.watcher = clip.Watcher(self)
                 self.watcher.found.connect(self.offer_link)
@@ -3122,7 +3129,7 @@ class Window(QWidget):
             return self.tools.pages["record"].toggle()
         self.wake()
         self.skip_intro()
-        if self.gate:
+        if self.gate or self.guard.locked():
             return
         self.close_drawer()
         self.sheet.set_open(False)
@@ -3936,6 +3943,8 @@ class Window(QWidget):
             self.intro.raise_()
         for widget in (self.drops, *self.grips):
             widget.raise_()
+        if self.guard:
+            self.guard.restack()
 
     def toggle_max(self):
         if self.zoom:
@@ -4086,6 +4095,10 @@ class Window(QWidget):
         self.id_page.open_models.connect(lambda: sheet.show_page(sheet.keys.index("AI Модели")))
         self.id_page.models_size = lambda: self.models_page.status() if hasattr(self, "models_page") else ""
         page.addWidget(self.id_page)
+
+        page = sheet.add_page("Блокировка")
+        self.lock_prefs = lock_prefs.Section(self, page)
+        self.lock_prefs.changed.connect(sheet.refresh)
 
         page = sheet.add_page("Оформление")
         tone = prefs.kit.TONES["theme"]
@@ -4262,6 +4275,7 @@ class Window(QWidget):
         sheet.set_status("Папка", lambda: Path(self.settings["folder"]).name)
         sheet.set_status("LOVI ID", lambda: (account_session.who() or {}).get("name")
                          or "Не вошёл")
+        sheet.set_status("Блокировка", self.lock_prefs.status)
         sheet.set_status("Трей", lambda: "Включён" if self.settings.get("clip") else "Выключен")
         sheet.set_status("AI Модели", self.models_page.status)
         sheet.set_status("Система", lambda: "v" + __version__)
@@ -4361,6 +4375,8 @@ class Window(QWidget):
         return ""
 
     def refresh_settings(self):
+        self.lock_prefs.say("")
+        self.lock_prefs.refresh()
         self.id_page.refresh()
         self.models_page.build()
         self.refresh_places()
@@ -5054,6 +5070,7 @@ class Window(QWidget):
                 and not QApplication.instance().isSavingSession()):
             event.ignore()      # Visor просили оставить: прячемся, вернуться можно нажатием на чёлку
             self.hide()
+            self.guard.hid()
             return
         if self.zoom:
             self.zoom.finish()
@@ -5061,6 +5078,7 @@ class Window(QWidget):
         if self.tray and not self.quitting and not app.isSavingSession():
             event.ignore()  # прячемся в трей: загрузки и конвертер продолжают работать
             self.hide()
+            self.guard.hid()
             self.tray.hint()
             self.ai_keeper.away()
             return
@@ -5309,6 +5327,7 @@ def run():
     QTimer.singleShot(8000, lambda: (store.data_dir() / "starting.flag").unlink(missing_ok=True))
     window.mark_account()
     asking = window.require_terms() or window.require_account()
+    window.guard.lock()                     # PIN спрашиваем при каждом запуске, если он задан
     if not wanted:  # открыли файл из системы — стартовый экран не навязываем
         window.open_start()
     if wanted:
