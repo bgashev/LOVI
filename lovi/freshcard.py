@@ -24,7 +24,8 @@ HEADS = {"offer": "Вышла", "load": "Качаю обновление", "read
 ROLL, PROUD = .9, 2.4       # сколько крутятся цифры и сколько держится зелёная галочка
 SWAP = .42                  # за сколько сменяются значок и строка
 HOME = QPointF(WIDE - 56, LOW / 2)      # где лежит свет, когда мыши на карточке нет
-TAB = 104                               # длина плашки «Скачать», что выдвигается из-за кнопки
+TAB = 104                               # длина плашки, что выдвигается из-за кнопки
+WORDS = {"offer": "Скачать", "ready": "Обновить"}
 
 
 def out(t):
@@ -54,6 +55,7 @@ class VersionCard(QAbstractButton):
         self.near = QPointF(HOME)   # куда свет едет
         # то, что видно сейчас и доезжает до нужного
         self.hover = self.press = self.ok = self.calm = self.bad = self.wave = self.tab = self.tall = 0.0
+        self.word = WORDS["offer"]                        # что написано на плашке: и пока она уезжает
         self.spin, self.speed = 0.0, 0.0                  # поворот стрелки и его скорость, градусы
         self.start, self.span, self.ring = 90.0, 0.0, 0.0  # кольцо: начало, длина, видимость
         self.faces = [("check", -10.0), ("check", -10.0)]  # значок до и значок сейчас: (какой, когда пришёл)
@@ -88,6 +90,7 @@ class VersionCard(QAbstractButton):
         if stage == "load" and self.stage != "load":
             self.shown = 0.0
         self.stage, self.version, self.note = stage, version, note
+        self.word = WORDS.get(stage, self.word)
         self.progress, self.busy = progress, False
         self.roll(version or self.current)
         self.setEnabled(stage not in ("load", "install"))
@@ -105,7 +108,9 @@ class VersionCard(QAbstractButton):
     def sign(self, now):
         if self.stage in ("offer", "load"):
             return "down"
-        if self.fresh(now) or self.stage == "ready":
+        if self.stage == "ready":
+            return "up"             # скачана, но ещё не стоит: галочка тут обманывала бы
+        if self.fresh(now):
             return "done"
         return "check"
 
@@ -117,7 +122,7 @@ class VersionCard(QAbstractButton):
         return {"hover": hover, "press": float(self.isDown()), "ring": float(ringed),
                 "ok": float(self.fresh(now)),                                                  # кнопка зелёная, пока горит галочка
                 "calm": float(self.fresh(now) or (quiet and self.note.endswith("самая свежая"))),   # точка — пока ответ в силе
-                "bad": float(self.stage == "error"), "wave": float(self.stage == "offer"), "tab": float(self.stage == "offer"),
+                "bad": float(self.stage == "error"), "wave": float(self.stage == "offer"), "tab": float(self.stage in WORDS),
                 "tall": float(len(self.rows(self.words())) > 1)}
 
     def rows(self, words):
@@ -354,7 +359,7 @@ class VersionCard(QAbstractButton):
         self.paint_orb(p, orb, now)
 
     def paint_tab(self, p, orb):
-        """Вышла новая: из-за круглой кнопки выдвигается плашка «Скачать», а нажатая втягивается в неё.
+        """Из-за круглой кнопки выдвигается плашка «Скачать» или «Обновить», а нажатая втягивается в неё.
         Край повторяет круг кнопки: прямого среза нигде нет, слова гаснут раньше, чем доедут до круга."""
         t = self.tab
         if t < .01:
@@ -377,7 +382,7 @@ class VersionCard(QAbstractButton):
             p.setOpacity(min(1.0, words))
             p.setPen(QColor(T["on"]))
             p.setFont(font(14))
-            p.drawText(spot, Qt.AlignCenter, "Скачать")
+            p.drawText(spot, Qt.AlignCenter, self.word)
         p.restore()
 
     def paint_number(self, p, now):
@@ -441,7 +446,7 @@ class VersionCard(QAbstractButton):
         p.setOpacity(1)
 
     def paint_sign(self, p, centre, now, name, seen, size, turn):
-        """Значок в круге: проверить, галочка или скачать."""
+        """Значок в круге: проверить, галочка, скачать или обновить."""
         p.save()
         p.setOpacity(seen)
         p.translate(centre)
@@ -456,6 +461,9 @@ class VersionCard(QAbstractButton):
                 p.setOpacity(seen * max(0.0, min(1.0, step / .35, (1 - step) / .3)))
             p.drawLine(QPointF(0, -9), QPointF(0, 8))
             p.drawPolyline([QPointF(-7, 1), QPointF(0, 8), QPointF(7, 1)])
+        elif name == "up":
+            p.drawLine(QPointF(0, 9), QPointF(0, -8))
+            p.drawPolyline([QPointF(-7, -1), QPointF(0, -8), QPointF(7, -1)])
         elif name == "done":
             p.drawPolyline([QPointF(-9, 0), QPointF(-3, 6), QPointF(9, -7)])
         else:
