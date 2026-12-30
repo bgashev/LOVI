@@ -794,7 +794,8 @@ class Face(Settings):
     def __init__(self, page):
         super().__init__(page)
         page.engine.learned.connect(self.learned)
-        self.failed = False
+        page.engine.broke.connect(self.broke)
+        self.failed, self.problem = False, ""
         self.name_button()
 
     def arrange_rows(self):
@@ -807,14 +808,16 @@ class Face(Settings):
 
     def press(self):
         engine = self.page.engine
+        self.failed, self.problem = False, ""
         if engine.settings()["owner"]:
             engine.forget()
         else:
-            if not engine.on:
-                self.page.toggle()          # камера нужна: заодно включаем Visor
-            engine.enroll()
-        self.failed = False
+            engine.remember()               # камера включится сама, обучение рукам тут ни при чём
         self.name_button()
+
+    def broke(self, words):
+        self.problem = words
+        self.update()
 
     def learned(self, ok):
         self.failed = not ok
@@ -832,6 +835,8 @@ class Face(Settings):
     def note(self, key, words):
         engine = self.page.engine
         if key == "owner":
+            if self.problem:
+                return self.problem
             count = engine.enrolling()
             if count is not None:
                 return f"Смотри в камеру: {count} из {eng.SAMPLES}"
@@ -951,6 +956,7 @@ class VisorPage(FullPage):
         """Записать свой жест или сменить ему действие."""
         if self.teaching is not None or self.lesson is not None:
             return
+        self.free_camera()
         self.teaching = Teach(self, self.engine, self.gesture_taught, one)
         self.teaching.setGeometry(self.lesson_box())
         self.teaching.show()
@@ -968,9 +974,10 @@ class VisorPage(FullPage):
         return QRect(0, TOP - 8, self.width(), self.height() - TOP + 8)
 
     def teach(self):
-        """Обучение поверх страницы: в первый раз обязательно, потом по кнопке."""
+        """Обучение поверх страницы: само один раз, в первый, дальше только по кнопке."""
         if self.lesson is not None:
             return
+        self.free_camera()
         self.lesson = Lesson(self, self.engine, self.taught)
         self.lesson.setGeometry(self.lesson_box())
         self.lesson.show()
@@ -979,6 +986,8 @@ class VisorPage(FullPage):
 
     def taught(self, passed):
         lesson, self.lesson = self.lesson, None
+        if not self.engine.settings()["offered"]:
+            self.engine.set("offered", True)        # прошёл, отложил или закрыл: больше не навязываемся
         if lesson is not None:
             lesson.shutdown()
             lesson.hide()
@@ -986,9 +995,16 @@ class VisorPage(FullPage):
         self.update()
 
     def fresh(self):
-        return not self.engine.settings()["taught"]
+        settings = self.engine.settings()
+        return not (settings["taught"] or settings["offered"])
+
+    def free_camera(self):
+        """Камеру брали только ради лица: для руки включаем заново, по-настоящему."""
+        if self.engine.borrowed:
+            self.engine.stop()
 
     def toggle(self):
+        self.free_camera()
         if not self.engine.on and self.fresh():
             return self.teach()
         if self.engine.on:
@@ -998,7 +1014,7 @@ class VisorPage(FullPage):
             self.engine.start()
 
     def switched(self, on):
-        self.go.set_on(on)
+        self.go.set_on(on and not self.engine.borrowed)      # для лица камера горит, а Visor не включён
         self.view.wake(on)
         if not on and self.teaching is not None and self.teaching.one is None:
             self.teaching.quit()        # Esc посреди записи жеста
@@ -1047,6 +1063,7 @@ class VisorPage(FullPage):
         self.view.update()
 
     def calibrate(self):
+        self.free_camera()
         if self.fresh():
             return self.teach()
         if not self.engine.on:
@@ -1081,6 +1098,8 @@ class VisorPage(FullPage):
             self.teach()
 
     def hideEvent(self, event):
+        if not hasattr(self, "faces"):      # страницу прячут ещё из конструктора
+            return super().hideEvent(event)
         self.engine.watching = False
         self.clock.stop()
         if self.lesson is not None and not event.spontaneous():     # ушли со страницы, а не свернули окно

@@ -117,7 +117,8 @@ def round_corners(window, full):
 
 
 class Edge(QWidget):
-    """Тонкий контур окна и жидкая полоска загрузки снизу. Клики пропускает."""
+    """Тонкий контур окна и жидкая полоска загрузки снизу. Клики пропускает.
+    Лежит поверх всех экранов, поэтому заодно держит скруглённые углы."""
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -133,6 +134,13 @@ class Edge(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         shape = window_shape(self.rect())
+        if not is_full(self.window()):      # всё, что залило окно прямоугольником, стираем за скруглением
+            outside = QPainterPath()
+            outside.addRect(QRectF(self.rect()))
+            p.save()
+            p.setCompositionMode(QPainter.CompositionMode_DestinationOut)
+            p.fillPath(outside.subtracted(shape), QColor("black"))
+            p.restore()
         if self.value is not None:
             p.save()
             p.setClipPath(shape)

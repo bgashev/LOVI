@@ -10,7 +10,9 @@ import time
 
 AVAILABLE = sys.platform == "win32"
 REACH = 20              # за сколько точек до кнопки она начинает тянуть
-MOST = 22               # сильнее этого курсор не уводим
+MOST = 18               # сильнее этого курсор не уводим
+INSET = 12              # на столько точек заводим внутрь кнопки, дальше человек ведёт сам
+LEAVE = 30              # уходит от кнопки быстрее этого (точек в секунду): не держим
 SLOW, FAST = 260, 750   # медленнее SLOW тянет в полную силу, быстрее FAST не мешает вовсе
 # виды элементов, по которым щёлкают: кнопка, флажок, список, ссылка, пункты, вкладка, дерево
 CLICKABLE = {50000, 50002, 50003, 50005, 50007, 50011, 50013, 50019, 50024, 50029, 50031}
@@ -33,18 +35,21 @@ def apart(x, y, rect):
     return math.hypot(max(left - x, 0, x - right), max(top - y, 0, y - bottom))
 
 
-def pull(x, y, rect, speed):
-    """Куда и насколько сдвинуть курсор из точки (x, y): к середине кнопки, но не дальше MOST."""
+def pull(x, y, rect, speed, way=(0.0, 0.0)):
+    """Куда и насколько сдвинуть курсор из точки (x, y): чуть внутрь кнопки, но не дальше MOST.
+    way — куда курсор движется. Уже на кнопке или уходит от неё: не трогаем, иначе он «липнет»."""
     if rect is None or speed >= FAST:
         return 0.0, 0.0
     far = apart(x, y, rect)
-    if far > REACH:
+    if far > REACH or not far:
         return 0.0, 0.0
     left, top, right, bottom = rect
-    inner_x, inner_y = (right - left) * .3, (bottom - top) * .3
-    dx = min(max(x, left + inner_x), right - inner_x) - x       # уже в середине: не трогаем
+    inner_x, inner_y = min(INSET, (right - left) * .3), min(INSET, (bottom - top) * .3)
+    dx = min(max(x, left + inner_x), right - inner_x) - x
     dy = min(max(y, top + inner_y), bottom - inner_y) - y
     length = math.hypot(dx, dy)
+    if way[0] * dx + way[1] * dy < -LEAVE * length:
+        return 0.0, 0.0
     if length > MOST:
         dx, dy = dx * MOST / length, dy * MOST / length
     share = (1 - .5 * far / REACH) * min(max((FAST - speed) / (FAST - SLOW), 0.0), 1.0)

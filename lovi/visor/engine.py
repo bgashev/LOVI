@@ -32,7 +32,7 @@ def settings_of(host):
     kept = saved.get("visor")
     kept = dict(kept) if isinstance(kept, dict) else {}
     out = {**gestures.DEFAULTS, "yield": True, "ring": True, "sound": False, "background": False, "camera": "",
-           "magnet": True, "taught": False,
+           "magnet": True, "taught": False, "offered": bool(kept),   # урок уже предлагали: сам не выскакивает
            "owner": [], "onlyme": True, "eyes": True, "lock": False, "blur": False, "pause": False, "screens": False,
            "custom": []}
     for key, value in out.items():
@@ -417,6 +417,8 @@ class Engine(QObject):
         self.on = False
         self.camera = self.session = self.sink = self.worker = self.mover = None
         self.school = self.magnet = None
+        self.borrowed = False        # камеру включили только ради «Запомнить меня»
+        self.face_wanted = False     # запомнить, как только камера заработает
         self.monitors = {}           # {сторона: прямоугольник}: 0 главный, -1 левее, 1 правее
         self.veil_off = False        # хозяин сам открыл размытый экран
         self.last_frame = 0.0
@@ -432,6 +434,7 @@ class Engine(QObject):
         self.watch.timeout.connect(self.measure)
         self.broke.connect(lambda _: self.stop())
         self.panicked.connect(self.stop)
+        self.broke.connect(self._no_camera)
         self.seen.connect(self._keep)
         self.scenario.connect(self._scenario)
 
@@ -480,8 +483,26 @@ class Engine(QObject):
             self.worker.samples, self.worker.sampled = [], 0.0
             self.worker.enrolling = time.monotonic() + ENROLL
 
+    def remember(self):
+        """Кнопка «Запомнить меня». Visor выключен: берём камеру только ради лица, без обучения
+        рукам и без управления мышью, и потом возвращаем как было."""
+        if self.on:
+            return self.enroll()
+        self.borrowed = self.face_wanted = True
+        self.start()
+
     def enrolling(self):
-        return len(self.worker.samples) if self.worker is not None and self.worker.enrolling else None
+        if self.worker is not None and self.worker.enrolling:
+            return len(self.worker.samples)
+        return 0 if self.face_wanted else None
+
+    def _give_back(self):
+        if self.borrowed:
+            self.stop()
+
+    def _no_camera(self, _words):
+        self._give_back()
+        self.borrowed = self.face_wanted = False
 
     def forget(self):
         self.set("owner", [])
@@ -578,14 +599,20 @@ class Engine(QObject):
         self.veil_off = False
         self.look_screens()
         self.worker = Worker(self)
+        if self.borrowed:
+            self.brain.hush = True      # лицо запоминаем, рука пока ничего не делает
         self.worker.start()
         self.on = True
+        if self.face_wanted:
+            self.face_wanted = False
+            self.enroll()
         self.last_frame = time.monotonic()
         self.watch.start()
         self.changed.emit(True)
 
     def stop(self):
         was, self.on = self.on, False
+        self.borrowed = self.face_wanted = False
         self.watch.stop()
         if self.camera is not None:
             self.sink.videoFrameChanged.disconnect(self._grab)
@@ -678,6 +705,8 @@ class Engine(QObject):
             self.learned.emit(True)
         elif shot.get("enroll_failed"):
             self.learned.emit(False)
+        if self.borrowed and (shot.get("enrolled") or shot.get("enroll_failed")):
+            QTimer.singleShot(2200, self._give_back)      # чёлка успевает сказать «это ты»
         if shot["click"] and self.settings()["sound"]:
             self._tick()
 

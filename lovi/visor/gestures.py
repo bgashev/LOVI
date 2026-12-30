@@ -86,6 +86,8 @@ class Euro:
 
 PAD = (.6, .5)      # тачпад: мера движения в долях кадра; рамка на скорость не влияет
 HUSH = .8           # сколько неподвижно держать палец у губ
+DRIVING = ("move", "snipe", "scroll", "drag", "click")   # в этих состояниях человек уже ведёт мышь
+STEP_AWAY, SETTLED = .03, .8      # сдвиг (в долях кадра), считающийся движением, и пауза, после которой рука «встала»
 STIR = .014         # сдвинулся сильнее (в долях кадра) — это не «тсс», а возня у лица
 DEFAULTS = {"mode": "pad", "smooth": .55, "speed": .45, "freeze": True, "snipe": True, "nap": True, "shush": True,
             "zone": [.29, .42, .71, .82]}
@@ -191,6 +193,7 @@ class Brain:
         self.shushed = False        # «тсс» уже сработал, ждём, пока палец уйдёт от губ
         self.quiet_at = None        # где был кончик пальца, когда начали считать «тсс»
         self.remote = Remote()
+        self.mark, self.stirred = None, 0.0    # где рука была, когда в последний раз заметно двигалась, и когда
         self.zoom, self.rearm = None, False      # расстояние между щипками; ждём, пока разожмут
         self.made, self.fired = "", ""           # свой жест: какой держат и какой уже сработал
         self.euro.reset()
@@ -259,8 +262,13 @@ class Brain:
         near = pinches(world)
         media = self.settings["mode"] == "media"
         liked = thumb(world) if media else ""           # палец вверх держат кистью набок: это не «лежит»
+        if self.mark is None or span(points[5], self.mark) > STEP_AWAY:
+            self.mark, self.stirred = points[5].copy(), now
+        # ведёт и не остановился: пронести руку мимо лица или наклонить кисть на ходу — не повод замирать
+        going = (self.awake and self.state in DRIVING and now - self.stirred < SETTLED
+                 and (shape in ("point", "snipe", "two") or self.held or shape == "other" and straight(world, FINGERS[0])))
         # случайные движения: рука у лица, лежит боком или вниз — это не команда
-        if not (lips and self.awake) and (face or not self.held and not liked and not upright(points, aspect)):
+        if not going and not (lips and self.awake) and (face or not self.held and not liked and not upright(points, aspect)):
             self.since, self.progress, self.pinch_frames = 0.0, 0.0, [0, 0]
             self.last, self.base, self.right = None, None, False
             self.pose = "none"

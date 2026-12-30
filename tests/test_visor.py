@@ -175,6 +175,20 @@ class Flow(unittest.TestCase):
             self.assertEqual(self.brain.update(hand(pinch=8), self.now, 1 / 30, face=True), [])
         self.assertEqual(self.brain.state, "face")
 
+    def test_passing_the_face_does_not_freeze_a_driving_hand(self):
+        self.wake()
+        for i in range(6):                       # ведёт курсор
+            self.feed(hand(at=(.3 + i * .04, .5)))
+        moved = []
+        for i in range(10):                      # и кисть пролетает перед лицом
+            self.now += 1 / 30
+            moved += self.brain.update(hand(at=(.54 + i * .02, .5)), self.now, 1 / 30, face=True)
+        self.assertGreater(sum(a[1] for a in moved if a[0] == "by"), 50)
+        for _ in range(40):                      # остановился у лица: это уже «чешет нос»
+            self.now += 1 / 30
+            self.brain.update(hand(at=(.72, .5)), self.now, 1 / 30, face=True)
+        self.assertEqual(self.brain.state, "face")
+
     def test_hand_at_the_face(self):
         mouth = (500.0, 400.0, 200.0, 260.0, 500.0, 350.0)
         small = np.zeros((21, 2)) + (480, 330)                  # рука размером с лицо, лежит на нём
@@ -242,8 +256,10 @@ class Magnet(unittest.TestCase):
 
     def test_pull(self):
         self.assertEqual(magnet.pull(550, 420, self.button, 0), (0, 0))        # уже на кнопке
-        dx, dy = magnet.pull(490, 420, self.button, 0)                         # рядом: тянет внутрь
+        dx, dy = magnet.pull(490, 420, self.button, 0, (60, 0))                # подходит: тянет внутрь
         self.assertGreater(dx, 8)
+        self.assertEqual(magnet.pull(490, 420, self.button, 120, (-120, 0)), (0, 0))   # уходит: не держим
+        self.assertEqual(magnet.pull(503, 420, self.button, 0), (0, 0))        # у самого края тоже не тащит вглубь
         self.assertLessEqual(dx, magnet.MOST)
         self.assertEqual(dy, 0)
         self.assertEqual(magnet.pull(460, 420, self.button, 0), (0, 0))        # далеко
@@ -672,3 +688,33 @@ def test_broken_custom_records_are_dropped_from_settings():
     class Host:
         settings = {"visor": {"custom": [good, {"id": "b"}, 7, {**good, "shape": [1, 2]}]}}
     assert eng.settings_of(Host())["custom"] == [good]
+
+
+def test_tutorial_comes_by_itself_only_once():
+    class Host:
+        settings = {}
+    assert eng.settings_of(Host())["offered"] is False                        # новый человек: урок покажем
+    Host.settings = {"visor": {"speed": .5}}
+    assert eng.settings_of(Host())["offered"] is True                         # уже пользуется: не навязываем
+    Host.settings = {"visor": {"offered": False, "speed": .5}}
+    assert eng.settings_of(Host())["offered"] is False
+
+
+def test_remember_me_takes_only_the_camera_and_gives_it_back(monkeypatch):
+    class Host:
+        settings = {}
+        def set_option(self, key, value):
+            self.settings[key] = value
+    one = eng.Engine(Host(), mouse_=mouse.Record())
+    asked = []
+    monkeypatch.setattr(eng.Worker, "start", lambda self: asked.append(self))
+    monkeypatch.setattr(eng.Engine, "start", lambda self: self.run())
+    one.remember()
+    assert one.on and one.borrowed and one.brain.hush and one.enrolling() == 0
+    one._keep({"enrolled": [0.1] * 128, "click": False})
+    assert one.host.settings["visor"]["owner"]
+    one._give_back()
+    assert not one.on and not one.borrowed and one.enrolling() is None
+    monkeypatch.setattr(eng.Engine, "start", lambda self: self.broke.emit("Камера не найдена"))
+    one.remember()
+    assert not one.on and not one.borrowed and one.enrolling() is None

@@ -108,7 +108,7 @@ class Glide:
         Пока зажата кнопка мыши или рукой никто не ведёт, сдвиг не меняется."""
         if self.magnet is None or self.held or now - self.moved > .3:
             return
-        wx, wy = pull(self.x, self.y, self.magnet.rect, math.hypot(self.vx, self.vy))
+        wx, wy = pull(self.x, self.y, self.magnet.rect, math.hypot(self.vx, self.vy), (self.vx, self.vy))
         share = 1 - math.exp(-dt * 12)
         self.ox += (wx - self.ox) * share
         self.oy += (wy - self.oy) * share
