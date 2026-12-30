@@ -54,7 +54,7 @@ class VersionCard(QAbstractButton):
         self.light = QPointF(HOME)
         self.near = QPointF(HOME)   # куда свет едет
         # то, что видно сейчас и доезжает до нужного
-        self.hover = self.press = self.ok = self.calm = self.bad = self.wave = self.tab = self.tall = 0.0
+        self.hover = self.press = self.ok = self.calm = self.bad = self.wave = self.tab = self.tall = self.glow = 0.0
         self.word = WORDS["offer"]                        # что написано на плашке: и пока она уезжает
         self.spin, self.speed = 0.0, 0.0                  # поворот стрелки и его скорость, градусы
         self.start, self.span, self.ring = 90.0, 0.0, 0.0  # кольцо: начало, длина, видимость
@@ -120,8 +120,10 @@ class VersionCard(QAbstractButton):
         ringed = self.busy or self.stage in ("load", "ready", "install") or self.fresh(now)
         quiet = not self.stage and not self.busy
         return {"hover": hover, "press": float(self.isDown()), "ring": float(ringed),
-                "ok": float(self.fresh(now)),                                                  # кнопка зелёная, пока горит галочка
-                "calm": float(self.fresh(now) or (quiet and self.note.endswith("самая свежая"))),   # точка — пока ответ в силе
+                "ok": float(self.fresh(now) or self.stage == "ready"),            # зелёная: горит галочка или пора обновиться
+                "glow": float(self.stage == "ready"),                             # всё скачано: карточка мягко светится
+                "calm": float(self.fresh(now) or self.stage == "ready"
+                              or (quiet and self.note.endswith("самая свежая"))),   # точка — пока ответ в силе
                 "bad": float(self.stage == "error"), "wave": float(self.stage == "offer"), "tab": float(self.stage in WORDS),
                 "tall": float(len(self.rows(self.words())) > 1)}
 
@@ -213,7 +215,7 @@ class VersionCard(QAbstractButton):
             return True
         if reduced_motion():
             return False
-        return self.stage == "offer" or now - self.rolled < ROLL + .4 or now - self.proud < PROUD
+        return self.stage in ("offer", "ready") or now - self.rolled < ROLL + .4 or now - self.proud < PROUD
 
     def tick(self):
         now = time.monotonic()
@@ -308,6 +310,14 @@ class VersionCard(QAbstractButton):
         t = (now - self.lines[1][2]) / SWAP
         return out(t / .4), out((t - .4) / .6)
 
+    def breath(self, now):
+        """Ровное «дыхание» свечения готового обновления: от 0 до 1 за 2,4 секунды туда и обратно."""
+        return .5 if reduced_motion() else .5 - .5 * math.cos(now * 2 * math.pi / 2.4)
+
+    def ink(self):
+        """Цвет значка и слов на кнопке: на зелёном всегда белый, так читается в обеих темах."""
+        return mix(T["on"], "#FFFFFF", self.glow)
+
     # --- рисование ---
     def tone(self):
         """Цвет кнопки и точки: фирменный, зелёный, когда свежо, красный при ошибке."""
@@ -325,13 +335,13 @@ class VersionCard(QAbstractButton):
         p.fillPath(shape, QColor(T["card"]))
         orb = QRectF(body.right() - 88, body.center().y() - 34, 68, 68)
         shine = QRadialGradient(self.light, 190)
-        shine.setColorAt(0, thin(self.tone(), 30 + 16 * self.hover))
+        shine.setColorAt(0, thin(self.tone(), 30 + 16 * self.hover + self.glow * (22 + 14 * self.breath(now))))
         shine.setColorAt(1, thin(self.tone(), 0))
         p.fillPath(shape, shine)
         edge = QLinearGradient(body.topLeft(), body.bottomLeft())      # свет сверху: кромка объёмнее
         top = QColor(T["fg"] if self.hasFocus() else T["soft"])
-        edge.setColorAt(0, mix(top, self.tone(), .22 * self.hover))
-        edge.setColorAt(1, QColor(T["fg"]) if self.hasFocus() else thin(T["soft"], 140))
+        edge.setColorAt(0, mix(top, self.tone(), min(1.0, .22 * self.hover + .55 * self.glow)))
+        edge.setColorAt(1, QColor(T["fg"]) if self.hasFocus() else mix(thin(T["soft"], 140), self.tone(), .35 * self.glow))
         p.setPen(QPen(edge, 1))
         p.setBrush(Qt.NoBrush)
         p.drawPath(shape)
@@ -344,7 +354,11 @@ class VersionCard(QAbstractButton):
         self.paint_number(p, now)
 
         p.setPen(Qt.NoPen)
-        p.setBrush(mix(mix(T["ac"], T["ok"], self.calm), T["bad"], self.bad))
+        dot = mix(mix(T["ac"], T["ok"], self.calm), T["bad"], self.bad)
+        if self.glow > .01:
+            p.setBrush(thin(dot, self.glow * (40 + 50 * self.breath(now))))
+            p.drawEllipse(QPointF(28, 98), 7, 7)
+        p.setBrush(dot)
         p.drawEllipse(QPointF(28, 98), 3.5, 3.5)
         p.setFont(font(12, False))
         going, coming = self.swap(now)
@@ -375,12 +389,19 @@ class VersionCard(QAbstractButton):
         p.save()
         p.setOpacity(min(1.0, t * 3))
         p.setPen(Qt.NoPen)
+        if self.glow > .01:                                             # зелёный ореол вокруг плашки
+            now = time.monotonic()
+            for grow, alpha in ((9, 12), (6, 20), (3, 32)):
+                halo = QPainterPath()
+                halo.addRoundedRect(spot.adjusted(-grow, -grow, grow, grow), high / 2 + grow, high / 2 + grow)
+                p.setBrush(thin(self.tone(), self.glow * alpha * (.6 + .6 * self.breath(now))))
+                p.drawPath(halo.subtracted(hole))
         p.setBrush(mix(self.tone(), "#FFFFFF", .10 * self.hover))
         p.drawPath(pill.subtracted(hole))
         words = (t - .7) / .25
         if words > 0:
             p.setOpacity(min(1.0, words))
-            p.setPen(QColor(T["on"]))
+            p.setPen(self.ink())
             p.setFont(font(14))
             p.drawText(spot, Qt.AlignCenter, self.word)
         p.restore()
@@ -413,12 +434,13 @@ class VersionCard(QAbstractButton):
         grow = 1.6 * self.hover * (1 - self.press) - 2.5 * self.press
         core = core.adjusted(-grow, -grow, grow, grow)
 
-        halo = QRadialGradient(orb.center(), 50 + 6 * self.hover)      # мягкое свечение под кнопкой
-        halo.setColorAt(.45, thin(accent, 46 + 40 * self.hover))
+        lit = self.glow * self.breath(now)
+        halo = QRadialGradient(orb.center(), 50 + 6 * self.hover + 6 * lit)      # мягкое свечение под кнопкой
+        halo.setColorAt(.45, thin(accent, 46 + 40 * self.hover + self.glow * 34 + 40 * lit))
         halo.setColorAt(1, thin(accent, 0))
         p.setPen(Qt.NoPen)
         p.setBrush(halo)
-        p.drawEllipse(orb.center(), 56, 56)
+        p.drawEllipse(orb.center(), 56 + 6 * lit, 56 + 6 * lit)
 
         ring = orb.adjusted(2, 2, -2, -2)
         p.setBrush(Qt.NoBrush)
@@ -452,7 +474,7 @@ class VersionCard(QAbstractButton):
         p.translate(centre)
         p.scale(size, size)
         p.rotate(turn)
-        p.setPen(QPen(QColor(T["on"]), 2.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setPen(QPen(self.ink(), 2.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         p.setBrush(Qt.NoBrush)
         if name == "down":
             if self.stage == "load" and not reduced_motion():     # стрелка падает снова и снова

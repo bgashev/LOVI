@@ -151,7 +151,7 @@ class UpdateLine(QWidget):
         shape.addRoundedRect(body, body.height() / 2, body.height() / 2)
         full = self.mode == "ready"
         solid = self.turn if full else 1 - self.turn if self.was == "ready" else 0.0
-        p.fillPath(shape, mix(QColor(T["card"]), QColor(T["ac"]), max(0.0, min(1.0, solid))))
+        p.fillPath(shape, mix(QColor(T["card"]), QColor(T["ok"]), max(0.0, min(1.0, solid))))
         if self.mode == "load":  # капсула наливается по мере скачивания
             p.save()
             p.setClipPath(shape)
@@ -159,7 +159,7 @@ class UpdateLine(QWidget):
             tint.setAlpha(90)
             p.fillRect(QRectF(0, 0, self.width() * self.fill, HIGH), tint)
             p.restore()
-        edge = QColor(T["bad" if self.mode == "error" else "ac"])
+        edge = QColor(T["bad" if self.mode == "error" else "ok" if full else "ac"])
         edge.setAlpha(255 if self.over == "act" or self.hasFocus() else 110)
         p.setPen(QPen(edge, 1.2))
         p.setBrush(Qt.NoBrush)
@@ -170,7 +170,7 @@ class UpdateLine(QWidget):
         shown = p.opacity()
         if told < .5:
             p.setOpacity(shown * (1 - told * 2))
-            ink = QColor(T["on" if full else "bad" if self.mode == "error" else "fg"])
+            ink = QColor("#FFFFFF" if full else T["bad" if self.mode == "error" else "fg"])
             p.setPen(QPen(ink, 1.8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
             c = QPointF(self.width() / 2, HIGH / 2)
             p.drawLine(c + QPointF(0, -6), c + QPointF(0, 4))
@@ -187,11 +187,11 @@ class UpdateLine(QWidget):
             p.drawEllipse(QPointF(16, HIGH / 2), 3.5, 3.5)
             x = 28.0
         p.setFont(font(12))
-        p.setPen(QColor(T["on" if full else "bad" if self.mode == "error" else "fg"]))
+        p.setPen(QColor("#FFFFFF" if full else T["bad" if self.mode == "error" else "fg"]))
         p.drawText(QRectF(x, 0, self.full_width(), HIGH), Qt.AlignLeft | Qt.AlignVCenter, self.text)
         if not self.cross.isNull():
             c = self.cross.center()
-            color = QColor(T["on" if full else "fg" if self.over == "cross" else "mu"])
+            color = QColor("#FFFFFF" if full else T["fg" if self.over == "cross" else "mu"])
             p.setPen(QPen(color, 1.4, Qt.SolidLine, Qt.RoundCap))
             p.drawLine(c + QPointF(-3.2, -3.2), c + QPointF(3.2, 3.2))
             p.drawLine(c + QPointF(3.2, -3.2), c + QPointF(-3.2, 3.2))
