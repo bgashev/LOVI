@@ -13,7 +13,7 @@ from ..studio import SIDE, TOP, FullPage, drop_menu, face, text
 from ..toolparts import painter
 from ..voiceparts import cool
 from ..widgets import T, animate, button, raised, reduced_motion
-from . import art, engine as eng, gestures, magnet
+from . import art, engine as eng, gestures, magnet, sound
 from .lesson import Lesson
 from .notch import WORDS
 from .overlay import Calibration, Overlay
@@ -622,6 +622,7 @@ class Settings(QWidget):
                   ("", "Паника", "Выключает сразу: Esc или два кулака"),
                   ("camera", "Камера", ""))
     ROW = 58
+    TITLES = ("Мышь", "Чтобы не срабатывало само")
     SIGNS = {"freeze": "flake", "snipe": "aim", "ring": "halo", "sound": "bell", "yield": "mouse",
              "nap": "moon", "": "power", "camera": "cam", "magnet": "magnet", "shush": "sound"}
     MAGNET = (("magnet", "Магнит", "Слегка подтягивает курсор к кнопкам"),)
@@ -629,23 +630,39 @@ class Settings(QWidget):
     def __init__(self, page):
         super().__init__(page)
         self.page = page
+        self.arrange_rows()
         settings = page.engine.settings()
-        if magnet.AVAILABLE:
-            self.LEFT_ROWS = (*self.LEFT_ROWS[:2], *self.MAGNET, *self.LEFT_ROWS[2:])
         self.tall = 52 + self.ROW * max(len(self.LEFT_ROWS), len(self.RIGHT_ROWS))
-        self.switches = {}
+        self.switches, self.buttons = {}, {}
         for key, title, _note in (*self.LEFT_ROWS, *self.RIGHT_ROWS):
-            if key and key != "camera":
+            if key in settings and isinstance(settings[key], bool):
                 item = Switch(self)
                 item.setChecked(settings[key])
                 item.setAccessibleName(title)
                 item.toggled.connect(lambda on, key=key: page.engine.set(key, on))
                 self.switches[key] = item
-        self.camera = button("", "soft", self.choose)
-        self.camera.setParent(self)
-        self.camera.setAccessibleName("Выбрать камеру")
-        self.camera.setStyleSheet(f"QPushButton {{ background: {T['soft']}; color: {T['fg']}; border-radius: 16px; "
-                                  "min-height: 32px; max-height: 32px; padding: 0 12px; font-size: 12px; font-weight: 700; }")
+        self.make_buttons()
+
+    def arrange_rows(self):
+        if magnet.AVAILABLE:
+            self.LEFT_ROWS = (*self.LEFT_ROWS[:2], *self.MAGNET, *self.LEFT_ROWS[2:])
+
+    def make_buttons(self):
+        self.camera = self.pill(self.choose, "Выбрать камеру")
+        self.buttons["camera"] = self.camera
+
+    def pill(self, action, name):
+        """Небольшая кнопка в строке."""
+        item = button("", "soft", action)
+        item.setParent(self)
+        item.setAccessibleName(name)
+        item.setStyleSheet(f"QPushButton {{ background: {T['soft']}; color: {T['fg']}; border-radius: 16px; "
+                           "min-height: 32px; max-height: 32px; padding: 0 12px; font-size: 12px; font-weight: 700; }")
+        return item
+
+    def note(self, key, words):
+        """Пояснение строки; вкладка «Лицо» меняет его на ходу."""
+        return words
 
     def columns(self):
         wide = min(self.width(), 880)
@@ -680,16 +697,16 @@ class Settings(QWidget):
                 box = self.row(column, i)
                 if key in self.switches:
                     self.switches[key].move(int(box.right() - 48), int(box.center().y() - 14))
-                elif key == "camera":
-                    self.camera.move(int(box.right() - self.camera.width()), int(box.center().y() - 16))
+                elif key in self.buttons:
+                    item = self.buttons[key]
+                    item.move(int(box.right() - item.width()), int(box.center().y() - 16))
 
     def resizeEvent(self, _):
         self.place()
 
     def paintEvent(self, _):
         p = painter(self)
-        for title, rows, column in zip(("Мышь", "Чтобы не срабатывало само"), (self.LEFT_ROWS, self.RIGHT_ROWS),
-                                       self.columns()):
+        for title, rows, column in zip(self.TITLES, (self.LEFT_ROWS, self.RIGHT_ROWS), self.columns()):
             plate(p, column, T["card"], 22)
             text(p, QRectF(column.left() + 16, column.top() + 12, column.width() - 32, 26), title, 15, None, 800, True,
                  align=LEFT)
@@ -700,13 +717,80 @@ class Settings(QWidget):
                     p.drawLine(box.topLeft(), box.topRight())
                 tile(p, self.SIGNS[key], box.left(), box.center().y() - 16)
                 left = box.left() + 44
-                room = box.right() - left - (170 if key == "camera" else 62)
+                room = box.right() - left - (self.buttons[key].width() + 10 if key in self.buttons else 62)
+                note = self.note(key, note)
                 if not note:
                     text(p, QRectF(left, box.top(), room, box.height()), name, 13, None, 800, align=LEFT)
                     continue
                 text(p, QRectF(left, box.center().y() - 18, room, 18), name, 13, None, 800, align=LEFT)
                 text(p, QRectF(left, box.center().y() + 1, room, 17), note, 11, T["mu"], 500, align=LEFT,
                      elide=True)
+
+
+class Face(Settings):
+    """Вкладка «Лицо»: кого узнавать и что делать самому."""
+    TITLES = ("Узнавать тебя", "Делать само")
+    LEFT_ROWS = (("owner", "Твоё лицо", "Пока не знаю тебя"),
+                 ("onlyme", "Только мои руки", "Чужие жесты не считаются"),
+                 ("eyes", "Глазки в чёлке", "Повторяют поворот твоей головы"),
+                 ("nod", "Кивок", "Кивни, чтобы открыть размытый экран"))
+    RIGHT_ROWS = (("lock", "Замок, когда ушёл", "30 секунд без тебя, с отсчётом в чёлке"),
+                  ("blur", "Чужой взгляд", "Размыть экран, если за плечом кто-то есть"),
+                  ("pause", "Отвернулся: пауза", "Вернёшься, и заиграет дальше"),
+                  ("screens", "Два монитора", "Повернул голову: курсор там"))
+    SIGNS = {"owner": "face", "onlyme": "shield", "eyes": "spark", "nod": "nod", "lock": "lock", "blur": "eye",
+             "pause": "pause", "screens": "pc"}
+
+    def __init__(self, page):
+        super().__init__(page)
+        page.engine.learned.connect(self.learned)
+        self.failed = False
+        self.name_button()
+
+    def arrange_rows(self):
+        if not sound.AVAILABLE:             # без Windows не узнать, играет ли что-то
+            self.RIGHT_ROWS = tuple(row for row in self.RIGHT_ROWS if row[0] != "pause")
+
+    def make_buttons(self):
+        self.remember = self.pill(self.press, "Запомнить моё лицо")
+        self.buttons["owner"] = self.remember
+
+    def press(self):
+        engine = self.page.engine
+        if engine.settings()["owner"]:
+            engine.forget()
+        else:
+            if not engine.on:
+                self.page.toggle()          # камера нужна: заодно включаем Visor
+            engine.enroll()
+        self.failed = False
+        self.name_button()
+
+    def learned(self, ok):
+        self.failed = not ok
+        self.name_button()
+
+    def name_button(self):
+        known = bool(self.page.engine.settings()["owner"])
+        busy = self.page.engine.enrolling() is not None
+        self.remember.setText("Смотрю…" if busy else "Забыть меня" if known else "Запомнить меня")
+        self.remember.setEnabled(not busy)
+        self.remember.adjustSize()
+        self.place()
+        self.update()
+
+    def note(self, key, words):
+        engine = self.page.engine
+        if key == "owner":
+            count = engine.enrolling()
+            if count is not None:
+                return f"Смотри в камеру: {count} из {eng.SAMPLES}"
+            if engine.settings()["owner"]:
+                return "Помню: только числа, без снимков"
+            return "Не вышло: сядь ближе и на свет" if self.failed else words
+        if key == "screens" and not engine.sides():
+            return "Нужен второй монитор"
+        return words
 
 
 class VisorPage(FullPage):
@@ -719,7 +803,8 @@ class VisorPage(FullPage):
         self.engine = eng.shared(box.host)
         self.overlay = Overlay(self.engine, self.come_back)
         self.calibration = None
-        self.tab = GlassSegmented((("cam", "Камера"), ("ges", "Жесты"), ("set", "Настройки")), "cam", 118, 34)
+        self.tab = GlassSegmented((("cam", "Камера"), ("ges", "Жесты"), ("face", "Лицо"), ("set", "Настройки")), "cam",
+                                  104, 34)
         self.tab.setParent(self)
         self.tab.changed.connect(self.show_tab)
         self.keep = Keep(self)
@@ -736,6 +821,8 @@ class VisorPage(FullPage):
             self.rows.use("media")
             self.cards.items = art.MEDIA
         self.settings = Settings(self)
+        self.engine.look_screens()
+        self.faces = Face(self)
         self.lesson = None
         self.study = button("Обучение", "soft", self.teach)
         self.study.setParent(self)
@@ -777,6 +864,7 @@ class VisorPage(FullPage):
         body = QRect(SIDE, top + 2, width - 2 * SIDE, height - top - GAP - 2)
         self.cards.setGeometry(body)
         self.settings.setGeometry(body.adjusted(0, 6, 0, 0))
+        self.faces.setGeometry(body.adjusted(0, 6, 0, 0))
         if self.lesson is not None:
             self.lesson.setGeometry(self.lesson_box())
 
@@ -793,6 +881,10 @@ class VisorPage(FullPage):
             item.setVisible(key == "cam")
         self.cards.setVisible(key == "ges")
         self.settings.setVisible(key == "set")
+        self.faces.setVisible(key == "face")
+        if key == "face":
+            self.engine.look_screens()
+            self.faces.name_button()
         if key == "ges":
             self.cards.born = time.monotonic()
         if key == "set":
@@ -868,6 +960,8 @@ class VisorPage(FullPage):
         if self.cards.isVisible():
             self.cards.t = t
             self.cards.update()
+        if self.faces.isVisible():
+            self.faces.name_button()
         if self.view.isVisible():
             self.view.t = self.rows.t = t
             self.view.advance(dt)
@@ -937,7 +1031,7 @@ class VisorPage(FullPage):
 
     def retheme(self):
         super().retheme()
-        for item in (self.view, self.rows, self.bar, self.cards, self.settings, self.go, self.keep):
+        for item in (self.view, self.rows, self.bar, self.cards, self.settings, self.faces, self.go, self.keep):
             item.update()
 
     def shutdown(self):
@@ -945,7 +1039,8 @@ class VisorPage(FullPage):
         self.overlay.close()
         for signal, slot in ((self.engine.changed, self.switched), (self.engine.broke, self.failed),
                              (self.engine.seen, self.seen), (self.engine.changed, self.overlay.switch),
-                             (self.engine.seen, self.overlay.take)):
+                             (self.engine.seen, self.overlay.take),
+                             (self.engine.learned, self.faces.learned)):
             try:
                 signal.disconnect(slot)
             except (RuntimeError, TypeError):

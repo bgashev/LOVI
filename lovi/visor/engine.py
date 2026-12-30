@@ -14,7 +14,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QImage
 
-from . import face, gestures, magnet, mouse, youtube
+from . import face, gestures, magnet, mouse, owner, sound, watch, youtube
 from .mover import Mover
 
 WIDE = 640                 # ширина кадра для сетей
@@ -23,6 +23,8 @@ DOZE = .1                  # спящий смотрит 10 раз в секун
 PAUSE = 1.5                # тронули настоящую мышь: столько молчим
 SILENT = 5.0               # камера не даёт кадров: ошибка
 FISTS = 1.0                # два кулака держать столько
+SAMPLES, ENROLL = 12, 20.0  # «запомнить меня»: столько снимков лица и столько секунд на всё
+QUIET = ("sleep", "lost", "rest")      # пока рука ничего не делает, чёлка может говорить о лице
 
 
 def settings_of(host):
@@ -30,13 +32,17 @@ def settings_of(host):
     kept = saved.get("visor")
     kept = dict(kept) if isinstance(kept, dict) else {}
     out = {**gestures.DEFAULTS, "yield": True, "ring": True, "sound": False, "background": False, "camera": "",
-           "magnet": True, "taught": False}
+           "magnet": True, "taught": False,
+           "owner": [], "onlyme": True, "eyes": True, "lock": False, "blur": False, "pause": False, "screens": False}
     for key, value in out.items():
         got = kept.get(key, value)
         if isinstance(value, bool):
             out[key] = got if isinstance(got, bool) else value
         elif isinstance(value, float):
             out[key] = float(got) if isinstance(got, (int, float)) and 0 <= got <= 1 else value
+        elif key == "owner":
+            good = isinstance(got, list) and len(got) == owner.SIZE and all(isinstance(v, (int, float)) for v in got)
+            out[key] = list(got) if good else []
         elif key == "zone":
             good = (isinstance(got, list) and len(got) == 4 and all(isinstance(v, (int, float)) for v in got)
                     and got[2] - got[0] >= .05 and got[3] - got[1] >= .05)
@@ -84,20 +90,145 @@ class Worker(threading.Thread):
         self.told = ("", 0.0)       # после «тсс» чёлка недолго говорит, что стало со звуком
         self.lean = None            # насколько главная рука похожа на правую
         self.mine = 0.0             # до этого мига нажатия клавиш наши собственные
+        self.watch = watch.Watch()
+        self.seen_faces = []
+        self.numbers = None         # сеть, что узнаёт хозяина: открывается, когда есть кого узнавать
+        self.me, self.checked, self.strikes, self.gone_at = None, 0.0, 0, 0.0
+        self.samples, self.sampled, self.enrolling = [], 0.0, 0.0
+        self.loud, self.listened = sound.Loud(), 0.0
+        self.note = ("", 0.0)       # короткая новость про лицо: что и до какого мига
+        self.places = {}            # где был курсор на каждом мониторе
 
-    def look(self, picture, found):
-        """(палец у губ, рука у лица). Лицо ищем, только пока в кадре рука, и пять раз в секунду."""
-        if found is None:
-            return False, False
-        now = time.monotonic()
-        if now - self.looked > .2:
+    def see(self, picture, found, now):
+        """Лица кадра: пять раз в секунду, а пока Visor ждёт кивка, вдвое чаще."""
+        settings = self.engine.brain.settings
+        wanted = (found is not None or self.enrolling or settings["eyes"] or settings["lock"] or settings["blur"]
+                  or settings["pause"] or settings["screens"] or settings["owner"])
+        if not wanted:
+            self.seen_faces = []
+        elif now - self.looked >= (.07 if self.watch.veil else .2):
             if self.faces is None:
                 self.faces = face.Faces()
-            self.mouth, self.looked = self.faces.find(picture), now
+            self.seen_faces, self.looked = self.faces.every(picture), now
+            self.mouth = face.mouth(self.seen_faces)
+        return self.seen_faces
+
+    def look(self, found):
+        """(палец у губ, рука у лица)."""
+        if found is None:
+            return False, False
         points, world = found.points, found.world
         shush = (gestures.straight(world, gestures.FINGERS[0]) and not gestures.straight(world, gestures.FINGERS[1])
                  and not gestures.straight(world, gestures.FINGERS[2]) and face.at_lips(points, self.mouth))
         return shush, not shush and face.touching(points, self.mouth)
+
+    def know(self, picture, faces, now):
+        """Хозяин ли перед камерой: True, False или None, когда сказать нечего. Один сбой не считается."""
+        known = self.engine.brain.settings["owner"]
+        if not known or not faces:
+            self.gone_at = self.gone_at or now
+            if not known or now - self.gone_at > 1.5:
+                self.me, self.strikes = None, 0
+            return self.me
+        self.gone_at = 0.0
+        if now - self.checked < (1.0 if self.me is not None else .25):
+            return self.me
+        self.checked = now
+        if self.numbers is None:
+            self.numbers = owner.Numbers()
+        best = max(owner.like(self.numbers.of(picture, f["marks"]), known) for f in faces[:2])
+        if best >= owner.SAME:
+            if self.me is not True:
+                self.note = ("me", now + 1.8)
+            self.me, self.strikes = True, 0
+        elif best < owner.OTHER:
+            self.strikes += 1
+            if self.strikes >= 3:
+                self.me = False
+        return self.me
+
+    def enroll(self, picture, faces, now, shot):
+        """«Запомнить меня»: набираем снимки лица прямо, складываем числа в один набор."""
+        if now > self.enrolling:
+            self.enrolling, shot["enroll_failed"] = 0.0, True
+            return
+        if faces and now - self.sampled >= .3:
+            main = faces[0]
+            if main["box"][2] >= 70 and abs(watch.turn(main["marks"])[0]) < .3:
+                if self.numbers is None:
+                    self.numbers = owner.Numbers()
+                self.samples.append(self.numbers.of(picture, main["marks"]))
+                self.sampled = now
+        shot["enroll"] = len(self.samples)
+        if len(self.samples) >= SAMPLES:
+            shot["enrolled"] = owner.average(self.samples)
+            self.enrolling, self.me, self.note = 0.0, True, ("me", now + 2.2)
+
+    def face_step(self, picture, faces, found, stranger, now):
+        """Что лицо велит сделать прямо сейчас."""
+        engine, system, mover = self.engine, self.engine.mouse, self.engine.mover
+        settings = engine.brain.settings
+        if settings["pause"] and sound.AVAILABLE and now - self.listened >= .5:
+            self.listened = now
+            self.loud.tick(now)
+        if engine.veil_off:
+            engine.veil_off = False
+            self.watch.dismiss(now)
+        events = self.watch.update(
+            faces, now, hand=found is not None and not stranger, idle=system.idle(),
+            settings={} if engine.school is not None or self.enrolling else settings, screens=engine.sides(),
+            playing=(lambda: self.loud.playing(now)) if sound.AVAILABLE else None, others=stranger)
+        for event in events:
+            kind = event[0]
+            if kind in ("pause", "resume"):
+                self.mine = now + .5
+                mover.apply([("media", "play")], now)
+                if kind == "resume":
+                    self.note = ("resumed", now + 1.6)
+            elif kind == "lock":
+                mover.halt(engine.brain.let_go())
+                engine.lock()
+            elif kind == "screen":
+                self.jump(event[1], now)
+            elif kind in ("yes", "no"):
+                self.note = (kind, now + 1.5)
+
+    def jump(self, side, now):
+        """Голова повернулась к другому монитору: курсор туда, где был там в прошлый раз."""
+        engine, mover = self.engine, self.engine.mover
+        rect = engine.screen_at(side)
+        if rect is None or engine.brain.state == "drag":
+            return
+        here = mover.target()
+        for one, (x, y, wide, high) in engine.monitors.items():
+            if x <= here[0] < x + wide and y <= here[1] < y + high:
+                self.places[one] = here
+        x, y = self.places.get(side, (rect[0] + rect[2] / 2, rect[1] + rect[3] / 2))
+        mover.apply([("to", x, y)], now)
+        self.note = ("screen", now + 1.3)
+
+    def told_face(self, state, now):
+        """(состояние, пояснение) для чёлки с учётом лица."""
+        if self.enrolling:
+            return "enroll", f"Смотри в камеру: {len(self.samples)} из {SAMPLES}"
+        if self.watch.veil:
+            return "onlooker", ""
+        if self.me is False and self.engine.brain.settings["onlyme"]:
+            return "stranger", ""
+        if self.watch.countdown:
+            return "leaving", f"Замок через {self.watch.countdown} с"
+        if state in QUIET:
+            if now < self.note[1]:
+                return self.note[0], ""
+            if self.watch.paused:
+                return "looked_away", ""
+        return state, ""
+
+    def head(self):
+        """Как повёрнута голова: для глазок в чёлке."""
+        if not self.engine.brain.settings["eyes"] or not self.watch.there:
+            return None
+        return (self.watch.yaw, self.watch.pitch)
 
     def give(self, image):
         with self.lock:
@@ -169,7 +300,17 @@ class Worker(threading.Thread):
                 return
         else:
             self.fists = 0.0
-        lips, at_face = self.look(picture, found)
+        faces = self.see(picture, found, now)
+        stranger = self.know(picture, faces, now) is False and settings["onlyme"]
+        extra = {}
+        if self.enrolling:
+            self.enroll(picture, faces, now, extra)
+        self.face_step(picture, faces, found, stranger, now)
+        if self.over:
+            return
+        if stranger:                  # чужие руки не управляют
+            found_hand, hand, pair = hand, None, None
+        lips, at_face = self.look(None if stranger else found)
         school = engine.school
         if school is not None:          # обучение: жесты идут в учебное поле, настоящую мышь не трогаем
             actions = brain.update(hand, now, dt, school.at, lips, at_face, width / height, pair)
@@ -177,7 +318,8 @@ class Worker(threading.Thread):
                               "pose": brain.pose, "progress": brain.progress, "awake": brain.awake,
                               "click": any(a[0] in ("down", "click") for a in actions), "actions": actions,
                               "since": brain.since, "long": brain.long, "other": other,
-                              "right": None if self.lean is None else self.lean > .5})
+                              "right": None if self.lean is None else self.lean > .5,
+                              "face": self.head(), "veil": False, "note": "", **extra})
             return
         paused = False
         if brain.awake and settings["yield"]:
@@ -215,7 +357,11 @@ class Worker(threading.Thread):
             mover.apply(actions, now)
             click = any(action[0] in ("down", "click") for action in actions)
         state = "pause" if paused else self.told[0] if now < self.told[1] else brain.state
+        state, words = self.told_face(state, now)
+        if stranger:
+            hand = found_hand
         engine.seen.emit({"image": image, "points": None if hand is None else hand[0], "state": state,
+                          "face": self.head(), "veil": self.watch.veil, "note": words, **extra,
                           "pose": brain.pose, "progress": brain.progress, "awake": brain.awake,
                           "click": click, "since": brain.since, "long": brain.long, "other": other,
                           "right": None if self.lean is None else self.lean > .5})
@@ -226,6 +372,7 @@ class Engine(QObject):
     changed = Signal(bool)       # включён или выключен
     broke = Signal(str)          # не получилось: причина словами
     panicked = Signal()          # Esc или два кулака
+    learned = Signal(bool)       # «запомнить меня» закончилось: получилось или нет
 
     def __init__(self, host=None, mouse_=None, tracker=None):
         super().__init__()
@@ -235,6 +382,8 @@ class Engine(QObject):
         self.on = False
         self.camera = self.session = self.sink = self.worker = self.mover = None
         self.school = self.magnet = None
+        self.monitors = {}           # {сторона: прямоугольник}: 0 главный, -1 левее, 1 правее
+        self.veil_off = False        # хозяин сам открыл размытый экран
         self.last_frame = 0.0
         self.given = 0.0
         self.shot = self.preview = None
@@ -270,6 +419,52 @@ class Engine(QObject):
             self.brain.settings[key] = value
         if key == "smooth" and self.mover:
             self.mover.glide.stiff = stiffness(value)
+
+    # --- лицо ---
+    def enroll(self):
+        """Начать запоминать лицо хозяина."""
+        if self.worker is not None:
+            self.worker.samples, self.worker.sampled = [], 0.0
+            self.worker.enrolling = time.monotonic() + ENROLL
+
+    def enrolling(self):
+        return len(self.worker.samples) if self.worker is not None and self.worker.enrolling else None
+
+    def forget(self):
+        self.set("owner", [])
+
+    def dismiss_veil(self):
+        self.veil_off = True
+
+    def look_screens(self):
+        """Какие мониторы где стоят: спрашивать Qt можно только из главного потока."""
+        from PySide6.QtGui import QGuiApplication
+        primary = QGuiApplication.primaryScreen()
+        if primary is None:
+            self.monitors = {}
+            return
+        found = {}
+        middle = primary.geometry().center().x()
+        for screen in QGuiApplication.screens():
+            box = screen.geometry()
+            side = 0 if screen == primary else (1 if box.center().x() > middle else -1)
+            scale = screen.devicePixelRatio() if sys.platform == "win32" else 1     # мышь Windows считает в пикселях
+            found.setdefault(side, (box.x(), box.y(), round(box.width() * scale), round(box.height() * scale)))
+        self.monitors = found
+
+    def sides(self):
+        return {side for side in self.monitors if side}
+
+    def screen_at(self, side):
+        return self.monitors.get(side)
+
+    def lock(self):
+        """Ушёл: экран входа. Открыть обратно может только система."""
+        try:
+            from ..hotkey import system
+            system.lock() if system.WINDOWS else system.screen_off()
+        except Exception:               # система не дала: не роняем Visor
+            pass
 
     # --- включить и выключить ---
     def start(self):
@@ -327,6 +522,8 @@ class Engine(QObject):
             self.magnet = magnet.Magnet(lambda glide=self.mover.glide: (glide.x, glide.y), self._pulling)
             self.mover.glide.magnet = self.magnet
             self.magnet.start()
+        self.veil_off = False
+        self.look_screens()
         self.worker = Worker(self)
         self.worker.start()
         self.on = True
@@ -383,6 +580,8 @@ class Engine(QObject):
             return None
 
     def _silence(self):
+        if self.on:
+            self.look_screens()          # монитор могли подключить на ходу
         if self.on and time.monotonic() - self.last_frame > SILENT:
             self.broke.emit("Камера молчит. Возможно, её занял созвон или другая программа")
 
@@ -421,6 +620,11 @@ class Engine(QObject):
             return
         self.done += 1
         self.shot = shot
+        if shot.get("enrolled"):
+            self.set("owner", shot["enrolled"])
+            self.learned.emit(True)
+        elif shot.get("enroll_failed"):
+            self.learned.emit(False)
         if shot["click"] and self.settings()["sound"]:
             self._tick()
 

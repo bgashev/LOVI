@@ -1,6 +1,5 @@
-"""Где рот: маленькая сеть YuNet (OpenCV Zoo, MIT) на onnxruntime. Нужна жесту «тсс»,
-чтобы отличить палец у губ от пальца, которым ведут курсор. Кадры никуда не уходят."""
-import math
+"""Лица в кадре: маленькая сеть YuNet (OpenCV Zoo, MIT) на onnxruntime. Нужна жесту «тсс»,
+чтобы отличить палец у губ от пальца, которым ведут курсор, и функциям с лицом. Кадры никуда не уходят."""
 from pathlib import Path
 
 import numpy as np
@@ -18,8 +17,8 @@ class Faces:
         options.intra_op_num_threads = 2
         self.session = onnxruntime.InferenceSession(str(MODEL), options, providers=["CPUExecutionProvider"])
 
-    def find(self, picture):
-        """Самое уверенное лицо: (рот x, рот y, ширина лица, высота лица) в точках кадра или None."""
+    def every(self, picture):
+        """Все лица кадра, крупные первыми: рамка, пять точек (глаза, нос, уголки рта) в точках кадра."""
         scale = SIDE / max(picture.size)
         small = picture.resize((round(picture.width * scale), round(picture.height * scale)), Image.BILINEAR)
         board = np.zeros((SIDE, SIDE, 3), np.float32)
@@ -28,24 +27,51 @@ class Faces:
         out = dict(zip(names, self.session.run(None, {"input": board.transpose(2, 0, 1)[None]})))
         return decode(out, scale)
 
+    def find(self, picture):
+        """Самое крупное лицо для жеста «тсс», см. mouth()."""
+        return mouth(self.every(picture))
+
+
+def mouth(faces):
+    """(рот x, рот y, ширина, высота, середина x, середина y) главного лица или None."""
+    if not faces:
+        return None
+    face = faces[0]
+    x, y, width, height = face["box"]
+    lips = face["marks"][3:5].mean(0)
+    return float(lips[0]), float(lips[1]), width, height, x + width / 2, y + height / 2
+
 
 def decode(out, scale):
-    best, found = SURE, None
+    found = []
     for step in (8, 16, 32):
         cells = SIDE // step
         score = np.sqrt(np.clip(out[f"cls_{step}"][0, :, 0], 0, 1) * np.clip(out[f"obj_{step}"][0, :, 0], 0, 1))
-        i = int(score.argmax())
-        if score[i] <= best:
-            continue
-        best = float(score[i])
-        row, column = divmod(i, cells)
-        box, marks = out[f"bbox_{step}"][0, i], out[f"kps_{step}"][0, i].reshape(5, 2)
-        corners = (marks[3:5] + (column, row)) * step                                       # уголки рта
-        mouth = corners.mean(0)
-        centre = (box[:2] + (column, row)) * step
-        found = tuple(float(v) / scale for v in (mouth[0], mouth[1], math.exp(box[2]) * step, math.exp(box[3]) * step,
-                                                 centre[0], centre[1]))
-    return found
+        for i in np.flatnonzero(score > SURE):
+            row, column = divmod(int(i), cells)
+            box = out[f"bbox_{step}"][0, i]
+            marks = (out[f"kps_{step}"][0, i].reshape(5, 2) + (column, row)) * step / scale
+            centre = (box[:2] + (column, row)) * step / scale
+            size = np.exp(box[2:4]) * step / scale
+            found.append({"box": (float(centre[0] - size[0] / 2), float(centre[1] - size[1] / 2), float(size[0]), float(size[1])),
+                          "marks": marks.astype(np.float64), "score": float(score[i])})
+    found.sort(key=lambda f: -f["score"])
+    kept = []
+    for face in found:                              # соседние клетки видят одно и то же лицо
+        if all(overlap(face["box"], other["box"]) < .3 for other in kept):
+            kept.append(face)
+    kept.sort(key=lambda f: -f["box"][2])
+    return kept
+
+
+def overlap(a, b):
+    """Доля пересечения двух рамок (x, y, ширина, высота)."""
+    wide = min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0])
+    high = min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1])
+    if wide <= 0 or high <= 0:
+        return 0.0
+    both = wide * high
+    return both / (a[2] * a[3] + b[2] * b[3] - both)
 
 
 def at_lips(points, face):

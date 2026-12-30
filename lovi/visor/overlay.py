@@ -9,6 +9,7 @@ from ..studio import text
 from ..toolparts import painter
 from ..widgets import T
 from . import art
+from .curtain import Curtain
 from .notch import Notch
 
 FLAGS = Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool | Qt.WindowDoesNotAcceptFocus
@@ -274,6 +275,8 @@ class Overlay(QObject):
         self.engine = engine
         self.notch = Notch(engine, open_page)
         self.ring = Ring()
+        self.curtain = Curtain(engine.dismiss_veil)
+        self.veiled = False             # чтобы щелчок по шторе не вернул её следующим же кадром
         self.gone = QTimer(self)
         self.gone.setSingleShot(True)
         self.gone.timeout.connect(self.notch.hide)
@@ -288,6 +291,8 @@ class Overlay(QObject):
             self.notch.show()
         else:
             self.ring.hide()
+            self.curtain.hide()
+            self.veiled = False
             if self.notch.isVisible():
                 self.notch.goal = None
                 self.notch.show_state("off")
@@ -297,6 +302,14 @@ class Overlay(QObject):
         if not self.engine.on:
             return
         self.notch.take(shot)
+        veil = bool(shot.get("veil"))
+        if veil != self.veiled:
+            self.veiled = veil
+            if veil:
+                self.curtain.show()
+                self.notch.raise_()         # чёлка остаётся поверх шторы
+            else:
+                self.curtain.hide()
         if self.engine.school is not None:       # в обучении свой курсор: кольцо у настоящего не нужно
             self.ring.hide()
             return
@@ -307,5 +320,6 @@ class Overlay(QObject):
 
     def close(self):
         self.gone.stop()
+        self.curtain.hide()
         self.notch.close()
         self.ring.close()

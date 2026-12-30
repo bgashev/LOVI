@@ -9,7 +9,8 @@ import numpy as np
 from PIL import Image
 from PySide6.QtWidgets import QApplication
 
-from lovi.visor import art, engine, face, gestures, lesson, magnet, mouse, overlay, tracker, page
+from lovi.visor import art, engine, face, gestures, lesson, magnet, mouse, overlay, owner, tracker, page, watch
+from lovi.visor import engine as eng
 from lovi.visor.mover import Glide
 
 app = QApplication.instance() or QApplication([])
@@ -441,3 +442,140 @@ class Chin(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# --- функции с лицом ------------------------------------------------------------------------
+def person(yaw=0.0, pitch=.5, wide=160, at=320):
+    """Лицо с пятью точками: поворот yaw и наклон pitch в долях, как их считает watch.turn."""
+    across, down = wide * .4, wide * .4
+    eyes = np.array([(at - across / 2, 200.0), (at + across / 2, 200.0)])
+    nose = (at + yaw * across, 200 + pitch * down)
+    lips = [(at - across / 3, 200 + down), (at + across / 3, 200 + down)]
+    return {"box": (at - wide / 2, 130.0, float(wide), wide * 1.2), "marks": np.array([*eyes, nose, *lips]), "score": .9}
+
+
+def run(look, faces, seconds, start, step=.2, **kwargs):
+    events, now = [], start
+    while now < start + seconds - 1e-9:
+        events += look.update(faces, now, **kwargs)
+        now += step
+    return events, now
+
+
+def test_lock_counts_down_and_spares_the_one_who_types():
+    look = watch.Watch()
+    on = {"lock": True}
+    _, now = run(look, [person()], 2, 0.0, settings=on)
+    events, now = run(look, [], 19, now, settings=on)
+    assert not events and look.countdown is None
+    events, now = run(look, [], 6, now, settings=on)
+    assert not events and 1 <= look.countdown <= 10
+    events, now = run(look, [], 8, now, settings=on)
+    assert events == [("lock",)]                    # один раз
+    look = watch.Watch()
+    _, now = run(look, [person()], 2, 0.0, settings=on)
+    events, _ = run(look, [], 60, now, settings=on, idle=3.0)      # печатает: он здесь
+    assert not events
+    events, _ = run(watch.Watch(), [], 60, 0.0, settings=on)       # камера тебя ещё не видела
+    assert not events
+
+
+def test_onlooker_veils_the_screen_and_a_nod_opens_it():
+    look = watch.Watch()
+    on = {"blur": True}
+    two = [person(), person(wide=80, at=520)]
+    events, now = run(look, two, .8, 0.0, settings=on)
+    assert not events                                # мелькнул на миг
+    events, now = run(look, two, 1.0, now, settings=on)
+    assert events == [("veil", True)] and look.veil
+    for pitch in (.5, .5, .62, .5, .38, .5, .62, .5):
+        events = look.update([person(pitch=pitch), two[1]], now, settings=on)
+        now += .1
+        if events:
+            break
+    assert ("yes",) in events and not look.veil
+    events, now = run(look, two, 5, now, settings=on)
+    assert not events                                # минуту молчит
+    look = watch.Watch()
+    _, now = run(look, two, 2, 0.0, settings=on)
+    events, _ = run(look, [person()], 3, now, settings=on)          # ушёл: открывается само
+    assert events == [("veil", False)]
+    away = [person(), person(yaw=.8, wide=80, at=520)]              # стоит боком и в экран не смотрит
+    events, _ = run(watch.Watch(), away, 4, 0.0, settings=on)
+    assert not events
+
+
+def test_turning_away_pauses_only_what_was_playing():
+    look, on = watch.Watch(), {"pause": True}
+    _, now = run(look, [person()], 2, 0.0, settings=on, playing=lambda: True)
+    events, now = run(look, [person(yaw=.7)], 2, now, settings=on, playing=lambda: True)
+    assert events == [("pause",)]
+    events, now = run(look, [person()], 2, now, settings=on, playing=lambda: False)
+    assert events == [("resume",)]
+    events, _ = run(look, [person(yaw=.7)], 3, now, settings=on, playing=lambda: False)
+    assert not events                                # ничего не играло: клавишу не жмём
+    look = watch.Watch()
+    _, now = run(look, [person()], 2, 0.0, settings=on, playing=lambda: True)
+    events, _ = run(look, [person(yaw=.7)], 2, now, settings={**on, "screens": True}, screens={1}, playing=lambda: True)
+    assert ("pause",) not in events                  # смотрит в другой монитор
+
+
+def test_head_turn_moves_the_cursor_to_the_other_screen():
+    look, on = watch.Watch(), {"screens": True}
+    _, now = run(look, [person()], 2, 0.0, settings=on, screens={1})
+    events, now = run(look, [person(yaw=.5)], 1, now, settings=on, screens={1})
+    assert events == [("screen", 1)]
+    events, now = run(look, [person()], 1, now, settings=on, screens={1})
+    assert events == [("screen", 0)]
+    events, _ = run(look, [person(yaw=-.5)], 1, now, settings=on, screens={1})
+    assert not events                                # слева монитора нет
+    look = watch.Watch()
+    _, now = run(look, [person()], 2, 0.0, settings=on, screens={1})
+    events, _ = run(look, [person(yaw=.5)], 1, now, settings=on, screens={1}, idle=.2)
+    assert not events                                # сам водит мышью
+
+
+def test_owner_numbers_and_settings():
+    crop = owner.fit(owner.PLACES * 2 + 10)
+    assert np.allclose(crop, (.5, 0, -5, -5), atol=1e-6)
+    one = np.random.default_rng(1).normal(size=128)
+    assert owner.like(one, one) > .999 and owner.like(one, -one) < -.999
+    mean = owner.average([one, one * 3])
+    assert len(mean) == 128 and owner.like(mean, one) > .999
+
+    class Host:
+        settings = {"visor": {"owner": [1.0] * 5, "lock": "yes", "blur": True}}
+    got = eng.settings_of(Host())
+    assert got["owner"] == [] and got["lock"] is False and got["blur"] is True and got["onlyme"] is True
+
+
+def test_owner_model_opens_and_neighbour_cells_give_one_face():
+    picture = Image.new("RGB", (640, 480), (120, 100, 90))
+    vector = owner.Numbers().of(picture, person()["marks"])
+    assert vector.shape == (128,)
+    assert face.overlap((0, 0, 10, 10), (0, 0, 10, 10)) == 1.0 and face.overlap((0, 0, 10, 10), (20, 0, 10, 10)) == 0.0
+    assert face.Faces().every(picture) == [] and face.mouth([]) is None
+    x, y, wide, high, cx, cy = face.mouth([person()])
+    assert cx == 320 and wide == 160
+
+
+def test_strangers_hands_do_not_drive(monkeypatch):
+    engine = eng.Engine(None, mouse.Record())
+    engine.brain = gestures.Brain({**eng.settings_of(None), "owner": [1.0] * 128}, (0, 0, 1920, 1080))
+    worker = eng.Worker(engine)
+    likeness = iter([.05, .05, .05, .9])
+
+    class Numbers:
+        def of(self, picture, marks):
+            return None
+    worker.numbers = Numbers()
+    monkeypatch.setattr(eng.owner, "like", lambda *_: next(likeness))
+    now = 10.0
+    seen = []
+    for _ in range(3):
+        seen.append(worker.know(None, [person()], now))
+        now += 1.1
+    assert seen == [None, None, False]               # один сбой чужим не делает
+    assert worker.told_face("rest", now)[0] == "stranger"
+    assert worker.know(None, [person()], now) is True
+    assert worker.told_face("rest", now)[0] == "me"

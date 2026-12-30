@@ -31,6 +31,10 @@ class Base:
     def typing(self):
         return False
 
+    def idle(self):
+        """Сколько секунд не трогали мышь и клавиши; None, если система не говорит."""
+        return None
+
     def escape(self):
         return False
 
@@ -83,6 +87,14 @@ class Windows(Base):
         ny = int(((y - top) * 65536 + 32768) // height)
         self.hands._mouse(0x0001 | 0x8000 | 0x4000, nx, ny)     # MOVE | ABSOLUTE | VIRTUALDESK
 
+    def idle(self):
+        class Last(ctypes.Structure):
+            _fields_ = [("size", ctypes.c_uint), ("when", ctypes.c_uint)]
+        last = Last(ctypes.sizeof(Last), 0)
+        if not self.user.GetLastInputInfo(ctypes.byref(last)):
+            return None
+        return ((ctypes.windll.kernel32.GetTickCount() - last.when) & 0xFFFFFFFF) / 1000
+
     def typing(self):
         return any(self.user.GetAsyncKeyState(code) & 0x8000 for code in WIN_KEYS if code != ESC_WIN)
 
@@ -114,6 +126,11 @@ class Mac(Base):
         held = self.hands.held
         kind, button = (6, 0) if "left" in held else (7, 1) if "right" in held else (5, 0)
         self.hands._mouse(kind, button, self.hands._clamp(x, y))
+
+    def idle(self):
+        since = self.hands.cg.CGEventSourceSecondsSinceLastEventType
+        since.restype, since.argtypes = ctypes.c_double, [ctypes.c_int32, ctypes.c_uint32]
+        return float(since(1, 0xFFFFFFFF))
 
     def typing(self):
         down = self.hands.cg.CGEventSourceKeyState

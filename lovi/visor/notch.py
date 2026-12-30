@@ -38,7 +38,15 @@ WORDS = {"sleep": ("Сплю", "Покажи ладонь, чтобы разбу
          "swipe_up": ("Следующее", "Взмах вверх"), "swipe_down": ("Предыдущее", "Взмах вниз"),
          "sent_left": ("Назад", "5 секунд"), "sent_right": ("Вперёд", "5 секунд"),
          "sent_down": ("Следующее", "Листаю дальше"), "sent_up": ("Предыдущее", "Листаю назад"),
-         "muted": ("Без звука", "Ещё раз «тсс», чтобы вернуть"), "loud": ("Звук включён", "Слышно снова")}
+         "muted": ("Без звука", "Ещё раз «тсс», чтобы вернуть"), "loud": ("Звук включён", "Слышно снова"),
+         "me": ("Это ты", "Жесты включены"), "stranger": ("Это не ты", "Чужие руки не слушаю"),
+         "onlooker": ("Чужой взгляд", "Кивни, чтобы открыть экран"), "looked_away": ("Отвернулся", "Поставил на паузу"),
+         "resumed": ("Снова тут", "Играю дальше"), "leaving": ("Тебя не видно", "Скоро замок"),
+         "enroll": ("Запоминаю тебя", "Смотри в камеру"), "yes": ("Кивок: да", "Открываю"),
+         "no": ("Понял: нет", "Оставляю как есть"), "screen": ("Другой монитор", "Курсор переехал")}
+# состояния, где вместо руки показываем голову, и как она на них смотрит
+FACES = {"me": "", "stranger": "wow", "onlooker": "wow", "looked_away": "", "resumed": "", "leaving": "sad",
+         "enroll": "", "yes": "", "no": "", "screen": ""}
 # что вспыхивает, когда состояние началось
 FLASHES = {"click": "click", "right": "right", "drag": "drag", "scroll": "scroll", "snipe": "snipe",
            "muted": "shush", "loud": "shush", "zoom": "zoom", "volume": "volume", "played": "play", "liked": "like",
@@ -95,6 +103,8 @@ class Notch(QWidget):
         self.side, self.place_ = 0.0, 0.0        # где стоит главная рука: 0 слева, 1 справа
         self.goal2, self.points2, self.speeds2, self.alpha2 = None, None, None, 0.0
         self.flash, self.flashed = "", 0.0
+        self.extra = ""             # пояснение, которое меняется на ходу: отсчёт, сколько снимков
+        self.head_goal, self.head_at, self.head_speed, self.head_alpha = None, np.zeros(2), np.zeros(2), 0.0
         self.text_in = 1.0
         self.ticked = time.monotonic()
 
@@ -135,6 +145,9 @@ class Notch(QWidget):
             if self.goal2 is not None:            # две руки: каждая на своей стороне кадра
                 self.side = float(np.mean(points[:, 0]) > np.mean(other[:, 0]))
         self.gauge.feed(shot)
+        head = shot.get("face")
+        self.head_goal = None if head is None else np.clip(np.array(head, np.float64), -.9, .9)
+        self.extra = shot.get("note") or ""
         self.show_state(state)
 
     def show_state(self, state, now=None):
@@ -149,7 +162,7 @@ class Notch(QWidget):
                 return
         self.asked = ""
         if self.text_in > .5:
-            self.old = WORDS[self.state]
+            self.old = self.lines()
         self.previous, self.state = self.state, state
         self.since = now
         self.text_in = 0.0
@@ -169,8 +182,13 @@ class Notch(QWidget):
             return                      # тот же жест только что вспыхнул: не начинаем заново
         self.flash, self.flashed = key, now
 
-    def size_goal(self):
+    def lines(self):
+        """(заголовок, пояснение) нынешнего состояния."""
         title, note = WORDS[self.state]
+        return title, self.extra or note
+
+    def size_goal(self):
+        title, note = self.lines()
         words = max(QFontMetricsF(face(14, 800)).horizontalAdvance(title) + 22,
                     QFontMetricsF(face(11, 600)).horizontalAdvance(note))
         more = 70 if self.goal2 is not None else 0
@@ -195,7 +213,12 @@ class Notch(QWidget):
             else:
                 self.points2, self.speeds2 = spring(self.points2, self.speeds2, self.goal2, 30, dt)
             self.alpha2 = approach(self.alpha2, 1.0, 14, dt)
-        lamp = QColor({"pause": "#E8B64C", "sleep": "#6E675F", "off": "#6E675F", "lost": "#6E675F"}.get(self.state, "#43BC88"))
+        if self.head_goal is None:
+            self.head_alpha = approach(self.head_alpha, 0.0, 8, dt)
+        else:           # голова идёт пружиной, как рука: камера даёт пять поворотов в секунду
+            self.head_at, self.head_speed = spring(self.head_at, self.head_speed, self.head_goal, 11, dt)
+            self.head_alpha = approach(self.head_alpha, 1.0, 10, dt)
+        lamp = QColor({"stranger": T["ac"], "onlooker": T["ac"], "leaving": "#E8B64C", "pause": "#E8B64C", "sleep": "#6E675F", "off": "#6E675F", "lost": "#6E675F"}.get(self.state, "#43BC88"))
         k = 1 - math.exp(-dt * 10)
         self.lamp = QColor.fromRgbF(*(a + (b - a) * k for a, b in zip(self.lamp.getRgbF()[:3], lamp.getRgbF()[:3])))
         age = now - self.flashed
@@ -250,7 +273,12 @@ class Notch(QWidget):
         age = now - self.flashed
         flashing = self.flash and age < FLASH
         hand = self.stage(box)
-        self.hand(p, hand, now, age if flashing else None)
+        # голова вместо руки: когда говорим о лице или руки в кадре нет
+        if self.head_alpha > .02 and (self.state in FACES or (self.points is None or self.alpha < .02) and not flashing):
+            art.head(p, hand, float(self.head_at[0]), float(self.head_at[1]), now, FACES.get(self.state, ""),
+                     self.head_alpha * (.45 if self.state in ("sleep", "pause") else 1.0))
+        else:
+            self.hand(p, hand, now, age if flashing else None)
         if self.points2 is not None and self.alpha2 > .02:
             self.draw_dots(p, self.stage(box, 1.0 - round(self.side)), self.points2, self.alpha2)
         self.words(p, box, hand)
@@ -337,7 +365,7 @@ class Notch(QWidget):
         leaving = max(0.0, 1 - self.text_in / .4)
         coming = max(0.0, (self.text_in - .3) / .7)
         coming = 1 - (1 - coming) ** 3
-        layers = [(WORDS[self.state], coming, (1 - coming) * 8)]
+        layers = [(self.lines(), coming, (1 - coming) * 8)]
         if self.old and leaving > 0:
             layers.append((self.old, leaving, -(1 - leaving) * 6))
         for (title, note), alpha, rise in layers:

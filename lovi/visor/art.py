@@ -1,6 +1,8 @@
 """Рисунки Visor: объёмные руки (Fluent Emoji), коралловые значки действий и скелет руки."""
 import math
 import time
+
+import numpy as np
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, Qt
@@ -228,3 +230,80 @@ def ring(p, centre, radius, share, width=4.0, track="#40ffffff"):
     if share > 0:
         p.setPen(QPen(QColor(T["ac"]), width, Qt.SolidLine, Qt.RoundCap))
         p.drawArc(box, 90 * 16, -int(360 * 16 * min(share, 1)))
+
+
+# --- голова: «глазки» в лёгкой объёмной сетке ----------------------------------------------------
+def _around(u, v):
+    """Точки поверхности шара: u — угол вокруг оси, v — высота от -1 (верх) до 1 (низ)."""
+    wide = np.sqrt(np.maximum(0, 1 - v * v))
+    return np.stack([np.sin(u) * wide, v + u * 0, np.cos(u) * wide], -1)
+
+
+_RINGS = [_around(np.linspace(0, 2 * np.pi, 33), np.full(33, v)) for v in (-.87, -.6, -.3, 0, .3, .6, .87)]
+_MERIDIANS = [_around(np.full(25, a), np.sin(np.linspace(-np.pi / 2, np.pi / 2, 25))) for a in (np.arange(8) + .5) / 8 * 2 * np.pi]
+
+
+def _turned(points, yaw, pitch):
+    x, y, z = points[..., 0], points[..., 1], points[..., 2]
+    x, z = x * np.cos(yaw) + z * np.sin(yaw), -x * np.sin(yaw) + z * np.cos(yaw)
+    y, z = y * np.cos(pitch) - z * np.sin(pitch), y * np.sin(pitch) + z * np.cos(pitch)
+    return np.stack([x, y, z], -1)
+
+
+def head(p, box, yaw, pitch, now, mood="", alpha=1.0):
+    """Голова в квадрате box: сетка крутится вместе с тобой, глаза и рот лежат на ней.
+    mood: "" — спокойно, "wow" — увидел чужого, "sad" — тебя нет."""
+    yaw, pitch = max(-.85, min(.85, yaw * 1.5)), max(-.4, min(.4, pitch * 1.4))
+    pitch -= .2             # шар чуть сверху: кольца идут дугами, и объём виден даже прямо
+    r = box.height() * .48
+    cx, cy = box.center().x(), box.center().y()
+    p.save()
+    # сетка: ближние линии светлее, дальние почти пропадают, поэтому виден объём
+    near, far, edge = [], [], []
+    for line in _RINGS + _MERIDIANS:
+        q = _turned(line, yaw, pitch)
+        spots = [QPointF(cx + x * r, cy + y * r) for x, y in q[:, :2]]
+        depth = (q[1:, 2] + q[:-1, 2]) / 2
+        for i, z in enumerate(depth):
+            (near if z > .55 else edge if z > 0 else far).extend((spots[i], spots[i + 1]))
+    for lines, share in ((far, .05), (edge, .15), (near, .32)):
+        colour = QColor("#F6F4F1")
+        colour.setAlphaF(share * alpha)
+        p.setPen(QPen(colour, max(r / 70, .8), Qt.SolidLine, Qt.RoundCap))
+        if lines:
+            p.drawLines(lines)
+
+    def at(u, v, up=1.05):
+        x, y, z = _turned(_around(np.array(u * 1.05), np.array(v)), yaw, pitch) * up
+        return QPointF(cx + x * r, cy + y * r)
+
+    beat = now % 3.6
+    open_ = 1.0 if beat < 3.45 else max(.1, abs(beat - 3.525) / .075)      # моргает сам
+    ink = QColor("#F6F4F1")
+    ink.setAlphaF(alpha)
+    for side in (-1, 1):
+        squeeze = max(.3, np.cos(side * .36 * 1.05 + yaw))
+        wide, high = r * .15 * squeeze, r * (.26 if mood == "wow" else .21) * open_
+        spot = at(side * .36, -.14)
+        p.setPen(Qt.NoPen)
+        p.setBrush(ink)
+        round_ = min(wide, high)
+        p.drawRoundedRect(QRectF(spot.x() - wide, spot.y() - high, wide * 2, high * 2), round_, round_)
+        if open_ > .3:
+            pupil = QColor("#000000")
+            pupil.setAlphaF(alpha)
+            p.setBrush(pupil)
+            p.drawEllipse(spot + QPointF(np.sin(yaw) * wide * .45, np.sin(pitch) * high * .4), wide * .5, wide * .55)
+    p.setPen(QPen(ink, max(r * .07, 1.6), Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    p.setBrush(Qt.NoBrush)
+    if mood == "wow":
+        p.drawEllipse(at(0, .45), r * .08 * max(.35, np.cos(yaw)), r * .09)
+    else:
+        bend = -.09 if mood == "sad" else .09
+        mouth = QPainterPath()
+        for i in range(13):
+            k = i / 6 - 1
+            spot = at(k * .3, .44 + bend * (1 - k * k) - bend / 2)
+            mouth.moveTo(spot) if not i else mouth.lineTo(spot)
+        p.drawPath(mouth)
+    p.restore()
