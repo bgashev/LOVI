@@ -1,0 +1,5 @@
+palm.onnx, hand.onnx: MediaPipe palm detection and hand landmark models, ONNX from OpenCV Zoo
+(https://github.com/opencv/opencv_zoo). Apache License 2.0, https://www.apache.org/licenses/LICENSE-2.0
+
+icons/*.png: Fluent Emoji by Microsoft (https://github.com/microsoft/fluentui-emoji), MIT License,
+Copyright (c) Microsoft Corporation. Colour slightly shifted.

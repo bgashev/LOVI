@@ -115,7 +115,7 @@ class Opened:
         if page is None:
             return False
         runner = getattr(page, "runner", None) if key == "clicker" else None
-        return bool(page.work.running or hasattr(page, "viewer") and callable(getattr(page, "busy", None)) and page.busy() or runner is not None and runner.on or key == "record" and page.state in ("rec", "wait", "saving"))
+        return bool(page.work.running or key == "visor" and page.engine.on or hasattr(page, "viewer") and callable(getattr(page, "busy", None)) and page.busy() or runner is not None and runner.on or key == "record" and page.state in ("rec", "wait", "saving"))
 
     def state(self, key):
         host = self.host
@@ -128,7 +128,7 @@ class Opened:
             return State()
         if self.working(key):
             work = page.work
-            word = "Записывает экран" if key == "record" else "Нажимает" if key == "clicker" else getattr(work, "caption", "") or "Работает"
+            word = "Следит за рукой" if key == "visor" else "Записывает экран" if key == "record" else "Нажимает" if key == "clicker" else getattr(work, "caption", "") or "Работает"
             return State(word, True, work.share if work.running else None)
         if key == "metro" and page.player.on or key == "viewplayer" and page.playing():
             return State("Играет")
@@ -198,6 +198,8 @@ class Opened:
     def stop(self, key, page):
         if key == "clicker":
             page.runner.stop()
+        elif key == "visor":
+            page.engine.stop()
         elif hasattr(page, "viewer"):
             page.viewer.cancel()
         elif key == "record" and page.state == "rec":

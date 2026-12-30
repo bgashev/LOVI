@@ -15,7 +15,7 @@ from .widgets import T, animate, thumb
 GROUPS = (
     ("Главное", ("loader", "convert", "compress", "viewarchive", "viewtorrent", "qr", "touchpad")),
     ("Фото", ("viewphoto", "photo", "cutout", "upscale", "vector", "scanner")),
-    ("Видео", ("editor", "video", "record", "webcam", "viewplayer")),
+    ("Видео", ("editor", "video", "record", "webcam", "viewplayer", "visor")),
     ("Аудио", ("audio", "analysis", "voice", "metro", "tuner", "notes")),
     ("Документы", ("llm", "viewpdf", "viewcdr", "dictate")),
     ("Прочее", ("disk", "timer", "hotkey", "qwerty", "clicker", "widget", "dock")),

@@ -15,7 +15,7 @@ from . import pace
 from .widgets import T
 
 # сначала то, что читается дольше всего и открывается чаще
-ORDER = ("scanner", "qr", "audio", "lphoto", "viewpdf", "analysis", "video", "record", "hotkey", "qwerty", "clicker", "widget", "dock",
+ORDER = ("scanner", "qr", "audio", "lphoto", "viewpdf", "analysis", "video", "record", "hotkey", "qwerty", "clicker", "visor", "widget", "dock",
          "vector", "webcam", "upscale", "disk", "timer", "touchpad", "dictate", "metro", "tuner")
 BREATH = .12      # с: между модулями поток уступает окну
 LEAST = 2.5       # с: заставку успевают рассмотреть

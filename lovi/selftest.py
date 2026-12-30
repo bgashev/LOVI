@@ -510,6 +510,18 @@ def run_selftest(report_path) -> int:
 
     check("touchpad-disk", new_tools)
 
+    def visor():
+        from PIL import Image
+        from .visor import art, tracker
+        if tracker.Tracker().find(Image.new("RGB", (640, 480))) is not None:
+            raise RuntimeError("на пустом кадре нашлась рука")
+        for key, *_ in art.GESTURES:
+            if art.hand_pixmap(key).isNull():
+                raise RuntimeError(f"нет рисунка руки: {key}")
+        return "сети и руки на месте"
+
+    check("visor", visor)
+
     def phone_camera():
         from .phonecam import cert, server
         if "Камера" not in server.PAGE.read_text(encoding="utf-8"):
