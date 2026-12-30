@@ -1,10 +1,12 @@
 """Экран Locker: путь человека целиком в настоящем окне. Всё — во временных папках."""
 import os
+import sys
 import tempfile
 import time
 import unittest
 from unittest import mock
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QTWEBENGINE_DISABLE_SANDBOX", "1")
 from PySide6.QtWidgets import QApplication, QCheckBox
@@ -12,7 +14,7 @@ from PySide6.QtWidgets import QApplication, QCheckBox
 app = QApplication.instance() or QApplication([])
 
 from lovi import typeface, ui  # noqa: E402
-from lovi.locker import flows, keeper, parts, store  # noqa: E402
+from lovi.locker import flows, keeper, keys as keymod, parts, store  # noqa: E402
 from lovi.locker import page as locker_page  # noqa: E402
 
 typeface.load()
@@ -50,6 +52,11 @@ class Screen(unittest.TestCase):
                       mock.patch.object(keeper, "hold_alive", lambda _: None)):
             patch.start()
             self.addCleanup(patch.stop)
+        if sys.platform == "darwin":        # на сборке нет открытой связки ключей
+            for name in ("protect", "unprotect"):
+                patch = mock.patch.object(keymod, name, lambda data: data)
+                patch.start()
+                self.addCleanup(patch.stop)
         self.window = ui.Window()
         self.window.resize(1040, 700)
         self.window.show()
@@ -61,6 +68,13 @@ class Screen(unittest.TestCase):
         with open(os.path.join(self.work, "фото.txt"), "w", encoding="utf-8") as out:
             out.write("secret" * 100)
         rest()
+
+    def expect(self, done, seconds=30):
+        if not wait(done, seconds):
+            sheet = self.sheet()
+            words = [w.text() for w in sheet.findChildren(parts.QLabel)] if sheet else []
+            self.fail(f"не дождался: слова «{self.page.message}», дела {self.page.working}, "
+                      f"карточка {words}, записи {self.page.vault.items()}")
 
     def shot(self, name):
         if SHOTS:
@@ -96,17 +110,16 @@ class Screen(unittest.TestCase):
         self.shot("2-pin")
         self.type_pin("2580")
         self.type_pin("2580")
-        self.assertTrue(wait(lambda: self.sheet() is not None and self.sheet().findChild(QCheckBox) is not None))
+        self.expect(lambda: self.sheet() is not None and self.sheet().findChild(QCheckBox) is not None)
         self.assertFalse(self.page.vault.keys.ready)    # пока код не сохранён, ничего не записано
         self.shot("3-code")
         self.sheet().findChild(QCheckBox).setChecked(True)
         self.click("Готово")
-        self.assertTrue(wait(lambda: self.sheet() is not None))
+        self.expect(lambda: self.sheet() is not None)
         self.shot("4-confirm")
         self.assertTrue(os.path.isdir(self.work))       # без «Запереть» не трогаем
         self.click("Запереть")
-        self.assertTrue(wait(lambda: not os.path.exists(self.work) and not self.page.working),
-                        (self.page.message, self.page.working, self.page.vault.items()))
+        self.expect(lambda: not os.path.exists(self.work) and not self.page.working)
         self.assertTrue(os.path.isfile(self.work + ".lovilock"))
         (ident,) = self.page.vault.items()
         self.shot("5-locked")
@@ -115,18 +128,17 @@ class Screen(unittest.TestCase):
         self.shot("6-open-ask")
         self.type_pin("1111")
         self.assertFalse(os.path.exists(self.work))
-        rest(.8)
+        rest(1.5)
         self.type_pin("2580")
-        self.assertTrue(wait(lambda: os.path.isdir(self.work) and not self.page.working))
+        self.expect(lambda: os.path.isdir(self.work) and not self.page.working)
         rest(1.2)
         self.shot("7-opened")
         self.page.press(ident)
-        self.assertTrue(wait(lambda: not os.path.exists(self.work) and not self.page.working))
+        self.expect(lambda: not os.path.exists(self.work) and not self.page.working)
         self.page.unlock_for_good(ident)
         rest()
         self.type_pin("2580")
-        self.assertTrue(wait(lambda: os.path.isdir(self.work) and not self.page.working))
-        self.assertTrue(wait(lambda: not self.page.vault.items()))
+        self.expect(lambda: os.path.isdir(self.work) and not self.page.working and not self.page.vault.items())
         self.assertFalse(os.path.exists(self.work + ".lovilock"))
         with open(os.path.join(self.work, "фото.txt"), encoding="utf-8") as back:
             self.assertEqual(back.read(), "secret" * 100)

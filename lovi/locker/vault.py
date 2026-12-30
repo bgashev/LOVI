@@ -118,6 +118,17 @@ def held(source):
     return busy
 
 
+def patiently(act, *paths):
+    """Антивирус и поиск Windows на миг открывают новые файлы: несколько раз подождать."""
+    for attempt in range(40):
+        try:
+            return act(*paths)
+        except PermissionError:
+            if attempt == 39:
+                raise
+            time.sleep(.25)
+
+
 # --- запись -------------------------------------------------------------------------
 class Writer:
     def __init__(self, handle, key, head):
@@ -225,7 +236,7 @@ def pack(source, target, public, code_blob, ident, progress=None):
             os.fsync(out.fileno())
         if _read(part, key, None, (lambda x: progress(.6 + .4 * x)) if progress else None) != manifest:
             raise Refused("Проверка копии не сошлась: оригинал не тронут")
-        os.replace(part, target)
+        patiently(os.replace, part, target)
     finally:
         if os.path.exists(part):
             os.remove(part)
@@ -337,7 +348,7 @@ def unpack(path, private, dest, progress=None):
     wipe(part)
     try:
         manifest = _read(path, key, part, progress)
-        os.rename(part, dest)
+        patiently(os.rename, part, dest)
     finally:
         wipe(part)
     return manifest

@@ -124,7 +124,7 @@ def main():
 
     refused(lambda: guard.ask("open", pin="1111", id=ident))
     guard.ask("open", pin="4321", id=ident)
-    assert run(probe, "four").exists()
+    assert run(probe, "four", 2000).exists()     # пожить, чтобы сторож её увидел и заметил уход
     step("после PIN программа запускается")
     for _ in range(40):
         time.sleep(1)

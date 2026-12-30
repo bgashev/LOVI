@@ -18,6 +18,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
+from .. import store as app_store
 from .vault import Refused, b64, public_bytes, unb64
 
 LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"   # без 0, O, 1, I: код переписывают на бумагу
@@ -84,17 +85,56 @@ def _dpapi(data, seal):
         ctypes.WinDLL("kernel32").LocalFree(made.data)
 
 
-def _mac_secret(make):
-    ask = ["security", "find-generic-password", "-a", "lovi", "-s", "kz.voob.lovi.locker", "-w"]
-    found = subprocess.run(ask, capture_output=True, text=True, timeout=20)
-    if found.returncode == 0:
-        return bytes.fromhex(found.stdout.strip())
-    if not make:
-        raise Refused("В связке ключей нет ключа Locker: открой кодом восстановления")
+SERVICE = "kz.voob.lovi.locker"
+
+
+def _keychain(*words):
+    """Ответ security или None: без открытой связки ключей она может молчать."""
+    try:
+        done = subprocess.run(["security", *words], capture_output=True, text=True, timeout=8)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
+def _file_secret(make):
+    path = os.path.join(app_store.data_dir(), "locker", "machine")
+    try:
+        with open(path, "rb") as src:
+            return src.read()
+    except FileNotFoundError:
+        if not make:
+            raise Refused("Ключ этого компьютера пропал: открой кодом восстановления") from None
+    os.makedirs(os.path.dirname(path), exist_ok=True)
     fresh = os.urandom(32)
-    subprocess.run(["security", "add-generic-password", "-a", "lovi", "-s", "kz.voob.lovi.locker", "-w", fresh.hex()],
-                   check=True, capture_output=True, timeout=20)
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as out:
+        out.write(fresh)
     return fresh
+
+
+def _mac_seal(data):
+    ask = ("find-generic-password", "-a", "lovi", "-s", SERVICE, "-w")
+    found = _keychain(*ask)
+    if not found:
+        _keychain("add-generic-password", "-a", "lovi", "-s", SERVICE, "-w", os.urandom(32).hex())
+        found = _keychain(*ask)
+    if found:
+        return b"K" + _seal(bytes.fromhex(found), data)
+    return b"F" + _seal(_file_secret(True), data)
+
+
+def _mac_open(data):
+    if data[:1] == b"K":
+        found = _keychain("find-generic-password", "-a", "lovi", "-s", SERVICE, "-w")
+        if not found:
+            raise Refused("Связка ключей не отдала ключ Locker: открой кодом восстановления")
+        secret = bytes.fromhex(found)
+    else:
+        secret = _file_secret(False)
+    try:
+        return _open(secret, data[1:])
+    except InvalidTag:
+        raise Refused("Ключ этого компьютера не подошёл: открой кодом восстановления") from None
 
 
 def protect(data):
@@ -102,7 +142,7 @@ def protect(data):
     if sys.platform == "win32":
         return _dpapi(data, True)
     if sys.platform == "darwin":
-        return _seal(_mac_secret(True), data)
+        return _mac_seal(data)
     return data
 
 
@@ -110,10 +150,7 @@ def unprotect(data):
     if sys.platform == "win32":
         return _dpapi(data, False)
     if sys.platform == "darwin":
-        try:
-            return _open(_mac_secret(False), data)
-        except InvalidTag:
-            raise Refused("Ключ этого компьютера не подошёл: открой кодом восстановления") from None
+        return _mac_open(data)
     return data
 
 
