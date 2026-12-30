@@ -3,6 +3,7 @@ import math
 import os
 import tempfile
 import time
+import sys
 import unittest
 
 home = tempfile.mkdtemp()
@@ -12,7 +13,7 @@ from PySide6.QtGui import QImage
 from PIL import Image
 from PySide6.QtWidgets import QApplication, QWidget
 
-from lovi.visor import art, custom, enroll, face, gestures, lesson, magnet, mouse, owner, tracker, page, watch
+from lovi.visor import art, custom, enroll, face, gestures, lesson, mouse, owner, tracker, uia, page, watch
 from lovi.visor import engine as eng
 from lovi.visor.mover import Glide
 
@@ -228,54 +229,10 @@ class Flow(unittest.TestCase):
         self.assertEqual(self.feed(hand(pinch=8), 5), [])
 
 
-class Magnet(unittest.TestCase):
-    button = (500, 400, 600, 440)
-
-    def test_pull(self):
-        self.assertEqual(magnet.pull(550, 420, self.button, 0), (0, 0))        # уже на кнопке
-        dx, dy = magnet.pull(490, 420, self.button, 0, (60, 0))                # подходит: тянет внутрь
-        self.assertGreater(dx, 8)
-        self.assertEqual(magnet.pull(490, 420, self.button, 120, (-120, 0)), (0, 0))   # уходит: не держим
-        self.assertEqual(magnet.pull(503, 420, self.button, 0), (0, 0))        # у самого края тоже не тащит вглубь
-        self.assertLessEqual(dx, magnet.MOST)
-        self.assertEqual(dy, 0)
-        self.assertEqual(magnet.pull(460, 420, self.button, 0), (0, 0))        # далеко
-        self.assertEqual(magnet.pull(490, 420, self.button, 900), (0, 0))      # пролетаем мимо
-        self.assertEqual(magnet.pull(490, 420, None, 0), (0, 0))
-
-    def test_only_buttons(self):
-        self.assertTrue(magnet.fits(50000, self.button))
-        self.assertFalse(magnet.fits(50033, self.button))                      # окно
-        self.assertFalse(magnet.fits(50000, (0, 0, 1900, 1000)))
-        self.assertFalse(magnet.fits(50020, (0, 0, 600, 300)))                 # большой текст
-        look = lambda x, y: (50000, self.button) if x > 500 else (50033, (0, 0, 1900, 1000))
-        self.assertEqual(magnet.nearest(look, 492, 420), self.button)
-
-    def test_cursor_lands_on_button_and_lets_go(self):
-        system = mouse.Record()
-        system.at = [400, 420]
-        glide = Glide(system)
-        near = type("Near", (), {"rect": self.button})()
-        glide.magnet = near
-        def run(x, start, steps=60):
-            for i in range(steps):
-                now = start + i / 120
-                if not i % 4:
-                    glide.push(("to", x, 420))
-                    glide.frame(now)
-                glide.tick(now, 1 / 120)
-        run(492, 1.0, 120)
-        self.assertGreater(system.at[0], 505)
-        glide.push(("down", "left"))
-        run(492, 2.0, 12)
-        self.assertGreater(system.at[0], 505)                                 # пока зажата, не сползает
-        glide.push(("up", "left"))
-        run(300, 3.0, 120)
-        self.assertEqual(tuple(system.at), (300, 420))                        # ушли: ни капли сдвига
-
-    @unittest.skipUnless(magnet.AVAILABLE, "только Windows")
+class Uia(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "win32", "только Windows")
     def test_windows_names_what_is_under(self):
-        automation = magnet.Automation()
+        automation = uia.Automation()
         try:
             found = automation.under(40, 40)
         finally:
@@ -1018,3 +975,87 @@ def test_hand_at_the_face_stays_ignored_for_a_moment():
     for i in range(5):                                              # на кадр-другой «отошла»: всё ещё у лица
         assert brain.update(hand(pinch=8), 10.07 + i * .07, .07) == []
     assert brain.state == "face"
+
+
+def frame_pair():
+    """Две «буквы Г» по диагонали, как рамка фотографа."""
+    one, two = hand(thumb="out", at=(.62, .35)), hand(thumb="out", at=(.34, .66))
+    return (one[0], one[1]), (two[0], two[1])
+
+
+def learned_two(action="shot"):
+    one, other = frame_pair()
+    record = custom.Record()
+    done, now = None, 10.0
+    while done is None and now < 14:
+        done = record.add(one[1], one[0], now, other)
+        now += .1
+    assert record.hands == 2
+    return {**done, "id": "frame", "action": action}
+
+
+def test_a_two_hand_gesture_is_learned_even_from_builtin_poses():
+    one, other = frame_pair()
+    assert custom.taken(one[1])                                  # каждая рука по отдельности занята самим Visor
+    kept = learned_two()
+    assert custom.good(kept) and custom.two(kept)
+    assert custom.closest(one[1], [kept]) is None                # одной рукой не срабатывает
+    assert custom.closest_two((one, other), [kept]) is kept
+    assert custom.closest_two((other, one), [kept]) is kept      # порядок рук не важен
+    near = hand(thumb="out", at=(.62, .8))
+    assert custom.closest_two(((near[0], near[1]), other), [kept]) is None       # расставлены иначе
+    fist_ = hand((0, 0, 0, 0))
+    assert custom.closest_two(((fist_[0], fist_[1]), other), [kept]) is None
+    assert custom.taken(fist_[1], fist_[1]) and custom.taken(hand(pinch=8)[1], hand(pinch=8)[1])
+
+
+def test_recording_two_hands_survives_a_blink_of_the_second():
+    one, other = frame_pair()
+    record = custom.Record()
+    now, done = 10.0, None
+    for i in range(40):
+        done = record.add(one[1], one[0], now, None if i == 8 else other)
+        now += .1
+        if done:
+            break
+    assert done and "other" in done and i < 22
+
+
+def test_two_hand_gesture_fires_once_and_the_cursor_stays():
+    kept = learned_two("shot")
+    brain = gestures.Brain({"custom": [kept]}, (0, 0, 1920, 1080))
+    brain.awake = True
+    one, other = frame_pair()
+    now, got = 5.0, []
+    for i in range(24):
+        got += brain.update(one, now, .05, other=None if i == 10 else other)
+        now += .05
+    assert got == [("custom", "shot")] and brain.state == "custom"
+
+
+def test_slow_hand_is_precise_and_a_flick_flies():
+    def travel(step, frames=30):
+        brain = gestures.Brain({"smooth": .55, "speed": .45}, (0, 0, 1920, 1080))
+        brain.awake = True
+        out, x, now = [], .3, 5.0
+        for i in range(frames):
+            out += brain.update(hand(at=(x, .5)), now, 1 / 30)
+            x += step
+            now += 1 / 30
+        return sum(a[1] for a in out if a[0] == "by") / (step * (frames - 1))
+    creep, usual, flick = travel(.001), travel(.012), travel(.05, 10)
+    assert creep < .3 * usual and flick > 1.6 * usual         # точки экрана на долю кадра
+    assert creep * .001 < 2                                   # еле-еле: не больше пары точек за кадр
+
+
+def test_screenshot_actions_reach_the_system():
+    from lovi.touchpad import inject
+    for name in ("shot", "snip"):
+        assert all(key in inject.KEYS for keys in inject.ACTIONS[name] for key in keys)
+    engine = eng.Engine(None, mouse.Record())
+    engine.brain = gestures.Brain(eng.settings_of(None), (0, 0, 1920, 1080))
+    asked = []
+    engine.capture.connect(asked.append)
+    worker = eng.Worker(engine)
+    assert worker.own([("custom", "shot")], 1.0) == [] and asked == ["shot"]
+    assert custom.title("snip") == "Снимок области"

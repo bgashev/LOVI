@@ -7,7 +7,6 @@ import sys
 import threading
 import time
 
-from .magnet import pull
 
 RATE = 120              # шагов курсора в секунду
 LEAD = .7               # насколько забегать вперёд по скорости руки между кадрами
@@ -19,7 +18,6 @@ class Glide:
     def __init__(self, system, stiff=42.0):
         self.system, self.stiff = system, stiff
         self.taken = False
-        self.magnet = None          # у кого спросить кнопку рядом (только Windows)
         self.stop()
 
     def stop(self):
@@ -34,8 +32,6 @@ class Glide:
         self.queue = []
         self.drift = 0.0
         self.written = self.expected = (x, y)
-        self.ox, self.oy = 0.0, 0.0              # насколько курсор сейчас притянут к кнопке
-        self.held, self.moved = False, -1e9      # зажата ли кнопка и когда курсор вела рука
 
     def _inside(self, x, y):
         left, top, width, height = self.system.screen()
@@ -44,8 +40,6 @@ class Glide:
     # --- что решил кадр ---
     def push(self, action):
         kind = action[0]
-        if kind in ("to", "by"):
-            self.moved = self.framed
         if kind == "to":
             self.tx, self.ty = self._inside(action[1], action[2])
         elif kind == "by":
@@ -75,8 +69,6 @@ class Glide:
             self.tx, self.ty = self.px, self.py = self.x, self.y
             self.vx = self.vy = 0.0
             self.speed = (0.0, 0.0)
-            if action[0] in ("down", "up"):
-                self.held = action[0] == "down"
             self.system.do(action)
         self.queue.clear()
         self._scroll(dt)
@@ -93,27 +85,13 @@ class Glide:
                 self.vy += (w * w * (gy - self.y) - 2 * w * self.vy) * h
                 self.x += self.vx * h
                 self.y += self.vy * h
-        self._attract(now, dt)
-        ox, oy = self.ox, self.oy
-        at = tuple(map(round, self._inside(self.x + ox, self.y + oy))) if ox or oy else (round(self.x), round(self.y))
+        at = (round(self.x), round(self.y))
         if at != self.written:
             self.system.to(*at)
             self.written, self.expected = at, self.system.where()     # система могла прижать к краю монитора
             if abs(self.expected[0] - at[0]) + abs(self.expected[1] - at[1]) > 2:
-                self.x, self.y = self.expected[0] - ox, self.expected[1] - oy
+                self.x, self.y = self.expected
                 self.written = self.expected
-
-    def _attract(self, now, dt):
-        """Магнит сдвигает только то, что видно: цель руки остаётся своей, поэтому кнопка не «липнет».
-        Пока зажата кнопка мыши или рукой никто не ведёт, сдвиг не меняется."""
-        if self.magnet is None or self.held or now - self.moved > .3:
-            return
-        wx, wy = pull(self.x, self.y, self.magnet.rect, math.hypot(self.vx, self.vy), (self.vx, self.vy))
-        share = 1 - math.exp(-dt * 12)
-        self.ox += (wx - self.ox) * share
-        self.oy += (wy - self.oy) * share
-        if abs(self.ox) < .2 and abs(self.oy) < .2 and not wx and not wy:
-            self.ox, self.oy = 0.0, 0.0
 
     def _yield(self, dt):
         x, y = self.system.where()
@@ -127,10 +105,6 @@ class Glide:
             self.vx = self.vy = 0.0
             self.speed = (0.0, 0.0)
             self.written = self.expected = (x, y)
-            if self.ox or self.oy:         # человек взял мышь: магнит отпускает сразу
-                self.x, self.y = self.tx, self.ty = self.px, self.py = float(x), float(y)
-                self.ox, self.oy = 0.0, 0.0
-            self.moved = -1e9
             if self.drift > TAKEN:
                 self.taken, self.drift = True, 0.0
 

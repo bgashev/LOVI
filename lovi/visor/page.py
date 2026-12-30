@@ -14,7 +14,7 @@ from ..studio import SIDE, TOP, FullPage, drop_menu, face, menu, text
 from ..toolparts import painter
 from ..voiceparts import cool
 from ..widgets import T, animate, button, raised, reduced_motion
-from . import art, custom, engine as eng, magnet, sound
+from . import art, custom, engine as eng, sound
 from .faceid import FaceID
 from .lesson import Lesson
 from .teach import Teach
@@ -567,8 +567,13 @@ class Cards(QWidget):
                 p.drawLine(icon.center() - QPointF(reach, 0), icon.center() + QPointF(reach, 0))
                 p.drawLine(icon.center() - QPointF(0, reach), icon.center() + QPointF(0, reach))
             elif key == "own":
-                title, note = custom.title(entry[1]["action"], names), "свой жест: держать полсекунды"
-                art.dots(p, icon, entry[1]["dots"])
+                title = custom.title(entry[1]["action"], names)
+                both = custom.two(entry[1])
+                note = "двумя руками, полсекунды" if both else "свой жест: держать полсекунды"
+                if both:
+                    art.dots(p, QRectF(box.left() + 14, icon.top(), box.width() - 28, icon.height()), art.both(entry[1]))
+                else:
+                    art.dots(p, icon, entry[1]["dots"])
             else:
                 title, note = entry[1], entry[2]
                 art.hand(p, key, icon, self.t + i * .17)
@@ -600,13 +605,11 @@ class Settings(QWidget):
     ROW = 58
     TITLES = ("Мышь", "Чтобы не срабатывало само")
     SIGNS = {"freeze": "flake", "snipe": "aim", "ring": "halo", "sound": "bell", "yield": "mouse",
-             "nap": "moon", "": "power", "camera": "cam", "magnet": "magnet", "shush": "sound"}
-    MAGNET = (("magnet", "Магнит", "Слегка подтягивает курсор к кнопкам"),)
+             "nap": "moon", "": "power", "camera": "cam", "shush": "sound"}
 
     def __init__(self, page):
         super().__init__(page)
         self.page = page
-        self.arrange_rows()
         settings = page.engine.settings()
         self.tall = 52 + self.ROW * max(len(self.LEFT_ROWS), len(self.RIGHT_ROWS))
         self.switches, self.buttons = {}, {}
@@ -618,10 +621,6 @@ class Settings(QWidget):
                 item.toggled.connect(lambda on, key=key: page.engine.set(key, on))
                 self.switches[key] = item
         self.make_buttons()
-
-    def arrange_rows(self):
-        if magnet.AVAILABLE:
-            self.LEFT_ROWS = (*self.LEFT_ROWS[:2], *self.MAGNET, *self.LEFT_ROWS[2:])
 
     def make_buttons(self):
         self.camera = self.pill(self.choose, "Выбрать камеру")
@@ -1071,6 +1070,7 @@ class VisorPage(FullPage):
         for signal, slot in ((self.engine.changed, self.switched), (self.engine.broke, self.failed),
                              (self.engine.seen, self.seen), (self.engine.changed, self.overlay.switch),
                              (self.engine.seen, self.overlay.take),
+                             (self.engine.capture, self.overlay.blink),
                              (self.engine.learned, self.faces.learned)):
             try:
                 signal.disconnect(slot)

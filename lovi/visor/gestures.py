@@ -72,7 +72,7 @@ def pose(world):
 class Euro:
     """Фильтр One Euro: гасит дрожь на медленных движениях и не отстаёт на быстрых."""
 
-    def __init__(self, beta=8.0):
+    def __init__(self, beta=14.0):
         self.beta, self.value, self.speed = beta, None, 0.0
 
     def reset(self):
@@ -87,16 +87,31 @@ class Euro:
             self.value = value.copy()
             return value
         speed = float(np.linalg.norm(value - self.value)) / dt
-        self.speed += self._share(1.0, dt) * (speed - self.speed)
+        self.speed += self._share(1.5, dt) * (speed - self.speed)
         self.value = self.value + self._share(cut + self.beta * self.speed, dt) * (value - self.value)
         return self.value.copy()
 
 
 PAD = (.6, .5)      # тачпад: мера движения в долях кадра; рамка на скорость не влияет
+# ускорение по скорости руки, как у тачпадов (libinput, «повышенная точность указателя» в Windows):
+CREEP, CRUISE, FLICK = .10, .70, 2.2     # скорость руки в мерах PAD за секунду
+FINE, FAR = .16, 2.2                     # во сколько раз тише на самом медленном ходу и дальше на взмахе
 HUSH = .8           # сколько неподвижно держать палец у губ
 DRIVING = ("move", "snipe", "scroll", "drag", "click")   # в этих состояниях человек уже ведёт мышь
 STEP_AWAY, SETTLED = .03, .8      # сдвиг (в долях кадра), считающийся движением, и пауза, после которой рука «встала»
 STIR = .014         # сдвинулся сильнее (в долях кадра) — это не «тсс», а возня у лица
+def ease(x):
+    x = min(max(x, 0.0), 1.0)
+    return x * x * (3 - 2 * x)
+
+
+def pace_gain(speed):
+    """Ведёшь еле-еле — курсор ползёт по точке (целиться удобно), обычным ходом — как есть, взмах — летит."""
+    if speed <= CRUISE:
+        return FINE + (1 - FINE) * ease((speed - CREEP) / (CRUISE - CREEP))
+    return 1 + (FAR - 1) * ease((speed - CRUISE) / (FLICK - CRUISE))
+
+
 DEFAULTS = {"mode": "pad", "smooth": .55, "speed": .45, "freeze": True, "snipe": True, "nap": True, "shush": True}
 
 
@@ -229,6 +244,8 @@ class Brain:
         self.pinch_frames = [0, 0]
         self.still = None           # точка руки в миг щипка: до сдвига курсор стоит
         self.last = None            # прошлая точка руки для режима «тачпад»
+        self.pace = 0.0             # сглаженная скорость руки
+        self.paired = -1e9          # когда в последний раз видели свой жест двумя руками
         self.base = None            # начало прокрутки или снайпера
         self.pose, self.state = "none", "sleep"
         self.since, self.long = 0.0, HOLD      # с какого мига держится ладонь или кулак и сколько нужно
@@ -328,6 +345,38 @@ class Brain:
             return [("custom", found["action"])]
         return []
 
+    def _two(self, points, world, other, now, aspect):
+        """Свой жест двумя руками. None — это не он, идём дальше."""
+        from . import custom
+        kept = [one for one in self.settings.get("custom") or [] if custom.two(one)]
+        if not kept or self.held or self.right:
+            return None
+        mine = self.made in {one["id"] for one in kept}
+        found = None
+        if other is not None:
+            hands = ((points, world), other)
+            found = custom.closest_two(hands, kept, aspect)
+            if found is None and not mine and custom.closest_two(hands, kept, aspect, custom.MATCH_TWO * 1.3):
+                # руки почти сложились: не водим курсор и не щёлкаем, пока не понятно
+                self.pose, self.state, self.pinch_frames = "rest", "rest", [0, 0]
+                self.since, self.progress, self.last, self.base = 0.0, 0.0, None, None
+                return []
+        if found is None:
+            if mine and now - self.paired < .3:          # на кадр-другой одна рука потерялась или дрогнула
+                return []
+            if mine:
+                self.since, self.progress, self.made, self.fired = 0.0, 0.0, "", ""
+            return None
+        self.paired = now
+        if found["id"] != self.made:
+            self.made, self.since = found["id"], 0.0
+        self.pose, self.state, self.pinch_frames = "custom", "custom", [0, 0]
+        self.last, self.base = None, None
+        if self._hold(now, .7) and self.fired != found["id"]:
+            self.fired = found["id"]
+            return [("custom", found["action"])]
+        return []
+
     def update(self, hand, now, dt, cursor=(0, 0), lips=False, face=False, aspect=16 / 9, other=None):
         """hand — (points 21×2 в долях кадра, world 21×3) или None. cursor — где мышь сейчас.
         lips — указательный лежит поперёк губ, face — рука у самого лица (и то и то видно вместе с лицом)."""
@@ -361,6 +410,10 @@ class Brain:
                  and (shape in ("point", "snipe", "two") or self.held or shape == "other" and straight(world, FINGERS[0])))
         # случайные движения: рука у лица, лежит боком или вниз — это не команда
         near_face = face or now < self.faced_till
+        if self.awake and not near_face and not lips:            # жест двумя руками: кисти могут лежать боком
+            both = self._two(points, world, other, now, aspect)
+            if both is not None:
+                return both
         if not going and not (lips and self.awake) and (near_face or not self.held and not liked and not upright(points, aspect)):
             if face and self.awake:
                 self.faced_till = now + .5
@@ -417,7 +470,7 @@ class Brain:
             if closed and not (self.held if i == 0 else self.right):
                 closed = calm and now - self.scrolled > AFTER_SCROLL
             self.pinch_frames[i] = self.pinch_frames[i] + 1 if closed else 0
-        anchor = self.euro(points[5].astype(np.float64), dt, 7.0 - 5.6 * self.settings["smooth"])
+        anchor = self.euro(points[5].astype(np.float64), dt, 4.0 - 3.4 * self.settings["smooth"])
 
         if self.held:
             if near[0] > PINCH_OFF:
@@ -464,7 +517,7 @@ class Brain:
             if frozen:
                 self.last = anchor
             else:
-                out += self._move(anchor, cursor, slow)
+                out += self._move(anchor, cursor, slow, dt)
             self.state = ("drag" if self.still is None else "click") if self.held else "snipe" if slow else "move"
         else:
             self.last, self.base = None, None
@@ -565,18 +618,18 @@ class Brain:
             return [("scroll", x, 0.0)] if x else []
         return [("scroll", 0.0, -y)] if y else []      # рука вверх — страница вверх
 
-    def _move(self, anchor, cursor, slow):
+    def _move(self, anchor, cursor, slow, dt):
         width, height = self.screen[2:]
         speed = self.settings["speed"]
         self.base = None
         if self.last is None:
-            self.last = anchor
+            self.last, self.pace = anchor, 0.0
             return []
         d = anchor - self.last
         self.last = anchor
         dx, dy = float(d[0]) / PAD[0], float(d[1]) / PAD[1]
-        fast = math.hypot(dx, dy) / .02
-        gain = (.6 + 1.4 * speed) * min(.55 + .45 * fast, 2.0)     # быстрый взмах летит дальше
+        self.pace += Euro._share(5.0, dt) * (math.hypot(dx, dy) / dt - self.pace)      # скорость, а не шаг: не зависит от fps
+        gain = (.6 + 1.4 * speed) * pace_gain(self.pace)
         if slow:
             gain *= .25
         dx, dy = dx * width * gain, dy * height * gain

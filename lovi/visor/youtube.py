@@ -4,7 +4,7 @@ import ctypes
 import sys
 import threading
 
-from .magnet import Automation
+from .uia import Automation
 
 AVAILABLE = sys.platform == "win32"
 BUTTON = 50000

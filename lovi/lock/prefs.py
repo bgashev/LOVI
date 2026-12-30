@@ -10,9 +10,8 @@ from ..account.parts import Go, Soft
 from ..studio import face as letters
 from ..studio import text
 from ..toolparts import painter
-from ..visor.faceid import FaceID
 from ..widgets import T, animate, label, reduced_motion, window_shape
-from . import camera, core
+from . import core
 from .pad import PinPad
 
 HONEST = ("Фото не пройдёт: Face ID просит повернуть голову, закрыть глаза или открыть рот в случайном порядке. "
@@ -151,6 +150,8 @@ class Section(QObject):
     def _record(self):
         if self.faceid is not None:
             return
+        from ..visor.faceid import FaceID
+        from . import camera
         sheet = self.window_.sheet
         self.eye = camera.Eye(self.window_, self)
         self.eye.seen.connect(self._seen)

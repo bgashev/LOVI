@@ -7,7 +7,7 @@ from PySide6.QtCore import QEasingCurve, QEvent, QPointF, QRectF, Qt, QTimer, Si
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QRadialGradient
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
-from .. import pace, voiceparts
+from .. import pace, quiet, voiceparts
 from ..account import api, later, session
 from ..account.gate import style as field_style
 from ..account.parts import Field, Go, Soft
@@ -138,7 +138,8 @@ class LockScreen(QWidget):
                     self.eye.stop()
                     self.stage, self.born = "off", now
                     self.auto = True
-            elif not self.eye.on and self.stage == "off" and self.auto and core.face_allowed():
+            elif (not self.eye.on and self.stage == "off" and self.auto and core.face_allowed()
+                    and self.window_.isActiveWindow() and quiet.idle_seconds() < 15):
                 self.auto = False
                 self.look_again()
             elif self.eye.on and self.stage == "find" and now - self.seen_at > CAMERA_REST:
@@ -158,6 +159,7 @@ class LockScreen(QWidget):
         got = shot.get("check")
         if got is None or self.leaving or not self.eye.on:      # кадр из очереди после выключения
             return
+        begun = self.stage in ("ready", "act", "back")            # лицо уже узнал, шли действия
         self.stage, self.action, self.hint = got["stage"], got["action"], got["hint"]
         self.step = got["step"]
         image, box = shot.get("image"), got["box"]
@@ -176,7 +178,7 @@ class LockScreen(QWidget):
             self._leave()
         elif self.stage == "failed":
             self.reason = got["reason"]
-            if self.reason in COUNTED:
+            if begun or self.reason in COUNTED:
                 core.face_result(False)
             self.still = self.eye.preview
             self.rest()
