@@ -9,7 +9,8 @@ KEYS = {"enter": (0x0D, 36), "back": (0x08, 51), "tab": (0x09, 48), "esc": (0x1B
         "down": (0x28, 125), "ctrl": (0x11, 59), "alt": (0x12, 58), "shift": (0x10, 56),
         "win": (0x5B, 55), "cmd": (0x11, 55), "d": (0x44, 2), "plus": (0xBB, 24),
         "minus": (0xBD, 27), "f11": (0x7A, 103), "pageup": (0x21, 116),
-        "pagedown": (0x22, 121)}
+        "pagedown": (0x22, 121), "printscreen": (0x2C, 105), "s": (0x53, 1), "3": (0x33, 20),
+        "4": (0x34, 21)}
 MEDIA = {"play": (0xB3, 16), "next": (0xB0, 17), "prev": (0xB1, 18), "mute": (0xAD, 7),
          "quieter": (0xAE, 1), "louder": (0xAF, 0)}  # на macOS — коды NX
 # жесты тремя и четырьмя пальцами → сочетание клавиш
@@ -22,6 +23,8 @@ ACTIONS = {
     "space_prev": (("ctrl", "win", "left"), ("ctrl", "left")),
     "zoom_in": (("ctrl", "plus"), ("cmd", "plus")),
     "zoom_out": (("ctrl", "minus"), ("cmd", "minus")),
+    "shot": (("win", "printscreen"), ("cmd", "shift", "3")),        # весь экран, файл и буфер обмена
+    "snip": (("win", "shift", "s"), ("cmd", "shift", "4")),          # выделить область
 }
 
 

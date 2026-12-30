@@ -14,7 +14,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QImage
 
-from . import custom, enroll, face, facemesh, gestures, magnet, mouse, owner, sound, watch, youtube
+from . import custom, enroll, face, facemesh, gestures, mouse, owner, sound, watch, youtube
 from .mover import Mover
 
 WIDE = 640                 # ширина кадра для сетей
@@ -32,7 +32,7 @@ def settings_of(host):
     kept = saved.get("visor")
     kept = dict(kept) if isinstance(kept, dict) else {}
     out = {**gestures.DEFAULTS, "yield": True, "ring": True, "sound": False, "background": False, "camera": "",
-           "magnet": True, "taught": False, "offered": bool(kept),   # урок уже предлагали: сам не выскакивает
+           "taught": False, "offered": bool(kept),   # урок уже предлагали: сам не выскакивает
            "owner": [], "views": [], "onlyme": True, "eyes": True, "lock": False, "blur": False, "pause": False, "screens": False,
            "custom": []}
     for key, value in out.items():
@@ -244,6 +244,8 @@ class Worker(threading.Thread):
                 engine.mover.apply([("media", what)], now)
             elif what in ("desktop", "app_next", "overview"):
                 engine.mover.apply([("action", what)], now)
+            elif what in ("shot", "snip"):
+                engine.capture.emit(what)       # чёлка сначала прячется, чтобы не попасть в снимок
             elif what in ("enter", "space", "esc"):
                 engine.mover.apply([("key", what)], now)
         return out
@@ -354,7 +356,9 @@ class Worker(threading.Thread):
         self.count += 1
         # пока главная рука ничего не делает, вторую ищем часто: ей может быть что сказать
         idle = brain.state in ("rest", "sleep", "face")
-        second = tracker.second(picture, found, self.count % (2 if idle else 6) == 0)
+        # свои жесты двумя руками (или их запись): вторая рука нужна сразу, а не через треть секунды
+        eager = idle or engine.school is None and (brain.hush or any(custom.two(one) for one in settings.get("custom") or []))
+        second = tracker.second(picture, found, self.count % (2 if eager else 6) == 0)
         released = []
         if second is not None:
             hands = [(h.points / scale, h.world) for h in (found, second)]
@@ -375,7 +379,7 @@ class Worker(threading.Thread):
             pair = (second.points / scale, second.world)
             other = pair[0]
         # два кулака: выключить совсем
-        if (brain.awake and pair and gestures.pose(found.world) == gestures.pose(second.world) == "fist"
+        if (brain.awake and not brain.hush and pair and gestures.pose(found.world) == gestures.pose(second.world) == "fist"
                 and gestures.upright(hand[0], width / height) and gestures.upright(pair[0], width / height)):
             self.fists = self.fists or now
             if now - self.fists >= FISTS:
@@ -457,6 +461,7 @@ class Worker(threading.Thread):
                           "face": self.head(), "skin": skin, "veil": self.watch.veil, "note": words, **extra,
                           "pose": brain.pose, "progress": brain.progress, "awake": brain.awake,
                           "click": click, "since": brain.since, "long": brain.long, "other": other,
+                          "other_world": None if second is None or stranger else second.world,
                           "right": None if self.lean is None else self.lean > .5})
 
 
@@ -466,6 +471,7 @@ class Engine(QObject):
     broke = Signal(str)          # не получилось: причина словами
     panicked = Signal()          # Esc или два кулака
     learned = Signal(bool)       # «запомнить меня» закончилось: получилось или нет
+    capture = Signal(str)        # свой жест просит снимок: "shot" весь экран, "snip" область
     scenario = Signal(str)       # свой жест зовёт сценарий HotKey: запускать из главного потока
 
     def __init__(self, host=None, mouse_=None, tracker=None):
@@ -475,7 +481,8 @@ class Engine(QObject):
         self.brain = None
         self.on = False
         self.camera = self.session = self.sink = self.worker = self.mover = None
-        self.school = self.magnet = None
+        self.capture.connect(self._capture)
+        self.school = None
         self.borrowed = False        # камеру включили только ради «Запомнить меня»
         self.face_wanted = False     # запомнить, как только камера заработает
         self.monitors = {}           # {сторона: прямоугольник}: 0 главный, -1 левее, 1 правее
@@ -519,6 +526,10 @@ class Engine(QObject):
             self.mover.glide.stiff = stiffness(value)
 
     # --- свои жесты ---
+    def _capture(self, what):
+        """Свой жест «снимок»: чёлка прячется (см. overlay), и чуть погодя жмём системные клавиши."""
+        QTimer.singleShot(160, self, lambda: self.mover is not None and self.mover.apply([("action", what)], time.monotonic()))
+
     def scenarios(self):
         """[(id, название)] сценариев HotKey: ими можно занять свой жест."""
         try:
@@ -661,10 +672,6 @@ class Engine(QObject):
         self.brain = gestures.Brain(settings_of(self.host), self.mouse.screen())
         self.mover = Mover(self.mouse, stiffness(self.brain.settings["smooth"]))
         self.mover.start()
-        if magnet.AVAILABLE:
-            self.magnet = magnet.Magnet(lambda glide=self.mover.glide: (glide.x, glide.y), self._pulling)
-            self.mover.glide.magnet = self.magnet
-            self.magnet.start()
         self.veil_off = False
         self.look_screens()
         self.worker = Worker(self)
@@ -694,9 +701,6 @@ class Engine(QObject):
             if self.worker.is_alive() and threading.current_thread() is not self.worker:
                 self.worker.join(1.5)
             self.worker = None
-        if self.magnet is not None:
-            self.magnet.stop()
-            self.magnet = None
         if self.mover is not None:
             self.mover.stop()
             self.mover = None
@@ -706,10 +710,6 @@ class Engine(QObject):
         self.full, self.rate, self.measured = (0, 0), (0.0, 0.0), 0.0
         if was:
             self.changed.emit(False)
-
-    def _pulling(self):
-        brain = self.brain
-        return bool(brain and brain.awake and brain.settings["magnet"] and self.school is None)
 
     def practise(self, school):
         """Обучение: school с полями size (ширина, высота) и at (где учебный курсор) или None — вернуть мышь."""
