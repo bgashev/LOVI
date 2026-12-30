@@ -225,6 +225,10 @@ def test_keeper_relocks_when_lovi_is_gone(box, monkeypatch):
     box.open(ident, box.private, minutes=0)
     with store.guard_file(os.path.join(box.folder, "alive"), wait=False):
         assert not keeper.step(box, set()) and not os.path.exists(folder)   # вышло время
+    box.open(ident, box.private, tied=False)                     # двойным щелчком, без LOVI
+    assert keeper.step(box, set()) and os.path.exists(folder)    # сразу не запирает
+    monkeypatch.setattr(keeper, "screen_locked", lambda: True)
+    assert not keeper.step(box, set()) and not os.path.exists(folder)
     assert not said
 
 

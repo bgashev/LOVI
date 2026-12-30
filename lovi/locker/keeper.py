@@ -137,7 +137,8 @@ def step(vault, told):
     opened = vault.opened()
     if not opened:
         return False
-    troubles = vault.relock_all(only_due=not (free(vault, "alive") or screen_locked()))
+    gone, locked = free(vault, "alive"), screen_locked()
+    troubles = vault.relock_all(lambda record: locked or (gone and record.get("tied", True)))
     for words in troubles:
         if words not in told:           # «закрой файл» говорим один раз, а пробуем дальше
             told.add(words)

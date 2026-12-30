@@ -114,7 +114,7 @@ def document(window, path, app):
         window.hide()
         minutes = int(app_store.load_settings().get("locker_minutes", store.OPEN_MINUTES))
         try:
-            where = vault.open(ident, private, minutes)
+            where = vault.open(ident, private, minutes, tied=False)
         except (Refused, OSError) as error:
             keeper.notify(str(error))
         else:

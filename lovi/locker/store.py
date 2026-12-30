@@ -232,8 +232,10 @@ class Vault:
         return vault.unb64(vault.read_header(box)[0]["pub"]) != self.keys.public()
 
     # --- открыть ---
-    def open(self, ident, private, minutes=OPEN_MINUTES, progress=None):
-        """Развернуть на прежнее место на время. Возвращает путь."""
+    def open(self, ident, private, minutes=OPEN_MINUTES, progress=None, tied=True):
+        """Развернуть на прежнее место на время. Возвращает путь.
+
+        tied — открыли из самой LOVI: с её закрытием запереть. Двойной щелчок по файлу LOVI не держит."""
         with self._busy():
             record = self.item(ident)
             if record["state"] == "open":
@@ -251,7 +253,7 @@ class Vault:
             if not os.path.isdir(parent):
                 parent = os.path.dirname(box)
             dest = free_name(os.path.join(parent, record["name"]))
-            record.update(state="opening", at=dest)
+            record.update(state="opening", at=dest, tied=tied)
             self._save(ident, record)
             try:
                 manifest = vault.unpack(box, private, dest, progress)
@@ -340,12 +342,13 @@ class Vault:
                 fresh[rel] = [size, fresh[rel][1], mtime]
         return fresh
 
-    def relock_all(self, only_due=False):
-        """Запереть всё открытое. Возвращает причины по тем, что пока не получилось."""
+    def relock_all(self, due=None):
+        """Запереть открытое (все или те, для кого due(запись) истинно, и те, чьё время вышло).
+        Возвращает причины по тем, что пока не получилось."""
         troubles = []
-        for ident in list(self.opened()):
+        for ident, record in list(self.opened().items()):
             try:
-                self.relock(ident, only_due=only_due)
+                self.relock(ident, only_due=due is not None and not due(record))
             except (Refused, OSError) as error:
                 troubles.append(str(error))
         return troubles
