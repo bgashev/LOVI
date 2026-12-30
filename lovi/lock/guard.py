@@ -1,0 +1,137 @@
+"""Сторож замка: запирает окно при запуске, при уходе в трей и после простоя; открывает по экрану."""
+from PySide6.QtCore import QEvent, QObject, QTimer
+from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtWidgets import QApplication, QWidget
+
+from .. import quiet
+from . import core
+from .screen import LockScreen
+
+LOOK = 5000         # как часто проверяем простой, мс
+
+
+class Guard(QObject):
+    def __init__(self, window):
+        super().__init__(window)
+        self.window_ = window
+        self.screen = None
+        self.hidden = []                 # отдельные окна, спрятанные на время замка
+        self.idle = QTimer(self)
+        self.idle.setInterval(LOOK)
+        self.idle.timeout.connect(self._rested)
+        self.idle.start()
+        self.on_top = QTimer(self)
+        self.on_top.setInterval(120)
+        self.on_top.timeout.connect(self.restack)
+        QShortcut(QKeySequence("Ctrl+L"), window, activated=self.lock)
+
+    def locked(self):
+        return self.screen is not None
+
+    def lock(self):
+        if self.screen is not None or not core.enabled():
+            return
+        window = self.window_
+        self.hidden = [view for view in (*window.viewers.values(), *self._others()) if view.isVisible()]
+        for view in self.hidden:
+            view.hide()
+        window.setAcceptDrops(False)
+        self.screen = LockScreen(window)
+        self.screen.opened.connect(self._opened)
+        self.screen.reset.connect(self._reset)
+        self.screen.open()
+        self.restack()
+        self.on_top.start()
+        app = QApplication.instance()
+        app.focusChanged.connect(self._focus)
+        app.installEventFilter(self)
+
+    def _others(self):
+        """Свои окна вне главного: торрент, подтверждение выхода."""
+        return [w for w in (getattr(self.window_, "leaving", None),) if w is not None]
+
+    def _release(self):
+        if self.screen is None:
+            return
+        app = QApplication.instance()
+        app.focusChanged.disconnect(self._focus)
+        app.removeEventFilter(self)
+        self.on_top.stop()
+        self.screen = None
+        self.window_.setAcceptDrops(True)
+        hidden, self.hidden = self.hidden, []
+        for view in hidden:
+            try:
+                view.show()
+            except RuntimeError:        # окно успели закрыть насовсем
+                pass
+
+    def _opened(self):
+        self._release()
+        window = self.window_
+        if window.gate:
+            window.gate.setFocus()
+        elif window.sheet.opened:
+            window.sheet.setFocus()
+        elif window.state == "home":
+            window.focus_main()
+
+    def _reset(self):
+        """PIN сбросили: открываем настройки замка, чтобы сразу задать новый."""
+        self._opened()
+        window = self.window_
+        if not window.gate:
+            window.skip_intro()
+            window.open_settings()
+            window.sheet.show_page(window.sheet.keys.index("Блокировка"))
+            window.lock_prefs.refresh()
+            window.lock_prefs.say("Замок снят. Задай новый PIN-код.")
+
+    def hid(self):
+        """Окно ушло в трей."""
+        if core.option("tray") and core.enabled():
+            self.lock()
+
+    def _rested(self):
+        minutes = core.option("idle") if self.screen is None and core.enabled() else 0
+        if minutes and quiet.idle_seconds() >= minutes * 60 and not self._busy():
+            self.lock()
+
+    def _busy(self):
+        """Смотрят фильм или идёт запись экрана: руки на месте не лежат, но человек тут."""
+        window = self.window_
+        if window.recording():
+            return True
+        page = window.tools.pages.get("viewplayer")
+        return bool(page and page.isVisible() and getattr(page, "playing", lambda: False)())
+
+    def restack(self):
+        """Замок выше всего в окне, кроме заставки и кнопок самого окна."""
+        screen, window = self.screen, self.window_
+        if screen is None:
+            return
+        above = {window.intro, window.drops, window.update_line, *window.grips}
+        order = [w for w in window.children() if isinstance(w, QWidget) and not w.isWindow() and not w.isHidden()]
+        if screen not in order or all(w in above for w in order[order.index(screen) + 1:]):
+            return
+        screen.raise_()
+        for widget in (window.update_line, window.intro, window.drops, *window.grips):
+            if widget is not None:
+                widget.raise_()
+
+    def _inside(self, widget):
+        screen = self.screen
+        return widget is screen or (isinstance(widget, QWidget) and screen.isAncestorOf(widget))
+
+    def _focus(self, _old, now):
+        screen = self.screen
+        if (screen is not None and isinstance(now, QWidget) and now.window() is self.window_
+                and not self._inside(now) and now is not self.window_.intro):
+            QTimer.singleShot(0, screen, lambda: (screen.panel or screen.pad).setFocus())
+
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.Shortcut and isinstance(watched, QShortcut):
+            owner = watched.parent()
+            if isinstance(owner, QWidget) and owner.window() is self.window_ and not self._inside(owner):
+                return True
+        return False

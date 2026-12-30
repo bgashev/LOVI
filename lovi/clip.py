@@ -176,6 +176,7 @@ class Tray(QObject):
     record = Signal()         # открыть запись экрана или остановить идущую
     screen_qr = Signal()      # обвести QR-код на экране и прочитать
     update = Signal()         # скачать и поставить новую версию
+    lock = Signal()           # запереть окно PIN-кодом
 
     def __init__(self, icon, parent=None):
         super().__init__(parent)
@@ -206,6 +207,8 @@ class Tray(QObject):
         self.stop_action = add("Отменить всё", self.stop.emit)
         self.line = self.menu.addSeparator()
         self.open_action = add(f"Открыть {NAME}", self.show_window.emit)
+        self.can_lock = lambda: False  # задан ли PIN; задаёт окно программы
+        self.lock_action = add(f"Заблокировать {NAME}", self.lock.emit)
         self.recording = lambda: False  # идёт ли запись; задаёт окно программы
         self.record_action = add("Запись экрана…", self.record.emit)
         self.qr_action = add("Прочитать QR с экрана…", self.screen_qr.emit)
@@ -271,11 +274,12 @@ class Tray(QObject):
         self.menu.setStyleSheet("QMenu::item { padding: 8px 24px 8px 12px; } QMenu::icon { padding-left: 12px; }")
         for action, name, on in ((self.stop_action, "lens:close", False), (self.open_action, "lens:window", False),
                                  (self.record_action, "lens:stop" if self.recording() else "lens:screen", self.recording()),
-                                 (self.qr_action, "qr", False), (self.link_action, "lens:link", self.linking),
+                                 (self.qr_action, "qr", False), (self.lock_action, "pref:lock", False), (self.link_action, "lens:link", self.linking),
                                  (self.shot_action, "lens:camera", self.catching), (self.quit_action, "exit", False)):
             action.setIcon(sign(name, ratio, T["ac"] if on else None))
 
     def refresh(self):
+        self.lock_action.setVisible(self.can_lock())
         self.show_update_item()
         self.record_action.setText("Остановить запись" if self.recording()
                                    else "Запись экрана…")
