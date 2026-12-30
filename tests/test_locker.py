@@ -230,6 +230,7 @@ def test_keeper_relocks_when_lovi_is_gone(box, monkeypatch):
 
 def test_nothing_is_written_until_the_code_is_seen(tmp_path, monkeypatch):
     monkeypatch.setattr(keymod, "protect", lambda d: d)
+    monkeypatch.setattr(keymod, "unprotect", lambda d: d)
     safe = keymod.Keys(str(tmp_path))
     code, _private, data = safe.make("2580")
     assert not safe.ready and len(code.replace("-", "")) == 24

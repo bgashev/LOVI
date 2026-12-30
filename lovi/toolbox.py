@@ -4501,7 +4501,8 @@ class Toolbox(QWidget):
         across = 4 if len(items) > 12 and wide >= 1000 else min(3, len(items))
         # много инструментов в низком окне: строки встают плотнее, чтобы не лечь на полку и поле поиска
         floor = (self.pins.dock.y() if self.pins.dock.spots else self.ask.y()) - 12
-        step = max(58, min(76, (floor - 150) // -(-len(items) // across)))
+        lines = -(-len(items) // across)
+        step = max(54 if lines > 5 else 58, min(76, (floor - 150) // lines))
         each = min((wide - 2 * SIDE - 10 * (across - 1)) // across, 262)
         for i, card in enumerate(items):
             line = i // across
