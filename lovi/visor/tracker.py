@@ -180,6 +180,10 @@ class Tracker:
                     return hand
         return None
 
+    def swap(self):
+        """Вторая рука становится главной."""
+        self.roi, self.near = self.near, self.roi
+
     def both(self, image):
         """Все руки кадра (до двух): для жеста «два кулака»."""
         hands = [self.landmarks(image, roi) for roi, _ in self.palms(image, 2)]

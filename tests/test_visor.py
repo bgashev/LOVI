@@ -800,3 +800,66 @@ def test_face_mesh_opens_and_draws_nothing_without_a_face():
     assert net.follow(picture, []) is None
     assert net.follow(picture, [person()]) is None          # сеть сама говорит, что лица тут нет
     assert len(facemesh.EDGES) == 1322 and max(max(pair) for pair in facemesh.EDGES) == 467
+
+
+def two_hands(brain, main, other, start=10.0, frames=30):
+    """Гоняет пару рук так же, как поток камеры: кто командует, решает Duo. Возвращает (действия, смены)."""
+    duo, out, swaps = gestures.Duo(), [], 0
+    hands = [main, other]
+    for i in range(frames):
+        now = start + i / 15
+        first, second = (h(i) if callable(h) else h for h in hands)
+        if duo.choose(first, second, brain, now):
+            hands.reverse()
+            swaps += 1
+            out += brain.switch(duo.trail[0])
+            first, second = second, first
+        out += brain.update(first, now, 1 / 15, other=second)
+    return out, swaps
+
+
+def remote_brain():
+    brain = gestures.Brain({"mode": "media"}, (0, 0, 1920, 1080))
+    brain.awake = True
+    return brain
+
+
+PHONE = hand((0, 0, 0, 0), "out", at=(.2, .7))          # держит что-то: не жест
+
+
+def test_busy_second_hand_does_not_block_a_gesture():
+    for gesture, want in ((hand((1, 1, 1, 1), "out", at=(.7, .5)), ("media", "play")),
+                          (hand((0, 0, 0, 0), "out", at=(.7, .5)), None)):
+        if want is None:                                  # большой палец вверх
+            points, world = hand((0, 0, 0, 0), at=(.7, .5))
+            world[2, :2], world[3, :2], world[4, :2] = (-.05, -.05), (-.055, -.11), (-.06, -.16)
+            assert gestures.thumb(world) == "up"
+            gesture, want = (points, world), ("like",)
+        for idle in (PHONE, hand(at=(.2, .5)), hand(pinch=8, at=(.2, .6))):
+            out, _ = two_hands(remote_brain(), idle, gesture)
+            assert want in out, (want, out)
+
+
+def test_swipe_of_the_other_hand_counts_from_its_start():
+    wave = lambda i: hand((1, 1, 0, 0), at=(.55 + min(max(i - 6, 0), 5) * .08, .5))
+    out, swaps = two_hands(remote_brain(), PHONE, wave)
+    assert out == [("key", "right")] and swaps == 1
+
+
+def test_idle_hand_does_not_take_over_a_running_gesture():
+    palm = hand((1, 1, 1, 1), "out", at=(.3, .5))
+    for idle in (PHONE, hand(pinch=8, at=(.7, .6)), hand(at=(.7, .5))):
+        out, swaps = two_hands(remote_brain(), palm, idle)
+        assert out == [("media", "play")] and swaps == 0
+
+
+def test_phone_pinch_does_not_turn_a_click_into_zoom():
+    brain = gestures.Brain(None, (0, 0, 1920, 1080))
+    brain.awake = True
+    held = hand(pinch=8, at=(.2, .7))
+    out, now = [], 10.0
+    for i in range(45):                                   # телефон в левой давно, правая щипает позже
+        now += 1 / 30
+        out += brain.update(hand(pinch=8 if i > 38 else None, at=(.6, .5)), now, 1 / 30, other=held)
+    assert ("down", "left") in out and not [a for a in out if a[0] == "zoom"]
+    assert brain.zoom is None

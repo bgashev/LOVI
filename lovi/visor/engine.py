@@ -93,6 +93,7 @@ class Worker(threading.Thread):
         self.mesh = None
         self.told = ("", 0.0)       # после «тсс» чёлка недолго говорит, что стало со звуком
         self.lean = None            # насколько главная рука похожа на правую
+        self.duo = gestures.Duo()   # из двух рук командует та, что показывает жест
         self.mine = 0.0             # до этого мига нажатия клавиш наши собственные
         self.watch = watch.Watch()
         self.seen_faces = []
@@ -328,16 +329,29 @@ class Worker(threading.Thread):
             hand = (found.points / scale, found.world)
         # вторая рука: следим за ней так же, а заново по всему кадру ищем раз в восемь кадров
         self.count += 1
+        second = tracker.second(picture, found, self.count % 8 == 0)
+        released = []
+        if second is not None:
+            hands = [(h.points / scale, h.world) for h in (found, second)]
+            if self.duo.choose(hands[0], hands[1], brain, now, width / height):
+                tracker.swap()
+                found, second = second, found
+                hand, self.lean = (found.points / scale, found.world), None
+                released = brain.switch(self.duo.trail[0])
+                if released and engine.school is None:
+                    mover.halt(released)
+        else:
+            self.duo.want = 0.0
         if found is None:
             self.lean = None
         else:               # левая или правая: копим несколько кадров, чтобы не мигало
             self.lean = float(found.right) if self.lean is None else self.lean + .25 * (found.right - self.lean)
-        second = tracker.second(picture, found, self.count % 8 == 0)
         if second is not None:
             pair = (second.points / scale, second.world)
             other = pair[0]
         # два кулака: выключить совсем
-        if brain.awake and pair and gestures.pose(found.world) == gestures.pose(second.world) == "fist":
+        if (brain.awake and pair and gestures.pose(found.world) == gestures.pose(second.world) == "fist"
+                and gestures.upright(hand[0], width / height) and gestures.upright(pair[0], width / height)):
             self.fists = self.fists or now
             if now - self.fists >= FISTS:
                 engine.panicked.emit()
@@ -359,7 +373,7 @@ class Worker(threading.Thread):
         lips, at_face = self.look(None if stranger else found)
         school = engine.school
         if school is not None:          # обучение: жесты идут в учебное поле, настоящую мышь не трогаем
-            actions = brain.update(hand, now, dt, school.at, lips, at_face, width / height, pair)
+            actions = released + brain.update(hand, now, dt, school.at, lips, at_face, width / height, pair)
             engine.seen.emit({"image": image, "points": None if hand is None else hand[0], "state": brain.state,
                               "pose": brain.pose, "progress": brain.progress, "awake": brain.awake,
                               "click": any(a[0] in ("down", "click") for a in actions), "actions": actions,

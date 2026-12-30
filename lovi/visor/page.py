@@ -202,12 +202,14 @@ class View(QWidget):
             self.skin = mesh.copy() if fresh else self.skin + (mesh - self.skin) * min(1.0, dt * 30)
         self.skin_shown = min(1.0, max(0.0, self.skin_shown + dt * (4 if mesh is not None else -5)))
         second = shot.get("other") if shot else None
-        self.other = (None if second is None else second.copy() if self.other is None
+        def far(a, b):                  # управление перешло к другой руке: скелеты не летят через кадр
+            return float(abs(a - b).mean()) > .12
+        self.other = (None if second is None else second.copy() if self.other is None or far(second, self.other)
                       else self.other + (second - self.other) * min(1.0, dt * 30))
         goal = shot["points"] if shot else None
         if goal is None:
             self.points = None
-        elif self.points is None:
+        elif self.points is None or far(goal, self.points):
             self.points = goal.copy()
         else:
             self.points = self.points + (goal - self.points) * min(1.0, dt * 30)

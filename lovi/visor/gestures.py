@@ -115,6 +115,7 @@ class Remote:
         self.path, self.quiet, self.back = [], 0.0, ("", 0.0)
         self.since, self.what, self.done = 0.0, "", False
         self.knob, self.turned, self.frames = None, 0.0, 0
+        self.turned_at = 0.0         # когда ручку громкости в последний раз крутили
 
     def hold(self, what, now):
         """Держат одно и то же: True один раз, когда продержали достаточно."""
@@ -167,6 +168,43 @@ def upright(points, aspect=16 / 9):
     return dy < 0 and abs(dx) < 2.2 * abs(dy)        # до 65° от вертикали
 
 
+class Duo:
+    """Две руки в кадре: командует та, что показывает жест. Рука с телефоном, на колене или просто в кадре
+    не мешает. Уже начатый жест не перебивается."""
+    PATIENCE, STALE, COOL = .12, 1.2, .5     # сколько ждать нового жеста; поза дольше — уже не команда; пауза после смены
+
+    def __init__(self):
+        self.trail, self.kind, self.began = [[], []], ["", ""], [0.0, 0.0]
+        self.want, self.rest = 0.0, 0.0
+
+    def read(self, side, hand, brain, now, aspect):
+        """Насколько рука сейчас похожа на командующую."""
+        points, world = hand
+        palm = points[[0, 5, 9, 17]].mean(0) * (aspect, 1)
+        self.trail[side] = [(t, p) for t, p in self.trail[side] if now - t <= .4] + [(now, palm)]
+        moving = float(max(abs(palm - self.trail[side][0][1]))) > .05
+        kind, level = brain.reads(points, world, aspect)
+        if kind != self.kind[side]:
+            self.kind[side], self.began[side] = kind, now
+        if kind and not moving and now - self.began[side] > self.STALE:     # так просто держат
+            level = 1 if kind in ("point", "snipe", "two") else 0
+        return level + (.5 if moving else 0)
+
+    def choose(self, main, other, brain, now, aspect=16 / 9):
+        """True — пора передать управление второй руке."""
+        mine, theirs = self.read(0, main, brain, now, aspect), self.read(1, other, brain, now, aspect)
+        if theirs <= mine or now < self.rest or brain.busy(now) or brain.held and mine > 0:
+            self.want = 0.0
+            return False
+        self.want = self.want or now
+        if now - self.want < self.PATIENCE:
+            return False
+        for kept in (self.trail, self.kind, self.began):
+            kept.reverse()
+        self.want, self.rest = 0.0, now + self.COOL
+        return True
+
+
 class Brain:
     """Состояния: спит, работает. update() получает руку и отдаёт список действий."""
 
@@ -195,8 +233,51 @@ class Brain:
         self.remote = Remote()
         self.mark, self.stirred = None, 0.0    # где рука была, когда в последний раз заметно двигалась, и когда
         self.zoom, self.rearm = None, False      # расстояние между щипками; ждём, пока разожмут
+        self.other_since = 0.0      # когда щипнула вторая рука
         self.made, self.fired = "", ""           # свой жест: какой держат и какой уже сработал
         self.euro.reset()
+
+    def reads(self, points, world, aspect=16 / 9):
+        """(что показывает рука, насколько это похоже на команду): чтобы из двух рук выбрать говорящую."""
+        from . import custom
+        media = self.settings["mode"] == "media"
+        liked = thumb(world) if media else ""
+        if liked:
+            return liked, 3
+        if not upright(points, aspect):
+            return "", 0
+        shape, near = pose(world), pinches(world)
+        if not self.awake:
+            return (shape, 3) if shape == "open" else ("", 0)
+        kept = self.settings.get("custom") or []
+        found = custom.closest(world, kept) if kept and min(near) > PINCH_ON else None
+        if found is not None:
+            return found["id"], 3
+        if shape != "fist" and (near[0] if media else min(near)) < PINCH_ON:
+            return "pinch", 1                     # с телефоном пальцы часто сложены так же: щипок не в счёт
+        levels = {"open": 2} if media else {"point": 2, "snipe": 2, "two": 2, "open": 1}     # кулак тоже похож на телефон
+        return (shape, levels[shape]) if shape in levels else ("", 0)
+
+    def busy(self, now):
+        """Жест уже идёт: руку менять нельзя."""
+        if self.zoom is not None:
+            return True
+        if self.remote.knob is not None:
+            return now - self.remote.turned_at < .8
+        # кулак «уснуть» перебивается: рука с телефоном легко похожа на кулак
+        return 0 < self.progress < 1 and self.state != "tosleep"
+
+    def switch(self, trail=()):
+        """Командует другая рука: всё начатое прежней забыть. Возвращает, что нужно отпустить."""
+        out = self.let_go()
+        self.right, self.pinch_frames, self.mark, self.wait_open = False, [0, 0], None, False
+        self.since, self.progress, self.made, self.fired, self.pose = 0.0, 0.0, "", "", "none"
+        self.zoom, self.other_since = None, 0.0
+        self.euro.reset()
+        remote = self.remote
+        remote.knob, remote.frames, remote.what, remote.done = None, 0, "", False
+        remote.path = list(trail)          # взмах, начатый этой рукой, не теряется
+        return out
 
     def let_go(self):
         """Ничего не должно остаться зажатым."""
@@ -307,7 +388,7 @@ class Brain:
             return made
         if media:
             return self._media(points, shape, near, liked, now, aspect)
-        out = self._zoom(points, near, other, aspect)
+        out = self._zoom(points, near, other, aspect, now)
         if out is not None:
             return out
         out = []
@@ -368,11 +449,17 @@ class Brain:
             self.state = "right" if shape == "rpinch" else "rest"
         return out
 
-    def _zoom(self, points, near, other, aspect):
+    def _zoom(self, points, near, other, aspect, now):
         """Обе руки щипнули: развёл — крупнее, свёл — мельче. None — щипков на двух руках нет."""
         second = None if other is None else pinches(other[1])[0]
+        if second is None or second > PINCH_OFF:
+            self.other_since = 0.0
+        elif second < PINCH_ON and not self.other_since:
+            self.other_since = now
         if self.zoom is None:
-            if second is None or second >= PINCH_ON or near[0] >= PINCH_ON:
+            # вторая давно «щипает» или опущена — это телефон в руке, а не масштаб
+            if (second is None or second >= PINCH_ON or near[0] >= PINCH_ON or now - self.other_since > 1.0
+                    or not upright(other[0], aspect)):
                 if self.rearm and near[0] <= PINCH_OFF:          # после масштаба щипок не становится кликом
                     self.state = "rest"
                     return []
@@ -404,10 +491,14 @@ class Brain:
             remote.knob = None
         remote.frames = remote.frames + 1 if first and near[0] < PINCH_ON and not liked and shape != "fist" else 0
         if remote.knob is not None or remote.frames >= 2:
+            if remote.knob is None:
+                remote.turned_at = now
             across = (points[17] - points[5]) * (aspect, 1)
             steps = remote.volume(math.degrees(math.atan2(float(across[1]), float(across[0]))))
             remote.path, remote.what = [], ""
             self.pose, self.state, self.since, self.progress = "knob", "volume", 0.0, 0.0
+            if steps:
+                remote.turned_at = now
             return [("media", "louder" if steps > 0 else "quieter")] * abs(steps)
         if shape == "fist" and not liked:
             self.state = "tosleep"
