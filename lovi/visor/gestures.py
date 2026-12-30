@@ -85,9 +85,20 @@ class Euro:
 
 
 PAD = (.6, .5)      # тачпад: мера движения в долях кадра; рамка на скорость не влияет
-HUSH = .6           # сколько держать палец у губ
+HUSH = .8           # сколько неподвижно держать палец у губ
+STIR = .014         # сдвинулся сильнее (в долях кадра) — это не «тсс», а возня у лица
 DEFAULTS = {"mode": "pad", "smooth": .55, "speed": .45, "freeze": True, "snipe": True, "nap": True, "shush": True,
             "zone": [.29, .42, .71, .82]}
+
+
+def upright(points, aspect=16 / 9):
+    """Кисть смотрит вверх, а не лежит боком или вниз, как на животе или коленях. Если рука направлена
+    в камеру, наклона не видно: считаем, что всё в порядке."""
+    across, along = points[17] - points[5], points[9] - points[0]
+    dx, dy = float(along[0]) * aspect, float(along[1])
+    if math.hypot(dx, dy) < .6 * math.hypot(float(across[0]) * aspect, float(across[1])):
+        return True
+    return dy < 0 and abs(dx) < 2.2 * abs(dy)        # до 65° от вертикали
 
 
 class Brain:
@@ -114,6 +125,7 @@ class Brain:
         self.seen = 0.0
         self.wait_open = False      # после кулака ладонь должна сначала убраться
         self.shushed = False        # «тсс» уже сработал, ждём, пока палец уйдёт от губ
+        self.quiet_at = None        # где был кончик пальца, когда начали считать «тсс»
         self.euro.reset()
 
     def let_go(self):
@@ -133,9 +145,9 @@ class Brain:
         self.progress = min((now - self.since) / long, 1.0)
         return self.progress >= 1.0
 
-    def update(self, hand, now, dt, cursor=(0, 0), lips=False):
+    def update(self, hand, now, dt, cursor=(0, 0), lips=False, face=False, aspect=16 / 9):
         """hand — (points 21×2 в долях кадра, world 21×3) или None. cursor — где мышь сейчас.
-        lips — указательный лежит поперёк губ (это видно только вместе с лицом)."""
+        lips — указательный лежит поперёк губ, face — рука у самого лица (и то и то видно вместе с лицом)."""
         dt = min(max(dt, 1 / 120), .1)
         if hand is None:
             self.pose, self.pinch_frames = "none", [0, 0]
@@ -155,6 +167,16 @@ class Brain:
             return self.let_go()
         shape = pose(world)
         near = pinches(world)
+        # случайные движения: рука у лица, лежит боком или вниз — это не команда
+        if not (lips and self.awake) and (face or not self.held and not upright(points, aspect)):
+            self.since, self.progress, self.pinch_frames = 0.0, 0.0, [0, 0]
+            self.last, self.base, self.right = None, None, False
+            self.pose = "none"
+            self.state = "sleep" if not self.awake else "face" if face else "rest"
+            if self.held and near[0] > PINCH_OFF:          # тащил и разжал уже у лица: отпускаем
+                self.held, self.still = False, None
+                return [("up", "left")]
+            return []
         if not self.awake:
             self.pose = shape
             if shape == "open":
@@ -168,8 +190,9 @@ class Brain:
 
         out = []
         if lips and self.settings["shush"] and not self.held and not self.right:
-            if self.state != "shush":
-                self.since = 0.0
+            tip = points[8].astype(np.float64)
+            if self.state != "shush" or self.quiet_at is None or span(tip, self.quiet_at) > STIR:
+                self.since, self.quiet_at = 0.0, tip
             self.pose, self.state, self.pinch_frames = "shush", "shush", [0, 0]
             self.last, self.base = None, None
             if self._hold(now, HUSH) and not self.shushed:

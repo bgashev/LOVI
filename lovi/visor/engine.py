@@ -75,21 +75,19 @@ class Worker(threading.Thread):
         self.faces, self.mouth, self.looked = None, None, 0.0
         self.told = ("", 0.0)       # после «тсс» чёлка недолго говорит, что стало со звуком
 
-    def lips(self, picture, found, width, height):
-        """Палец у губ? Лицо ищем только когда рука похожа на «тсс», и не на каждом кадре."""
-        brain = self.engine.brain
-        if not brain.awake or not brain.settings["shush"] or found is None:
-            return False
-        points = found.points
-        if not (gestures.straight(found.world, gestures.FINGERS[0]) and points[8][1] < points[5][1]
-                and not gestures.straight(found.world, gestures.FINGERS[2])):
-            return False
+    def look(self, picture, found):
+        """(палец у губ, рука у лица). Лицо ищем, только пока в кадре рука, и пять раз в секунду."""
+        if found is None:
+            return False, False
         now = time.monotonic()
-        if now - self.looked > .15:
+        if now - self.looked > .2:
             if self.faces is None:
                 self.faces = face.Faces()
             self.mouth, self.looked = self.faces.find(picture), now
-        return face.at_lips(points, self.mouth)
+        points, world = found.points, found.world
+        shush = (gestures.straight(world, gestures.FINGERS[0]) and not gestures.straight(world, gestures.FINGERS[1])
+                 and not gestures.straight(world, gestures.FINGERS[2]) and face.at_lips(points, self.mouth))
+        return shush, not shush and face.touching(points, self.mouth)
 
     def give(self, image):
         with self.lock:
@@ -153,10 +151,10 @@ class Worker(threading.Thread):
                     return
             else:
                 self.fists = 0.0
-        lips = self.lips(picture, found, width, height)
+        lips, at_face = self.look(picture, found)
         school = engine.school
         if school is not None:          # обучение: жесты идут в учебное поле, настоящую мышь не трогаем
-            actions = brain.update(hand, now, dt, school.at, lips)
+            actions = brain.update(hand, now, dt, school.at, lips, at_face, width / height)
             engine.seen.emit({"image": image, "points": None if hand is None else hand[0], "state": brain.state,
                               "pose": brain.pose, "progress": brain.progress, "awake": brain.awake,
                               "click": any(a[0] in ("down", "click") for a in actions), "actions": actions})
@@ -175,7 +173,7 @@ class Worker(threading.Thread):
             brain.last = None
             mover.halt()
         else:
-            actions = brain.update(hand, now, dt, mover.target(), lips)
+            actions = brain.update(hand, now, dt, mover.target(), lips, at_face, width / height)
             if self.over:
                 return
             if any(action[0] == "mute" for action in actions):

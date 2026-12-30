@@ -148,12 +148,48 @@ class Flow(unittest.TestCase):
     def test_lips_need_a_finger_across_the_mouth(self):
         points = np.zeros((21, 2))
         points[5], points[6], points[8] = (500, 480), (500, 420), (500, 350)
-        mouth = (505.0, 370.0, 200.0, 250.0)
+        mouth = (505.0, 370.0, 200.0, 250.0, 505.0, 330.0)
         self.assertTrue(face.at_lips(points, mouth))
-        self.assertFalse(face.at_lips(points, (700.0, 370.0, 200.0, 250.0)))     # палец в стороне
+        self.assertFalse(face.at_lips(points, (700.0, 370.0, 200.0, 250.0, 700.0, 330.0)))     # палец в стороне
         self.assertFalse(face.at_lips(points, None))
         points[8] = (640, 470)
         self.assertFalse(face.at_lips(points, mouth))                            # лежит боком
+
+    def test_accidental_hand_does_nothing(self):
+        points, world = hand((1, 1, 1, 1), "out")
+        for _ in range(40):                      # ладонь у лица не будит
+            self.now += 1 / 30
+            self.assertEqual(self.brain.update((points, world), self.now, 1 / 30, face=True), [])
+        self.assertFalse(self.brain.awake)
+        self.wake()
+        lying, world = hand(pinch=8)             # кисть лежит боком, как на животе
+        lying = np.stack([-(lying[:, 1] - .5), lying[:, 0] - .5], 1) + .5
+        for _ in range(10):
+            self.now += 1 / 30
+            self.assertEqual(self.brain.update((lying, world), self.now, 1 / 30), [])
+        self.assertEqual(self.brain.state, "rest")
+        for _ in range(10):                      # щипнул у носа
+            self.now += 1 / 30
+            self.assertEqual(self.brain.update(hand(pinch=8), self.now, 1 / 30, face=True), [])
+        self.assertEqual(self.brain.state, "face")
+
+    def test_hand_at_the_face(self):
+        mouth = (500.0, 400.0, 200.0, 260.0, 500.0, 350.0)
+        small = np.zeros((21, 2)) + (480, 330)                  # рука размером с лицо, лежит на нём
+        small[0], small[9] = (480, 440), (480, 340)
+        self.assertTrue(face.touching(small, mouth))
+        near = small.copy()
+        near[9] = (480, 200)                                    # крупнее: выставлена к камере
+        self.assertFalse(face.touching(near, mouth))
+        self.assertFalse(face.touching(small + (400, 0), mouth))
+
+    def test_nose_picking_is_not_shush(self):
+        mouth = (500.0, 370.0, 200.0, 250.0, 500.0, 330.0)
+        points = np.zeros((21, 2))
+        points[5], points[8] = (500, 480), (502, 330)
+        self.assertTrue(face.at_lips(points, mouth))
+        points[5], points[8] = (580, 450), (522, 325)            # в ноздрю: сбоку и под углом
+        self.assertFalse(face.at_lips(points, mouth))
 
     def test_calibration_hushes_mouse(self):
         self.wake()

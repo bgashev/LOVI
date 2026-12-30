@@ -31,7 +31,7 @@ class Ring(QWidget):
 
     def follow(self, state, progress):
         self.state, self.share = state, progress
-        show = state not in ("sleep", "off", "pause", "lost", "rest", "muted", "loud", "")
+        show = state not in ("sleep", "off", "pause", "lost", "rest", "muted", "loud", "face", "")
         if show and not self.isVisible():
             self.step()
             self.show()
