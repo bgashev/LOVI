@@ -248,8 +248,8 @@ jobs:
           $names
           $engine = (Get-Item "$dir\llm\llama-server.exe").VersionInfo.FileDescription
           $engine
-          # 7 — сама программа и просмотрщики, 8 помощников из lovi/roles.py и обновлятор LOVI-Update
-          if ($names.Count -ne 16 -or $names -notcontains 'LOVI-Dock.exe=LOVI Dock: панель задач' -or $engine -ne 'LOVI AI: нейросеть' -or $names -notcontains 'LOVI.exe=LOVI Studio' -or $names -notcontains 'LOVI-Player.exe=LOVI Плеер') { throw 'names' }
+          # 7 — сама программа и просмотрщики, 9 помощников из lovi/roles.py и обновлятор LOVI-Update
+          if ($names.Count -ne 17 -or $names -notcontains 'LOVI-Dock.exe=LOVI Dock: панель задач' -or $engine -ne 'LOVI AI: нейросеть' -or $names -notcontains 'LOVI.exe=LOVI Studio' -or $names -notcontains 'LOVI-Player.exe=LOVI Плеер') { throw 'names' }
           $command = (Get-ItemProperty 'HKCU:\Software\Classes\LOVI.mp4\shell\open\command').'(default)'
           if ($command -notlike '*LOVI-Player.exe*') { throw "command: $command" }
           Add-Type -AssemblyName System.Drawing
