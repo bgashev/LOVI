@@ -5,7 +5,6 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 from .. import quiet
 from . import core
-from .screen import LockScreen
 
 LOOK = 5000         # как часто проверяем простой, мс
 
@@ -36,6 +35,10 @@ class Guard(QObject):
         for view in self.hidden:
             view.hide()
         window.setAcceptDrops(False)
+        section = getattr(window, "lock_prefs", None)
+        if section is not None and section.faceid is not None:
+            section.faceid.quit()           # запись лица и замок не делят камеру
+        from .screen import LockScreen     # за ним камера и numpy: только когда замок и правда нужен
         self.screen = LockScreen(window)
         self.screen.opened.connect(self._opened)
         self.screen.reset.connect(self._reset)

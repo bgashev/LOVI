@@ -211,6 +211,15 @@ def wait(seconds):
         time.sleep(.01)
 
 
+def until(ready, limit=20.0):
+    """Ждём по делу, а не по часам: на занятой машине сборки таймеры опаздывают."""
+    end = time.monotonic() + limit
+    while time.monotonic() < end and not ready():
+        app.processEvents()
+        time.sleep(.01)
+    return ready()
+
+
 class Screen(unittest.TestCase):
     def setUp(self):
         core.remove()
@@ -234,12 +243,13 @@ class Screen(unittest.TestCase):
         self.assertTrue(app.sendEvent(guard.screen.pad, override))
         for digit in "1111":
             guard.screen.pad.press(digit)
-        wait(.7)
+        pad = guard.screen.pad
+        self.assertTrue(until(lambda: pad.tone == "bad"))
+        self.assertTrue(until(lambda: not pad.tone and not pad.pin))      # точки опустели, можно снова
         self.assertTrue(guard.locked())
         for digit in "2580":
             app.sendEvent(guard.screen.pad, QKeyEvent(QEvent.KeyPress, Qt.Key_0 + int(digit), Qt.NoModifier, digit))
-        wait(1.2)
-        self.assertFalse(guard.locked())
+        self.assertTrue(until(lambda: not guard.locked()), (pad.pin, pad.tone, guard.screen and guard.screen.leaving))
         self.assertEqual(host.focused, 1)
 
     def test_recovery_from_the_lock_screen(self):
@@ -256,7 +266,7 @@ class Screen(unittest.TestCase):
         guard.screen.show_reset()
         guard.screen.panel.code.input.setText(code)
         guard.screen.panel.submit()
-        wait(.2)
+        until(lambda: not guard.locked())
         self.assertEqual((guard.locked(), core.enabled(), opened), (False, False, [1]))
 
 
