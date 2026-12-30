@@ -3,6 +3,7 @@
 PIN короткий, поэтому запись под PIN ещё и привязана к учётной записи компьютера (DPAPI в Windows,
 связка ключей на Mac): унесённый файл ключей перебором не открыть. Код восстановления — 120 случайных бит,
 он открывает всё на любом компьютере."""
+import hashlib
 import json
 import os
 import secrets
@@ -153,6 +154,10 @@ class Keys:
         data = {"v": 1, "pub": b64(public_bytes(private)),
                 "code": {"salt": b64(salt), "blob": b64(_seal(_code_key(code, salt), _raw(private)))}}
         self._put_pin(data, private, pin)
+        # отпечаток кода для службы замка на программы (PBKDF2, как в LockerGuard.cs)
+        salt = os.urandom(16)
+        data["guard_code"] = {"salt": b64(salt), "hash": b64(hashlib.pbkdf2_hmac(
+            "sha256", clean_code(code).encode(), salt, 210000, 32))}
         return code, private, data
 
     def _put_pin(self, data, private, pin):
@@ -160,6 +165,9 @@ class Keys:
         data["pin"] = {"salt": b64(salt), "len": len(pin), "blob": b64(protect(_seal(_pin_key(pin, salt), _raw(private))))}
         data.pop("fails", None)
         data.pop("until", None)
+
+    def guard_code(self):
+        return (self.read() or {}).get("guard_code") or {}
 
     def public(self):
         return unb64(self._need()["pub"])

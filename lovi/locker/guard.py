@@ -137,16 +137,18 @@ def _elevated(path, verb, words):
             os.remove(temp)
 
 
-def install(pin, code=""):
-    """Поставить службу и задать ей PIN. Вызывать не из потока окна."""
+def install(pin, code=None):
+    """Поставить службу и задать ей PIN. code — отпечаток кода восстановления из Keys.guard_code().
+    Вызывать не из потока окна."""
     path = program()
     if not path:
         raise Refused("В этой сборке нет службы замка")
     remember_app()
-    _elevated(path, "install", {"new": pin, "newcode": code})
+    words = {"new": pin, "codesalt": (code or {}).get("salt", ""), "codehash": (code or {}).get("hash", "")}
+    _elevated(path, "install", words)
     state = ask("list", wait=15)
     if not state["pin"]:
-        ask("set", new=pin, newcode=code)
+        ask("set", **words)
     else:
         ask("check", pin=pin)          # служба осталась от прошлого раза: PIN должен совпасть
 

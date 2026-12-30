@@ -526,6 +526,26 @@ def run_selftest(report_path) -> int:
 
     check("visor", visor)
 
+    def locker():
+        from .locker import guard as locker_guard, keys as locker_keys, vault as locker_vault
+        with tempfile.TemporaryDirectory() as folder:
+            source, box = os.path.join(folder, "a.txt"), os.path.join(folder, "a.lovilock")
+            with open(source, "wb") as out:
+                out.write(b"locker" * 1000)
+            safe = locker_keys.Keys(folder)
+            code, private, data = safe.make("2580")
+            safe.write(data)
+            locker_vault.pack(source, box, safe.public(), safe.code_blob(), "selftest")
+            locker_vault.unpack(box, safe.open_pin("2580"), os.path.join(folder, "b.txt"))
+            with open(os.path.join(folder, "b.txt"), "rb") as back:
+                if back.read() != b"locker" * 1000:
+                    raise RuntimeError("расшифрованное не совпало")
+        if sys.platform == "win32" and getattr(sys, "frozen", False) and not locker_guard.program():
+            raise RuntimeError("в сборке нет LockerGuard.exe")
+        return "шифрует и расшифровывает, PIN держится"
+
+    check("locker", locker)
+
     def phone_camera():
         from .phonecam import cert, server
         if "Камера" not in server.PAGE.read_text(encoding="utf-8"):

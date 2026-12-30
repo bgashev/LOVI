@@ -4,6 +4,7 @@
 
 Запирает только крошечную пробную программу, которую сам же собирает во временной папке."""
 import base64
+import hashlib
 import os
 import shutil
 import subprocess
@@ -69,7 +70,10 @@ def main():
         print("ok:", text, flush=True)
 
     code = "ABCD-EFGH-JKLM-NPQR-STUV-WXYZ"
-    guard.install("4321", code)
+    salt = os.urandom(16)
+    plain = code.replace("-", "").encode()
+    guard.install("4321", {"salt": base64.b64encode(salt).decode(),
+                           "hash": base64.b64encode(hashlib.pbkdf2_hmac("sha256", plain, salt, 210000, 32)).decode()})
     step("служба установлена")
     refused(lambda: guard.ask("add", pin="0000", path=str(probe)))
     refused(lambda: guard.ask("add", pin="4321", path=os.path.join(os.environ["WINDIR"], "System32", "whoami.exe")))

@@ -82,6 +82,16 @@ namespace Lovi
             key.SetValue(name, Slow(text, salt), RegistryValueKind.Binary);
         }
 
+        // отпечаток кода восстановления LOVI делает сама (тот же PBKDF2): сам код службе не нужен
+        public static void Keep(RegistryKey key, string name, object salt, object hash)
+        {
+            var one = salt as string;
+            var two = hash as string;
+            if (string.IsNullOrEmpty(one) || string.IsNullOrEmpty(two)) return;
+            key.SetValue(name + "Salt", Convert.FromBase64String(one), RegistryValueKind.Binary);
+            key.SetValue(name, Convert.FromBase64String(two), RegistryValueKind.Binary);
+        }
+
         public static bool Matches(RegistryKey key, string name, string text)
         {
             var salt = key.GetValue(name + "Salt") as byte[];
@@ -303,7 +313,7 @@ namespace Lovi
                     {
                         if (key.GetValue("Pin") != null) Check(ask);
                         Secrets.Store(key, "Pin", fresh);
-                        if (Secrets.Clean(Text(ask, "newcode")) != "") Secrets.Store(key, "Code", Secrets.Clean(Text(ask, "newcode")));
+                        Secrets.Keep(key, "Code", Text(ask, "codesalt"), Text(ask, "codehash"));
                     }
                 }
                 else if (what == "face")
@@ -725,8 +735,10 @@ namespace Lovi
                     if (key.GetValue("Pin") == null)
                     {
                         Secrets.Store(key, "Pin", (string)first);
-                        object code;
-                        if (given.TryGetValue("newcode", out code)) Secrets.Store(key, "Code", Secrets.Clean((string)code));
+                        object salt, hash;
+                        given.TryGetValue("codesalt", out salt);
+                        given.TryGetValue("codehash", out hash);
+                        Secrets.Keep(key, "Code", salt, hash);
                     }
             bool was = Installed();
             if (!was) Sc("create " + Names.Service + " binPath= \"\\\"" + Names.Exe + "\\\"\" start= auto DisplayName= \"LOVI Locker\"");
