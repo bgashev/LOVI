@@ -22,16 +22,13 @@ class Mesh:
         options = onnxruntime.SessionOptions()
         options.intra_op_num_threads = 2
         self.session = onnxruntime.InferenceSession(str(MODEL), options, providers=["CPUExecutionProvider"])
-        self.points = None
+        self.points = self.solid = None      # solid — те же точки с глубиной: по ним видно поворот головы
 
     def follow(self, picture, faces):
         """Точки (468, 2) в точках кадра или None. faces — что нашёл face.Faces, крупные первыми."""
-        if not faces:
-            self.points = None
-            return None
-        if self.points is not None:
+        if self.points is not None:            # ведём дальше, даже если поиск лиц промахнулся на наклоне
             self.points = self._read(picture, *around(self.points))
-        if self.points is None:
+        if self.points is None and faces:
             left, top, width, height = faces[0]["box"]
             a, b = faces[0]["marks"][:2]
             turn = math.atan2(float(b[1] - a[1]), float(b[0] - a[0]))
@@ -50,8 +47,22 @@ class Mesh:
         flat, score = sorted((o.ravel() for o in got), key=len, reverse=True)
         if 1 / (1 + math.exp(-float(score[0]))) < SURE:
             return None
-        u, v = flat.reshape(-1, 3)[:, 0], flat.reshape(-1, 3)[:, 1]
-        return np.stack((x + cos * u - sin * v, y + sin * u + cos * v), 1)
+        u, v, depth = flat.reshape(-1, 3).T
+        spots = np.stack((x + cos * u - sin * v, y + sin * u + cos * v), 1)
+        self.solid = np.column_stack((spots, depth * k))
+        return spots
+
+
+def pose(solid):
+    """(поворот, наклон вверх-вниз, наклон к плечу) головы в радианах по точкам с глубиной.
+    Поворот > 0 — смотрит вправо на экране, наклон > 0 — вниз, к плечу > 0 — по часовой."""
+    across, down = solid[454] - solid[234], solid[152] - solid[10]      # от щеки к щеке и от лба к подбородку
+    if across[0] < 0:
+        across = -across
+    ahead = np.cross(down, across)                                     # куда смотрит нос
+    ahead = ahead / max(float(np.linalg.norm(ahead)), 1e-6)
+    return (math.asin(max(-1.0, min(1.0, float(ahead[0])))), math.asin(max(-1.0, min(1.0, float(ahead[1])))),
+            math.atan2(float(across[1]), float(across[0])))
 
 
 def around(points):

@@ -105,7 +105,7 @@ class Notch(QWidget):
         self.goal2, self.points2, self.speeds2, self.alpha2 = None, None, None, 0.0
         self.flash, self.flashed = "", 0.0
         self.extra = ""             # пояснение, которое меняется на ходу: отсчёт, сколько снимков
-        self.head_goal, self.head_at, self.head_speed, self.head_alpha = None, np.zeros(2), np.zeros(2), 0.0
+        self.head_goal, self.head_at, self.head_speed, self.head_alpha = None, np.zeros(3), np.zeros(3), 0.0
         self.text_in = 1.0
         self.ticked = time.monotonic()
 
@@ -147,7 +147,7 @@ class Notch(QWidget):
                 self.side = float(np.mean(points[:, 0]) > np.mean(other[:, 0]))
         self.gauge.feed(shot)
         head = shot.get("face")
-        self.head_goal = None if head is None else np.clip(np.array(head, np.float64), -.9, .9)
+        self.head_goal = None if head is None else np.clip(np.array(head, np.float64), -1.0, 1.0)
         self.extra = shot.get("note") or ""
         self.show_state(state)
 
@@ -216,8 +216,8 @@ class Notch(QWidget):
             self.alpha2 = approach(self.alpha2, 1.0, 14, dt)
         if self.head_goal is None:
             self.head_alpha = approach(self.head_alpha, 0.0, 8, dt)
-        else:           # голова идёт пружиной, как рука: камера даёт пять поворотов в секунду
-            self.head_at, self.head_speed = spring(self.head_at, self.head_speed, self.head_goal, 11, dt)
+        else:           # голова идёт пружиной, как рука: быстрой, но без рывков между кадрами
+            self.head_at, self.head_speed = spring(self.head_at, self.head_speed, self.head_goal, 24, dt)
             self.head_alpha = approach(self.head_alpha, 1.0, 10, dt)
         lamp = QColor({"stranger": T["ac"], "onlooker": T["ac"], "leaving": "#E8B64C", "pause": "#E8B64C", "sleep": "#6E675F", "off": "#6E675F", "lost": "#6E675F"}.get(self.state, "#43BC88"))
         k = 1 - math.exp(-dt * 10)
@@ -276,7 +276,7 @@ class Notch(QWidget):
         hand = self.stage(box)
         # голова вместо руки: когда говорим о лице или руки в кадре нет
         if self.head_alpha > .02 and (self.state in FACES or (self.points is None or self.alpha < .02) and not flashing):
-            art.head(p, hand, float(self.head_at[0]), float(self.head_at[1]), now, FACES.get(self.state, ""),
+            art.head(p, hand, *(float(v) for v in self.head_at), now, FACES.get(self.state, ""),
                      self.head_alpha * (.45 if self.state in ("sleep", "pause") else 1.0))
         else:
             self.hand(p, hand, now, age if flashing else None)

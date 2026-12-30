@@ -987,3 +987,24 @@ def test_lowering_the_hand_is_not_a_swipe():
     assert clicks_of(awake_brain("media"), [lowered[0]] * 8 + lowered) == []
     palm = [hand((1, 1, 1, 1), "out", at=(.5, .6 + .09 * i)) for i in range(5)]    # уводит ладонь вниз из кадра
     assert clicks_of(awake_brain("media"), [palm[0]] * 4 + palm) == []
+
+
+def test_notch_head_follows_nods_and_tilts():
+    from lovi.visor import facemesh
+    solid = np.zeros((468, 3))
+    solid[234], solid[454], solid[10], solid[152] = (-50, 0, 0), (50, 0, 0), (0, -60, 0), (0, 60, 0)
+    assert max(map(abs, facemesh.pose(solid))) < 1e-6
+
+    def turned(axis, angle):
+        c, s = math.cos(angle), math.sin(angle)
+        x, y, z = solid.T
+        if axis == "nod":                   # вниз: лоб к камере (z меньше), подбородок от камеры
+            return np.stack((x, y * c - z * s, y * s + z * c), 1)
+        if axis == "turn":
+            return np.stack((x * c - z * s, y, x * s + z * c), 1)
+        return np.stack((x * c - y * s, x * s + y * c, z), 1)
+    yaw, pitch, roll = facemesh.pose(turned("turn", .4))
+    assert abs(yaw - .4) < .01 and abs(pitch) < .01
+    yaw, pitch, roll = facemesh.pose(turned("nod", .3))
+    assert abs(pitch - .3) < .01 and abs(yaw) < .01
+    assert abs(facemesh.pose(turned("tilt", .25))[2] - .25) < .01

@@ -94,6 +94,7 @@ class Worker(threading.Thread):
         self.last = 0.0
         self.faces, self.mouth, self.looked = None, None, 0.0
         self.mesh = None
+        self.level, self.levelled = None, 0.0      # как голова стоит обычно: камера не всегда напротив
         self.told = ("", 0.0)       # после «тсс» чёлка недолго говорит, что стало со звуком
         self.lean = None            # насколько главная рука похожа на правую
         self.duo = gestures.Duo()   # из двух рук командует та, что показывает жест
@@ -124,15 +125,18 @@ class Worker(threading.Thread):
         return self.seen_faces
 
     def skin(self, picture, faces):
-        """Сетка лица для картинки камеры, в долях кадра. Пока окна не видно, не считаем."""
-        if not self.engine.watching:
+        """Сетка лица, в долях кадра: для картинки камеры и чтобы лицо в чёлке крутилось вместе с тобой.
+        Пока не нужно ни то, ни другое, не считаем."""
+        if not (self.engine.watching or self.engine.brain.settings["eyes"]):
             if self.mesh is not None:
                 self.mesh.points = None
             return None
         if self.mesh is None:
             self.mesh = facemesh.Mesh()
         points = self.mesh.follow(picture, faces)
-        return None if points is None else points / (picture.width, picture.height)
+        if points is None or not self.engine.watching:
+            return None
+        return points / (picture.width, picture.height)
 
     def look(self, found):
         """(палец у губ, рука у лица)."""
@@ -276,10 +280,22 @@ class Worker(threading.Thread):
         return state, ""
 
     def head(self):
-        """Как повёрнута голова: для глазок в чёлке."""
-        if not self.engine.brain.settings["eyes"] or not self.watch.there:
+        """(поворот, наклон, к плечу) головы в радианах: для лица в чёлке."""
+        if not self.engine.brain.settings["eyes"]:
             return None
-        return (self.watch.yaw, self.watch.pitch)
+        if self.mesh is None or self.mesh.points is None:
+            if not self.watch.there:
+                return None
+            return (self.watch.yaw * 1.4, self.watch.pitch * 2.5, 0.0)       # сетки нет: грубо, по пяти точкам
+        yaw, pitch, roll = facemesh.pose(self.mesh.solid)
+        now = time.monotonic()
+        dt, self.levelled = min(now - self.levelled, .5), now
+        if self.level is None:
+            self.level = [max(-.3, min(.3, yaw)), max(-.3, min(.3, pitch))]
+        for i, value in enumerate((yaw, pitch)):
+            if abs(value - self.level[i]) < .15:                  # медленно привыкаем к тому, как стоит камера
+                self.level[i] += (value - self.level[i]) * dt / 8
+        return (yaw - self.level[0], pitch - self.level[1], roll)
 
     def give(self, image):
         with self.lock:

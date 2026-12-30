@@ -294,14 +294,18 @@ def dots(p, box, points):
     p.restore()
 
 
-def head(p, box, yaw, pitch, now, mood="", alpha=1.0):
+def head(p, box, yaw, pitch, roll, now, mood="", alpha=1.0):
     """Голова в квадрате box: сетка крутится вместе с тобой, глаза и рот лежат на ней.
     mood: "" — спокойно, "wow" — увидел чужого, "sad" — тебя нет."""
-    yaw, pitch = max(-.85, min(.85, yaw * 1.5)), max(-.4, min(.4, pitch * 1.4))
-    pitch -= .2             # шар чуть сверху: кольца идут дугами, и объём виден даже прямо
+    # углы головы в радианах, чуть усиленные: на маленьком лице точные почти не видны
+    yaw, pitch = max(-.85, min(.85, yaw * 1.3)), max(-.6, min(.6, pitch * 1.5))
+    pitch = -pitch - .2     # у шара плюс — это вверх; и он чуть сверху: кольца идут дугами, объём виден даже прямо
     r = box.height() * .48
     cx, cy = box.center().x(), box.center().y()
     p.save()
+    p.translate(cx, cy)
+    p.rotate(math.degrees(max(-.6, min(.6, roll))))         # наклон к плечу
+    p.translate(-cx, -cy)
     # сетка: ближние линии светлее, дальние почти пропадают, поэтому виден объём
     near, far, edge = [], [], []
     for line in _RINGS + _MERIDIANS:
@@ -337,7 +341,7 @@ def head(p, box, yaw, pitch, now, mood="", alpha=1.0):
             pupil = QColor("#000000")
             pupil.setAlphaF(alpha)
             p.setBrush(pupil)
-            p.drawEllipse(spot + QPointF(np.sin(yaw) * wide * .45, np.sin(pitch) * high * .4), wide * .5, wide * .55)
+            p.drawEllipse(spot + QPointF(np.sin(yaw) * wide * .45, -np.sin(pitch + .2) * high * .4), wide * .5, wide * .55)
     p.setPen(QPen(ink, max(r * .07, 1.6), Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
     p.setBrush(Qt.NoBrush)
     if mood == "wow":
