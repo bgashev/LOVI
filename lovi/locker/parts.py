@@ -367,6 +367,7 @@ class PinCard:
 
     def __init__(self, sheet, title, words, check, done, face=None, host=None, forgot=None, icon=None):
         self.sheet, self.check, self.done, self.face, self.host = sheet, check, done, face, host
+        sheet.pin_card = self       # держит нас, пока открыта: иначе кнопки PIN молча перестают отвечать
         self.lock = icon or Lock(64)
         sheet.add(self.lock)
         self.title = sheet.label(title, 17, weight=800)
