@@ -84,8 +84,9 @@ class Euro:
         return self.value.copy()
 
 
+PAD = (.6, .5)      # тачпад: мера движения в долях кадра; рамка на скорость не влияет
 DEFAULTS = {"mode": "pad", "smooth": .55, "speed": .45, "freeze": True, "snipe": True, "nap": True,
-            "zone": [.2, .25, .8, .75]}
+            "zone": [.29, .42, .71, .82]}
 
 
 class Brain:
@@ -259,7 +260,7 @@ class Brain:
             return []
         d = anchor - self.last
         self.last = anchor
-        dx, dy = float(d[0]) / zw, float(d[1]) / zh
+        dx, dy = float(d[0]) / PAD[0], float(d[1]) / PAD[1]
         fast = math.hypot(dx, dy) / .02
         gain = (.6 + 1.4 * speed) * min(.55 + .45 * fast, 2.0)     # быстрый взмах летит дальше
         if slow:

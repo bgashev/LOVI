@@ -2,29 +2,53 @@
 import time
 
 from PySide6.QtCore import QEasingCurve, QPointF, QRect, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
+from PySide6.QtGui import QColor, QFontMetrics, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
 from PySide6.QtWidgets import QAbstractButton, QAbstractSlider, QWidget
 
 from ..cutoutparts import Switch
+from ..prefs.kit import tile
 from ..showcase import GlassSegmented, glass_lens
 from ..smart import halt
 from ..studio import SIDE, TOP, FullPage, drop_menu, face, text
 from ..toolparts import painter
 from ..voiceparts import cool
 from ..widgets import T, animate, button, raised, reduced_motion
-from . import art, engine as eng
+from . import art, engine as eng, gestures
 from .notch import WORDS
 from .overlay import Calibration, Overlay
 
 LEFT = Qt.AlignLeft | Qt.AlignVCenter
 HEAD, COLUMN, GAP, BAR = 58, 262, 16, 48
 NIGHT, INK, DIM = "#201d1a", "#F4F0E9", "#99F4F0E9"
+SMALL, GRAB = .16, 24          # меньше рамку не сжать; насколько близко надо попасть в угол
+CURSORS = {"move": Qt.SizeAllCursor, "lt": Qt.SizeFDiagCursor, "rb": Qt.SizeFDiagCursor,
+           "rt": Qt.SizeBDiagCursor, "lb": Qt.SizeBDiagCursor, "reset": Qt.PointingHandCursor}
 
 
 def plate(p, box, colour, radius):
     p.setPen(Qt.NoPen)
     p.setBrush(QColor(colour))
     p.drawRoundedRect(box, radius, radius)
+
+
+def dragged(zone, what, dx, dy, limit):
+    """Рамку потянули: what — "move" или угол (l/r + t/b); за видимый край не уходит."""
+    x0, y0, x1, y1 = zone
+    lx0, ly0, lx1, ly1 = limit
+    if what == "move":
+        dx = max(min(dx, lx1 - x1), lx0 - x0)
+        dy = max(min(dy, ly1 - y1), ly0 - y0)
+        x0, y0, x1, y1 = x0 + dx, y0 + dy, x1 + dx, y1 + dy
+    else:
+        if what[0] == "l":
+            x0 = min(max(x0 + dx, lx0), x1 - SMALL)
+        else:
+            x1 = max(min(x1 + dx, lx1), x0 + SMALL)
+        if what[1] == "t":
+            y0 = min(max(y0 + dy, ly0), y1 - SMALL)
+        else:
+            y1 = max(min(y1 + dy, ly1), y0 + SMALL)
+    return [round(float(v), 3) for v in (x0, y0, x1, y1)]
 
 
 def edge(p, box, radius, alpha=.55, width=1.6):
@@ -137,6 +161,8 @@ class View(QWidget):
         self.problem = ""
         self.points = None          # скелет, который рисуем: догоняет свежие точки
         self.scaled, self.scaled_key = None, None
+        self.frame, self.grab = None, None      # где лежит кадр и что сейчас тянут
+        self.setMouseTracking(True)
         self.setAccessibleName("Камера Visor")
 
     def advance(self, dt):
@@ -221,6 +247,7 @@ class View(QWidget):
         k = max(box.width() / image.width(), box.height() / image.height())
         w, h = image.width() * k, image.height() * k
         frame = QRectF((box.width() - w) / 2, (box.height() - h) / 2, w, h)
+        self.frame = frame
         ratio = self.devicePixelRatioF()
         key = (image.cacheKey(), self.width(), self.height(), ratio)
         if key != self.scaled_key:            # кадр приходит реже, чем рисуем: растягиваем его один раз
@@ -232,11 +259,13 @@ class View(QWidget):
         def place(x, y):
             return frame.left() + x * frame.width(), frame.top() + y * frame.height()
 
-        self.zone(p, place)
+        if self.engine.settings()["mode"] == "point":
+            self.zone(p, place)
         points = self.points if self.points is not None else shot["points"]
         if shot["points"] is not None:
             art.skeleton(p, points, place)
         self.pill(p, shot)
+        self.corner(p)
         if shot["state"] in ("wake", "tosleep"):
             centre = QPointF(box.center().x(), box.height() * .5)
             p.setPen(Qt.NoPen)
@@ -267,8 +296,83 @@ class View(QWidget):
             path.quadTo(corner, corner + QPointF(0, 12 * j))
             path.lineTo(corner + QPointF(0, 26 * j))
             p.drawPath(path)
-        text(p, QRectF(box.left(), box.top() - 22, 240, 18), "Зона руки = весь экран", 11, "#8CF4F0E9", 700,
-             align=LEFT)
+        words = "Тяни рамку: это твой экран"
+        wide = min(QFontMetrics(face(11, 700)).horizontalAdvance(words) + 24, box.width() - 12)
+        label = QRectF(box.center().x() - wide / 2, box.top() + 10, wide, 24)
+        plate(p, label, QColor(20, 18, 16, 180), 12)
+        text(p, label, words, 11, INK, 700, elide=True)
+
+    def corner(self, p):
+        """Справа вверху: в тачпаде — что рамка не нужна, в указке — вернуть рамку на место."""
+        if self.demo:
+            return
+        if self.engine.settings()["mode"] == "pad":
+            self.chip(p, "Тачпад: веди рукой где удобно", DIM)
+        elif self.away():
+            self.chip(p, "Вернуть рамку", INK)
+
+    def chip_box(self, words):
+        wide = QFontMetrics(face(12, 800)).horizontalAdvance(words) + 30
+        return QRectF(self.width() - 16 - wide, 16, wide, 32)
+
+    def chip(self, p, words, colour):
+        box = self.chip_box(words)
+        plate(p, box, QColor(20, 18, 16, 180), 16)
+        text(p, box, words, 12, colour, 800)
+
+    def away(self):
+        return any(abs(a - b) > .005 for a, b in zip(self.engine.settings()["zone"], gestures.DEFAULTS["zone"]))
+
+    # --- рамку тянут мышью ---
+    def hit(self, at):
+        if (not self.engine.on or self.reveal < 1 or self.frame is None
+                or self.engine.settings()["mode"] != "point"):
+            return ""
+        if not self.demo and self.away() and self.chip_box("Вернуть рамку").contains(at):
+            return "reset"
+        x0, y0, x1, y1 = self.engine.settings()["zone"]
+        f = self.frame
+        left, right = f.left() + x0 * f.width(), f.left() + x1 * f.width()
+        top, bottom = f.top() + y0 * f.height(), f.top() + y1 * f.height()
+        for h, x in (("l", left), ("r", right)):
+            for v, y in (("t", top), ("b", bottom)):
+                if abs(at.x() - x) <= GRAB and abs(at.y() - y) <= GRAB:
+                    return h + v
+        return "move" if left <= at.x() <= right and top <= at.y() <= bottom else ""
+
+    def limit(self):
+        """Видимая часть кадра в его долях: камера шире окна обрезается по краям."""
+        f = self.frame
+        return (max(0.0, -f.left() / f.width()) + .01, max(0.0, -f.top() / f.height()) + .01,
+                min(1.0, (self.width() - f.left()) / f.width()) - .01,
+                min(1.0, (self.height() - f.top()) / f.height()) - .01)
+
+    def mousePressEvent(self, event):
+        what = self.hit(event.position()) if event.button() == Qt.LeftButton else ""
+        if what == "reset":
+            self.engine.set("zone", list(gestures.DEFAULTS["zone"]))
+        elif what:
+            self.grab = (what, event.position(), list(self.engine.settings()["zone"]))
+        self.update()
+
+    def mouseMoveEvent(self, event):
+        if self.grab:
+            what, start, zone = self.grab
+            d = event.position() - start
+            self.engine.apply("zone", dragged(zone, what, d.x() / self.frame.width(), d.y() / self.frame.height(),
+                                              self.limit()))
+            self.update()
+            return
+        what = self.hit(event.position())
+        if what:
+            self.setCursor(CURSORS[what])
+        else:
+            self.unsetCursor()
+
+    def mouseReleaseEvent(self, _):
+        if self.grab:
+            self.grab = None
+            self.engine.set("zone", list(self.engine.settings()["zone"]))
 
     def pill(self, p, shot):
         words = WORDS.get(shot["state"], WORDS["move"])[0]
@@ -369,7 +473,7 @@ class Bar(QWidget):
         settings = page.engine.settings()
         self.mode = GlassSegmented((("pad", "Тачпад"), ("point", "Указка")), settings["mode"], 86, 34)
         self.mode.setParent(self)
-        self.mode.changed.connect(lambda key: page.engine.set("mode", key))
+        self.mode.changed.connect(self.pick_mode)
         self.smooth = GlassSlider("Плавность", settings["smooth"], self)
         self.speed = GlassSlider("Скорость", settings["speed"], self)
         for key, slider in (("smooth", self.smooth), ("speed", self.speed)):
@@ -383,10 +487,18 @@ class Bar(QWidget):
                                      "min-height: 34px; max-height: 34px; padding: 0; font-size: 13px; font-weight: 700; }")
         self.labels = []
 
+    def pick_mode(self, key):
+        self.page.engine.set("mode", key)
+        self.resizeEvent(None)
+        self.update()
+        self.page.view.update()
+
     def resizeEvent(self, _):
+        pointing = self.page.engine.settings()["mode"] == "point"
+        self.calibrate.setVisible(pointing)        # в тачпаде настраивать нечего
         self.mode.move(8, 7)
         self.calibrate.move(self.width() - 130, 7)
-        left, right = 8 + self.mode.width() + 18, self.width() - 130 - 18
+        left, right = 8 + self.mode.width() + 18, self.width() - (148 if pointing else 16)
         half = (right - left - 14) / 2
         self.labels = []
         for i, (words, slider) in enumerate((("Плавность", self.smooth), ("Скорость", self.speed))):
@@ -464,6 +576,8 @@ class Settings(QWidget):
                   ("", "Паника", "Выключает сразу: Esc или два кулака"),
                   ("camera", "Камера", ""))
     ROW = 58
+    SIGNS = {"freeze": "flake", "snipe": "aim", "ring": "halo", "sound": "sound", "yield": "mouse",
+             "nap": "moon", "": "power", "camera": "cam"}
 
     def __init__(self, page):
         super().__init__(page)
@@ -534,12 +648,14 @@ class Settings(QWidget):
                 if i:
                     p.setPen(QPen(QColor(T["line"]), 1))
                     p.drawLine(box.topLeft(), box.topRight())
-                room = box.width() - (170 if key == "camera" else 62)
+                tile(p, self.SIGNS[key], box.left(), box.center().y() - 16)
+                left = box.left() + 44
+                room = box.right() - left - (170 if key == "camera" else 62)
                 if not note:
-                    text(p, QRectF(box.left(), box.top(), room, box.height()), name, 13, None, 800, align=LEFT)
+                    text(p, QRectF(left, box.top(), room, box.height()), name, 13, None, 800, align=LEFT)
                     continue
-                text(p, QRectF(box.left(), box.center().y() - 18, room, 18), name, 13, None, 800, align=LEFT)
-                text(p, QRectF(box.left(), box.center().y() + 1, room, 17), note, 11, T["mu"], 500, align=LEFT,
+                text(p, QRectF(left, box.center().y() - 18, room, 18), name, 13, None, 800, align=LEFT)
+                text(p, QRectF(left, box.center().y() + 1, room, 17), note, 11, T["mu"], 500, align=LEFT,
                      elide=True)
 
 

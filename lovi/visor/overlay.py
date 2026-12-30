@@ -194,10 +194,11 @@ class Calibration(QWidget):
             else:
                 art.ring(p, at, 14, 0, 3)
         mid = QRectF(0, self.height() / 2 - 40, self.width(), 40)
-        title = "Готово, это твоя зона" if self.finished else f"Покажи пальцем в {self.NAMES[step]} угол"
+        title = "Готово, это твоя зона" if self.finished else f"Поставь руку: это будет {self.NAMES[step]} угол"
         text(p, mid, title, 26, "#F4F0E9", 800, True)
         hint = ("Локоть на столе, курсор достаёт до всех краёв" if self.finished else self.problem or
-                f"Угол {step + 1} из 4 · держи руку неподвижно, пока кольцо не замкнётся · Esc: отмена")
+                f"Угол {step + 1} из 4 · локоть на столе, в монитор не тянись · замри, пока кольцо не замкнётся · "
+                "Esc: отмена")
         text(p, mid.translated(0, 40), hint, 13, T["ac"] if self.problem else "#99F4F0E9", 600)
         if self.point is not None and not self.finished:
             x, y = self.drawn or self.point                # где камера видит палец

@@ -9,7 +9,7 @@ import numpy as np
 from PIL import Image
 from PySide6.QtWidgets import QApplication
 
-from lovi.visor import art, gestures, mouse, tracker
+from lovi.visor import art, gestures, mouse, tracker, page
 from lovi.visor.mover import Glide
 
 app = QApplication.instance() or QApplication([])
@@ -114,6 +114,23 @@ class Flow(unittest.TestCase):
         _, x, y = [a for a in out if a[0] == "to"][-1]
         self.assertGreater(x, 950)
         self.assertGreater(y, 750)
+
+    def test_pad_speed_ignores_zone(self):
+        def run(zone):
+            self.setUp()
+            self.brain.settings.update(mode="pad", zone=zone)
+            self.wake()
+            self.feed(hand(at=(.5, .5)), 10)
+            return sum(a[1] for a in self.feed(hand(at=(.6, .5)), 10) if a[0] == "by")
+        small, big = run([.4, .05, .6, .2]), run([.1, .1, .9, .9])
+        self.assertGreater(big, 0)
+        self.assertAlmostEqual(small, big, delta=1.0)
+
+    def test_frame_drag_stays_visible(self):
+        limit, zone = (0, 0, 1, 1), [.3, .4, .7, .8]
+        self.assertEqual(page.dragged(zone, "move", .9, -.9, limit), [.6, 0.0, 1.0, .4])
+        self.assertEqual(page.dragged(zone, "lt", .9, .9, limit), [.54, .64, .7, .8])
+        self.assertEqual(page.dragged(zone, "rb", -.1, .1, limit), [.3, .4, .6, .9])
 
     def test_calibration_hushes_mouse(self):
         self.wake()
