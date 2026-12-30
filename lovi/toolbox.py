@@ -80,6 +80,7 @@ TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr
          ("hotkey", "HotKey", "Одно нажатие, цепочка дел", "tool.hotkey"),
          ("qwerty", "QWERTY", "Чинит раскладку сама", "tool.qwerty"),
          ("clicker", "Clicker", "Нажимает вместо тебя", "tool.clicker"),
+         ("visor", "Visor", "Рука вместо мыши", "tool.visor"),
          ("widget", "Widget", "Виджеты на рабочем столе", "tool.widget"),
          ("dock", "Dock", "Программы под рукой", "tool.dock"),
          ("scanner", "Сканер", "Бумага в чистый PDF", "tool.scanner"),
@@ -91,12 +92,13 @@ TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr
          ("viewtorrent", "Торрент", "Загрузки", "tool.view_torrent"))
 INSIDE_PHOTO = ("photo", "cutout", "upscale")  # режимы «Photo», отдельных карточек нет
 SOON = ()  # капсула «В разработке»: сейчас таких нет
-FRESH = ("widget", "dock", "hotkey", "qwerty", "clicker")  # «NEW» в углу, пока инструмент не открыли
+FRESH = ("widget", "dock", "hotkey", "qwerty", "clicker", "visor")  # «NEW» в углу, пока инструмент не открыли
 PDF_OLD = {"split": 1, "join": 1, "order": 1}  # бывшие инструменты: теперь режим «Страницы»
 VIEWERS = {"viewphoto": "photo", "viewplayer": "player", "viewpdf": "pdf", "viewcdr": "cdr",
            "viewarchive": "archive", "viewtorrent": "torrent"}
 # слова, по которым инструмент находится поиском, кроме названия и подсказки
-WORDS = {"bridge": "мост дроп телефон передать отправить файлы айфон airdrop qr",
+WORDS = {"visor": "визор камера жесты рука мышь управление руками веб-камера ладонь щипок visor gesture",
+         "bridge": "мост дроп телефон передать отправить файлы айфон airdrop qr",
          "webcam": "веб камера вебка микрофон телефон webcam zoom obs",
          "touchpad": "тачпад мышь телефон пульт клавиатура bluetooth управление touchpad",
          "disk": "analyzer анализатор автозагрузка автозапуск службы ccleaner память диск место занято анализ большие файлы дубликаты очистка windirstat",
@@ -137,7 +139,7 @@ CATEGORIES = (
     ("video", "Видео", "", "", ("loader", "editor", "video", "record", "webcam", "viewplayer", "voice", "convert", "compress")),
     ("audio", "Аудио", "", "", ("loader", "audio", "voice", "analysis", "metro", "tuner", "notes", "dictate", "viewplayer", "convert", "compress")),
     ("photo", "Фото", "", "", ("viewphoto", "scanner", "vector", "viewcdr", "convert", "compress")),
-    ("other", "Прочее", "", "", ("viewpdf", "scanner", "bridge", "qr", "viewarchive", "viewtorrent", "touchpad", "disk", "timer", "hotkey", "qwerty", "clicker", "widget", "dock")))
+    ("other", "Прочее", "", "", ("viewpdf", "scanner", "bridge", "qr", "viewarchive", "viewtorrent", "touchpad", "visor", "disk", "timer", "hotkey", "qwerty", "clicker", "widget", "dock")))
 # не инструменты, но лежат рядом с ними
 EXTRA = (("bridge", "Drop", "Файлы между устройствами"),)
 PHOTO = tuple(pdfmaker.TYPES)
@@ -145,7 +147,7 @@ PHOTO = tuple(pdfmaker.TYPES)
 
 def suits(key, path):
     ext = os.path.splitext(path)[1].lower()
-    if key in ("qr", "record", "llm", "touchpad", "webcam", "disk", "metro", "tuner", "dictate", "timer", "hotkey", "qwerty", "clicker", "widget", "dock"):  # файлы с витрины не берут
+    if key in ("qr", "record", "llm", "touchpad", "webcam", "disk", "metro", "tuner", "dictate", "timer", "hotkey", "qwerty", "clicker", "widget", "dock", "visor"):  # файлы с витрины не берут
         return False
     if key in SOON:   # инструмент в разработке: файлы ему не предлагаем
         return False
@@ -3777,7 +3779,7 @@ FULL = {"qr": ("qrscreen", "QrScreen"), "audio": ("soundlab.page", "SoundLab"), 
         "eraser": ("eraser", "EraserPage"), "record": ("screenrec.page", "RecordPage"),
         "llm": ("llm.page", "LlmPage"), "touchpad": ("touchpad.page", "TouchPadPage"),
         "webcam": ("phonecam.page", "PhoneCamPage"),
-        "disk": ("analyzer.page", "AnalyzerPage"), "timer": ("timer.page", "TimerPage"), "hotkey": ("hotkey.page", "HotKeyPage"), "qwerty": ("hotkey.qwerty", "QwertyPage"), "clicker": ("clicker.page", "ClickerPage"), "widget": ("widget.page", "WidgetPage"), "dock": ("dock.page", "DockPage"), "scanner": ("scan.page", "ScanPage"), "metro": ("metro.page", "MetroPage"), "tuner": ("tuner.page", "TunerPage"),
+        "disk": ("analyzer.page", "AnalyzerPage"), "timer": ("timer.page", "TimerPage"), "hotkey": ("hotkey.page", "HotKeyPage"), "qwerty": ("hotkey.qwerty", "QwertyPage"), "clicker": ("clicker.page", "ClickerPage"), "visor": ("visor.page", "VisorPage"), "widget": ("widget.page", "WidgetPage"), "dock": ("dock.page", "DockPage"), "scanner": ("scan.page", "ScanPage"), "metro": ("metro.page", "MetroPage"), "tuner": ("tuner.page", "TunerPage"),
         "dictate": ("dictate.page", "DictatePage"),
         "notes": ("notation.page", "NotesPage"),
         "viewpdf": ("office.pdfpage", "PdfPage"),

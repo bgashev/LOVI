@@ -5049,6 +5049,12 @@ class Window(QWidget):
         super().hideEvent(event)
 
     def closeEvent(self, event):
+        from .visor import engine as visor
+        if (visor._shared and visor._shared.on and visor._shared.settings()["background"] and not self.quitting
+                and not QApplication.instance().isSavingSession()):
+            event.ignore()      # Visor просили оставить: прячемся, вернуться можно нажатием на чёлку
+            self.hide()
+            return
         if self.zoom:
             self.zoom.finish()
         app = QApplication.instance()
@@ -5071,6 +5077,8 @@ class Window(QWidget):
         self.spot.shutdown()
         self.radar.shutdown()
         self.tools.shutdown()
+        if visor._shared:
+            visor._shared.stop()
         if getattr(self, "wish", None):
             self.wish.shutdown()
         from .timer import engine as timer   # «Не спать» отпускаем вместе с программой

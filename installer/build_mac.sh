@@ -38,7 +38,7 @@ python -m PyInstaller --noconfirm --clean --windowed --name LOVI --icon lovi.icn
   --add-data "lovi/piano:lovi/piano" \
   --add-data "lovi/strings:lovi/strings" \
   --add-data "lovi/neural/redraw.zip:lovi/neural" --add-data "lovi/dock/signs.bin:lovi/dock" --add-data "lovi/dock/LICENSE-signs.txt:lovi/dock" --add-data "lovi/neural/erase.zip:lovi/neural" --add-data "lovi/omr/leaf.onnx:lovi/omr" --add-data "lovi/omr/revive.onnx:lovi/omr" --add-data "lovi/omr/leaf.bin:lovi/omr" --add-data "lovi/omr/camera.html:lovi/omr" --add-data "lovi/hotkey/spell.bin:lovi/hotkey" --add-data "lovi/hotkey/shaky.bin:lovi/hotkey" --add-data "lovi/omr/reader/meta.json:lovi/omr/reader" --add-data "lovi/omr/reader/links.json:lovi/omr/reader" --add-data "lovi/omr/reader/instruments.json:lovi/omr/reader" --add-data "lovi/omr/reader/LICENSE:lovi/omr/reader" --add-data "lovi/omr/reader/NOTICE:lovi/omr/reader" \
-  --add-data "lovi/screentext/textspots.onnx:lovi/screentext" \
+  --add-data "lovi/screentext/textspots.onnx:lovi/screentext" --add-data "lovi/visor/palm.onnx:lovi/visor" --add-data "lovi/visor/hand.onnx:lovi/visor" --add-data "lovi/visor/NOTICE.txt:lovi/visor" --add-data "lovi/visor/icons:lovi/visor/icons" \
   --add-binary "ffmpeg-bin/ffmpeg:ffmpeg" --add-binary "ffmpeg-bin/ffprobe:ffmpeg" \
   main.py
 
@@ -51,6 +51,7 @@ setkey CFBundleVersion "$VERSION"
 setkey LSApplicationCategoryType public.app-category.utilities
 setkey NSAppleEventsUsageDescription "LOVI спрашивает у Finder, где лежат значки (чтобы персонаж лазал по ним) и какие файлы выделены (для Drop)."
 setkey NSLocalNetworkUsageDescription "TouchPad и Drop принимают соединения от телефона в твоей сети Wi-Fi."
+setkey NSCameraUsageDescription "Visor видит твою руку через камеру, чтобы управлять мышью. Кадры не сохраняются."
 setkey NSMicrophoneUsageDescription "LOVI слушает микрофон только когда ты диктуешь, записываешь голос или экран со звуком."
 # «Открыть с помощью → LOVI»: любой файл уходит в «Мост»; программой по умолчанию не становимся
 for step in "Add :CFBundleDocumentTypes array" "Add :CFBundleDocumentTypes:0 dict" \

@@ -1,0 +1,146 @@
+"""Рисунки Visor: объёмные руки (Fluent Emoji), коралловые значки действий и скелет руки."""
+import math
+from pathlib import Path
+
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
+
+from ..widgets import T
+
+ICONS = Path(__file__).parent / "icons"
+# ключ, название, подсказка
+GESTURES = (("move", "Вести курсор", "указательный палец"), ("click", "Клик", "щипок большим и указательным"),
+            ("right", "Правый клик", "большой и средний"), ("drag", "Перетащить", "щипнул и повёл"),
+            ("scroll", "Прокрутка", "два пальца вверх-вниз"), ("snipe", "Снайпер", "отведи большой палец"),
+            ("wake", "Разбудить", "ладонь на 1 секунду"), ("sleep", "Усыпить", "кулак на 1 секунду"))
+BONES = ((0, 1, 2, 3, 4), (0, 5, 6, 7, 8), (9, 10, 11, 12), (13, 14, 15, 16), (0, 17, 18, 19, 20), (5, 9, 13, 17))
+_cache = {}
+
+
+def hand_pixmap(key):
+    if key not in _cache:
+        _cache[key] = QPixmap(str(ICONS / f"{key}.png"))
+    return _cache[key]
+
+
+def pose_of(key, t):
+    """Как двигается рука на карточке: сдвиг (в долях значка), масштаб, поворот."""
+    wave = math.sin(t * math.tau / 1.6)
+    if key == "move":
+        return .07 * wave, 0, 1, 0
+    if key in ("click", "right"):
+        phase = (t % 1.2) / 1.2
+        return 0, 0, 1 - .16 * max(0, 1 - abs(phase - .4) * 5), 0
+    if key == "drag":
+        return .09 * wave, 0, .92, 0
+    if key == "scroll":
+        return 0, -.09 * abs(wave), 1, 0
+    if key == "snipe":
+        return .03 * wave, .02 * math.cos(t * 5), 1, 0
+    if key == "wake":
+        return 0, 0, 1, 9 * wave
+    return 0, 0, 1 - .1 * abs(wave), 0
+
+
+def badge(p, key, box):
+    """Коралловый кружок с действием мыши."""
+    p.setPen(QPen(QColor(T["card"]), max(1.5, box.width() * .11)))
+    p.setBrush(QColor(T["ac"]))
+    p.drawEllipse(box)
+    k = box.width() / 24
+    p.save()
+    p.translate(box.center())
+    p.scale(k, k)
+    p.setBrush(Qt.NoBrush)
+    p.setPen(QPen(QColor(T["on"]), 2.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    path = QPainterPath()
+
+    def line(*pts):
+        path.moveTo(*pts[0])
+        for point in pts[1:]:
+            path.lineTo(*point)
+
+    if key == "move":
+        line((-4, -6), (-4, 5), (-1, 2), (2, 7), (4, 6), (1.5, 1), (5.5, 1), (-4, -6))
+    elif key in ("click", "right"):
+        path.addRoundedRect(QRectF(-4.5, -6.5, 9, 13), 4.5, 4.5)
+        line((0, -6.5), (0, -1))
+        line((-4.5, -1), (4.5, -1))
+        side = QPainterPath()
+        x = -4.5 if key == "click" else 0
+        side.addRect(QRectF(x, -6.5, 4.5, 5.5))
+        p.fillPath(side.intersected(path), QColor(T["on"]))
+    elif key == "drag":
+        line((-7, 0), (7, 0))
+        line((0, -7), (0, 7))
+        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            tip = (7 * dx, 7 * dy)
+            line((tip[0] - 2.5 * dx - 2.5 * dy, tip[1] - 2.5 * dy - 2.5 * dx), tip,
+                 (tip[0] - 2.5 * dx + 2.5 * dy, tip[1] - 2.5 * dy + 2.5 * dx))
+    elif key == "scroll":
+        line((0, -7), (0, 7))
+        line((-3, -4), (0, -7), (3, -4))
+        line((-3, 4), (0, 7), (3, 4))
+    elif key == "snipe":
+        path.addEllipse(QPointF(0, 0), 5, 5)
+        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            line((4 * dx, 4 * dy), (7.5 * dx, 7.5 * dy))
+    elif key == "wake":
+        path.arcMoveTo(QRectF(-6, -5.5, 12, 12), 125)
+        path.arcTo(QRectF(-6, -5.5, 12, 12), 125, 290)
+        line((0, -7), (0, -1))
+    else:
+        path.moveTo(2, -6.5)
+        path.cubicTo(-9, -5, -7, 8, 2, 6.5)
+        path.cubicTo(5, 6, 6, 4, 6.5, 2.5)
+        path.cubicTo(-1, 4, -3, -3, 2, -6.5)
+    p.drawPath(path)
+    p.restore()
+
+
+def hand(p, key, box, t=None, with_badge=True):
+    """Рука жеста в квадрате box; t — время для движения."""
+    picture = hand_pixmap(key)
+    dx, dy, scale, turn = pose_of(key, t) if t is not None else (0, 0, 1, 0)
+    size = box.width()
+    p.save()
+    p.setRenderHint(QPainter.SmoothPixmapTransform)
+    p.translate(box.center().x() + dx * size, box.bottom() + dy * size)
+    p.rotate(turn)
+    p.scale(scale, scale)
+    p.drawPixmap(QRectF(-size / 2, -size, size, size), picture, QRectF(picture.rect()))
+    p.restore()
+    if with_badge:
+        side = max(16, size * .42)
+        badge(p, key, QRectF(box.right() - side * .72, box.bottom() - side * .72, side, side))
+
+
+def skeleton(p, points, place, scale=1.0, alpha=1.0):
+    """21 точка поверх кадра; place(x, y) переводит доли кадра в точки окна."""
+    spots = [QPointF(*place(float(x), float(y))) for x, y in points]
+    p.save()
+    p.setOpacity(alpha)
+    glow = QColor("#ffffff")
+    glow.setAlpha(36)
+    for width, colour in ((11 * scale, glow), (1.8 * scale, QColor(T["ac"]))):
+        p.setPen(QPen(colour, width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        for chain in BONES:
+            for a, b in zip(chain, chain[1:]):
+                p.drawLine(spots[a], spots[b])
+    p.setPen(QPen(QColor(T["ac"]), 1.6 * scale))
+    for i, spot in enumerate(spots):
+        tip = i in (4, 8, 12, 16, 20)
+        p.setBrush(QColor(T["ac"] if tip else "#ffffff"))
+        p.drawEllipse(spot, (4.2 if tip else 3.0) * scale, (4.2 if tip else 3.0) * scale)
+    p.restore()
+
+
+def ring(p, centre, radius, share, width=4.0, track="#40ffffff"):
+    """Кольцо удержания."""
+    box = QRectF(centre.x() - radius, centre.y() - radius, radius * 2, radius * 2)
+    p.setBrush(Qt.NoBrush)
+    p.setPen(QPen(QColor(track), width))
+    p.drawEllipse(box)
+    if share > 0:
+        p.setPen(QPen(QColor(T["ac"]), width, Qt.SolidLine, Qt.RoundCap))
+        p.drawArc(box, 90 * 16, -int(360 * 16 * min(share, 1)))
