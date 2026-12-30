@@ -36,7 +36,7 @@ class Guard(QObject):
             view.hide()
         window.setAcceptDrops(False)
         section = getattr(window, "lock_prefs", None)
-        if section is not None and section.faceid is not None:
+        if section is not None and getattr(section, "faceid", None) is not None:
             section.faceid.quit()           # запись лица и замок не делят камеру
         from .screen import LockScreen     # за ним камера и numpy: только когда замок и правда нужен
         self.screen = LockScreen(window)
