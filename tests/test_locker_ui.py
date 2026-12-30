@@ -1,0 +1,158 @@
+"""Экран Locker: путь человека целиком в настоящем окне. Всё — во временных папках."""
+import os
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ.setdefault("QTWEBENGINE_DISABLE_SANDBOX", "1")
+from PySide6.QtWidgets import QApplication, QCheckBox
+
+app = QApplication.instance() or QApplication([])
+
+from lovi import typeface, ui  # noqa: E402
+from lovi.locker import flows, keeper, parts, store  # noqa: E402
+from lovi.locker import page as locker_page  # noqa: E402
+
+typeface.load()
+SHOTS = os.environ.get("LOVI_SHOTS")
+
+
+def wait(done, seconds=20):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        app.processEvents()
+        if done():
+            return True
+        time.sleep(.01)
+    return False
+
+
+def rest(seconds=.6):
+    wait(lambda: False, seconds)
+
+
+class Screen(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(folder.cleanup)
+        self.root = folder.name
+        home = os.path.join(self.root, "home")
+        os.makedirs(home)
+        patched = mock.patch.dict(os.environ, {"LOVI_DATA": os.path.join(self.root, "data"), "HOME": home, "USERPROFILE": home})
+        patched.start()
+        self.addCleanup(patched.stop)
+        # временная папка на Windows лежит в LOCALAPPDATA, а системные места Locker не запирает
+        for name in ("APPDATA", "LOCALAPPDATA"):
+            os.environ.pop(name, None)
+        for patch in (mock.patch.object(keeper, "spawn", lambda: True), mock.patch.object(locker_page, "reveal", lambda _: None),
+                      mock.patch.object(keeper, "hold_alive", lambda _: None)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.window = ui.Window()
+        self.window.resize(1040, 700)
+        self.window.show()
+        self.addCleanup(self.window.close)
+        self.window.tools.open("locker")
+        self.page = self.window.tools.page
+        self.work = os.path.join(self.root, "work", "Отпуск 2026")
+        os.makedirs(self.work)
+        with open(os.path.join(self.work, "фото.txt"), "w", encoding="utf-8") as out:
+            out.write("secret" * 100)
+        rest()
+
+    def shot(self, name):
+        if SHOTS:
+            os.makedirs(SHOTS, exist_ok=True)
+            rest(.7)
+            self.window.grab().save(os.path.join(SHOTS, f"{name}.png"))
+
+    def sheet(self):
+        found = [s for s in self.page.findChildren(parts.Sheet) if not s.isHidden()]
+        return found[-1] if found else None
+
+    def click(self, words):
+        sheet = self.sheet()
+        for item in sheet.findChildren(parts.QWidget):
+            if getattr(item, "text", None) and callable(item.text) and item.text() == words and item.isEnabled():
+                item.click()
+                rest(.2)
+                return
+        self.fail(f"нет кнопки «{words}»")
+
+    def type_pin(self, digits, confirm=True):
+        pad = self.sheet().findChild(parts.PinPad)
+        for digit in digits:
+            pad.press(digit)
+        if confirm:
+            pad.press("enter")
+        rest(.2)
+
+    def test_whole_way(self):
+        self.shot("1-empty")
+        self.page.add([self.work])                      # первый раз: сначала PIN и код
+        rest()
+        self.shot("2-pin")
+        self.type_pin("2580")
+        self.type_pin("2580")
+        self.assertTrue(wait(lambda: self.sheet() is not None and self.sheet().findChild(QCheckBox) is not None))
+        self.assertFalse(self.page.vault.keys.ready)    # пока код не сохранён, ничего не записано
+        self.shot("3-code")
+        self.sheet().findChild(QCheckBox).setChecked(True)
+        self.click("Готово")
+        self.assertTrue(wait(lambda: self.sheet() is not None))
+        self.shot("4-confirm")
+        self.assertTrue(os.path.isdir(self.work))       # без «Запереть» не трогаем
+        self.click("Запереть")
+        self.assertTrue(wait(lambda: not os.path.exists(self.work) and not self.page.working))
+        self.assertTrue(os.path.isfile(self.work + ".lovilock"))
+        (ident,) = self.page.vault.items()
+        self.shot("5-locked")
+        self.page.press(ident)
+        rest()
+        self.shot("6-open-ask")
+        self.type_pin("1111")
+        self.assertFalse(os.path.exists(self.work))
+        rest(.8)
+        self.type_pin("2580")
+        self.assertTrue(wait(lambda: os.path.isdir(self.work) and not self.page.working))
+        rest(1.2)
+        self.shot("7-opened")
+        self.page.press(ident)
+        self.assertTrue(wait(lambda: not os.path.exists(self.work) and not self.page.working))
+        self.page.unlock_for_good(ident)
+        rest()
+        self.type_pin("2580")
+        self.assertTrue(wait(lambda: os.path.isdir(self.work) and not self.page.working))
+        self.assertTrue(wait(lambda: not self.page.vault.items()))
+        self.assertFalse(os.path.exists(self.work + ".lovilock"))
+        with open(os.path.join(self.work, "фото.txt"), encoding="utf-8") as back:
+            self.assertEqual(back.read(), "secret" * 100)
+
+    def test_tabs_settings_and_forgotten_pin(self):
+        keys = self.page.vault.keys
+        code, _private = keys.create("2580")
+        self.page.reload()
+        flows.settings(self.page)
+        rest()
+        self.shot("8-settings")
+        self.sheet().close_()
+        rest(.2)
+        self.page.tab.select("apps")
+        rest()
+        self.assertIsNotNone(self.page.shown_empty())
+        self.shot("9-apps")
+        got = []
+        flows.forgot(self.page, got.append)
+        rest()
+        fields = self.sheet().findChildren(flows.QLineEdit)
+        fields[0].setText(code.lower())
+        fields[1].setText("135790")
+        self.click("Открыть")
+        self.assertTrue(got)
+        self.assertTrue(keys.open_pin("135790"))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -118,6 +118,17 @@ jobs:
         run: |
           python tests/ci_locker.py dist/LOVI
           if ($LASTEXITCODE) { exit 1 }
+          $env:LOVI_SHOTS = "$PWD\locker-shots"; $env:QT_QPA_PLATFORM = "offscreen"
+          python tests/test_locker_ui.py
+          if ($LASTEXITCODE) { exit 1 }
+
+      # только на ветке замка: лишний файл сборки не дал бы main взять проверенную
+      - uses: actions/upload-artifact@v4
+        if: always() && github.ref == 'refs/heads/locker'
+        with:
+          name: locker-shots
+          path: locker-shots
+          retention-days: 3
 
       - name: Add FFmpeg
         shell: pwsh
