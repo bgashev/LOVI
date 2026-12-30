@@ -25,6 +25,7 @@ File.WriteAllText(Path.Combine(Path.GetDirectoryName(System.Reflection.Assembly.
 
 
 def main():
+    sys.stdout.reconfigure(encoding="utf-8")      # на сборке консоль не понимает русские буквы
     assert sys.platform == "win32" and os.environ.get("CI"), "только для сборки"
     os.environ["LOVI_GUARD_DIR"] = str(Path(sys.argv[1]).resolve())
     from lovi.locker import guard

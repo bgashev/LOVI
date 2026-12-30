@@ -52,7 +52,6 @@ from . import dictate
 from .lock import core as core_lock
 from .lock.guard import Guard
 from .lock import prefs as lock_prefs
-from .locker import keeper as locker_keeper
 from .radar import Radar
 from .toolparts import DropZone
 from .toolbox import SOON, Toolbox
@@ -5327,6 +5326,7 @@ def run():
     # окно живо несколько секунд — запуск удался (пометку ставит main.py для LOVI-Update.exe)
     QTimer.singleShot(8000, lambda: (store.data_dir() / "starting.flag").unlink(missing_ok=True))
     window.mark_account()
+    from .locker import keeper as locker_keeper
     locker_keeper.startup()                 # Locker: довести прерванное и запереть оставшееся открытым
     asking = window.require_terms() or window.require_account()
     window.guard.lock()                     # PIN спрашиваем при каждом запуске, если он задан

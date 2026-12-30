@@ -228,12 +228,14 @@ class LockerPage(FullPage):
     # --- ход времени ---
     def showEvent(self, event):
         super().showEvent(event)
-        self.clock.start()
-        self.reload()
+        if hasattr(self, "clock"):      # общая страница прячет себя ещё при постройке
+            self.clock.start()
+            self.reload()
 
     def hideEvent(self, event):
         super().hideEvent(event)
-        self.clock.stop()
+        if hasattr(self, "clock"):
+            self.clock.stop()
 
     def second(self):
         self.ticks += 1
@@ -351,7 +353,7 @@ class LockerPage(FullPage):
         self.update()
 
     def fill_files(self, items):
-        for ident in [i for i in self.rows if i not in items]:
+        for ident in [i for i in self.rows if i not in items and i != "new"]:
             row = self.rows.pop(ident)
             row.hide()
             row.deleteLater()
@@ -373,11 +375,15 @@ class LockerPage(FullPage):
                 left = max(0, int(record.get("until", 0) - time.time()))
                 state, tone = f"Открыто · {left // 60}:{left % 60:02d}" if left else "Запираю…", "ok"
                 act, main = "Запереть", True
+            elif record["state"] != "locked":
+                state, tone, act, main = "Работаю…", "ac", "Подожди", False
             elif not os.path.exists(record["box"]) and not self.vault.box_of(ident, record):
                 state, tone, act, main = "Не найден", "bad", "Найти", False
             else:
                 state, tone, act, main = "Заперто", "ac", "Открыть", False
-                if record.get("left"):
+                if record.get("lost"):
+                    sub = "Открытое унесли или удалили: заперта прежняя копия"
+                elif record.get("left"):
                     sub = f"Не заперто, менялось во время замка: {record['left'][0]}"
             row.set(record["name"], sub, state, tone, opened, act, main, share)
 
@@ -696,7 +702,12 @@ class LockerPage(FullPage):
             def done(_, why):
                 self.say(why or "Защита программ включена")
                 self.reload()
-            Task(self, lambda _: guard.install(pin, self.vault.keys.guard_code()), done)
+
+            def work(_):
+                guard.install(pin, self.vault.keys.guard_code())
+                if self.vault.keys.face:
+                    guard.ask("face", pin=pin, new=self.vault.keys.face_token())
+            Task(self, work, done)
 
         def ask():
             def check(pin):

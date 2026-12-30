@@ -263,4 +263,11 @@ def write_json(path, data):
         json.dump(data, out, ensure_ascii=False, indent=1)
         out.flush()
         os.fsync(out.fileno())
-    os.replace(temp, path)
+    for attempt in range(40):
+        try:
+            os.replace(temp, path)
+            return
+        except PermissionError:         # Windows: файл миг читает другой процесс
+            if attempt == 39:
+                raise
+            time.sleep(.05)

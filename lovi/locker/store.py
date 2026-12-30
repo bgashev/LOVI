@@ -125,13 +125,27 @@ class Vault:
             raise Refused("Этой записи уже нет")
         return found
 
+    # два замка: busy держат всё долгое дело (шифрование), write — только миг записи списка,
+    # поэтому окно не замирает, пока в фоне идёт большая папка
+    def _write(self):
+        return guard_file(os.path.join(self.folder, "write"))
+
     def _save(self, ident, record):
-        data = self.items()
-        if record is None:
-            data.pop(ident, None)
-        else:
-            data[ident] = record
-        write_json(self.path, data)
+        with self._write():
+            data = self.items()
+            if record is None:
+                data.pop(ident, None)
+            else:
+                data[ident] = record
+            write_json(self.path, data)
+
+    def _patch(self, ident, **fields):
+        """Поправить пару полей, не затирая то, что тем временем записал другой."""
+        with self._write():
+            data = self.items()
+            if ident in data:
+                data[ident].update(fields)
+                write_json(self.path, data)
 
     @contextlib.contextmanager
     def _busy(self):
@@ -184,7 +198,7 @@ class Vault:
         found = vault.find_by_id(record.get("box_id"), box)
         if found and self._is_box(found, ident):
             record["box"] = found
-            self._save(ident, record)
+            self._patch(ident, box=found)
             return found
         return None
 
@@ -200,17 +214,16 @@ class Vault:
         box = os.path.abspath(box)
         info, _ = vault.read_header(box)
         ident = info["id"]
-        with self._busy():
-            record = self.items().get(ident)
-            if record and record["state"] != "locked":
-                return ident
-            if record and self._is_box(record["box"], ident) and os.path.normcase(record["box"]) != os.path.normcase(box):
-                return ident        # это копия уже известного: держим первый
-            name = os.path.basename(info["name"]) or "Без имени"
-            record = dict(record or {"added": int(time.time()), "size": os.path.getsize(box)},
-                          name=name, kind=info["kind"], box=box, box_id=vault.file_id(box), state="locked",
-                          at=os.path.join(os.path.dirname(box), name))
-            self._save(ident, record)
+        record = self.items().get(ident)
+        if record and record["state"] != "locked":
+            return ident
+        if record and self._is_box(record["box"], ident) and os.path.normcase(record["box"]) != os.path.normcase(box):
+            return ident        # это копия уже известного: держим первый
+        name = os.path.basename(info["name"]) or "Без имени"
+        record = dict(record or {"added": int(time.time()), "size": os.path.getsize(box)},
+                      name=name, kind=info["kind"], box=box, box_id=vault.file_id(box), state="locked",
+                      at=os.path.join(os.path.dirname(box), name))
+        self._save(ident, record)
         return ident
 
     def foreign(self, ident):
@@ -229,6 +242,10 @@ class Vault:
                 record["until"] = time.time() + minutes * 60
                 self._save(ident, record)
                 return record["at"]
+            if record["state"] == "sealing":
+                self._finish(ident, record)
+            elif record["state"] == "opening":
+                self._unfinished(ident, record)
             box = self.box_of(ident, record)
             if not box:
                 raise Refused("Запертый файл не нахожу: перенеси его сюда мышью")
@@ -249,11 +266,7 @@ class Vault:
         return dest
 
     def keep_open(self, ident, minutes=OPEN_MINUTES):
-        with self._busy():
-            record = self.item(ident)
-            if record["state"] == "open":
-                record["until"] = time.time() + minutes * 60
-                self._save(ident, record)
+        self._patch(ident, until=time.time() + minutes * 60)
 
     def where_open(self, ident, record):
         """Открытое сейчас — даже если его переименовали или перенесли."""
@@ -263,12 +276,12 @@ class Vault:
         found = vault.find_by_id(ident_on_disk, at)
         if found:
             record["at"] = found
-            self._save(ident, record)
+            self._patch(ident, at=found)
             return found
         return at if os.path.lexists(at) else None
 
     # --- запереть обратно: PIN не нужен ---
-    def relock(self, ident, progress=None):
+    def relock(self, ident, progress=None, only_due=False):
         """True — заперто. Refused — пока нельзя (причина в тексте), открытое остаётся как есть."""
         with self._busy():
             record = self.item(ident)
@@ -277,6 +290,12 @@ class Vault:
             if record["state"] == "sealing":
                 self._finish(ident, record)
                 return True
+            if record["state"] == "opening":       # прервали на развёртывании
+                self._unfinished(ident, record)
+                if record["state"] == "locked":
+                    return True
+            if only_due and record.get("until", 0) > time.time():
+                return False
             at = self.where_open(ident, record)
             box = self.box_of(ident, record)
             if at is None:
@@ -326,11 +345,9 @@ class Vault:
     def relock_all(self, only_due=False):
         """Запереть всё открытое. Возвращает причины по тем, что пока не получилось."""
         troubles = []
-        for ident, record in list(self.opened().items()):
-            if only_due and record["state"] == "open" and record.get("until", 0) > time.time():
-                continue
+        for ident in list(self.opened()):
             try:
-                self.relock(ident)
+                self.relock(ident, only_due=only_due)
             except (Refused, OSError) as error:
                 troubles.append(str(error))
         return troubles
@@ -359,10 +376,18 @@ class Vault:
 
     def forget(self, ident):
         """Убрать из списка запись, чей файл пропал. Сам файл не трогаем."""
-        with self._busy():
-            record = self.item(ident)
-            if record["state"] == "locked" and not self.box_of(ident, record):
-                self._save(ident, None)
+        record = self.item(ident)
+        if record["state"] == "locked" and not self.box_of(ident, record):
+            self._save(ident, None)
+
+    def _unfinished(self, ident, record):
+        """Развёртывание оборвали: недописанное стереть, дописанное считать открытым."""
+        vault.wipe(record["at"] + PART)
+        if os.path.lexists(record["at"]):      # успело развернуться целиком: переименование — последний шаг
+            record.update(state="open", manifest=None, file_id=vault.file_id(record["at"]), until=0)
+        else:
+            record["state"] = "locked"
+        self._save(ident, record)
 
     # --- после сбоя ---
     def recover(self):
@@ -373,12 +398,7 @@ class Vault:
                     if record["state"] == "sealing":
                         self._finish(ident, record)
                     elif record["state"] == "opening":
-                        vault.wipe(record["at"] + PART)
-                        if os.path.lexists(record["at"]):      # успело развернуться целиком: считаем открытым
-                            record.update(state="open", manifest=None, file_id=vault.file_id(record["at"]), until=0)
-                        else:
-                            record["state"] = "locked"
-                        self._save(ident, record)
+                        self._unfinished(ident, record)
                     vault.wipe(record["box"] + PART)
                 except (Refused, OSError):
                     pass
