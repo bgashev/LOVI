@@ -295,6 +295,14 @@ class VersionCard(QAbstractButton):
         said = self.note.removeprefix(f"{self.current}: ")
         return said[:1].upper() + said[1:]
 
+    def swap(self, now):
+        """Смена строки: (насколько ушла прежняя, насколько пришла новая). Сначала уходит прежняя,
+        потом приходит новая, поэтому две строки не ложатся друг на друга."""
+        if reduced_motion():
+            return 1.0, 1.0
+        t = (now - self.lines[1][2]) / SWAP
+        return out(t / .4), out((t - .4) / .6)
+
     # --- рисование ---
     def tone(self):
         """Цвет кнопки и точки: фирменный, зелёный, когда свежо, красный при ошибке."""
@@ -334,8 +342,8 @@ class VersionCard(QAbstractButton):
         p.setBrush(mix(mix(T["ac"], T["ok"], self.calm), T["bad"], self.bad))
         p.drawEllipse(QPointF(28, 98), 3.5, 3.5)
         p.setFont(font(12, False))
-        t = 1.0 if reduced_motion() else out((now - self.lines[1][2]) / SWAP)
-        for (_, words, _), seen, lift in ((self.lines[0], 1 - t, -9 * t), (self.lines[1], t, 9 * (1 - t))):
+        going, coming = self.swap(now)
+        for (_, words, _), seen, lift in ((self.lines[0], 1 - going, -9 * going), (self.lines[1], coming, 9 * (1 - coming))):
             if seen > .01:
                 p.setOpacity(seen)
                 p.setPen(QColor(T["mu"]))
@@ -346,19 +354,30 @@ class VersionCard(QAbstractButton):
         self.paint_orb(p, orb, now)
 
     def paint_tab(self, p, orb):
-        """Вышла новая: из-за круглой кнопки выдвигается плашка «Скачать»."""
-        if self.tab < .01:
+        """Вышла новая: из-за круглой кнопки выдвигается плашка «Скачать», а нажатая втягивается в неё.
+        Край повторяет круг кнопки: прямого среза нигде нет, слова гаснут раньше, чем доедут до круга."""
+        t = self.tab
+        if t < .01:
             return
-        spot = QRectF(orb.left() - 4 - TAB, orb.center().y() - 20, TAB, 40).translated((TAB + 14) * (1 - self.tab), 0)
+        high = 28 + 12 * t
+        wide = high + (TAB - high) * t                                  # в конце пути это капля под кнопкой
+        hidden, shown = orb.center().x() + 14, orb.left() - 4           # правый край: спрятана и выехала
+        right = hidden + (shown - hidden) * t
+        spot = QRectF(right - wide, orb.center().y() - high / 2, wide, high)
+        pill, hole = QPainterPath(), QPainterPath()
+        pill.addRoundedRect(spot, high / 2, high / 2)
+        hole.addEllipse(orb.adjusted(-2, -2, 2, 2))
         p.save()
-        p.setClipRect(QRectF(0, 0, orb.left() + 2, self.height()))
-        p.setOpacity(min(1.0, self.tab * 1.5))
+        p.setOpacity(min(1.0, t * 3))
         p.setPen(Qt.NoPen)
         p.setBrush(mix(self.tone(), "#FFFFFF", .10 * self.hover))
-        p.drawRoundedRect(spot, 20, 20)
-        p.setPen(QColor(T["on"]))
-        p.setFont(font(14))
-        p.drawText(spot, Qt.AlignCenter, "Скачать")
+        p.drawPath(pill.subtracted(hole))
+        words = (t - .7) / .25
+        if words > 0:
+            p.setOpacity(min(1.0, words))
+            p.setPen(QColor(T["on"]))
+            p.setFont(font(14))
+            p.drawText(spot, Qt.AlignCenter, "Скачать")
         p.restore()
 
     def paint_number(self, p, now):
