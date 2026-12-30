@@ -8,6 +8,8 @@ import numpy as np
 
 PINCH_ON, PINCH_OFF, NEAR = .30, .45, .55     # расстояние пальцев в долях ладони
 HOLD = 1.0                                    # сколько держать ладонь или кулак
+CALM_WITHIN, CALM_SPAN = .045, .25            # щипок начинается только у спокойной руки: не дальше этого за столько секунд
+AFTER_SCROLL = .4                             # после прокрутки пальцы складываются, и это не клик
 LOST = .3                                     # через сколько без руки отпускаем кнопки
 NAP = 120.0                                   # без руки столько — засыпаем
 FINGERS = ((5, 6, 8), (9, 10, 12), (13, 14, 16), (17, 18, 20))
@@ -39,8 +41,14 @@ def pinches(world):
     out = []
     for tip in (8, 12):
         reach = span(world[tip], world[0]) / size
-        out.append(span(world[4], world[tip]) / size if reach > 1.05 else 9.0)
+        out.append(span(world[4], world[tip]) / size if reach > 1.2 else 9.0)
     return out
+
+
+def meant_right(world):
+    """Правый щипок сделан нарочно: указательный открыт и хотя бы один из двух последних пальцев тоже.
+    У руки, что просто указывает или листает, большой сам лежит на поджатом среднем: это не клик."""
+    return straight(world, FINGERS[0]) and (straight(world, FINGERS[2]) or straight(world, FINGERS[3]))
 
 
 def pose(world):
@@ -234,6 +242,8 @@ class Brain:
         self.mark, self.stirred = None, 0.0    # где рука была, когда в последний раз заметно двигалась, и когда
         self.zoom, self.rearm = None, False      # расстояние между щипками; ждём, пока разожмут
         self.other_since = 0.0      # когда щипнула вторая рука
+        self.recent, self.scrolled = [], -1e9      # путь ладони за миг и когда в последний раз листали
+        self.shapes = []            # «Пульт»: годилась ли поза для взмаха в последние мгновения
         self.made, self.fired = "", ""           # свой жест: какой держат и какой уже сработал
         self.euro.reset()
 
@@ -273,6 +283,7 @@ class Brain:
         self.right, self.pinch_frames, self.mark, self.wait_open = False, [0, 0], None, False
         self.since, self.progress, self.made, self.fired, self.pose = 0.0, 0.0, "", "", "none"
         self.zoom, self.other_since = None, 0.0
+        self.recent, self.shapes = [], []
         self.euro.reset()
         remote = self.remote
         remote.knob, remote.frames, remote.what, remote.done = None, 0, "", False
@@ -393,10 +404,17 @@ class Brain:
             return out
         out = []
         # щипки: двумя кадрами подряд, отпускание с запасом
+        spot = points[[0, 5, 9, 17]].mean(0) * (aspect, 1)
+        self.recent = [(t, p) for t, p in self.recent if now - t <= CALM_SPAN] + [(now, spot)]
+        calm = float(max(abs(spot - self.recent[0][1]))) < CALM_WITHIN
         first = 0 if near[0] <= near[1] else 1
         for i in (0, 1):
-            self.pinch_frames[i] = self.pinch_frames[i] + 1 if near[i] < PINCH_ON and i == first else 0
-        anchor = self.euro(points[5].astype(np.float64), dt, 6.0 - 5.3 * self.settings["smooth"])
+            closed = near[i] < PINCH_ON and i == first and (i == 0 or meant_right(world))
+            # новый щипок: только у спокойной руки и не сразу после прокрутки; уже нажатое так не отпускаем
+            if closed and not (self.held if i == 0 else self.right):
+                closed = calm and now - self.scrolled > AFTER_SCROLL
+            self.pinch_frames[i] = self.pinch_frames[i] + 1 if closed else 0
+        anchor = self.euro(points[5].astype(np.float64), dt, 7.0 - 5.6 * self.settings["smooth"])
 
         if self.held:
             if near[0] > PINCH_OFF:
@@ -408,7 +426,7 @@ class Brain:
         if self.right:
             if near[1] > PINCH_OFF:
                 self.right = False
-        elif self.pinch_frames[1] >= 2 and not self.held:
+        elif self.pinch_frames[1] >= 3 and not self.held:       # правый клик строже левого: три кадра
             self.right = True
             out.append(("click", "right"))
 
@@ -429,6 +447,7 @@ class Brain:
             self.wait_open = False
 
         if shape == "two":
+            self.scrolled = now
             out += self._scroll(anchor, now, dt)
             self.state = "scroll"
         elif shape in ("point", "snipe", "pinch") or shape == "other" and straight(world, FINGERS[0]):
@@ -504,7 +523,10 @@ class Brain:
             self.state = "tosleep"
             remote.hold("", now)
             return self.sleep() if self._hold(now) else []
+        self.shapes = [(t, ok) for t, ok in self.shapes if now - t <= .4] + [(now, shape in ("open", "two", "point"))]
         way = "" if liked else remote.swipe(palm, now)
+        if way and (sum(ok for _, ok in self.shapes) * 2 < len(self.shapes) or way == "down" and float(palm[1]) > .8):
+            way = ""
         if way:
             remote.hold("", now)
             self.since, self.progress, self.state = 0.0, 0.0, "swipe_" + way

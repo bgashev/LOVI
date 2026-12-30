@@ -16,7 +16,7 @@ TAKEN = 8               # на столько точек человек сам �
 
 
 class Glide:
-    def __init__(self, system, stiff=36.0):
+    def __init__(self, system, stiff=42.0):
         self.system, self.stiff = system, stiff
         self.taken = False
         self.magnet = None          # у кого спросить кнопку рядом (только Windows)
@@ -145,7 +145,7 @@ class Glide:
 
 
 class Mover(threading.Thread):
-    def __init__(self, system, stiff=36.0):
+    def __init__(self, system, stiff=42.0):
         super().__init__(daemon=True, name="visor-cursor")
         self.glide = Glide(system, stiff)
         self.lock = threading.Lock()

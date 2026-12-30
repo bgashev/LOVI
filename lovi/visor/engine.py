@@ -152,7 +152,7 @@ class Worker(threading.Thread):
                 self.me, self.strikes = None, 0
             return self.me
         self.gone_at = 0.0
-        if now - self.checked < (1.0 if self.me is not None else .25):
+        if now - self.checked < (2.0 if self.me else 1.0 if self.me is not None else .25):     # узнавание самое тяжёлое
             return self.me
         self.checked = now
         if self.numbers is None:
@@ -334,7 +334,9 @@ class Worker(threading.Thread):
             hand = (found.points / scale, found.world)
         # вторая рука: следим за ней так же, а заново по всему кадру ищем раз в восемь кадров
         self.count += 1
-        second = tracker.second(picture, found, self.count % 8 == 0)
+        # пока главная рука ничего не делает, вторую ищем часто: ей может быть что сказать
+        idle = brain.state in ("rest", "sleep", "face")
+        second = tracker.second(picture, found, self.count % (2 if idle else 6) == 0)
         released = []
         if second is not None:
             hands = [(h.points / scale, h.world) for h in (found, second)]
@@ -623,8 +625,10 @@ class Engine(QObject):
         self.camera = QCamera(device, self)
         formats = [f for f in device.videoFormats() if f.resolution().width() >= 600]
         if formats:
-            self.camera.setCameraFormat(min(formats, key=lambda f: best(f.resolution().width(),
-                                                                       f.resolution().height(), f.maxFrameRate())))
+            # из равных берём сжатый (MJPEG): несжатые 720p многие камеры по USB отдают медленнее, чем обещают
+            self.camera.setCameraFormat(min(formats, key=lambda f: (
+                *best(f.resolution().width(), f.resolution().height(), f.maxFrameRate()),
+                "jpeg" not in str(f.pixelFormat()).lower())))
         self.camera.errorOccurred.connect(lambda _e, text: self.broke.emit(f"Камера не отвечает: {text}"))
         self.session = QMediaCaptureSession(self)
         self.sink = QVideoSink(self)

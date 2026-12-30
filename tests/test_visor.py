@@ -94,7 +94,7 @@ class Flow(unittest.TestCase):
 
     def test_right_click_once(self):
         self.wake()
-        out = self.feed(hand(pinch=12), 20)
+        out = self.feed(hand((1, 0, 1, 1), pinch=12), 20)
         self.assertEqual(out.count(("click", "right")), 1)
 
     def test_scroll_up(self):
@@ -950,3 +950,40 @@ def test_face_window_asks_for_the_camera_and_closes_clean(monkeypatch):
     assert not QWidget.grab(window).isNull()
     window.quit()
     assert closed == [1] and not one.on and not one.borrowed and one.enrolling() is None
+
+
+def clicks_of(brain, frames, start=10.0, step=1 / 15):
+    out, now = [], start
+    for one in frames:
+        now += step
+        out += brain.update(one, now, step)
+    return [a for a in out if a[0] in ("down", "click", "key")]
+
+
+def awake_brain(mode="pad"):
+    brain = gestures.Brain({"mode": mode}, (0, 0, 1920, 1080))
+    brain.awake = True
+    return brain
+
+
+def test_thumb_resting_on_a_folded_finger_is_not_a_right_click():
+    resting = hand(pinch=12)                               # указывает, большой лежит на поджатом среднем
+    assert gestures.pinches(resting[1])[1] < gestures.PINCH_ON
+    assert clicks_of(awake_brain(), [hand()] * 8 + [resting] * 30) == []
+    meant = hand((1, 0, 1, 1), pinch=12)
+    assert clicks_of(awake_brain(), [hand((1, 1, 1, 1), "out")] * 8 + [meant] * 10) == [("click", "right")]
+
+
+def test_no_clicks_while_the_hand_flies_or_right_after_scrolling():
+    flying = [hand(pinch=8, at=(.2 + .09 * i, .5)) for i in range(7)]
+    assert clicks_of(awake_brain(), [hand(at=(.2, .5))] * 4 + flying) == []
+    two, pinch = hand((1, 1, 0, 0)), hand(pinch=8)
+    assert clicks_of(awake_brain(), [two] * 10 + [pinch] * 4) == []
+    assert clicks_of(awake_brain(), [two] * 10 + [hand()] * 6 + [pinch] * 4) == [("down", "left")]
+
+
+def test_lowering_the_hand_is_not_a_swipe():
+    lowered = [hand((0, 0, 0, 0), "out", at=(.5, .45 + .09 * i)) for i in range(6)]
+    assert clicks_of(awake_brain("media"), [lowered[0]] * 8 + lowered) == []
+    palm = [hand((1, 1, 1, 1), "out", at=(.5, .6 + .09 * i)) for i in range(5)]    # уводит ладонь вниз из кадра
+    assert clicks_of(awake_brain("media"), [palm[0]] * 4 + palm) == []
