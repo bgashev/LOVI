@@ -1,4 +1,4 @@
-"""Номера персонажа: порталы, пушка, фокус, рисунок на стекле, вор курсора, и рыбалка. Без Qt, рисунок в stage.py.
+"""Номера персонажа: порталы, пушка, фокус, рисунок на стекле, вор курсора, рыбалка, жонглирование, селфи и самолётик. Без Qt, рисунок в stage.py.
 
 Всё это только картинка: настоящие файлы, виджеты и курсор никто не трогает. Время в секундах, расстояния в единицах рисунка."""
 import math
@@ -6,7 +6,7 @@ import math
 from .body import clamp, ease
 from .scenes import Scene, arc, beside, bump, mix, seg
 
-KINDS = ("portal", "cannon", "magic", "paint", "thief", "fish")
+KINDS = ("portal", "cannon", "magic", "paint", "thief", "fish", "juggle", "selfie", "plane")
 SKY = .25                       # в верхнюю четверть экрана не забираемся
 
 
@@ -464,7 +464,191 @@ class Fish(Show):
         return self.span(a - 40, b + 40, self.ground - self.m.tall - 70, self.ground)
 
 
-MADE = {"portal": Portal, "cannon": Cannon, "paint": Paint, "thief": Thief, "fish": Fish}
+class Juggle(Show):
+    """Жонглирует тремя шариками, один улетает. Делает вид, что так и задумано."""
+    COLOURS = ("#F0524B", "#5CC4DB", "#86C573")
+    DROP = 4.0
+
+    @staticmethod
+    def find(m):
+        if m.on.y - m.tall * 1.5 - 30 < sky(m) - 30:
+            return None
+        way = toward(m, m.half + 50, m.tall)                # сюда укатится шарик
+        return (way,) if way else None
+
+    def __init__(self, m, way):
+        super().__init__(m)
+        self.dir = way
+        self.balls = []                             # (x, y, цвет, прозрачность)
+
+    def play(self, d):
+        t, way, tall = self.t, self.dir, self.m.tall
+        side, low = self.arm + 2, self.ground - tall * .34
+        self.balls = []
+        lost = t >= self.DROP
+        show = back(seg(t, .1, .5)) * (1 - ease(seg(t, 5.0, 5.4)))
+        if .1 < t < 5.4:
+            for i, colour in enumerate(self.COLOURS):
+                if lost and i == 2:
+                    continue
+                a = math.tau * (t * .95 + i / 3)
+                up = math.sin(a)
+                self.balls.append((self.x + math.cos(a) * side, low - 5 - (up * tall * .9 if up > 0 else up * 3), colour, show))
+        if lost:                                    # третий: дугой в сторону, два отскока — и пропал
+            q = t - self.DROP
+            x = self.x0 + way * (side + q * 46)
+            if q < .7:
+                y = low - 8 - 120 * q + 320 * q * q
+            else:
+                y = self.ground - 5 - abs(math.sin((q - .7) * 6.5)) * 16 * max(0.0, 1 - (q - .7) / 1.4)
+            self.balls.append((x, min(y, self.ground - 5), self.COLOURS[2], 1 - ease(seg(t, 5.8, 6.4))))
+        if .2 < t < 5.0:
+            bob = math.sin(t * math.tau * 1.9) * 4
+            self.paws = [(self.x - side, low + bob), (self.x + side, low - bob)]
+            self.gz = (math.cos(t * 6) * 1.6, -1.6)
+        if self.DROP < t < 4.8:
+            self.gz = (2.2, .8)
+        elif 4.8 <= t < 6.6:
+            self.gz = (-2.2, -.6)                   # «а что? ничего не было»
+            self.turn = -way * .05 * math.sin(seg(t, 4.8, 6.6) * math.pi)
+        if 5.1 < t < 6.5:
+            self.words = "Так и было"
+        return self.done_at(t, 6.8)
+
+    def points(self):
+        a, b = sorted((self.x0 - self.dir * (self.arm + 14), self.x0 + self.dir * (self.arm + 160)))
+        return self.span(a, b, self.ground - self.m.tall * 1.6 - 20, self.ground)
+
+
+class Selfie(Show):
+    """Снимает себя на телефон: вспышка, и выпадает смешной полароид."""
+
+    @staticmethod
+    def find(m):
+        if m.on.y - m.tall - 60 < sky(m) - 30:
+            return None
+        way = toward(m, m.half + 64, m.tall)                # сюда упадёт снимок
+        return (way,) if way else None
+
+    def __init__(self, m, way):
+        super().__init__(m)
+        self.dir = way
+        self.phone = self.card = None               # (x, y, поворот); у снимка ещё прозрачность
+        self.flash = 0.0
+
+    def play(self, d):
+        t, way, m = self.t, self.dir, self.m
+        hold = self.x0 + way * (self.arm + 9), self.ground - m.tall * .9
+        chest = self.x0 + way * (self.arm - 6), self.ground - m.tall * .36
+        k = ease(seg(t, .2, .8)) * (1 - ease(seg(t, 2.7, 3.2)))
+        self.phone = self.card = None
+        self.flash = 1 - seg(t, 2.0, 2.45) if 2.0 <= t < 2.45 else 0.0
+        if .2 < t < 3.2:
+            at = mix(chest[0], hold[0], k), mix(chest[1], hold[1], k)
+            self.phone = (at[0], at[1], way * .25 * k)
+            own, free = (at[0], at[1] + 8), (self.x0 - way * (self.arm + 4), self.ground - m.tall * (.34 + .5 * ease(seg(t, .9, 1.3))))
+            self.paws = [free, own] if way > 0 else [own, free]
+        if .8 < t < 2.7:
+            self.turn, self.gz = -way * .13 * ease(seg(t, .8, 1.2)), (2.0, -1.8)
+            self.words = "Чи-и-из!" if 1.1 < t < 2.0 else None
+        if t >= 2.35:
+            q = seg(t, 2.35, 3.3)
+            sway = math.sin((t - 2.35) * 7) * .35 * (1 - q)
+            x = mix(hold[0], self.x0 + way * (m.half + 42), ease(q))
+            y = mix(hold[1], self.ground - 23, q * q)
+            self.card = (x, y, sway + way * .12 * q, 1 - ease(seg(t, 5.6, 6.2)))
+            if t > 3.2:
+                self.gz = (2.2, 1.0)
+        if 3.6 < t < 5.0:
+            self.words = "Хорош!"
+            self.st = "dance" if t > 4.2 else "idle"
+        return self.done_at(t, 6.3)
+
+    def points(self):
+        a, b = sorted((self.x0 - self.dir * (self.arm + 14), self.x0 + self.dir * (self.m.half + 64)))
+        return self.span(a, b, self.ground - self.m.tall - 60, self.ground)
+
+
+class Plane(Show):
+    """Складывает бумажный самолётик, пускает и долго провожает взглядом."""
+    THROW, LAND = 1.5, 5.3
+    HIGH = 90.0
+
+    @staticmethod
+    def find(m):
+        if m.on.y - m.tall - 150 < sky(m) - 30:
+            return None
+        room = {way: (m.right - m.x if way > 0 else m.x - m.left) - 40 for way in (1, -1)}
+        ways = [way for way in (1, -1) if room[way] >= 160]
+        if not ways:
+            return None
+        way = m.rnd.choice(ways)
+        return way, min(300.0, room[way])
+
+    def __init__(self, m, way, far):
+        super().__init__(m)
+        self.dir, self.far = way, far
+        self.plane = None                           # (x, y, поворот, прозрачность)
+        self.trail = []
+
+    def at(self, u):
+        """Где самолётик: подъём, мёртвая петля посередине и плавный уход вверх."""
+        way, tall = self.dir, self.m.tall
+        x, y = self.x0 + way * (self.arm + 4), self.ground - tall * .72
+        loop = seg(u, .36, .66) * math.tau
+        x += way * (u * (self.far - self.arm - 30) + math.sin(loop) * 24)
+        y -= math.sin(u * math.pi / 2) * self.HIGH + (1 - math.cos(loop)) * 22 + math.sin(u * math.pi * 3) * 5
+        return x, y
+
+    def play(self, d):
+        t, way, tall = self.t, self.dir, self.m.tall
+        near, chest = self.arm, self.ground - tall * .4
+        self.plane, self.trail = None, []
+        u = seg(t, self.THROW, self.LAND)
+        if t < self.THROW:
+            swing = ease(seg(t, .8, 1.2)) * (1 - ease(seg(t, 1.3, self.THROW)))
+            x = self.x0 + way * (near * .5 - swing * (near + 12) + ease(seg(t, 1.3, self.THROW)) * (near * .5 + 4))
+            y = mix(chest, self.ground - tall * .72, ease(seg(t, .8, self.THROW)))
+            fold = seg(t, .1, .8)
+            if fold < 1:                            # пока складывает, лапы мнут бумагу
+                wig = math.sin(t * 24) * 2
+                self.paws = [(self.x0 - 9, chest + wig), (self.x0 + 9, chest - wig)]
+                self.words = "Так-так…" if t > .2 else None
+                self.plane = (self.x0, chest - 3, way * fold * 6.0, ease(seg(t, .1, .3)))
+            else:
+                self.paws = [(x, y)]
+                self.plane = (x, y - 5, -.3 * way, 1.0)
+                self.turn = -way * .16 * swing
+            self.gz = (1.4, .6)
+        else:
+            x, y = self.at(u)
+            x2, y2 = self.at(min(1.0, u + .01))
+            x1, y1 = self.at(max(0.0, u - .01))
+            angle = math.atan2(y2 - y1, (x2 - x1) * way)
+            gone = ease(seg(t, self.LAND, self.LAND + .5))
+            self.plane = (x + way * gone * 30, y - gone * 10, angle * way, 1 - gone)
+            self.trail = [self.at(u * i / 40) for i in range(max(0, int(40 * (u - .45))), 41)]
+            head = self.x0, self.ground - tall * .7
+            a, b = (x - head[0]) * way, y - head[1]
+            long = math.hypot(a, b) or 1
+            self.gz = (a / long * 2.4, b / long * 2.4) if t < 5.9 else (1.6, 0.0)
+            if t < 1.9:
+                self.paws = [(self.x0 + way * (near + 6), self.ground - tall * .66)]
+                self.turn = way * .14 * (1 - seg(t, 1.6, 1.9))
+                self.words = "Лети!"
+            elif t < 5.2:
+                self.paws = [(self.x0 + way * 9, self.ground - tall * .86)]     # козырьком: провожает взглядом
+                self.turn = way * .05 * math.sin(t * 2)
+        if 5.5 < t < 6.6:
+            self.words = "Красиво…"
+        return self.done_at(t, 6.8)
+
+    def points(self):
+        a, b = sorted((self.x0 - self.dir * (self.arm + 24), self.x0 + self.dir * (self.far + 40)))
+        return self.span(a, b, self.ground - self.m.tall - self.HIGH - 70, self.ground)
+
+
+MADE = {"portal": Portal, "cannon": Cannon, "paint": Paint, "thief": Thief, "fish": Fish, "juggle": Juggle, "selfie": Selfie, "plane": Plane}
 
 
 def magic_target(m):

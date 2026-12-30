@@ -174,19 +174,55 @@ def item(p, what, x, y, turn):
     p.restore()
 
 
+# --- жонглирование, селфи, самолётик -----------------------------------------
+def phone(p, x, y, turn):
+    p.save()
+    p.translate(x, y)
+    p.rotate(math.degrees(turn))
+    box(p, -5.5, -9, 11, 18, 2.6, "#232838", DARK, 1.4)
+    dot(p, 0, -5, 2, 2, "#5CC4DB")
+    dot(p, -.6, -5.6, .6, .6, "#FFFFFF")
+    p.restore()
+
+
+def snapshot(p, s, number, clock, look, k):
+    """Выпавший снимок: на нём сам герой, чуть набекрень и слишком близко."""
+    x, y, turn, seen = s.card
+    if seen <= .02:
+        return
+    p.save()
+    p.translate(x, y)
+    p.rotate(math.degrees(turn))
+    p.setOpacity(seen)
+    box(p, -19, -23, 38, 46, 2.5, "#FFFFFF", DARK, 1.3)
+    box(p, -16, -20, 32, 31, 1.5, "#9ED6F5")
+    pose = s.m.pose()
+    pose.st, pose.bare, pose.sq, pose.look = "idle", (), 1.0, False
+    size = 40 / max(30, s.m.tall)
+    p.save()
+    p.setClipRect(QRectF(-16, -20, 32, 31), Qt.IntersectClip)
+    p.translate(2, 24)
+    p.rotate(-12)
+    p.scale(size, size)
+    looks.draw(p, number, pose, .3, look, k * size)
+    p.restore()
+    p.setRenderHints(looks.SMOOTH)
+    for i, colour in enumerate(("#FF5C39", "#FFC53D", "#5CC4DB")):
+        dot(p, -6 + i * 6, 17, 1.8, 1.8, colour)
+    p.restore()
+
+
+def plane(p, x, y, turn, way):
+    p.save()
+    p.translate(x, y)
+    p.rotate(math.degrees(turn))
+    p.scale(way or 1, 1)
+    shape(p, [(12, 0), (-9, -7), (-4, 0), (-9, 5)], "#FFFFFF", "#4169A8", 1.2)
+    road(p, [(-4, 0), (12, 0)], .9, "#4169A8")
+    p.restore()
+
+
 # --- лапы --------------------------------------------------------------------
-def limb(p, a, b, bend, wide, ink):
-    path = QPainterPath(QPointF(*a))
-    path.quadTo((a[0] + b[0]) / 2 + bend[0], (a[1] + b[1]) / 2 + bend[1], *b)
-    props.stroke(p, path, wide, ink, 2.6)
-
-
-def reach(p, s, tone):
-    """Лапы от плеч туда, где перекладина, удочка или рожица."""
-    for x, y, side in s.hands:
-        limb(p, s.shoulder(side), (x, y), (side * 7, 5), 5.4, tone)
-
-
 def sleeve(one, usual):
     """Цвет рукава, если рука у героя нарисована линией; иначе цвет лап."""
     for part in (one.data or {}).get("parts", ()):
@@ -335,6 +371,29 @@ def ahead(p, s, clock, look, tone, cuff):
                 for i in range(3):
                     road(p, [(x - 5 + i * 5 + math.sin(k * 1.8 + clock * 5) * 1.4, y - 12 - k * 3) for k in range(5)], .9, "#A8E063")
             p.setOpacity(1)
+    elif isinstance(s, shows.Juggle):
+        for x, y, colour, seen in s.balls:
+            if seen > .02:
+                p.setOpacity(min(1.0, seen))
+                dot(p, x, y, 5 * min(1.15, seen), 5 * min(1.15, seen), colour, DARK, 1.2)
+                dot(p, x - 1.6, y - 1.7, 1.4, 1.2, "#FFFFFF")
+        p.setOpacity(1)
+    elif isinstance(s, shows.Selfie):
+        if s.phone:
+            phone(p, *s.phone)
+    elif isinstance(s, shows.Plane):
+        if s.trail and s.t < s.LAND:
+            path = QPainterPath(QPointF(*s.trail[0]))
+            for at in s.trail[1:]:
+                path.lineTo(*at)
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor(255, 255, 255, 170), 1.4, Qt.DotLine, Qt.RoundCap))
+            p.drawPath(path)
+        if s.plane and s.plane[3] > .02:
+            x, y, turn, seen = s.plane
+            p.setOpacity(seen)
+            plane(p, x, y, turn, s.dir)
+            p.setOpacity(1)
     if isinstance(s, (shows.Fish, shows.Paint)):
         for x, y, _ in s.hands:
             props.paw(p, x, y, look, tone)
@@ -361,6 +420,17 @@ def act(p, s, number, clock, look, k, frame):
         props.pixels(p, frame, lambda q: ahead(q, s, clock, look, tone, cuff))
     else:
         ahead(p, s, clock, look, tone, cuff)
+    if isinstance(s, shows.Selfie):                  # снимок и вспышка поверх всего
+        if s.card:
+            snapshot(p, s, number, clock, look, k)
+        if s.flash > 0:
+            x, y = s.x, s.ground - s.m.tall * .6
+            glow = QRadialGradient(x, y, 70)
+            for at, alpha in ((0, 240), (.45, 150), (1, 0)):
+                glow.setColorAt(at, QColor(255, 255, 255, round(alpha * s.flash)))
+            p.setPen(Qt.NoPen)
+            p.setBrush(glow)
+            p.drawEllipse(QPointF(x, y), 70, 70)
     if s.words:
         high = s.m.tall * s.zoom + (30 if s.hat > .02 else 15)
         props.bubble(p, s.words, s.x, s.y - high, frame)
