@@ -2,11 +2,13 @@
 import math
 import os
 import tempfile
+import time
 import unittest
 
 home = tempfile.mkdtemp()
 os.environ.update(HOME=home, XDG_DATA_HOME=home, APPDATA=home, QT_QPA_PLATFORM="offscreen")
 import numpy as np
+from PySide6.QtGui import QImage
 from PIL import Image
 from PySide6.QtWidgets import QApplication
 
@@ -730,3 +732,71 @@ def test_hints_wrap_instead_of_being_cut():
         lines = page.wrapped(words, metrics, room)
         assert len(lines) > 1 and all(metrics.horizontalAdvance(line) <= room for line in lines)
         assert " ".join(lines).split() == words.replace("·", " ").split()      # ни слова не потерялось
+
+
+def test_stuck_key_stops_counting_and_new_one_still_does(monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr(mouse.time, "monotonic", lambda: clock[0])
+    down = [0x5B]
+
+    class Keys(mouse.Record):
+        def keys(self):
+            return down
+    system = Keys()
+    assert system.typing() is True
+    clock[0] += mouse.STUCK + 1
+    assert system.typing() is False                  # «нажата» всё это время: залипла
+    down.append(0x41)
+    assert system.typing() is True                   # настоящая клавиша считается
+    assert not set(mouse.WIN_KEYS) & set(range(0xC3, 0xDB))      # геймпад не клавиатура
+
+
+def test_remote_never_yields_to_mouse_or_keys():
+    class Keys(mouse.Record):
+        def typing(self):
+            return True
+
+    class Tracker:
+        def find(self, picture):
+            return None
+
+        def second(self, picture, found, search):
+            return None
+
+    class Mover:
+        def __init__(self):
+            self.halted = 0
+
+        def take(self):
+            return True
+
+        def halt(self, actions=()):
+            self.halted += 1
+
+        def apply(self, actions, now):
+            pass
+
+        def target(self):
+            return 0, 0
+    for mode, state in (("media", "lost"), ("pad", "pause")):
+        engine = eng.Engine(None, Keys())
+        engine.brain = gestures.Brain({**eng.settings_of(None), "mode": mode, "eyes": False}, (0, 0, 1920, 1080))
+        engine.brain.awake, engine.brain.seen = True, time.monotonic()
+        engine.mover = Mover()
+        shots = []
+        engine.seen.connect(shots.append)
+        image = QImage(320, 180, QImage.Format_RGB888)
+        image.fill(0)
+        eng.Worker(engine).step(Tracker(), image)
+        assert shots[-1]["state"] == state, mode
+        assert shots[-1]["skin"] is None
+    assert shots[-1]["note"] == "Ты двинул мышь"
+
+
+def test_face_mesh_opens_and_draws_nothing_without_a_face():
+    from lovi.visor import facemesh
+    net = facemesh.Mesh()
+    picture = Image.new("RGB", (640, 480), (120, 100, 90))
+    assert net.follow(picture, []) is None
+    assert net.follow(picture, [person()]) is None          # сеть сама говорит, что лица тут нет
+    assert len(facemesh.EDGES) == 1322 and max(max(pair) for pair in facemesh.EDGES) == 467

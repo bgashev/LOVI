@@ -184,6 +184,7 @@ class View(QWidget):
         self.reveal, self.anim, self.demo, self.t = 0.0, None, "", 0.0
         self.problem = ""
         self.points = None          # скелет, который рисуем: догоняет свежие точки
+        self.skin, self.skin_shown = None, 0.0      # сетка лица и насколько она проявилась
         self.scaled, self.scaled_key = None, None
         self.frame, self.grab = None, None      # где лежит кадр и что сейчас тянут
         self.gauge, self.other = art.Gauge(), None
@@ -195,6 +196,11 @@ class View(QWidget):
         shot = self.engine.shot
         self.gauge.feed(shot)
         self.gauge.step()
+        mesh = shot.get("skin") if shot else None
+        if mesh is not None:
+            fresh = self.skin is None or self.skin_shown <= 0
+            self.skin = mesh.copy() if fresh else self.skin + (mesh - self.skin) * min(1.0, dt * 30)
+        self.skin_shown = min(1.0, max(0.0, self.skin_shown + dt * (4 if mesh is not None else -5)))
         second = shot.get("other") if shot else None
         self.other = (None if second is None else second.copy() if self.other is None
                       else self.other + (second - self.other) * min(1.0, dt * 30))
@@ -293,6 +299,8 @@ class View(QWidget):
 
         if self.engine.settings()["mode"] == "point":
             self.zone(p, place)
+        if self.skin is not None and self.skin_shown > 0:
+            art.face_mesh(p, self.skin, place, self.skin_shown)
         points = self.points if self.points is not None else shot["points"]
         if shot["points"] is not None:
             art.skeleton(p, points, place)
@@ -696,7 +704,7 @@ class Settings(QWidget):
                  ("ring", "Кольцо у курсора", "Показывает, как смыкаются пальцы"),
                  ("sound", "Звук щипка", "Тихий щелчок на клик"))
     RIGHT_ROWS = (("shush", "Жест «тсс»", "Палец к губам выключает и возвращает звук"),
-                  ("yield", "Уступать настоящей мыши", "Тронул мышь или клавиши: пауза"),
+                  ("yield", "Уступать настоящей мыши", "Тачпад и Указка ждут, пока ты её ведёшь"),
                   ("nap", "Засыпать без руки", "Через 2 минуты тишины"),
                   ("", "Паника", "Выключает сразу: Esc или два кулака"),
                   ("camera", "Камера", ""))

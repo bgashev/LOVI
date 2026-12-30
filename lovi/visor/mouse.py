@@ -1,11 +1,13 @@
 """Мышь и клавиатура системы для Visor: поставить курсор, нажать, прокрутить и заметить,
 что человек взялся за настоящую мышь или клавиши."""
 import ctypes
+import time
 
 from ..touchpad import inject
 
-# кнопки мыши (1–6) и служебные коды не считаем клавишами
-WIN_KEYS = tuple(code for code in range(0x08, 0xFF) if code not in (0x0A, 0x0B, 0x0F))
+# кнопки мыши (1–6), служебные коды и «кнопки» геймпада (0xC3–0xDA: их шлёт и дрожащий стик) не клавиши
+WIN_KEYS = tuple(code for code in range(0x08, 0xFF) if code not in (0x0A, 0x0B, 0x0F) and not 0xC3 <= code <= 0xDA)
+STUCK = 8.0      # клавиша, «нажатая» дольше, залипла в системе (так бывает после Win+L): не считаем
 ESC_WIN, ESC_MAC = 0x1B, 53
 
 
@@ -14,6 +16,7 @@ class Base:
 
     def __init__(self, hands):
         self.hands = hands            # touchpad.inject: кнопки и колесо
+        self.since = {}               # {код клавиши: с какого мига нажата}
 
     def where(self):
         raise NotImplementedError
@@ -28,8 +31,14 @@ class Base:
     def to(self, x, y):
         self._to(x, y)
 
+    def keys(self):
+        """Коды клавиш, которые система сейчас считает нажатыми."""
+        return ()
+
     def typing(self):
-        return False
+        now = time.monotonic()
+        self.since = {code: self.since.get(code, now) for code in self.keys()}
+        return any(now - since < STUCK for since in self.since.values())
 
     def idle(self):
         """Сколько секунд не трогали мышь и клавиши; None, если система не говорит."""
@@ -97,8 +106,8 @@ class Windows(Base):
             return None
         return ((ctypes.windll.kernel32.GetTickCount() - last.when) & 0xFFFFFFFF) / 1000
 
-    def typing(self):
-        return any(self.user.GetAsyncKeyState(code) & 0x8000 for code in WIN_KEYS if code != ESC_WIN)
+    def keys(self):
+        return [code for code in WIN_KEYS if code != ESC_WIN and self.user.GetAsyncKeyState(code) & 0x8000]
 
     def escape(self):
         return bool(self.user.GetAsyncKeyState(ESC_WIN) & 0x8000)
@@ -134,9 +143,9 @@ class Mac(Base):
         since.restype, since.argtypes = ctypes.c_double, [ctypes.c_int32, ctypes.c_uint32]
         return float(since(1, 0xFFFFFFFF))
 
-    def typing(self):
+    def keys(self):
         down = self.hands.cg.CGEventSourceKeyState
-        return any(down(1, code) for code in range(0, 127) if code != ESC_MAC)
+        return [code for code in range(0, 127) if code != ESC_MAC and down(1, code)]
 
     def escape(self):
         return bool(self.hands.cg.CGEventSourceKeyState(1, ESC_MAC))

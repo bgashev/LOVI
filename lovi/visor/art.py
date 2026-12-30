@@ -9,6 +9,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QBrush, QColor, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 
 from ..widgets import T
+from . import facemesh
 
 ICONS = Path(__file__).parent / "icons"
 # ключ, название, подсказка
@@ -185,6 +186,24 @@ def skeleton(p, points, place, scale=1.0, alpha=1.0):
         tip = i in (4, 8, 12, 16, 20)
         p.setBrush(QColor(T["ac"] if tip else "#ffffff"))
         p.drawEllipse(spot, (4.2 if tip else 3.0) * scale, (4.2 if tip else 3.0) * scale)
+    p.restore()
+
+
+def face_mesh(p, points, place, alpha=1.0):
+    """Сетка лица поверх кадра: тонкие треугольники и точки, в тех же цветах, что и скелет руки."""
+    spots = [QPointF(*place(float(x), float(y))) for x, y in points]
+    size = max(math.hypot(spots[454].x() - spots[234].x(), spots[454].y() - spots[234].y()), 1.0)     # ширина лица
+    grow = min(max(size / 300, .6), 1.6)
+    p.save()
+    p.setOpacity(alpha)
+    line = QColor(T["ac"])
+    line.setAlpha(96)
+    p.setPen(QPen(line, grow, Qt.SolidLine, Qt.RoundCap))
+    p.drawLines([spots[i] for pair in facemesh.EDGES for i in pair])
+    dot = QColor("#ffffff")
+    dot.setAlpha(170)
+    p.setPen(QPen(dot, 2.3 * grow, Qt.SolidLine, Qt.RoundCap))
+    p.drawPoints(spots)
     p.restore()
 
 

@@ -14,7 +14,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QImage
 
-from . import custom, face, gestures, magnet, mouse, owner, sound, watch, youtube
+from . import custom, face, facemesh, gestures, magnet, mouse, owner, sound, watch, youtube
 from .mover import Mover
 
 WIDE = 640                 # ширина кадра для сетей
@@ -85,11 +85,12 @@ class Worker(threading.Thread):
         self.frame = None
         self.over = False
         self.busy = False
-        self.paused_till = 0.0
+        self.paused_till, self.why = 0.0, ""
         self.fists = 0.0
         self.count = 0
         self.last = 0.0
         self.faces, self.mouth, self.looked = None, None, 0.0
+        self.mesh = None
         self.told = ("", 0.0)       # после «тсс» чёлка недолго говорит, что стало со звуком
         self.lean = None            # насколько главная рука похожа на правую
         self.mine = 0.0             # до этого мига нажатия клавиш наши собственные
@@ -106,7 +107,8 @@ class Worker(threading.Thread):
     def see(self, picture, found, now):
         """Лица кадра: пять раз в секунду, а пока Visor ждёт кивка, вдвое чаще."""
         settings = self.engine.brain.settings
-        wanted = (found is not None or self.enrolling or settings["eyes"] or settings["lock"] or settings["blur"]
+        wanted = (self.engine.watching or found is not None or self.enrolling or settings["eyes"]
+                  or settings["lock"] or settings["blur"]
                   or settings["pause"] or settings["screens"] or settings["owner"])
         if not wanted:
             self.seen_faces = []
@@ -116,6 +118,17 @@ class Worker(threading.Thread):
             self.seen_faces, self.looked = self.faces.every(picture), now
             self.mouth = face.mouth(self.seen_faces)
         return self.seen_faces
+
+    def skin(self, picture, faces):
+        """Сетка лица для картинки камеры, в долях кадра. Пока окна не видно, не считаем."""
+        if not self.engine.watching:
+            if self.mesh is not None:
+                self.mesh.points = None
+            return None
+        if self.mesh is None:
+            self.mesh = facemesh.Mesh()
+        points = self.mesh.follow(picture, faces)
+        return None if points is None else points / (picture.width, picture.height)
 
     def look(self, found):
         """(палец у губ, рука у лица)."""
@@ -333,6 +346,7 @@ class Worker(threading.Thread):
         else:
             self.fists = 0.0
         faces = self.see(picture, found, now)
+        skin = None if engine.school is not None else self.skin(picture, faces)
         stranger = self.know(picture, faces, now) is False and settings["onlyme"]
         extra = {}
         if self.enrolling:
@@ -354,12 +368,16 @@ class Worker(threading.Thread):
                               "face": self.head(), "veil": False, "note": "", **extra})
             return
         paused = False
-        if brain.awake and settings["yield"]:
+        # «Пульт» курсором не водит, значит и уступать нечего: мышь и клавиши ему не мешают
+        if brain.awake and settings["yield"] and settings["mode"] != "media":
             moved = mover.take()
-            if moved or now > self.mine and system.typing():      # свои клавиши за человека не принимаем
-                self.paused_till = now + PAUSE
+            typed = now > self.mine and system.typing()      # свои клавиши за человека не принимаем
+            if moved or typed:
+                self.paused_till, self.why = now + PAUSE, "Ты двинул мышь" if moved else "Ты нажал клавишу"
                 mover.halt(brain.let_go())
             paused = now < self.paused_till
+        else:
+            mover.take()                                     # движения за это время не копим
         click = False
         if paused:
             brain.seen = now
@@ -391,11 +409,13 @@ class Worker(threading.Thread):
             click = any(action[0] in ("down", "click") for action in actions)
         state = "pause" if paused else self.told[0] if now < self.told[1] else brain.state
         state, words = self.told_face(state, now)
+        if state == "pause":
+            words = self.why
         if stranger:
             hand = found_hand
         engine.seen.emit({"image": image, "points": None if hand is None else hand[0], "state": state,
                           "world": None if hand is None else hand[1],
-                          "face": self.head(), "veil": self.watch.veil, "note": words, **extra,
+                          "face": self.head(), "skin": skin, "veil": self.watch.veil, "note": words, **extra,
                           "pose": brain.pose, "progress": brain.progress, "awake": brain.awake,
                           "click": click, "since": brain.since, "long": brain.long, "other": other,
                           "right": None if self.lean is None else self.lean > .5})

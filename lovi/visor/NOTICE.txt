@@ -9,3 +9,6 @@ Apache License 2.0, https://www.apache.org/licenses/LICENSE-2.0
 
 face.onnx: YuNet face detector by Shiqi Yu (OpenCV Zoo, face_detection_yunet_2023mar).
 MIT License, Copyright (c) 2020 Shiqi Yu.
+
+facemesh.onnx, edges in facemesh.py: MediaPipe Face Mesh (face_landmark) by Google, converted to ONNX.
+Apache License 2.0, https://www.apache.org/licenses/LICENSE-2.0
