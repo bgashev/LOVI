@@ -174,36 +174,55 @@ def item(p, what, x, y, turn):
     p.restore()
 
 
-def ladder(p, s):
-    bottom, top, size, more = s.ladder
-    dx, dy = top[0] - bottom[0], top[1] - bottom[1]
-    flat = abs(dx) > abs(dy)
-    wide, total = 7 if flat else s.wide, math.hypot(dx, dy) * size + more
-    at = lambda far, side, w=wide: s.on((bottom, top), far, side, w)
-    far = 6.0
-    while far < total - 3:
-        road(p, [at(far, -1), at(far, 1)], 3.2, DARK)
-        road(p, [at(far, -1), at(far, 1)], 2, "#C98A4B")
-        far += shows.RUNG
-    for side in (-1, 1):
-        road(p, [at(0, side), at(total, side)], 4.6, DARK)
-        road(p, [at(0, side), at(total, side)], 3, "#B4763C")
-        road(p, [at(0, side, wide - .6), at(total, side, wide - .6)], .9, "#E0A866")
+# --- жонглирование, селфи, самолётик -----------------------------------------
+def phone(p, x, y, turn):
+    p.save()
+    p.translate(x, y)
+    p.rotate(math.degrees(turn))
+    box(p, -5.5, -9, 11, 18, 2.6, "#232838", DARK, 1.4)
+    dot(p, 0, -5, 2, 2, "#5CC4DB")
+    dot(p, -.6, -5.6, .6, .6, "#FFFFFF")
+    p.restore()
+
+
+def snapshot(p, s, number, clock, look, k):
+    """Выпавший снимок: на нём сам герой, чуть набекрень и слишком близко."""
+    x, y, turn, seen = s.card
+    if seen <= .02:
+        return
+    p.save()
+    p.translate(x, y)
+    p.rotate(math.degrees(turn))
+    p.setOpacity(seen)
+    box(p, -19, -23, 38, 46, 2.5, "#FFFFFF", DARK, 1.3)
+    box(p, -16, -20, 32, 31, 1.5, "#9ED6F5")
+    pose = s.m.pose()
+    pose.st, pose.bare, pose.sq, pose.look = "idle", (), 1.0, False
+    size = 40 / max(30, s.m.tall)
+    p.save()
+    p.setClipRect(QRectF(-16, -20, 32, 31), Qt.IntersectClip)
+    p.translate(2, 24)
+    p.rotate(-12)
+    p.scale(size, size)
+    looks.draw(p, number, pose, .3, look, k * size)
+    p.restore()
+    p.setRenderHints(looks.SMOOTH)
+    for i, colour in enumerate(("#FF5C39", "#FFC53D", "#5CC4DB")):
+        dot(p, -6 + i * 6, 17, 1.8, 1.8, colour)
+    p.restore()
+
+
+def plane(p, x, y, turn, way):
+    p.save()
+    p.translate(x, y)
+    p.rotate(math.degrees(turn))
+    p.scale(way or 1, 1)
+    shape(p, [(12, 0), (-9, -7), (-4, 0), (-9, 5)], "#FFFFFF", "#4169A8", 1.2)
+    road(p, [(-4, 0), (12, 0)], .9, "#4169A8")
+    p.restore()
 
 
 # --- лапы --------------------------------------------------------------------
-def limb(p, a, b, bend, wide, ink):
-    path = QPainterPath(QPointF(*a))
-    path.quadTo((a[0] + b[0]) / 2 + bend[0], (a[1] + b[1]) / 2 + bend[1], *b)
-    props.stroke(p, path, wide, ink, 2.6)
-
-
-def reach(p, s, tone):
-    """Лапы от плеч туда, где перекладина, удочка или рожица."""
-    for x, y, side in s.hands:
-        limb(p, s.shoulder(side), (x, y), (side * 7, 5), 5.4, tone)
-
-
 def sleeve(one, usual):
     """Цвет рукава, если рука у героя нарисована линией; иначе цвет лап."""
     for part in (one.data or {}).get("parts", ()):
@@ -212,24 +231,11 @@ def sleeve(one, usual):
     return usual
 
 
-def legs(p, s, data):
-    """Ноги на перекладинах: только у тех, у кого ноги описаны отдельно."""
-    one = data.get("legs")
-    for x, y, side in s.feet if one else ():
-        c, n = math.cos(s.turn), math.sin(s.turn)
-        hx, hy = side * one["x"], -one["h"] - 4
-        limb(p, (s.x + hx * c - hy * n, s.y + hx * n + hy * c), (x, y), (side * 6, 0), min(6.5, one["wide"]), one["ink"][:7])
-        if one["foot"]:
-            dot(p, x + side, y, one["size"] * 1.25, one["size"] * .85, one["foot"][:7], DARK, 1)
-
-
 def hero(p, s, number, clock, look, k):
     """Сам герой: в номере он бывает крупнее, вверх ногами и наполовину в дыре."""
     m = s.m
     pose = m.pose()
     pose.bare = s.bare or props.busy(s)
-    data = body.HEROES[number].data or {}
-    pose.nolegs = s.nolegs and bool(data.get("legs"))
     p.save()
     if s.clip:
         top, low = s.clip
@@ -248,7 +254,7 @@ def hero(p, s, number, clock, look, k):
 
 
 # --- номер целиком -----------------------------------------------------------
-def behind(p, s, clock, look, cuff, data):
+def behind(p, s, clock, look):
     if isinstance(s, shows.Portal):
         portal(p, s.one, s.ground, s.open[0], "#FF9A3C", "#FFE2B0", clock)
         portal(p, s.two, s.high, s.open[1], "#4FC8FF", "#D6F4FF", clock)
@@ -282,12 +288,6 @@ def behind(p, s, clock, look, cuff, data):
         dot(p, fx, .8, 3.4, 1.4, "#0D2A66")
         shape(p, [(fx - way * 3, .8), (fx - way * 6, -.8), (fx - way * 6, 2.4)], "#0D2A66", None)
         p.restore()
-    elif isinstance(s, shows.Ladder) and s.ladder:
-        ladder(p, s)
-        legs(p, s, data)
-        (bx, by), (tx, ty) = s.ladder[:2]
-        if abs(tx - bx) > abs(ty - by):              # лестница над головой: руки за головой
-            reach(p, s, cuff)
 
 
 def ahead(p, s, clock, look, tone, cuff):
@@ -371,11 +371,30 @@ def ahead(p, s, clock, look, tone, cuff):
                 for i in range(3):
                     road(p, [(x - 5 + i * 5 + math.sin(k * 1.8 + clock * 5) * 1.4, y - 12 - k * 3) for k in range(5)], .9, "#A8E063")
             p.setOpacity(1)
-    elif isinstance(s, shows.Ladder) and s.ladder:
-        (bx, by), (tx, ty) = s.ladder[:2]
-        if abs(tx - bx) <= abs(ty - by):
-            reach(p, s, cuff)
-    if isinstance(s, (shows.Fish, shows.Paint)) or isinstance(s, shows.Ladder) and s.ladder:
+    elif isinstance(s, shows.Juggle):
+        for x, y, colour, seen in s.balls:
+            if seen > .02:
+                p.setOpacity(min(1.0, seen))
+                dot(p, x, y, 5 * min(1.15, seen), 5 * min(1.15, seen), colour, DARK, 1.2)
+                dot(p, x - 1.6, y - 1.7, 1.4, 1.2, "#FFFFFF")
+        p.setOpacity(1)
+    elif isinstance(s, shows.Selfie):
+        if s.phone:
+            phone(p, *s.phone)
+    elif isinstance(s, shows.Plane):
+        if s.trail and s.t < s.LAND:
+            path = QPainterPath(QPointF(*s.trail[0]))
+            for at in s.trail[1:]:
+                path.lineTo(*at)
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor(255, 255, 255, 170), 1.4, Qt.DotLine, Qt.RoundCap))
+            p.drawPath(path)
+        if s.plane and s.plane[3] > .02:
+            x, y, turn, seen = s.plane
+            p.setOpacity(seen)
+            plane(p, x, y, turn, s.dir)
+            p.setOpacity(1)
+    if isinstance(s, (shows.Fish, shows.Paint)):
         for x, y, _ in s.hands:
             props.paw(p, x, y, look, tone)
     for x, y in s.paws:
@@ -385,11 +404,11 @@ def ahead(p, s, clock, look, tone, cuff):
 def act(p, s, number, clock, look, k, frame):
     """Весь номер: что позади, герой, что впереди, и реплика."""
     one = body.HEROES[number]
-    tone, data = props.fur(one), one.data or {}
+    tone = props.fur(one)
     cuff = sleeve(one, tone)
 
     def under(q):
-        behind(q, s, clock, look, cuff, data)
+        behind(q, s, clock, look)
         props.arms(q, s, cuff)
 
     if look == "pixel":
@@ -401,6 +420,17 @@ def act(p, s, number, clock, look, k, frame):
         props.pixels(p, frame, lambda q: ahead(q, s, clock, look, tone, cuff))
     else:
         ahead(p, s, clock, look, tone, cuff)
+    if isinstance(s, shows.Selfie):                  # снимок и вспышка поверх всего
+        if s.card:
+            snapshot(p, s, number, clock, look, k)
+        if s.flash > 0:
+            x, y = s.x, s.ground - s.m.tall * .6
+            glow = QRadialGradient(x, y, 70)
+            for at, alpha in ((0, 240), (.45, 150), (1, 0)):
+                glow.setColorAt(at, QColor(255, 255, 255, round(alpha * s.flash)))
+            p.setPen(Qt.NoPen)
+            p.setBrush(glow)
+            p.drawEllipse(QPointF(x, y), 70, 70)
     if s.words:
         high = s.m.tall * s.zoom + (30 if s.hat > .02 else 15)
         props.bubble(p, s.words, s.x, s.y - high, frame)

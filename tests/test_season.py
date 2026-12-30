@@ -92,5 +92,41 @@ class Snowman(unittest.TestCase):
         self.assertIsNone(snow.push_out(field, 32, 400, 480, 12))
 
 
+class Balls(unittest.TestCase):
+    def drift(self):
+        from PySide6.QtWidgets import QApplication, QWidget
+
+        class Dock(QWidget):
+            radius = 32
+
+        self.app = QApplication.instance() or QApplication([])
+        self.win = QWidget()
+        self.win.resize(900, 420)
+        dock = Dock(self.win)
+        dock.setGeometry(70, 260, 760, 120)
+        with mock.patch.dict(os.environ, {"LOVI_SEASON": "1"}), mock.patch.object(snowman, "load", return_value=[]):
+            drift = snow.Drift(self.win, dock, self.win)
+            self.win.show()
+            drift.place()
+        return drift
+
+    def test_two_stacks_and_the_spare_ball_pops(self):
+        with mock.patch.dict(os.environ, {"LOVI_SEASON": "1"}):
+            drift = self.drift()
+            drift.rest(200, 14, 0)
+            drift.rest(360, 14, 0)
+            for x in (200, 360):                                  # по шару на каждый: 2 и 2, без телепорта
+                target = drift.stack_target(QPointF(x, snow.HEAD - 34), 12)
+                drift.put_on(target[1], 12, 0)
+            self.assertEqual([len(t["balls"]) for t in drift.towers], [2, 2])
+            self.assertEqual([round(t["at"] * drift.wide()) for t in drift.towers], [200, 360])
+            drift.towers.clear()
+            drift.rest(150, 14, 0)
+            self.assertIsNone(drift.stack_spot(QPointF(150, snow.HEAD - 80), 12))   # издалека не магнитится
+            for x in (300, 450, 600):
+                drift.rest(x, 12, 0)
+            self.assertEqual((len(drift.resting), len(drift.popping)), (snow.LYING, 1))
+
+
 if __name__ == "__main__":
     unittest.main()

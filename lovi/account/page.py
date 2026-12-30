@@ -61,13 +61,13 @@ class IdCard(QWidget):
     clicked = Signal()
     dropped = Signal()          # убрать фото
     named = Signal(str)
-    HIGH, SPOT = 176, QRectF(38, 40, 96, 96)
+    HIGH, SPOT = 116, QRectF(24, 24, 68, 68)
 
     def __init__(self):
         super().__init__()
         self.name, self.email, self.pix = "", "", None
         self.old, self.mix = None, 1.0            # прежнее фото и ход смены
-        self.lit, self.light, self.aim = 0.0, QPointF(68, 68), None
+        self.lit, self.light, self.aim = 0.0, self.SPOT.center(), None
         self.fade = QVariantAnimation(self)
         self.fade.setDuration(620)
         self.fade.setEasingCurve(QEasingCurve.OutCubic)
@@ -128,13 +128,13 @@ class IdCard(QWidget):
 
     # --- имя ---
     def name_box(self):
-        return QRectF(164, 58, self.width() - 164 - 176, 34)
+        return QRectF(112, 32, self.width() - 112 - 168, 30)
 
     def rename(self):
         box = self.name_box().toRect()
         self.edit.setStyleSheet(f"QLineEdit {{ background: transparent; color: {T['fg']}; border: none; "
                                 f"border-bottom: 2px solid {T['ac']}; border-radius: 0; padding: 0; "
-                                f"font-family: '{typeface.DISPLAY}'; font-size: 22px; font-weight: 800; }}")
+                                f"font-family: '{typeface.DISPLAY}'; font-size: 19px; font-weight: 800; }}")
         self.edit.setText(self.name)
         self.edit.setGeometry(box)
         self.edit.show()
@@ -157,7 +157,7 @@ class IdCard(QWidget):
 
     # --- мышь и свет ---
     def place(self):
-        y, right = (self.HIGH - 40) // 2, self.width() - 28 - 40
+        y, right = (self.HIGH - 40) // 2, self.width() - 20 - 40
         self.bin.move(right, y)                  # без фото корзины нет: камера встаёт на её место
         right -= 48 if self.pix is not None else 0
         self.photo.move(right, y)
@@ -218,23 +218,23 @@ class IdCard(QWidget):
         p.setPen(Qt.NoPen)
         # «Аврора»: ровная карточка, по углам медленно плывёт цветное сияние, вокруг фото крутится кольцо (30 дек 2026)
         p.setBrush(QColor(T["card"]))
-        p.drawRoundedRect(card, 30, 30)
+        p.drawRoundedRect(card, 24, 24)
         now = 0.0 if reduced_motion() else time.monotonic()
         drift = math.sin(now * .35)
         for centre, colour in ((QPointF(70 + 70 * drift, 6 + 30 * drift), QColor(143, 145, 255)),
                                (QPointF(card.right() - 80 - 70 * drift, card.bottom() + 16 - 30 * drift), QColor(255, 122, 168))):
-            glow = QRadialGradient(centre, 260)
+            glow = QRadialGradient(centre, 210)
             for at, alpha in ((0, 100), (.5, 40), (1, 0)):
                 colour.setAlpha(alpha)
                 glow.setColorAt(at, colour)
             p.setBrush(glow)
-            p.drawRoundedRect(card, 30, 30)
+            p.drawRoundedRect(card, 24, 24)
         ring = QConicalGradient(self.SPOT.center(), -(now % 6) * 60)
         for at, colour in ((0, "#8F91FF"), (.33, "#FF7AA8"), (.66, "#FFC06A"), (1, "#8F91FF")):
             ring.setColorAt(at, QColor(colour))
         p.setBrush(Qt.NoBrush)
         p.setPen(QPen(ring, 3))
-        p.drawEllipse(self.SPOT.adjusted(-7, -7, 7, 7))
+        p.drawEllipse(self.SPOT.adjusted(-6, -6, 6, 6))
         p.setPen(Qt.NoPen)
         spot = self.SPOT
         if self.mix < 1.0:   # прежнее гаснет, новое вырастает из чуть меньшего и проявляется
@@ -265,21 +265,21 @@ class IdCard(QWidget):
             p.setBrush(shade)
             p.drawEllipse(spot)
             p.setOpacity(self.lit)
-            lens.draw(p, "camera", spot.center(), 24, QColor("#FFFFFF"))
+            lens.draw(p, "camera", spot.center(), 20, QColor("#FFFFFF"))
             p.setOpacity(1.0)
         if self.turn.state() == QVariantAnimation.Running:
             p.setBrush(Qt.NoBrush)
             p.setPen(QPen(QColor(T["fg"]), 2.4, Qt.SolidLine, Qt.RoundCap))
-            p.drawArc(spot.adjusted(-13, -13, 13, 13), -int(self.turn.currentValue() * 16), 100 * 16)
+            p.drawArc(spot.adjusted(-11, -11, 11, 11), -int(self.turn.currentValue() * 16), 100 * 16)
         box = self.name_box()
         if self.edit.isHidden():
             p.setPen(QColor(T["fg"]))
-            p.setFont(typeface.display(22, QFont.Black))
+            p.setFont(typeface.display(19, QFont.Black))
             p.drawText(box, Qt.AlignVCenter | Qt.AlignLeft,
                        p.fontMetrics().elidedText(self.name or "Без имени", Qt.ElideRight, int(box.width())))
         p.setFont(typeface.display(13, QFont.Bold))
         p.setPen(QColor(T["mu"]))
-        p.drawText(QRectF(box.left(), box.bottom() + 2, box.width(), 22), Qt.AlignVCenter | Qt.AlignLeft,
+        p.drawText(QRectF(box.left(), box.bottom(), box.width(), 22), Qt.AlignVCenter | Qt.AlignLeft,
                    p.fontMetrics().elidedText(self.email, Qt.ElideRight, int(box.width())))
 
 

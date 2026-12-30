@@ -360,10 +360,9 @@ class _Tile(QAbstractButton):
             p.drawRoundedRect(box.adjusted(-5, -5, 5, 5), 19, 19)
         shape = QPainterPath()
         shape.addRoundedRect(box, 14, 14)
-        p.save()
-        p.setClipPath(shape)
+        # без обрезки по контуру: она не сглаживается, и светлая половина торчала засечкой за рамку
         back, group = self.LOOK.get(self.key, self.LOOK["light"])
-        p.fillRect(box, QColor(back))
+        p.fillPath(shape, QColor(back))
         if self.key not in self.LOOK:   # «Авто»: косой срез на тёмную половину
             night = QPainterPath()
             night.moveTo(box.left() + box.width() * .6, box.top())
@@ -371,7 +370,7 @@ class _Tile(QAbstractButton):
             night.lineTo(box.right(), box.bottom())
             night.lineTo(box.left() + box.width() * .4, box.bottom())
             night.closeSubpath()
-            p.fillPath(night, QColor(self.LOOK["dark"][0]))
+            p.fillPath(shape.intersected(night), QColor(self.LOOK["dark"][0]))
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(group))
         p.drawRoundedRect(QRectF(box.x() + 8, box.y() + 8, side, box.height() - 16), 7, 7)
@@ -384,7 +383,6 @@ class _Tile(QAbstractButton):
             p.drawRoundedRect(QRectF(start, box.bottom() - 24, 28, 14), 7, 7)
         else:
             p.drawEllipse(QRectF(box.right() - 24, box.bottom() - 24, 14, 14))
-        p.restore()
         p.setBrush(Qt.NoBrush)
         if self.isChecked():
             p.setPen(voiceparts.pick())

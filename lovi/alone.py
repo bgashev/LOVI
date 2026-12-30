@@ -3,7 +3,7 @@
 Сам процесс без окна живёт в background.py, здесь только то, что видит человек: капсула справа в шапке Dock,
 виджетов, персонажа и HotKey, а по нажатию карточка «включи тумблер → выйди из LOVI → всё на месте»."""
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QFontMetricsF, QPen, QTransform
+from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPen, QPixmap, QTransform
 from PySide6.QtWidgets import QAbstractButton, QWidget
 
 from . import background, menusigns, voiceparts
@@ -210,14 +210,16 @@ class Card(QWidget):
     def appear(self):
         fresh = not self.isVisible()
         self.setGeometry(self.chip.page.rect())
+        move = fresh and not reduced_motion()
         if fresh:
             self.knob = 1.0 if kept(self.chip.part, self.chip.host) else 0.0
+            self.t = 0.0 if move else 1.0          # до show: иначе первый кадр целиком, потом пропал и проявился
         self.show()
         self.raise_()
         self.setFocus()
         self.timer.start()
-        if fresh and not reduced_motion():
-            animate(self, 0.0, 1.0, 240, self.rise)
+        if move:
+            animate(self, 0.0, 1.0, 260, self.rise)
 
     def rise(self, value):
         self.t = float(value)
@@ -280,15 +282,29 @@ class Card(QWidget):
 
     def paintEvent(self, _):
         p = painter(self)
+        shade = QColor(T["bg"])
+        shade.setAlphaF(.82 * self.t)
+        p.fillRect(self.rect(), shade)
+        if self.t >= 1.0:
+            return self.content(p)
+        # пока выезжает — сначала рисуем целиком в картинку: кнопки внутри не проявляются вразнобой
+        ratio = self.devicePixelRatioF()
+        picture = QPixmap(self.size() * ratio)
+        picture.setDevicePixelRatio(ratio)
+        picture.fill(Qt.transparent)
+        inner = QPainter(picture)
+        inner.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing | QPainter.SmoothPixmapTransform)
+        self.content(inner)
+        inner.end()
+        p.setOpacity(self.t)
+        p.drawPixmap(QPointF(0, (1 - self.t) * 12), picture)
+
+    def content(self, p):
         part, host = self.chip.part, self.chip.host
         on = kept(part, host)
         alive = working(part, host)
         name, stays, goes, lack = PARTS[part]
-        shade = QColor(T["bg"])
-        shade.setAlphaF(.82 * self.t)
-        p.fillRect(self.rect(), shade)
-        p.setOpacity(self.t)
-        card = self.box().translated(0, (1 - self.t) * 18)
+        card = self.box()
         plate(p, card, T["bg"], 24)
         p.setPen(QPen(QColor(T["line"]), 1.2))
         p.setBrush(Qt.NoBrush)
@@ -327,7 +343,7 @@ class Card(QWidget):
                  ("desk", stays if on and alive else goes, "" if on and alive else "no"))
         for n, (sign, words, how) in enumerate(steps):
             box = QRectF(x + n * (cell + 16), top, cell, 112)
-            p.setOpacity(self.t * (.42 if how == "no" else 1))
+            p.setOpacity(.42 if how == "no" else 1)
             if how == "now":
                 wash = QColor(T["ac"])
                 wash.setAlphaF(.08)
@@ -347,7 +363,7 @@ class Card(QWidget):
             for row, one in enumerate(words.split("\n")):
                 text(p, QRectF(box.left() + 3, disc.bottom() + 9 + row * 16, box.width() - 6, 16), one, 12 if not row else 11,
                      T["fg"] if not row else T["ac"], 700 if not row else 600)
-            p.setOpacity(self.t)
+            p.setOpacity(1)
             if n:
                 icon(p, "next", QRectF(box.left() - 14, box.center().y() - 6, 12, 12), T["mu"], 2.4)
             if n < 2:
@@ -355,7 +371,7 @@ class Card(QWidget):
 
         able = bool(background.picked(host.settings))
         boot = QRectF(x, top + 122, w, 58)
-        p.setOpacity(self.t * (1 if able else .45))
+        p.setOpacity(1 if able else .45)
         plate(p, boot, T["card"], 18)
         icon(p, "pc", QRectF(boot.left() + 16, boot.center().y() - 10, 20, 20), T["fg"])
         text(p, QRectF(boot.left() + 50, boot.top() + 11, w - 130, 18), "Включать вместе с компьютером", 13, T["fg"], 700, align=Qt.AlignLeft | Qt.AlignVCenter)
