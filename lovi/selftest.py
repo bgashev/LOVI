@@ -515,9 +515,9 @@ def run_selftest(report_path) -> int:
         from .visor import art, tracker
         if tracker.Tracker().find(Image.new("RGB", (640, 480))) is not None:
             raise RuntimeError("на пустом кадре нашлась рука")
-        for key, *_ in art.GESTURES:
-            if art.hand_pixmap(key).isNull():
-                raise RuntimeError(f"нет рисунка руки: {key}")
+        for key, *_ in art.GESTURES:       # без окна QPixmap не открыть: проверяем сам файл
+            with Image.open(art.ICONS / f"{key}.png") as picture:
+                picture.verify()
         return "сети и руки на месте"
 
     check("visor", visor)
