@@ -25,15 +25,11 @@ RING = 200                  # диаметр круга с камерой
 TICKS = 48
 COLUMN = 320
 CAMERA_REST = 20.0          # секунд без лица — камеру гасим
-WORDS = {"left": ("Поверни голову влево", "Плавно, не спеша"),
-         "right": ("Поверни голову вправо", "Плавно, не спеша"),
-         "blink": ("Закрой глаза на секунду", "Потом открой"),
-         "mouth": ("Открой рот", "Как будто говоришь «а»")}
-HINTS = {"lost": "Покажи лицо камере", "far": "Сядь поближе", "straight": "Смотри прямо", "open": "Открывай"}
+WORDS = {"blink": ("Моргни разок", "Обычное моргание, без заданий")}
+HINTS = {"lost": "Покажи лицо камере", "far": "Сядь поближе", "straight": "Смотри прямо"}
 REASONS = {"stranger": "Не узнаю лицо", "nobody": "Не вижу лица", "lost": "Лицо пропало из кадра",
-           "jump": "Картинка перескочила", "wrong": "Движение не то, что просил", "slow": "Не успел",
-           "flat": "Похоже на фото, а не на живое лицо"}
-COUNTED = ("stranger", "wrong", "flat", "jump")     # это похоже на подмену: считаем попытки
+           "jump": "Картинка перескочила", "slow": "Не увидел моргания", "flat": "Похоже на фото, а не на живое лицо"}
+COUNTED = ("stranger", "flat", "jump")     # это похоже на подмену: считаем попытки
 
 
 class LockScreen(QWidget):
@@ -49,7 +45,7 @@ class LockScreen(QWidget):
         self.setAccessibleName("LOVI заблокирована")
         self.alpha, self.fade = 0.0, None
         self.leaving = False
-        self.stage, self.action, self.hint, self.step = "off", "", "", 0      # что говорит Face ID
+        self.stage, self.action, self.hint = "off", "", ""      # что говорит Face ID
         self.reason = ""
         self.ring_done, self.ticked, self.born = 0.0, time.monotonic(), time.monotonic()
         self.crop = None
@@ -113,7 +109,7 @@ class LockScreen(QWidget):
         if not core.face_allowed():
             return
         known, views = core.face()
-        self.stage, self.action, self.hint, self.reason, self.step = "find", "", "", "", 0
+        self.stage, self.action, self.hint, self.reason = "find", "", "", ""
         self.ring_done, self.seen_at, self.crop = 0.0, time.monotonic(), None
         self.again.hide()
         self.eye.verify(known, views)
@@ -130,7 +126,7 @@ class LockScreen(QWidget):
         now = time.monotonic()
         dt, self.ticked = min(now - self.ticked, .1), now
         ease = 1 - math.exp(-dt * 10)
-        goal = {"done": 1.0, "back": .92, "act": .15 + .25 * self.step, "ready": .15 + .25 * self.step}.get(self.stage, 0.0)
+        goal = {"done": 1.0, "act": .6}.get(self.stage, 0.0)
         self.ring_done += (goal - self.ring_done) * ease
         if self.with_face and not self.leaving:
             if not self.watching():
@@ -159,9 +155,8 @@ class LockScreen(QWidget):
         got = shot.get("check")
         if got is None or self.leaving or not self.eye.on:      # кадр из очереди после выключения
             return
-        begun = self.stage in ("ready", "act", "back")            # лицо уже узнал, шли действия
+        begun = self.stage == "act"            # лицо уже узнал, ждал моргания
         self.stage, self.action, self.hint = got["stage"], got["action"], got["hint"]
-        self.step = got["step"]
         image, box = shot.get("image"), got["box"]
         if box is not None and image is not None:
             self.seen_at = time.monotonic()
@@ -196,13 +191,9 @@ class LockScreen(QWidget):
             return "Face ID отдыхает", "Камера выключена"
         if self.stage == "find":
             return "Смотрю на тебя", HINTS.get(self.hint, "Лицо в круге")
-        if self.stage == "ready":
-            return "Смотри прямо", "Сейчас скажу, что сделать"
         if self.stage == "act":
             title, note = WORDS[self.action]
-            return title, HINTS.get(self.hint, note) if self.hint in ("lost", "open") else note
-        if self.stage == "back":
-            return "Вернись прямо", "Почти готово"
+            return title, HINTS["lost"] if self.hint == "lost" else note
         if self.stage == "done":
             return "Это ты", "Открываю"
         note = "Введи PIN-код" if not core.face_allowed() else "Попробуй ещё раз или введи PIN"
@@ -422,8 +413,6 @@ class LockScreen(QWidget):
         if self.stage == "done":
             p.setPen(QPen(QColor(T["ok"]), 9, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
             p.drawPolyline([centre + QPointF(-28, 2), centre + QPointF(-8, 22), centre + QPointF(30, -18)])
-        if self.stage == "act" and self.action in ("left", "right"):
-            self.arrow(p, centre, radius, 1 if self.action == "right" else -1)
 
     def ring(self, p, centre, radius):
         idle = QColor(T["mu"])
@@ -445,12 +434,6 @@ class LockScreen(QWidget):
             x, y = math.cos(angle), math.sin(angle)
             p.drawLine(QPointF(centre.x() + x * (radius + 9), centre.y() + y * (radius + 9)),
                        QPointF(centre.x() + x * (radius + 9 + length), centre.y() + y * (radius + 9 + length)))
-
-    def arrow(self, p, centre, radius, side):
-        push = 0.0 if reduced_motion() else 5 * math.sin(time.monotonic() * 6)
-        tip = centre + QPointF(side * (radius + 44 + push), 0)
-        p.setPen(QPen(QColor(T["ac"]), 4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-        p.drawPolyline([tip + QPointF(-side * 9, -11), tip, tip + QPointF(-side * 9, 11)])
 
 
 class Reset(QWidget):

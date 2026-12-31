@@ -69,6 +69,22 @@ def pose(world):
     return "other"
 
 
+POINTED, SIGN_WITHIN, SIGN_AFTER = .85, .035, .3     # нарочный жест у лица: прямые пальцы, рука замерла
+
+
+def shown(world):
+    """Жест, который ни с чесанием, ни с поправлением очков не спутать: пальцы прямые как стрела."""
+    shape = pose(world)
+    fingers = {"point": (0,), "snipe": (0,), "two": (0, 1), "open": (0, 1, 2, 3)}.get(shape)
+    if not fingers:
+        return ""
+    for i in fingers:
+        mcp, pip, tip = FINGERS[i]
+        if bend(world[mcp], world[pip], world[tip]) < POINTED:
+            return ""
+    return shape
+
+
 class Euro:
     """Фильтр One Euro: гасит дрожь на медленных движениях и не отстаёт на быстрых."""
 
@@ -261,6 +277,7 @@ class Brain:
         self.recent, self.scrolled = [], -1e9      # путь ладони за миг и когда в последний раз листали
         self.shapes = []            # «Пульт»: годилась ли поза для взмаха в последние мгновения
         self.faced_till = 0.0       # до этого мига рука считается у лица, даже если на кадр отошла
+        self.sure, self.sign = False, None      # у лица показали жест нарочно; (когда замерли, где)
         self.made, self.fired = "", ""           # свой жест: какой держат и какой уже сработал
         self.euro.reset()
 
@@ -301,6 +318,7 @@ class Brain:
         self.since, self.progress, self.made, self.fired, self.pose = 0.0, 0.0, "", "", "none"
         self.zoom, self.other_since = None, 0.0
         self.recent, self.shapes, self.faced_till = [], [], 0.0
+        self.sure, self.sign = False, None
         self.euro.reset()
         remote = self.remote
         remote.knob, remote.frames, remote.what, remote.done = None, 0, "", False
@@ -324,6 +342,29 @@ class Brain:
         self.long = long
         self.progress = min((now - self.since) / long, 1.0)
         return self.progress >= 1.0
+
+    def _on_purpose(self, points, world, face, liked, near, now, aspect):
+        """Рука у лица, но это нарочный жест: ясная поза кистью вверх, пальцы не на лице, и рука на миг замерла.
+        Раз поверили — верим, пока пальцы держат жест (можно вести, щипать, листать)."""
+        from . import custom
+        kept = self.settings.get("custom") or []
+        mine = bool(kept) and min(near) > PINCH_ON and custom.closest(world, kept) is not None
+        level = liked or upright(points, aspect)
+        if self.sure:
+            self.sure = bool(level and (self.held or self.right or mine or liked or min(near) < NEAR
+                                        or pose(world) in ("point", "snipe", "two", "open")
+                                        or bend(world[5], world[6], world[8]) > .75))      # согнутый палец — это уже чешут
+            if self.sure:
+                return True
+            self.sign = None
+        if face is True or not level or not (mine or liked or shown(world)):
+            self.sign = None
+            return False
+        spot = points[5].astype(np.float64)
+        if self.sign is None or span(spot, self.sign[1]) > SIGN_WITHIN:
+            self.sign = (now, spot)
+        self.sure = now - self.sign[0] >= SIGN_AFTER
+        return self.sure
 
     def _custom(self, world, near, now):
         """Свой жест: держать полсекунды; пока рука не сменит позу, второй раз не срабатывает."""
@@ -386,6 +427,8 @@ class Brain:
                 self.made = self.fired = ""
             self.pose, self.pinch_frames = "none", [0, 0]
             self.since, self.progress = 0.0, 0.0
+            if now - self.seen > LOST:
+                self.sure, self.sign = False, None
             out = []
             if now - self.seen > LOST:
                 out = self.let_go()
@@ -409,13 +452,18 @@ class Brain:
         going = (self.awake and self.state in DRIVING and now - self.stirred < SETTLED
                  and (shape in ("point", "snipe", "two") or self.held or shape == "other" and straight(world, FINGERS[0])))
         # случайные движения: рука у лица, лежит боком или вниз — это не команда
-        near_face = face or now < self.faced_till
-        if self.awake and not near_face and not lips:            # жест двумя руками: кисти могут лежать боком
+        near_face = bool(face) or now < self.faced_till
+        if near_face and self._on_purpose(points, world, face, liked, near, now, aspect):
+            near_face = False
+            self.faced_till = 0.0
+        elif not near_face:
+            self.sure, self.sign = False, None
+        if self.awake and not lips:            # жест двумя руками: сложен точно, поэтому годится и у лица
             both = self._two(points, world, other, now, aspect)
             if both is not None:
                 return both
         if not going and not (lips and self.awake) and (near_face or not self.held and not liked and not upright(points, aspect)):
-            if face and self.awake:
+            if face and near_face and self.awake:
                 self.faced_till = now + .5
             self.since, self.progress, self.pinch_frames = 0.0, 0.0, [0, 0]
             self.last, self.base, self.right = None, None, False

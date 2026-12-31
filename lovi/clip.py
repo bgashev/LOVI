@@ -274,7 +274,7 @@ class Tray(QObject):
         self.menu.setStyleSheet("QMenu::item { padding: 8px 24px 8px 12px; } QMenu::icon { padding-left: 12px; }")
         for action, name, on in ((self.stop_action, "lens:close", False), (self.open_action, "lens:window", False),
                                  (self.record_action, "lens:stop" if self.recording() else "lens:screen", self.recording()),
-                                 (self.qr_action, "qr", False), (self.lock_action, "pref:lock", False), (self.link_action, "lens:link", self.linking),
+                                 (self.qr_action, "qr", False), (self.lock_action, "part:lock", False), (self.link_action, "lens:link", self.linking),
                                  (self.shot_action, "lens:camera", self.catching), (self.quit_action, "exit", False)):
             action.setIcon(sign(name, ratio, T["ac"] if on else None))
 

@@ -73,6 +73,64 @@ def best(width, height, fps):
     return -min(fps, 30), abs(width * height - 1280 * 720), -fps
 
 
+class FaceLoop(threading.Thread):
+    """Сетка лица в своём потоке: берёт самый свежий кадр камеры и не ждёт, пока разберут руки и лица,
+    поэтому не отстаёт от головы. Лица от поиска нужны только чтобы зацепиться."""
+    PACE = 1 / 45       # чаще не нужно: камера столько и не даёт
+
+    def __init__(self, faces):
+        super().__init__(daemon=True, name="visor-face")
+        self.faces = faces                       # () → что сейчас нашёл поиск лиц
+        self.ready, self.lock = threading.Event(), threading.Lock()
+        self.frame, self.mesh = None, None
+        self.out = None                          # (точки в долях кадра, они же с глубиной) или None
+        self.over = False
+
+    def give(self, image):
+        """QImage из камеры или уже готовый кадр PIL; берётся только последний."""
+        with self.lock:
+            self.frame = image
+        self.ready.set()
+
+    def drop(self):
+        """Сетка не нужна: забываем, где было лицо."""
+        self.give(False)
+        self.out = None
+
+    def run(self):
+        from PIL import Image
+        while not self.over:
+            self.ready.wait(.25)
+            self.ready.clear()
+            with self.lock:
+                image, self.frame = self.frame, None
+            if image is None or self.over:
+                continue
+            if image is False:
+                if self.mesh is not None:
+                    self.mesh.points = None
+                self.out = None
+                continue
+            started = time.monotonic()
+            try:
+                if isinstance(image, QImage):
+                    if image.width() > WIDE:
+                        image = image.scaledToWidth(WIDE, Qt.SmoothTransformation)
+                    image = Image.frombytes("RGB", (image.width(), image.height()), bytes(image.constBits()),
+                                            "raw", "RGB", image.bytesPerLine())
+                if self.mesh is None:
+                    self.mesh = facemesh.Mesh()
+                points = self.mesh.follow(image, self.faces())
+                self.out = None if points is None else (points / (image.width, image.height), self.mesh.solid)
+            except Exception:                    # сетка только рисунок: без неё Visor работает дальше
+                self.out, self.over = None, True
+            time.sleep(max(self.PACE - (time.monotonic() - started), 0))
+
+    def stop(self):
+        self.over = True
+        self.ready.set()
+
+
 class Worker(threading.Thread):
     """Разбирает по одному кадру; пока занят, новые пропускаются."""
 
@@ -90,7 +148,7 @@ class Worker(threading.Thread):
         self.last = 0.0
         self.faces, self.mouth, self.looked = None, None, 0.0
         self.mouthed = 0.0          # когда лицо видели в последний раз
-        self.mesh = None
+        self.face_loop = None       # сетка лица в своём потоке
         self.level, self.levelled = None, 0.0      # как голова стоит обычно: камера не всегда напротив
         self.told = ("", 0.0)       # после «тсс» чёлка недолго говорит, что стало со звуком
         self.lean = None            # насколько главная рука похожа на правую
@@ -129,25 +187,31 @@ class Worker(threading.Thread):
     def skin(self, picture, faces):
         """Сетка лица, в долях кадра: для картинки камеры и чтобы лицо в чёлке крутилось вместе с тобой.
         Пока не нужно ни то, ни другое, не считаем."""
-        if not (self.engine.watching or self.engine.brain.settings["eyes"]):
-            if self.mesh is not None:
-                self.mesh.points = None
+        watching = self.engine.watching
+        if not (watching or self.engine.brain.settings["eyes"]):
+            if self.face_loop is not None:
+                self.face_loop.drop()
             return None
-        if self.mesh is None:
-            self.mesh = facemesh.Mesh()
-        points = self.mesh.follow(picture, faces)
-        if points is None or not self.engine.watching:
-            return None
-        return points / (picture.width, picture.height)
+        if self.face_loop is None:
+            self.face_loop = FaceLoop(lambda: self.seen_faces)
+            self.face_loop.start()
+        if not watching:                # окно видно — кадры ей даёт сама камера, все подряд
+            self.face_loop.give(picture)
+        out = self.face_loop.out
+        return out[0] if watching and out is not None else None
 
     def look(self, found):
-        """(палец у губ, рука у лица)."""
+        """(палец у губ, рука у лица). Второе: False — нет; True — пальцы на самом лице; "beside" — рука
+        рядом с лицом, но прямые пальцы его не трогают: тут может быть и нарочный жест."""
         if found is None:
             return False, False
         points, world = found.points, found.world
         shush = (gestures.straight(world, gestures.FINGERS[0]) and not gestures.straight(world, gestures.FINGERS[1])
                  and not gestures.straight(world, gestures.FINGERS[2]) and face.at_lips(points, self.mouth))
-        return shush, not shush and face.touching(points, self.mouth)
+        if shush or not face.touching(points, self.mouth):
+            return shush, False
+        out = [tip for mcp, pip, tip in gestures.FINGERS if gestures.straight(world, (mcp, pip, tip))]
+        return shush, True if face.covers(points, self.mouth, out) else "beside"
 
     def know(self, picture, faces, now):
         """Хозяин ли перед камерой: True, False или None, когда сказать нечего. Один сбой не считается."""
@@ -287,11 +351,12 @@ class Worker(threading.Thread):
         """(поворот, наклон, к плечу) головы в радианах: для лица в чёлке."""
         if not self.engine.brain.settings["eyes"]:
             return None
-        if self.mesh is None or self.mesh.points is None:
+        out = None if self.face_loop is None else self.face_loop.out
+        if out is None:
             if not self.watch.there:
                 return None
             return (self.watch.yaw * 1.4, self.watch.pitch * 2.5, 0.0)       # сетки нет: грубо, по пяти точкам
-        yaw, pitch, roll = facemesh.pose(self.mesh.solid)
+        yaw, pitch, roll = facemesh.pose(out[1])
         now = time.monotonic()
         dt, self.levelled = min(now - self.levelled, .5), now
         if self.level is None:
@@ -309,6 +374,8 @@ class Worker(threading.Thread):
     def stop(self):
         self.over = True
         self.ready.set()
+        if self.face_loop is not None:
+            self.face_loop.stop()
 
     def run(self):
         engine = self.engine
@@ -526,6 +593,12 @@ class Engine(QObject):
             self.mover.glide.stiff = stiffness(value)
 
     # --- свои жесты ---
+    def skin_now(self):
+        """Самая свежая сетка лица в долях кадра или None: свежее той, что пришла с разобранным кадром."""
+        loop = getattr(self.worker, "face_loop", None)
+        out = None if loop is None else loop.out
+        return None if out is None else out[0]
+
     def _capture(self, what):
         """Свой жест «снимок»: чёлка прячется (см. overlay), и чуть погодя жмём системные клавиши."""
         QTimer.singleShot(160, self, lambda: self.mover is not None and self.mover.apply([("action", what)], time.monotonic()))
@@ -752,6 +825,8 @@ class Engine(QObject):
             image = image.scaledToWidth(SHOW, Qt.SmoothTransformation)
         image = image.mirrored(True, False).convertToFormat(QImage.Format_RGB888)
         self.preview = image              # окно показывает каждый кадр камеры, даже пока Visor спит
+        if self.watching and worker.face_loop is not None:
+            worker.face_loop.give(image)
         if due:
             self.given = now
             worker.give(image.scaledToWidth(WIDE, Qt.SmoothTransformation) if image.width() > WIDE else image)

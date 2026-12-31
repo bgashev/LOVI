@@ -5,13 +5,14 @@ import sys
 import time
 
 from PySide6.QtCore import QFileInfo, QPointF, QRectF, QSize, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPen
+from PySide6.QtGui import QColor, QDesktopServices, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import QAbstractButton, QFileDialog, QFileIconProvider, QScrollArea, QVBoxLayout, QWidget
 
 from .. import pace
 from ..glidescroll import GlideScroll
 from ..showcase import GlassSegmented
-from ..studio import TOP, FullPage, menu, text
+from ..prefs.kit import draw_icon
+from ..studio import TOP, FullPage, face, menu, text
 from ..toolparts import painter
 from ..voiceparts import header, place_header
 from ..widgets import T, button, reduced_motion
@@ -83,6 +84,37 @@ class Small(QAbstractButton):
                 p.drawEllipse(box.center() + QPointF(i * 6.5, 0), 1.8, 1.8)
         else:
             text(p, box, self.text(), 12, T["on" if self.main else "fg"], 800)
+
+
+class Big(Small):
+    """Главные кнопки экрана: повыше, со значком перед словами."""
+    TALL, SIGN = 46, 20
+
+    def __init__(self, sign, words, slot, main=False, parent=None):
+        self.sign = sign
+        super().__init__(words, slot, main, parent)
+
+    def fit(self):
+        font = face(13, 800)
+        self.setFixedSize(max(176, QFontMetrics(font).horizontalAdvance(self.text()) + self.SIGN + 58), self.TALL)
+
+    def paintEvent(self, _):
+        p = painter(self)
+        box = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
+        fill = QColor(T["ac" if self.main else "soft"])
+        if self.underMouse() and self.isEnabled():
+            fill = fill.lighter(108) if self.main else fill.darker(106)
+        p.setPen(QPen(QColor(T["ac"]), 1.5) if self.hasFocus() else Qt.NoPen)
+        p.setBrush(fill)
+        p.drawRoundedRect(box, self.TALL / 2, self.TALL / 2)
+        p.setOpacity(1.0 if self.isEnabled() else .45)
+        ink = "on" if self.main else "fg"
+        p.setFont(face(13, 800))
+        wide = p.fontMetrics().horizontalAdvance(self.text())
+        left = box.center().x() - (self.SIGN + 9 + wide) / 2
+        draw_icon(p, self.sign, left, box.center().y() - self.SIGN / 2, self.SIGN, ink)
+        text(p, QRectF(left + self.SIGN + 9, box.top(), wide + 4, box.height()), self.text(), 13, T[ink], 800,
+             align=Qt.AlignLeft | Qt.AlignVCenter)
 
 
 class Row(QWidget):
@@ -212,10 +244,10 @@ class LockerPage(FullPage):
         self.column.setSpacing(4)
         self.column.addStretch(1)
         self.area.setWidget(self.list)
-        self.add_file = Small("Запереть файл", self.pick_file, False, self)
-        self.add_folder = Small("Запереть папку", self.pick_folder, True, self)
-        self.add_app = Small("Добавить программу", self.pick_app, True, self)
-        self.enable = Small("Включить защиту программ", self.enable_guard, True, self)
+        self.add_file = Big("file", "Запереть файл", self.pick_file, False, self)
+        self.add_folder = Big("folder", "Запереть папку", self.pick_folder, True, self)
+        self.add_app = Big("pc", "Добавить программу", self.pick_app, True, self)
+        self.enable = Big("shield", "Включить защиту программ", self.enable_guard, True, self)
         self.big = Lock(104, self)
         self.gear = Small("Настройки", lambda: flows.settings(self), False, self)
         self.shut = Small("Запереть всё", self.lock_all, True, self)
@@ -281,13 +313,15 @@ class LockerPage(FullPage):
                 x -= 8
         wide = min(760, width - 2 * SIDE)
         left = (width - wide) // 2
-        self.area.setGeometry(left, TOP + 104, wide, max(80, height - TOP - 104 - 66))
-        items = [b for b in (self.add_file, self.add_folder, self.add_app) if not b.isHidden()]
-        x = (width - sum(b.width() for b in items) - 10 * max(0, len(items) - 1)) // 2
-        for item in items:
-            item.move(x, height - 50)
-            x += item.width() + 10
+        self.area.setGeometry(left, TOP + 104, wide, max(80, height - TOP - 104 - 86))
         middle = TOP + 104 + max(0, (height - TOP - 104 - 320) // 2)
+        items = [b for b in (self.add_file, self.add_folder, self.add_app) if not b.isHidden()]
+        x = (width - sum(b.width() for b in items) - 12 * max(0, len(items) - 1)) // 2
+        # на пустом экране кнопки сразу под пояснением, при списке — внизу, но не впритык к краю
+        y = middle + 216 if self.shown_empty() is not None else height - 70
+        for item in items:
+            item.move(x, y)
+            x += item.width() + 12
         self.big.move((width - self.big.width()) // 2, middle)
         self.enable.move((width - self.enable.width()) // 2, middle + 216)
 
@@ -319,7 +353,7 @@ class LockerPage(FullPage):
             pen = QPen(QColor(T["ac"]), 2, Qt.DashLine)
             p.setPen(pen)
             p.setBrush(Qt.NoBrush)
-            p.drawRoundedRect(QRectF(self.rect()).adjusted(12, TOP + 96, -12, -60), 22, 22)
+            p.drawRoundedRect(QRectF(self.rect()).adjusted(12, TOP + 96, -12, -12), 22, 22)
 
     # --- список ---
     def reload(self):

@@ -279,7 +279,7 @@ def confirm(page, title, words, yes, slot, danger=False):
 
 
 class FaceRing(QWidget):
-    """Круг с камерой: проверка живого лица из замка LOVI (движения в случайном порядке против фото)."""
+    """Круг с камерой: проверка живого лица из замка LOVI (узнать и дождаться моргания)."""
     passed = Signal()
     failed = Signal(str)
 
@@ -312,15 +312,11 @@ class FaceRing(QWidget):
             return
         from ..lock import screen
         stage = got["stage"]
-        self.share = 1.0 if stage == "done" else max(self.share, got["step"] * .3)
+        self.share = 1.0 if stage == "done" else max(self.share, .6 if stage == "act" else 0.0)
         if stage == "act":
             self.words = screen.WORDS[got["action"]][0]
-        elif stage == "back":
-            self.words = "Вернись прямо"
         elif stage == "find":
             self.words = screen.HINTS.get(got["hint"], "Лицо в круге")
-        elif stage == "ready":
-            self.words = "Смотри прямо"
         if stage == "done":
             lovi_lock.face_result(True)
             self.stop()

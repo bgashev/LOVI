@@ -174,10 +174,13 @@ class View(QWidget):
         shot = self.engine.shot
         self.gauge.feed(shot)
         self.gauge.step()
-        mesh = shot.get("skin") if shot else None
+        mesh = self.engine.skin_now() if shot and shot.get("skin") is not None else None
+        mesh = shot.get("skin") if shot and mesh is None else mesh
         if mesh is not None:
             fresh = self.skin is None or self.skin_shown <= 0
-            self.skin = mesh.copy() if fresh else self.skin + (mesh - self.skin) * min(1.0, dt * 30)
+            # голова движется — сетка идёт вплотную; стоит — сглаживаем, чтобы не дрожала
+            share = 1.0 if fresh else min(1.0, dt * 25 + float(abs(mesh - self.skin).mean()) * 90)
+            self.skin = mesh.copy() if fresh else self.skin + (mesh - self.skin) * share
         self.skin_shown = min(1.0, max(0.0, self.skin_shown + dt * (4 if mesh is not None else -5)))
         second = shot.get("other") if shot else None
         def far(a, b):                  # управление перешло к другой руке: скелеты не летят через кадр

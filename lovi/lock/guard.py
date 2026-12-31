@@ -133,6 +133,12 @@ class Guard(QObject):
             QTimer.singleShot(0, screen, lambda: (screen.panel or screen.pad).setFocus())
 
     def eventFilter(self, watched, event):
+        # кто-то в окне поднял себя наверх (переключатель в шапке, подпись, остров): сразу накрываем обратно,
+        # пока это не успели нарисовать, иначе оно мигает поверх замка
+        if (event.type() == QEvent.ZOrderChange and isinstance(watched, QWidget) and watched is not self.screen
+                and watched.parent() is self.window_):
+            self.restack()
+            return False
         if event.type() == QEvent.Shortcut and isinstance(watched, QShortcut):
             owner = watched.parent()
             if isinstance(owner, QWidget) and owner.window() is self.window_ and not self._inside(owner):

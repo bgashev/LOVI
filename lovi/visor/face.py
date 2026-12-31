@@ -92,6 +92,15 @@ def at_lips(points, face):
     return abs(crossing - x) < .11 * width and abs(tip[0] - x) < .14 * width
 
 
+def covers(points, face, tips):
+    """Кончики пальцев tips на самих глазах, носу или рте: тут чешут и трут, а не показывают жест."""
+    if face is None:
+        return False
+    _x, _y, width, height, cx, cy = face
+    return any(abs(float(points[t][0]) - cx) < .33 * width and cy - .34 * height < float(points[t][1]) < cy + .46 * height
+               for t in tips)
+
+
 def touching(points, face):
     """Рука у самого лица (чешет лоб, нос, подпирает щёку), а не выставлена к камере:
     накрывает лицо и по размеру рядом с ним. Протянутая вперёд рука выглядит заметно крупнее."""

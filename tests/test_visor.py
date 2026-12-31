@@ -1059,3 +1059,66 @@ def test_screenshot_actions_reach_the_system():
     worker = eng.Worker(engine)
     assert worker.own([("custom", "shot")], 1.0) == [] and asked == ["shot"]
     assert custom.title("snip") == "Снимок области"
+
+
+def test_a_raised_finger_works_right_by_the_face():
+    def run(shapes, face="beside", moving=0.0):
+        brain = gestures.Brain({"smooth": 0.0}, (0, 0, 1920, 1080))
+        brain.awake = True
+        out, now = [], 5.0
+        for i, shape in enumerate(shapes):
+            out += brain.update(shape(i), now, 1 / 30, (500, 400), face=face)
+            now += 1 / 30
+        return brain, out
+
+    def point(i, step=.004):
+        return hand(at=(.5 + max(i - 15, 0) * step, .5))
+
+    brain, out = run([point] * 30)                              # показал и чуть повёл
+    assert brain.state == "move" and any(a[0] == "by" for a in out)
+    brain, out = run([point] * 30 + [lambda i: hand(pinch=8, at=(.55, .5))] * 6)
+    assert ("down", "left") in out                              # и щёлкает тут же
+
+    brain, out = run([point] * 30, face=True)                   # палец на самом лице: трёт глаз
+    assert brain.state == "face" and not out
+    brain, out = run([lambda i: hand(at=(.5 + i % 2 * .08, .5))] * 30)     # мелькает, не замирая
+    assert brain.state == "face" and not out
+
+    def bent(i):
+        points, world = hand()
+        world, points = world.copy(), points.copy()
+        world[7, :2], world[8, :2] = world[6, :2] + (.018, -.012), world[6, :2] + (.03, .004)     # крючком
+        return points, world
+    brain, out = run([bent] * 30)
+    assert brain.state == "face" and not out
+    brain, out = run([point] * 20 + [bent] * 10)                # согнул палец — снова не слушаем
+    assert brain.state == "face"
+
+
+def test_the_eye_and_the_cheek_are_told_apart():
+    mouth = (100, 100, 100, 120, 150, 130)                      # лицо: середина (150, 130), 100×120
+    points = np.zeros((21, 2))
+    points[8] = (150, 120)
+    assert face.covers(points, mouth, [8])
+    points[8] = (195, 120)
+    assert not face.covers(points, mouth, [8]) and not face.covers(points, None, [8])
+
+
+def test_the_face_mesh_runs_on_its_own_and_lets_go():
+    seen = []
+    loop = eng.FaceLoop(lambda: seen)
+    loop.start()
+    try:
+        image = QImage(1280, 720, QImage.Format_RGB888)
+        image.fill(0)
+        loop.give(image)
+        for _ in range(200):
+            if loop.mesh is not None and loop.frame is None:
+                break
+            time.sleep(.02)
+        assert loop.mesh is not None and loop.out is None and loop.is_alive() and not loop.over
+        loop.drop()
+    finally:
+        loop.stop()
+        loop.join(2)
+    assert not loop.is_alive()

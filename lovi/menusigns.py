@@ -42,6 +42,7 @@ PARTS = {
     "widgets": "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
     "pet": "M5 10V4l4 3h6l4-3v6a7 8 0 0 1 0 2a7 7 0 0 1-14 0a7 8 0 0 1 0-2zM9.5 12h.1M14.5 12h.1M11 15.5h2",
     "hotkey": "M13 3L5 14h6l-1 7l8-11h-6z",
+    "lock": "M7 11h10a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2zM8 11V8a4 4 0 0 1 8 0v3M12 14.5v2",
 }
 STARTS = (("Звук: ", "lens:speaker"), ("Встроенные субтитры: ", "lens:subs"))
 LOOK = "QMenu::item { padding: 8px 22px 8px 12px; } QMenu::icon { padding-left: 12px; }"

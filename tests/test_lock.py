@@ -2,7 +2,6 @@
 Настоящую камеру и сеть не трогаем."""
 import math
 import os
-import random
 import tempfile
 import time
 import unittest
@@ -104,76 +103,55 @@ def head(yaw=0.0, eyes=1.0, mouth=0.0, flat=False, shift=0):
     return [{"box": (245 + shift, 150, 150, 190), "marks": marks}], points
 
 
-ACT = {"left": dict(yaw=-30), "right": dict(yaw=30), "blink": dict(eyes=.1), "mouth": dict(mouth=1.0)}
-
-
-def play(person, known=ME, seed=1, seconds=40.0):
-    """person(состояние, секунд в этом действии) → что видит камера. Возвращает последнее состояние."""
-    check = liveness.Check(ME, [], 0.0, random.Random(seed))
-    state, now, since, was = {"stage": "find", "action": ""}, 0.0, 0.0, None
+def play(person, known=ME, seconds=30.0):
+    """person(состояние, секунд с начала) → что видит камера. Возвращает последнее состояние и прошедшее время."""
+    check = liveness.Check(ME, [], 0.0)
+    state, now = {"stage": "find", "action": ""}, 0.0
     while now < seconds and state["stage"] not in ("done", "failed"):
-        now += 1 / 30
-        key = (state["stage"], state.get("step"))
-        if key != was:
-            was, since = key, now
-        faces, points = person(state, now - since)
+        now += 1 / 20
+        faces, points = person(state, now)
         state = check.update(faces, points, now, lambda marks: known)
-    return state, check
+    return state, now
 
 
-def obedient(state, t, **extra):
-    """Живой человек: делает, что просят, моргание отпускает."""
-    pose = {}
-    if state["stage"] == "act" and not (state["action"] == "blink" and t > .6):
-        pose = ACT[state["action"]]
-    return head(**pose, **extra)
+def blinking(state, t, **extra):
+    """Живой человек: моргает раз в две секунды."""
+    return head(eyes=.1 if t % 2.0 > 1.8 else 1.0, **extra)
+
+
+def squashed(k, **extra):
+    """Фото, наклонённое от камеры: всё сплющено по высоте вместе с веками."""
+    faces, points = head(flat=True, **extra)
+    points[:, 1] = 240 + (points[:, 1] - 240) * k
+    faces[0]["marks"][:, 1] = 240 + (faces[0]["marks"][:, 1] - 240) * k
+    return faces, points
 
 
 class Liveness(unittest.TestCase):
-    def test_a_live_owner_passes_every_order(self):
-        for seed in range(30):
-            state, check = play(obedient, seed=seed)
-            self.assertEqual(state["stage"], "done", (seed, check.steps, state))
-            self.assertEqual(len(set(check.steps)), 3)
-            self.assertTrue({"left", "right"} & set(check.steps))
+    def test_the_owner_gets_in_by_looking_and_blinking(self):
+        state, took = play(blinking)
+        self.assertEqual(state["stage"], "done", state)
+        self.assertLess(took, 2.6)
 
     def test_a_still_picture_never_passes(self):
         state, _ = play(lambda s, t: head())
         self.assertEqual((state["stage"], state["reason"]), ("failed", "slow"))
 
-    def test_a_turned_sheet_of_paper_is_not_a_turned_head(self):
-        for seed in range(30):
-            state, check = play(lambda s, t, **k: obedient(s, t, flat=True), seed=seed)
-            self.assertEqual(state["stage"], "failed", (seed, check.steps, state))
+    def test_a_tilted_or_waved_photo_does_not_blink(self):
+        for k in (.5, .7):
+            state, _ = play(lambda s, t: squashed(1.0 if t % 2.0 < 1.6 else k))
+            self.assertNotEqual(state["stage"], "done", (k, state))
+        state, _ = play(lambda s, t: head(flat=True, shift=int(20 * np.sin(t * 3))))
+        self.assertNotEqual(state["stage"], "done", state)
 
-    def test_paper_bent_until_the_turn_counts_is_called_a_photo(self):
-        def bent(state, t):
-            faces, points = head(flat=True)
-            way = {"left": -1, "right": 1}.get(state["action"], 0)
-            faces[0]["marks"][2][0] += 30 * way           # «поворот» по пяти точкам есть, глубины в сетке нет
-            if state["action"] in ("blink", "mouth") and t < .6:
-                return head(**ACT[state["action"]], flat=True)
-            return faces, points
-        state, _ = play(bent)
-        self.assertEqual((state["stage"], state["reason"]), ("failed", "flat"))
-
-    def test_a_recording_that_does_something_else_fails(self):
-        def recording(state, t):
-            if state["stage"] == "act":
-                other = {"left": "right", "right": "left", "blink": "left", "mouth": "right"}[state["action"]]
-                return head(**ACT[other])
-            return head()
-        for seed in range(12):
-            state, _ = play(recording, seed=seed)
-            self.assertEqual((state["stage"], state["reason"]), ("failed", "wrong"), seed)
+    def test_a_turned_sheet_of_paper_is_called_a_photo(self):
+        state, _ = play(lambda s, t: head(flat=True, yaw=0 if t < 1 else 30))
+        self.assertEqual(state["stage"], "failed", state)
 
     def test_a_stranger_and_a_swap_fail(self):
-        state, _ = play(obedient, known=OTHER)
+        state, _ = play(blinking, known=OTHER)
         self.assertEqual((state["stage"], state["reason"]), ("failed", "stranger"))
-
-        def swapped(state, t):
-            return obedient(state, t, shift=200 if state["stage"] == "act" else 0)
-        state, _ = play(swapped)
+        state, _ = play(lambda s, t: blinking(s, t, shift=200 if s["stage"] == "act" else 0))
         self.assertEqual((state["stage"], state["reason"]), ("failed", "jump"))
 
     def test_face_leaving_the_frame_fails(self):
@@ -238,6 +216,9 @@ class Screen(unittest.TestCase):
         wait(.4)
         order = [w for w in host.children() if isinstance(w, QWidget)]
         self.assertGreater(order.index(guard.screen), order.index(extra))
+        extra.raise_()                                            # как переключатель в шапке: поднял себя сам
+        order = [w for w in host.children() if isinstance(w, QWidget)]
+        self.assertGreater(order.index(guard.screen), order.index(extra))   # и тут же накрыт, без мигания
         override = QKeyEvent(QEvent.ShortcutOverride, Qt.Key_Escape, Qt.NoModifier)
         override.ignore()
         self.assertTrue(app.sendEvent(guard.screen.pad, override))
