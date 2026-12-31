@@ -61,21 +61,51 @@ with open(sys.argv[2], "w", encoding="utf-8") as made:
     json.dump(out, made)'''
 
 
+def restricted(words):
+    """Запустить с урезанным ключом — тем самым, с каким Windows пускает программы администратора без
+    «От имени администратора»: группа администраторов только запрещает, особых прав нет. Возвращает код выхода."""
+    import ctypes
+    from ctypes import POINTER, byref, c_void_p, wintypes
+    from ctypes.wintypes import BOOL, DWORD, HANDLE, LPCWSTR, LPWSTR, WORD
+
+    class Start(ctypes.Structure):
+        _fields_ = [("cb", DWORD), ("reserved", LPWSTR), ("desktop", LPWSTR), ("title", LPWSTR),
+                    ("place", DWORD * 8), ("show", WORD), ("cb2", WORD), ("reserved2", c_void_p),
+                    ("input", HANDLE), ("output", HANDLE), ("error", HANDLE)]
+
+    class Made(ctypes.Structure):
+        _fields_ = [("process", HANDLE), ("thread", HANDLE), ("pid", DWORD), ("tid", DWORD)]
+
+    a = ctypes.WinDLL("advapi32", use_last_error=True)
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.GetCurrentProcess.restype = HANDLE
+    k.WaitForSingleObject.argtypes = (HANDLE, DWORD)
+    k.GetExitCodeProcess.argtypes = (HANDLE, POINTER(DWORD))
+    a.OpenProcessToken.argtypes = (HANDLE, DWORD, POINTER(HANDLE))
+    a.CreateRestrictedToken.argtypes = (HANDLE, DWORD, DWORD, c_void_p, DWORD, c_void_p, DWORD, c_void_p, POINTER(HANDLE))
+    a.CreateProcessAsUserW.argtypes = (HANDLE, LPCWSTR, LPWSTR, c_void_p, c_void_p, BOOL, DWORD, c_void_p,
+                                       LPCWSTR, POINTER(Start), POINTER(Made))
+    token, small = HANDLE(), HANDLE()
+    assert a.OpenProcessToken(k.GetCurrentProcess(), 0xF01FF, byref(token)), ctypes.get_last_error()
+    assert a.CreateRestrictedToken(token, 0x4, 0, None, 0, None, 0, None, byref(small)), ctypes.get_last_error()
+    start, made = Start(cb=ctypes.sizeof(Start)), Made()
+    line = ctypes.create_unicode_buffer(subprocess.list2cmdline(words))
+    assert a.CreateProcessAsUserW(small, None, line, None, None, False, 0, None, str(ROOT), byref(start),
+                                  byref(made)), ctypes.get_last_error()
+    k.WaitForSingleObject(made.process, 60000)
+    code = wintypes.DWORD(259)
+    k.GetExitCodeProcess(made.process, byref(code))
+    return code.value
+
+
 def as_person(work):
-    """То же самое из-под человека без прав администратора: на сборке всё идёт админом, и именно это
-    однажды скрыло, что у обычного пользователя замок на программы не работает совсем."""
+    """То же самое без прав администратора: на сборке всё идёт админом, и именно это однажды скрыло,
+    что у обычного пользователя замок на программы не работает совсем."""
     script, result = work / "plain.py", work / "plain.json"
     script.write_text(PLAIN, encoding="utf-8")
-    line = subprocess.list2cmdline([sys.executable, str(script), str(ROOT), str(result)])
-    subprocess.run(["runas", "/trustlevel:0x20000", line], check=True, timeout=60)
-    for _ in range(120):
-        time.sleep(.5)
-        if result.exists():
-            try:
-                return json.loads(result.read_text(encoding="utf-8"))
-            except ValueError:
-                pass
-    raise AssertionError("проверка без прав администратора не ответила")
+    code = restricted([sys.executable, str(script), str(ROOT), str(result)])
+    assert result.exists(), f"проверка без прав администратора не ответила, код выхода {code}"
+    return json.loads(result.read_text(encoding="utf-8"))
 
 
 def main():
