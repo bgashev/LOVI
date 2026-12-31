@@ -491,13 +491,13 @@ class LockerPage(FullPage):
         if failed:
             sheet.add(Lock(64, opened=1.0))
             sheet.label("Не заперто" if len(failed) == len(results) else "Заперто не всё", 18, "bad", 800)
-            for name, _left, why in failed[:4]:
+            for name, _left, why, *_ in failed[:4]:
                 sheet.label(f"«{name}»: {why}", 12)
             sheet.label("Эти файлы лежат как были, без защиты", 12, "mu")
         elif partial:
             sheet.add(Lock(64, opened=1.0))
             sheet.label("Заперто не всё", 18, "bad", 800)
-            for name, left, _why in partial[:4]:
+            for name, left, *_ in partial[:4]:
                 sheet.label(f"«{name}»: не убралось «{left[0]}»" + (f" и ещё {len(left) - 1}" if len(left) > 1 else ""), 12)
             sheet.label("Закрой программы и папки с этими файлами и нажми «Дозапереть» в списке", 12, "mu")
         else:
@@ -507,7 +507,7 @@ class LockerPage(FullPage):
             sheet.label(f"«{name}» теперь файл «{name}.lovilock». Открыть можно только через Locker: всё, что положишь "
                         "в открытую папку, запрётся вместе с ней." if name else
                         "Всё стало файлами .lovilock. Открыть их можно только через Locker.", 12, "mu")
-            if any("onedrive" in str(r[1:]).lower() for r in results):
+            if any("onedrive" in str(r[3:]).lower() for r in results):
                 sheet.label("Это OneDrive: прежние файлы ещё лежат в его корзине в интернете", 12, "bad")
         sheet.buttons(("Понятно", "go", sheet.close_))
         sheet.open()
@@ -538,11 +538,11 @@ class LockerPage(FullPage):
                 gone.hide()
                 gone.deleteLater()
             if why:
-                self.results.append((name, [], why))
+                self.results.append((name, [], why, path))
             else:
                 from . import gate
                 gate.associate()
-                self.results.append((name, value[1], ""))
+                self.results.append((name, value[1], "", path))
                 self.say(f"«{name}» заперто" if not value[1] else f"«{name}»: заперто не всё")
             self.reload()
             self.next()
@@ -555,7 +555,7 @@ class LockerPage(FullPage):
         Task(self, lambda progress: self.vault.lock(path, progress), done, show)
 
     # --- открыть и запереть ---
-    def run(self, ident, work, after):
+    def run(self, ident, work, after, failed=None):
         if ident in self.working:
             return
         self.working[ident] = 0.0
@@ -567,7 +567,7 @@ class LockerPage(FullPage):
         def done(value, why):
             self.working.pop(ident, None)
             if why:
-                self.say(why)
+                (failed or self.say)(why)
             else:
                 after(value)
             self.reload()
@@ -605,7 +605,16 @@ class LockerPage(FullPage):
         self.with_private(ident, "Открыть", opened)
 
     def relock(self, ident):
-        self.run(ident, lambda progress: self.vault.relock(ident, progress), lambda _: self.say("Заперто"))
+        name = self.vault.item(ident)["name"]
+
+        def after(_):
+            left = (self.vault.items().get(ident) or {}).get("left")
+            if left:
+                self.report([(name, left, "")])
+            else:
+                self.say("Заперто")
+        self.run(ident, lambda progress: self.vault.relock(ident, progress), after,
+                 lambda why: self.report([(name, [], why)]))
 
     def unlock_for_good(self, ident):
         def opened(private):

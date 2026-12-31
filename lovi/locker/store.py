@@ -373,6 +373,9 @@ class Vault:
         for ident, record in list(self.opened().items()):
             try:
                 self.relock(ident, only_due=due is not None and not due(record))
+                after = self.items().get(ident) or {}
+                if after.get("state") == "locked" and after.get("left"):
+                    troubles.append(f"«{after['name']}»: заперто не всё, открой LOVI → Locker")
             except (Refused, OSError) as error:
                 troubles.append(str(error))
         return troubles
