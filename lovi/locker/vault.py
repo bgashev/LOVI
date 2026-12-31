@@ -54,12 +54,14 @@ def _shared(secret, eph, pub):
 
 # --- что лежит на диске -------------------------------------------------------------
 def is_link(path):
-    """Ссылка или соединение NTFS: внутрь не ходим и чужое не трогаем."""
+    """Ссылка или соединение NTFS: внутрь не ходим и чужое не трогаем.
+
+    Точки повторной обработки есть и у обычных папок OneDrive, поэтому смотрим на их вид."""
     try:
         info = os.lstat(path)
     except OSError:
         return False
-    return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_file_attributes", 0) & 0x400)
+    return stat.S_ISLNK(info.st_mode) or getattr(info, "st_reparse_tag", 0) in (0xA0000003, 0xA000000C)
 
 
 def scan(source):
@@ -105,17 +107,21 @@ def held(source):
     k.CreateFileW.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
                               wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)
     k.CloseHandle.argtypes = (wintypes.HANDLE,)
-    busy = []
-    for rel, path, folder, _size, _time in scan(source):
-        if folder:
-            continue
+    def taken(path):
         handle = k.CreateFileW(path, 0x80000000, 0, None, 3, 0x80, None)    # читать, ни с кем не делить
         if handle == wintypes.HANDLE(-1).value:
-            if ctypes.get_last_error() == 32:                              # занят другой программой
-                busy.append(rel or os.path.basename(path))
-        else:
-            k.CloseHandle(handle)
-    return busy
+            return ctypes.get_last_error() == 32                           # занят другой программой
+        k.CloseHandle(handle)
+        return False
+
+    files = [(rel, path) for rel, path, folder, _size, _time in scan(source) if not folder]
+    busy = [item for item in files if taken(item[1])]
+    for _ in range(8):          # антивирус и значки Проводника держат файл лишь на миг: подождать
+        if not busy:
+            break
+        time.sleep(.4)
+        busy = [item for item in busy if taken(item[1])]
+    return [rel or os.path.basename(path) for rel, path in busy]
 
 
 def patiently(act, *paths):
@@ -376,14 +382,29 @@ def same(source, manifest):
 
 
 def _unprotect(path):
+    """Снять «только чтение»: с ним Windows не даёт удалить ни файл, ни папку."""
     try:
-        os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+        os.chmod(path, stat.S_IMODE(os.stat(path).st_mode) | stat.S_IWRITE | stat.S_IREAD)
     except OSError:
         pass
 
 
+def _drop_folder(path):
+    for attempt in range(6):
+        try:
+            os.rmdir(path)
+            return
+        except PermissionError:
+            _unprotect(path)
+            if attempt > 1:
+                time.sleep(.3)
+        except OSError:
+            return          # не пуста или уже нет
+
+
 def remove(source, manifest):
-    """Убрать открытые оригиналы — только те, что в точности есть в описи. Возвращает, что осталось.
+    """Убрать открытые оригиналы — только те, что в точности есть в описи. Возвращает, что осталось
+    (если осталась лишь сама папка — её имя).
 
     Файл, изменённый или появившийся после шифрования, не удаляется никогда."""
     if not os.path.lexists(source):
@@ -410,14 +431,10 @@ def remove(source, manifest):
     if os.path.isdir(source):
         for rel, path, folder, _size, _time in reversed(items):
             if folder:
-                try:
-                    os.rmdir(path)
-                except OSError:
-                    pass
-        try:
-            os.rmdir(source)
-        except OSError:
-            pass
+                _drop_folder(path)
+        _drop_folder(source)
+    if not left and os.path.lexists(source):
+        left.append(os.path.basename(source))      # «заперто» без уборки не бывает
     return left
 
 

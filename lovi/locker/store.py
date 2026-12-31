@@ -169,6 +169,11 @@ class Vault:
             if busy:
                 raise Refused(f"Сначала закрой «{busy[0]}»: он открыт в другой программе")
             box, ident = free_name(source + EXT), uuid.uuid4().hex
+            # пустой замок на это же место (в 3.175 папка после него оставалась открытой): не плодим второй
+            for old, record in self.items().items():
+                if (record["state"] == "locked" and not record.get("size")
+                        and os.path.normcase(record["at"]) == os.path.normcase(source) and self._is_box(record["box"], old)):
+                    box, ident = record["box"], old
             record = {"name": os.path.basename(source), "kind": "file" if os.path.isfile(source) else "dir",
                       "box": box, "at": source, "added": int(time.time()), "size": vault.size_of(source)}
             manifest = vault.pack(source, box, public, code, ident, progress)
@@ -179,13 +184,32 @@ class Vault:
 
     def _finish(self, ident, record):
         """Из sealing в locked: убрать оригиналы, совпадающие с описью."""
-        left = vault.remove(record["at"], record["manifest"]) if record["manifest"] else []
-        for extra in ("manifest", "file_id", "until"):
+        # пустая опись — тоже опись: пустую папку надо убрать
+        left = vault.remove(record["at"], record["manifest"]) if record.get("manifest") is not None else []
+        for extra in ("file_id", "until"):
             record.pop(extra, None)
+        if not left:
+            record.pop("manifest", None)        # остались файлы — опись нужна, чтобы доубрать
         record["state"] = "locked"
-        record["left"] = left[:20]      # изменились во время замка: остались незапертыми
+        record["left"] = left[:20]      # что не убралось и лежит незапертым
         self._save(ident, record)
         return left
+
+    def finish(self, ident):
+        """«Дозапереть»: ещё раз убрать то, что в прошлый раз не убралось."""
+        with self._busy():
+            record = self.item(ident)
+            if record["state"] != "locked" or not record.get("left") or record.get("manifest") is None:
+                return []
+            return self._finish(ident, record)
+
+    def exposed(self, ident, record):
+        """Что лежит незапертым там, откуда забрали: None, "left" (не доубрано) или "beside" (новое)."""
+        if record["state"] != "locked" or not os.path.lexists(record["at"]):
+            return None
+        if record.get("left"):
+            return "left"
+        return "beside"
 
     # --- найти уехавшее ---
     def box_of(self, ident, record):
@@ -349,6 +373,9 @@ class Vault:
         for ident, record in list(self.opened().items()):
             try:
                 self.relock(ident, only_due=due is not None and not due(record))
+                after = self.items().get(ident) or {}
+                if after.get("state") == "locked" and after.get("left"):
+                    troubles.append(f"«{after['name']}»: заперто не всё, открой LOVI → Locker")
             except (Refused, OSError) as error:
                 troubles.append(str(error))
         return troubles

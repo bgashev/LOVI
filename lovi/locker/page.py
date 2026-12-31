@@ -227,7 +227,7 @@ class LockerPage(FullPage):
         self.message, self.said = "", 0.0
         self.rows, self.app_rows, self.rules = {}, {}, []
         self.working = {}               # запись → доля сделанного
-        self.queue = []
+        self.queue, self.results = [], []
         self.drag = False
         self.tab = GlassSegmented((("files", "Файлы"), ("apps", "Программы")), "files", 112, 34)
         self.tab.setParent(self)
@@ -419,14 +419,25 @@ class LockerPage(FullPage):
                     sub = "Открытое унесли или удалили: заперта прежняя копия"
                 elif record.get("left"):
                     sub = f"Не заперто, менялось во время замка: {record['left'][0]}"
+            seen = self.vault.exposed(ident, record)
+            if share is None and seen:          # рядом лежит незапертое: «Заперто» тут написать нельзя
+                state, tone, act, main = "Не заперто", "bad", "Дозапереть" if seen == "left" else "Запереть", True
+                sub = (f"Не убралось и лежит открытым: {record['left'][0]}" if seen == "left" else
+                       f"«{os.path.basename(record['at'])}» лежит рядом обычной, не запертой")
+                opened = True
             row.set(record["name"], sub, state, tone, opened, act, main, share)
 
     def press(self, ident):
         record = self.vault.items().get(ident)
         if record is None:
             return
+        seen = self.vault.exposed(ident, record)
         if record["state"] == "open":
             self.relock(ident)
+        elif seen == "left":
+            self.run(ident, lambda _: self.vault.finish(ident), lambda left: self.report([(record["name"], left, "")]))
+        elif seen == "beside":
+            self.add([record["at"]])
         elif not self.vault.box_of(ident, record):
             self.browse()
         else:
@@ -437,6 +448,8 @@ class LockerPage(FullPage):
         if record is None:
             return
         entries = []
+        if self.vault.exposed(ident, record):
+            entries += [("Запереть заново", lambda: self.add([record["at"]])), ("Открыть запертое", lambda: self.open_item(ident))]
         if record["state"] == "open":
             entries += [("Показать открытое", lambda: reveal(record["at"])),
                         ("Ещё на время", lambda: (self.vault.keep_open(ident, self.minutes()), self.reload()))]
@@ -458,7 +471,7 @@ class LockerPage(FullPage):
             self.say("Готово: сейф создан")
             self.reload()
             then()
-        flows.setup(self, made)
+        flows.setup(self, made, lambda: self.say("Ничего не заперто: сначала нужны PIN и код восстановления"))
 
     def pick_file(self):
         paths, _ = QFileDialog.getOpenFileNames(self.window(), "Что запереть")
@@ -486,24 +499,58 @@ class LockerPage(FullPage):
             why = store.forbidden(path)
             if why:
                 plain.remove(path)
-                self.say(why)
+                self.results.append((os.path.basename(path), [], why))
         self.reload()
+        if not plain:
+            self.next()
         if not plain:
             return
         name = f"«{os.path.basename(plain[0])}»" if len(plain) == 1 else plural(len(plain), "объект", "объекта", "объектов")
 
         def ask():
-            confirm(self, f"Запереть {name}?", "Зашифрую, проверю копию и только потом уберу обычные файлы. "
-                    "Пока идёт замок, не меняй их. Файлы в облачной папке удалятся и из облака: там останется шифр.",
-                    "Запереть", go)
+            confirm(self, f"Запереть {name}?", "Вместо обычных появится зашифрованный файл .lovilock рядом. Чтобы "
+                    "добавить что-то в папку, сначала открой её. Пока идёт замок, не меняй файлы.",
+                    "Запереть", go, cancelled=lambda: self.say(f"{name} не заперто"))
 
         def go():
             self.queue += plain
             self.next()
         self.with_keys(ask)
 
+    def report(self, results):
+        """Итог замка отдельной карточкой: сама не исчезает. [(имя, что осталось открытым, почему не вышло)]."""
+        failed = [r for r in results if r[2]]
+        partial = [r for r in results if r[1] and not r[2]]
+        sheet = Sheet(self, 380, keep=True)
+        if failed:
+            sheet.add(Lock(64, opened=1.0))
+            sheet.label("Не заперто" if len(failed) == len(results) else "Заперто не всё", 18, "bad", 800)
+            for name, _left, why, *_ in failed[:4]:
+                sheet.label(f"«{name}»: {why}", 12)
+            sheet.label("Эти файлы лежат как были, без защиты", 12, "mu")
+        elif partial:
+            sheet.add(Lock(64, opened=1.0))
+            sheet.label("Заперто не всё", 18, "bad", 800)
+            for name, left, *_ in partial[:4]:
+                sheet.label(f"«{name}»: не убралось «{left[0]}»" + (f" и ещё {len(left) - 1}" if len(left) > 1 else ""), 12)
+            sheet.label("Закрой программы и папки с этими файлами и нажми «Дозапереть» в списке", 12, "mu")
+        else:
+            sheet.add(Lock(64, opened=0.0))
+            sheet.label("Заперто", 18, weight=800)
+            name = results[0][0] if len(results) == 1 else None
+            sheet.label(f"«{name}» теперь файл «{name}.lovilock». Открыть можно только через Locker: всё, что положишь "
+                        "в открытую папку, запрётся вместе с ней." if name else
+                        "Всё стало файлами .lovilock. Открыть их можно только через Locker.", 12, "mu")
+            if any("onedrive" in str(r[3:]).lower() for r in results):
+                sheet.label("Это OneDrive: прежние файлы ещё лежат в его корзине в интернете", 12, "bad")
+        sheet.buttons(("Понятно", "go", sheet.close_))
+        sheet.open()
+
     def next(self):
         if not self.queue or self.working:
+            if not self.queue and not self.working and self.results:
+                results, self.results = self.results, []
+                self.report(results)
             return
         path = self.queue.pop(0)
         name = os.path.basename(path)
@@ -525,13 +572,12 @@ class LockerPage(FullPage):
                 gone.hide()
                 gone.deleteLater()
             if why:
-                self.say(why)
+                self.results.append((name, [], why, path))
             else:
                 from . import gate
                 gate.associate()
-                left = value[1]
-                self.say(f"«{name}» заперто" if not left else
-                         f"Заперто, но {plural(len(left), 'файл менялся', 'файла менялись', 'файлов менялись')} и остался снаружи")
+                self.results.append((name, value[1], "", path))
+                self.say(f"«{name}» заперто" if not value[1] else f"«{name}»: заперто не всё")
             self.reload()
             self.next()
 
@@ -543,7 +589,7 @@ class LockerPage(FullPage):
         Task(self, lambda progress: self.vault.lock(path, progress), done, show)
 
     # --- открыть и запереть ---
-    def run(self, ident, work, after):
+    def run(self, ident, work, after, failed=None):
         if ident in self.working:
             return
         self.working[ident] = 0.0
@@ -555,7 +601,7 @@ class LockerPage(FullPage):
         def done(value, why):
             self.working.pop(ident, None)
             if why:
-                self.say(why)
+                (failed or self.say)(why)
             else:
                 after(value)
             self.reload()
@@ -593,7 +639,16 @@ class LockerPage(FullPage):
         self.with_private(ident, "Открыть", opened)
 
     def relock(self, ident):
-        self.run(ident, lambda progress: self.vault.relock(ident, progress), lambda _: self.say("Заперто"))
+        name = self.vault.item(ident)["name"]
+
+        def after(_):
+            left = (self.vault.items().get(ident) or {}).get("left")
+            if left:
+                self.report([(name, left, "")])
+            else:
+                self.say("Заперто")
+        self.run(ident, lambda progress: self.vault.relock(ident, progress), after,
+                 lambda why: self.report([(name, [], why)]))
 
     def unlock_for_good(self, ident):
         def opened(private):

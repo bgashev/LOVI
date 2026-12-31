@@ -240,3 +240,83 @@ def test_nothing_is_written_until_the_code_is_seen(tmp_path, monkeypatch):
     assert not safe.ready and len(code.replace("-", "")) == 24
     safe.write(data)
     assert safe.open_pin("2580")
+
+
+def test_empty_folder_really_locks(box):
+    """В 3.175 пустая папка «запиралась», но оставалась на месте открытой."""
+    folder = box.work / "Test"
+    folder.mkdir()
+    ident, left = box.lock(str(folder))
+    assert not left and not folder.exists() and box.exposed(ident, box.item(ident)) is None
+    box.open(ident, box.private)
+    (folder / "Insomnia.mp4").write_bytes(b"video")             # положили в открытую — запрётся вместе с ней
+    box.relock(ident)
+    assert not folder.exists()
+    box.open(ident, box.private)
+    assert (folder / "Insomnia.mp4").read_bytes() == b"video"
+
+
+def test_broken_lock_from_3175_is_repaired(box):
+    """Запись «Заперто, 0 Б», а рядом открытая папка с файлом: видно, что не заперто, и чинится одним замком."""
+    folder = box.work / "Test"
+    folder.mkdir()
+    ident, _ = box.lock(str(folder))
+    folder.mkdir()                                              # как осталось после 3.175
+    (folder / "Insomnia.mp4").write_bytes(b"video")
+    assert box.exposed(ident, box.item(ident)) == "beside"
+    again, left = box.lock(str(folder))
+    assert again == ident and not left and not folder.exists() and list(box.items()) == [ident]
+    box.open(ident, box.private)
+    assert (folder / "Insomnia.mp4").read_bytes() == b"video"
+
+
+def test_never_locked_while_originals_remain(box, monkeypatch):
+    """Не убралось — значит «не всё заперто», а не «заперто»."""
+    folder = str(box.work / "Фото")
+    real = os.rmdir
+
+    def stuck(path):
+        if os.path.basename(path) != "Фото":
+            real(path)
+        else:
+            raise PermissionError(13, "занято")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "rmdir", stuck)
+        ident, left = box.lock(folder)
+    assert left == ["Фото"] and box.exposed(ident, box.item(ident)) == "left"
+    assert box.finish(ident) == [] and not os.path.exists(folder)
+    assert box.exposed(ident, box.item(ident)) is None
+    os.mkdir(folder)                                       # новая папка с тем же именем не заперта
+    assert box.exposed(ident, box.item(ident)) == "beside"
+
+
+def test_cloud_folder_is_not_a_link(box, monkeypatch):
+    real = os.lstat
+
+    class Cloud:
+        def __init__(self, info, tag):
+            self.st_mode, self.st_reparse_tag, self.st_file_attributes = info.st_mode, tag, 0x400
+
+    for tag, link in ((0x9000001A, False), (0xA0000003, True), (0xA000000C, True)):
+        with monkeypatch.context() as patch:
+            patch.setattr(os, "lstat", lambda path, tag=tag: Cloud(real(path), tag))
+            assert vault.is_link(str(box.work / "Фото")) is link
+
+
+@pytest.mark.skipif(os.name != "nt", reason="атрибут «только чтение» у папки мешает только в Windows")
+def test_read_only_folder_is_removed(box):
+    folder = box.work / "Фото"
+    for path in (folder, folder / "лето", folder / "a.txt"):
+        os.chmod(path, 0o444)
+    ident, left = box.lock(str(folder))
+    assert not left and not folder.exists()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="открытый файл нельзя удалить только в Windows")
+def test_file_held_by_another_program_refuses(box):
+    folder = box.work / "Фото"
+    with open(folder / "a.txt", "rb"):
+        with pytest.raises(Refused):
+            box.lock(str(folder))
+    assert (folder / "a.txt").exists() and not box.items()
