@@ -9,11 +9,12 @@ import unittest
 home = tempfile.mkdtemp()
 os.environ.update(HOME=home, XDG_DATA_HOME=home, APPDATA=home, LOVI_DATA=home, QT_QPA_PLATFORM="offscreen")
 import numpy as np
+from PIL import Image
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QApplication, QWidget
 
-from lovi.lock import core, liveness
+from lovi.lock import alive, core, liveness
 from lovi.lock.guard import Guard
 
 app = QApplication.instance() or QApplication([])
@@ -103,14 +104,14 @@ def head(yaw=0.0, eyes=1.0, mouth=0.0, flat=False, shift=0):
     return [{"box": (245 + shift, 150, 150, 190), "marks": marks}], points
 
 
-def play(person, known=ME, seconds=30.0):
+def play(person, known=ME, seconds=30.0, live=None):
     """person(состояние, секунд с начала) → что видит камера. Возвращает последнее состояние и прошедшее время."""
     check = liveness.Check(ME, [], 0.0)
     state, now = {"stage": "find", "action": ""}, 0.0
     while now < seconds and state["stage"] not in ("done", "failed"):
         now += 1 / 20
         faces, points = person(state, now)
-        state = check.update(faces, points, now, lambda marks: known)
+        state = check.update(faces, points, now, lambda marks: known, live and (lambda box: live(now)))
     return state, now
 
 
@@ -125,6 +126,20 @@ def squashed(k, **extra):
     points[:, 1] = 240 + (points[:, 1] - 240) * k
     faces[0]["marks"][:, 1] = 240 + (faces[0]["marks"][:, 1] - 240) * k
     return faces, points
+
+
+class Nets(unittest.TestCase):
+    """Сети живого лица открываются и отвечают числом; рамка у края кадра не выходит за него."""
+
+    def test_the_models_load_and_answer(self):
+        net = alive.Alive()
+        picture = Image.new("RGB", (640, 360), (90, 90, 90))
+        for box in ((245, 80, 150, 190), (0, 0, 150, 190), (500, 200, 140, 160), (10, 0, 620, 358)):
+            self.assertEqual(alive.cut(np.asarray(picture), box, 4.0).shape, (1, 3, 80, 80))
+            score, dim = net.score(picture, box)
+            self.assertTrue(0 <= score <= 1)
+            self.assertFalse(dim)
+        self.assertTrue(net.score(Image.new("RGB", (640, 360)), (245, 80, 150, 190))[1])
 
 
 class Liveness(unittest.TestCase):
@@ -153,6 +168,22 @@ class Liveness(unittest.TestCase):
         self.assertEqual((state["stage"], state["reason"]), ("failed", "stranger"))
         state, _ = play(lambda s, t: blinking(s, t, shift=200 if s["stage"] == "act" else 0))
         self.assertEqual((state["stage"], state["reason"]), ("failed", "jump"))
+
+    def test_a_video_on_a_screen_does_not_pass_even_blinking(self):
+        state, took = play(blinking, live=lambda t: (.01, False))
+        self.assertEqual((state["stage"], state["reason"]), ("failed", "screen"))
+        self.assertLess(took, 4)
+
+    def test_the_live_owner_is_not_slowed_down_by_the_screen_check(self):
+        state, took = play(blinking, live=lambda t: (.95, False))
+        self.assertEqual(state["stage"], "done", state)
+        self.assertLess(took, 2.6)
+        state, _ = play(blinking, live=lambda t: (.05 if .4 < t < .7 else .8, False))      # пара плохих кадров
+        self.assertEqual(state["stage"], "done", state)
+
+    def test_darkness_is_named_instead_of_a_screen(self):
+        state, _ = play(blinking, live=lambda t: (.05, True))
+        self.assertEqual((state["stage"], state["reason"]), ("failed", "dark"))
 
     def test_face_leaving_the_frame_fails(self):
         state, _ = play(lambda s, t: ([], None) if s["stage"] == "act" else head())

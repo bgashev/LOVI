@@ -512,6 +512,7 @@ def run_selftest(report_path) -> int:
 
     def visor():
         from PIL import Image
+        from .lock import alive
         from .visor import art, face, owner, tracker
         if face.Faces().find(Image.new("RGB", (640, 480))) is not None:
             raise RuntimeError("на пустом кадре нашлось лицо")
@@ -519,6 +520,9 @@ def run_selftest(report_path) -> int:
             raise RuntimeError("узнавание лица не открылось")
         if tracker.Tracker().find(Image.new("RGB", (640, 480))) is not None:
             raise RuntimeError("на пустом кадре нашлась рука")
+        score, _dark = alive.Alive().score(Image.new("RGB", (640, 480)), (220, 120, 200, 240))
+        if not 0 <= score <= 1:
+            raise RuntimeError("проверка живого лица не открылась")
         for key, *_ in art.GESTURES:       # без окна QPixmap не открыть: проверяем сам файл
             with Image.open(art.ICONS / f"{key}.png") as picture:
                 picture.verify()

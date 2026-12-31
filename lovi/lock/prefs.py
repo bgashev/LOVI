@@ -14,8 +14,8 @@ from ..widgets import T, animate, label, reduced_motion, window_shape
 from . import core
 from .pad import PinPad
 
-HONEST = ("Фото не пройдёт: Face ID ждёт живого моргания. Но хорошее видео с твоим лицом на другом экране "
-          "может его обмануть: если это важно, открывай PIN-кодом и выключи вход по лицу.")
+HONEST = ("Face ID ждёт живого моргания и проверяет, не экран и не фото ли перед камерой. Это не гарантия: "
+          "если это важно, открывай PIN-кодом и выключи вход по лицу.")
 
 
 class Section(QObject):

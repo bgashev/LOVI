@@ -4,7 +4,10 @@
 моргания. Моргание проверяется глубже, чем «глаза стали уже»: веко обязано сдвинуться отдельно от лица.
 Фото, которое наклоняют и крутят, сплющивается вместе с веками целиком, и это не считается. Если голова при
 этом сама повернулась, нос обязан сместиться отдельно от глаз и рта: у плоской картинки так не бывает.
-Видео с хозяином на другом экране такая проверка отличить не умеет."""
+Видео с хозяином на другом экране эти проверки не отличают, поэтому пока идёт узнавание, сеть из alive
+смотрит на кадры и говорит, не экран ли это и не распечатка. Это тоже без заданий. Она тоже ошибается."""
+from collections import deque
+
 import numpy as np
 
 from ..visor import owner, watch
@@ -20,6 +23,9 @@ TURN, DEPTH = .17, .030        # повернулся настолько: нос
 FLAT_FRAMES = 6                # столько таких кадров без глубины — это картинка
 LOOK, BLINK, PATIENCE = 8.0, 10.0, 20.0      # секунд найти лицо, дождаться моргания и на всё
 GONE = 1.2                     # лицо пропало дольше — сначала
+LIVE = .3                      # средняя по кадрам оценка «живое лицо», ниже которой это экран или фото
+CLOSE = 130                    # лицо ниже этого (кадр 640 точек) для такой оценки мелковато
+ENOUGH, JUDGE = 3, 12          # со скольких кадров верим «живой» и по скольким говорим «нет»
 
 # точки сетки лица
 PLANE = (33, 133, 362, 263, 61, 291, 10, 152)      # уголки глаз и рта, лоб и подбородок: веки сюда не входят
@@ -86,6 +92,7 @@ class Check:
         self.shut, self.blinked = None, False
         self.flat, self.deep = 0, 0.0
         self.seen, self.centre, self.last = now, None, now
+        self.lives, self.lived, self.dim = deque(maxlen=JUDGE), 0.0, False
 
     def like(self, vector):
         return max([owner.like(vector, self.known), *(owner.like(vector, v) - STRICT for v in self.views)])
@@ -93,16 +100,17 @@ class Check:
     def fail(self, reason):
         self.stage, self.reason = "failed", reason
 
-    def update(self, faces, points, now, numbers):
+    def update(self, faces, points, now, numbers, live=None):
         """faces — лица кадра, крупные первыми; points — сетка (468, 2) главного лица или None;
-        numbers(пять точек) → 128 чисел. Возвращает состояние для экрана."""
+        numbers(пять точек) → 128 чисел; live(рамка) → (оценка «живое лицо», темно ли).
+        Возвращает состояние для экрана."""
         hint = ""
         if self.stage not in ("done", "failed"):
-            hint = self._step(faces, points, now, numbers) or ""
+            hint = self._step(faces, points, now, numbers, live) or ""
         return {"stage": self.stage, "action": "blink" if self.stage == "act" else "", "hint": hint,
                 "reason": self.reason, "box": faces[0]["box"] if faces else None, "depth": self.deep}
 
-    def _step(self, faces, points, now, numbers):
+    def _step(self, faces, points, now, numbers, live):
         step_dt, self.last = now - self.last, now
         if now - self.born > PATIENCE:
             return self.fail("slow")
@@ -126,6 +134,10 @@ class Check:
                 return self._late(now, "far")
             if abs(yaw) >= .3:
                 return self._late(now, "straight")
+        if live is not None and high >= CLOSE and now - self.lived >= .12:
+            self.lived = now
+            score, self.dim = live(main["box"])
+            self.lives.append(score)
         eyes = eyes_open(points)
         self.usual = max(eyes, self.usual * .995)
         ratio = eyes / max(self.usual, .15)
@@ -151,7 +163,11 @@ class Check:
                     self.strangers += 1
                     if self.strangers >= 6:
                         return self.fail("stranger")
-        if self.confirmed and self.matched >= 2:
+        real = float(np.median(self.lives)) if self.lives else 0.0
+        if self.matched >= 2 and len(self.lives) >= JUDGE and real < LIVE:
+            return self.fail("dark" if self.dim else "screen")
+        alive = live is None or (len(self.lives) >= ENOUGH and real >= LIVE)
+        if self.confirmed and self.matched >= 2 and alive:
             self.stage = "done"
         elif self.stage == "find":
             if self.matched >= 2:
@@ -160,7 +176,7 @@ class Check:
                 return self._late(now, "")
         elif now - self.since > BLINK:
             self.fail("slow")
-        return ""
+        return "far" if live is not None and not alive and high < CLOSE else ""
 
     def _late(self, now, hint):
         if now - self.since > LOOK:

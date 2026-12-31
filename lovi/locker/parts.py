@@ -318,7 +318,7 @@ class FaceRing(QWidget):
         stage = got["stage"]
         self.share = 1.0 if stage == "done" else max(self.share, .6 if stage == "act" else 0.0)
         if stage == "act":
-            self.words = screen.WORDS[got["action"]][0]
+            self.words = screen.HINTS.get(got["hint"], screen.WORDS[got["action"]][0])
         elif stage == "find":
             self.words = screen.HINTS.get(got["hint"], "Лицо в круге")
         if stage == "done":

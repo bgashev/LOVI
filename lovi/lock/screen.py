@@ -28,8 +28,9 @@ CAMERA_REST = 20.0          # секунд без лица — камеру га
 WORDS = {"blink": ("Моргни разок", "Обычное моргание, без заданий")}
 HINTS = {"lost": "Покажи лицо камере", "far": "Сядь поближе", "straight": "Смотри прямо"}
 REASONS = {"stranger": "Не узнаю лицо", "nobody": "Не вижу лица", "lost": "Лицо пропало из кадра",
-           "jump": "Картинка перескочила", "slow": "Не увидел моргания", "flat": "Похоже на фото, а не на живое лицо"}
-COUNTED = ("stranger", "flat", "jump")     # это похоже на подмену: считаем попытки
+           "jump": "Картинка перескочила", "slow": "Не увидел моргания", "flat": "Похоже на фото, а не на живое лицо",
+           "screen": "Похоже на экран или фото", "dark": "Темно для Face ID"}
+COUNTED = ("stranger", "flat", "jump", "screen")     # это похоже на подмену: считаем попытки
 
 
 class LockScreen(QWidget):
@@ -193,7 +194,7 @@ class LockScreen(QWidget):
             return "Смотрю на тебя", HINTS.get(self.hint, "Лицо в круге")
         if self.stage == "act":
             title, note = WORDS[self.action]
-            return title, HINTS["lost"] if self.hint == "lost" else note
+            return title, HINTS.get(self.hint, note)
         if self.stage == "done":
             return "Это ты", "Открываю"
         note = "Введи PIN-код" if not core.face_allowed() else "Попробуй ещё раз или введи PIN"

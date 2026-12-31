@@ -9,7 +9,7 @@ from PySide6.QtGui import QImage
 
 from ..visor import enroll, face, facemesh, owner
 from ..visor import engine as visor
-from . import liveness
+from . import alive, liveness
 
 SILENT = 6.0
 
@@ -36,7 +36,7 @@ class Brains(threading.Thread):
 
     def run(self):
         try:
-            faces, mesh, numbers = face.Faces(), facemesh.Mesh(), owner.Numbers()
+            faces, mesh, numbers, live = face.Faces(), facemesh.Mesh(), owner.Numbers(), alive.Alive()
             while not self.over:
                 self.ready.wait(.25)
                 self.ready.clear()
@@ -45,7 +45,7 @@ class Brains(threading.Thread):
                 if image is None or self.over:
                     continue
                 self.busy = True
-                shot = look(image, self.eye.task, faces, mesh, numbers, time.monotonic())
+                shot = look(image, self.eye.task, faces, mesh, numbers, live, time.monotonic())
                 if not self.over:
                     self.eye.seen.emit(shot)
                 self.busy = False
@@ -54,7 +54,7 @@ class Brains(threading.Thread):
                 self.eye.broke.emit(f"Face ID остановился: {error}")
 
 
-def look(image, task, faces, mesh, numbers, now):
+def look(image, task, faces, mesh, numbers, live, now):
     """Один кадр: лица, сетка и то, что сейчас спрашивают (запись лица или проверка)."""
     from PIL import Image
     picture = Image.frombytes("RGB", (image.width(), image.height()), bytes(image.constBits()), "raw", "RGB",
@@ -78,7 +78,7 @@ def look(image, task, faces, mesh, numbers, now):
         if state["stage"] == "done":
             shot["enrolled"], shot["views"] = state["owner"], state["views"]
     elif isinstance(task, liveness.Check):
-        shot["check"] = task.update(found, points, now, vector)
+        shot["check"] = task.update(found, points, now, vector, lambda box: live.score(picture, box))
     return shot
 
 
