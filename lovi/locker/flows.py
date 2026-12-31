@@ -3,14 +3,14 @@ from pathlib import Path
 
 from PySide6.QtCore import QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPen
-from PySide6.QtWidgets import QApplication, QCheckBox, QFileDialog, QLineEdit, QWidget
+from PySide6.QtWidgets import QApplication, QCheckBox, QFileDialog, QLineEdit, QVBoxLayout, QWidget
 
 from ..lock import core as lovi_lock
 from ..studio import text
 from ..toolparts import painter
 from ..widgets import T, button
 from . import guard, keys
-from .parts import Lock, PinCard, Sheet
+from .parts import Lock, Option, PinCard, Sheet
 from .vault import Refused
 
 
@@ -178,15 +178,16 @@ def ask_pin(page, title, words, check, done, face=None, forgot=None, icon=None):
 def settings(page):
     vault = page.vault
     sheet = Sheet(page, 380)
+    sheet.add(Lock(56))
     sheet.label("Настройки Locker", 17, weight=800)
-    sheet.label("Открытое запирается само через", 12, "mu")
+    sheet.layout_.addWidget(Option("clock", "Открытое запирается само",
+                                   "И когда закрываешь LOVI или блокируешь экран"))
     from ..showcase import GlassSegmented
     now = page.minutes()
     pick = GlassSegmented((("5", "5 мин"), ("10", "10 мин"), ("30", "30 мин"), ("60", "1 час")),
                           str(now) if str(now) in ("5", "10", "30", "60") else "10", 76, 32)
     pick.changed.connect(lambda key: page.set_minutes(int(key)))
     sheet.add(pick)
-    sheet.label("Ещё запираю, когда закрываешь LOVI и блокируешь экран", 11, "mu")
 
     def face():
         sheet.close_()
@@ -248,12 +249,16 @@ def settings(page):
         ask_pin(page, "Убрать защиту программ", "Все замки с программ снимутся, служба удалится", remove,
                 lambda _: (page.say("Защита программ убрана"), page.reload()))
 
-    sheet.buttons(("Выключить лицо" if vault.keys.face else "Открывать лицом", "soft", face), ("Сменить PIN", "soft", change))
-    sheet.label("Лицо удобно, но слабее PIN: у обычной камеры нет настоящей глубины", 11, "mu")
-    items = [("Найти .lovilock", "soft", open_box)]
+    rows = QVBoxLayout()
+    rows.setSpacing(2)
+    rows.addWidget(Option("face", "Открывать лицом", "Удобно, но слабее PIN: у обычной камеры нет настоящей глубины",
+                          face, on=bool(vault.keys.face)))
+    rows.addWidget(Option("pin", "Сменить PIN", "Сначала спрошу прежний", change))
+    rows.addWidget(Option("search", "Найти .lovilock", "Вернуть в список запертый файл или папку", open_box))
     if guard.installed():
-        items.append(("Убрать службу", "soft", drop_guard))
-    sheet.buttons(*items)
+        rows.addWidget(Option("shield", "Убрать службу", "Снимет замки со всех программ", drop_guard))
+    sheet.layout_.addSpacing(4)
+    sheet.layout_.addLayout(rows)
     sheet.buttons(("Готово", "go", sheet.close_))
     sheet.open()
 

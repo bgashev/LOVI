@@ -4,8 +4,8 @@ import os
 import sys
 import time
 
-from PySide6.QtCore import QFileInfo, QPointF, QRectF, QSize, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QFontMetrics, QPainter, QPen
+from PySide6.QtCore import QFileInfo, QPointF, QRect, QRectF, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QFontMetrics, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QAbstractButton, QFileDialog, QFileIconProvider, QScrollArea, QVBoxLayout, QWidget
 
 from .. import pace
@@ -22,6 +22,10 @@ from .vault import EXT, Refused
 
 SIDE = 22
 ROW = 72
+ZONE = 176      # меньше этого зона «перетащи ещё» под списком не сжимается
+# значок по надписи кнопки: надпись строки меняется вместе с состоянием, значок идёт за ней
+SIGNS = {"Открыть": "unlock", "Запереть": "lock", "Дозапереть": "lock", "Найти": "search", "Подожди": "clock",
+         "Запереть всё": "lock", "Настройки": "gear"}
 
 
 def plural(count, one, few, many):
@@ -45,9 +49,9 @@ def reveal(path):
 class Small(QAbstractButton):
     """Невысокая кнопка строки. main — залитая акцентом."""
 
-    def __init__(self, words, slot, main=False, parent=None):
+    def __init__(self, words, slot, main=False, parent=None, sign=None):
         super().__init__(parent)
-        self.main = main
+        self.main, self.sign = main, sign
         self.setText(words)
         self.setAccessibleName(words)
         self.setCursor(Qt.PointingHandCursor)
@@ -64,8 +68,16 @@ class Small(QAbstractButton):
             self.fit()
             self.update()
 
+    def glyph(self):
+        """Имя значка, картинка программы или None."""
+        return SIGNS.get(self.text()) if self.sign is None else self.sign
+
     def fit(self):
-        self.setFixedSize(34 if self.text() == "⋯" else max(84, self.fontMetrics().horizontalAdvance(self.text()) + 34), 32)
+        if self.text() == "⋯":
+            self.setFixedSize(34, 32)
+            return
+        wide = QFontMetrics(face(12, 800)).horizontalAdvance(self.text())
+        self.setFixedSize(max(84, wide + (51 if self.glyph() is not None else 34)), 32)
 
     def paintEvent(self, _):
         p = painter(self)
@@ -83,20 +95,31 @@ class Small(QAbstractButton):
             for i in (-1, 0, 1):
                 p.drawEllipse(box.center() + QPointF(i * 6.5, 0), 1.8, 1.8)
         else:
-            text(p, box, self.text(), 12, T["on" if self.main else "fg"], 800)
+            ink = "on" if self.main else "fg"
+            sign = self.glyph()
+            if sign is None:
+                text(p, box, self.text(), 12, T[ink], 800)
+                return
+            wide = QFontMetrics(face(12, 800)).horizontalAdvance(self.text())
+            left = box.center().x() - (15 + 6 + wide) / 2
+            if isinstance(sign, QPixmap):
+                p.drawPixmap(QRectF(left, box.center().y() - 8, 16, 16).toRect(), sign)
+            else:
+                draw_icon(p, sign, left, box.center().y() - 7.5, 15, ink)
+            text(p, QRectF(left + 21, box.top(), wide + 4, box.height()), self.text(), 12, T[ink], 800,
+                 align=Qt.AlignLeft | Qt.AlignVCenter)
 
 
 class Big(Small):
     """Главные кнопки экрана: повыше, со значком перед словами."""
-    TALL, SIGN = 46, 20
+    TALL, SIGN = 40, 18
 
     def __init__(self, sign, words, slot, main=False, parent=None):
-        self.sign = sign
-        super().__init__(words, slot, main, parent)
+        super().__init__(words, slot, main, parent, sign)
 
     def fit(self):
         font = face(13, 800)
-        self.setFixedSize(max(176, QFontMetrics(font).horizontalAdvance(self.text()) + self.SIGN + 58), self.TALL)
+        self.setFixedSize(max(168, QFontMetrics(font).horizontalAdvance(self.text()) + self.SIGN + 50), self.TALL)
 
     def paintEvent(self, _):
         p = painter(self)
@@ -115,6 +138,40 @@ class Big(Small):
         draw_icon(p, self.sign, left, box.center().y() - self.SIGN / 2, self.SIGN, ink)
         text(p, QRectF(left + self.SIGN + 9, box.top(), wide + 4, box.height()), self.text(), 13, T[ink], 800,
              align=Qt.AlignLeft | Qt.AlignVCenter)
+
+
+class Tabs(GlassSegmented):
+    """Вкладки со значком перед словом: кнопки под надписями прозрачные и пустые."""
+
+    def __init__(self, options, current, width, height):
+        super().__init__(tuple((key, "") for key, _, _ in options), current, width, height)
+        self.faces = [(words, sign) for _, words, sign in options]
+        for item, (words, _) in zip(self.buttons, self.faces):
+            item.setAccessibleName(words)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        p = painter(self)
+        for i, (words, sign) in enumerate(self.faces):
+            ink = "fg" if i == self.index else "mu"
+            wide = QFontMetrics(face(13, 800)).horizontalAdvance(words)
+            left = i * self.cell + (self.cell - 16 - 7 - wide) / 2
+            draw_icon(p, sign, left, (self.high - 16) / 2, 16, ink)
+            text(p, QRectF(left + 23, 0, wide + 4, self.high), words, 13, T[ink], 800,
+                 align=Qt.AlignLeft | Qt.AlignVCenter)
+
+
+def mark(key):
+    """Значок строки меню."""
+    return lambda p, box, color: draw_icon(p, key, box.x() + 1, box.y() + 1, box.width() - 2, color)
+
+
+def state_sign(state, tone):
+    if tone == "bad":
+        return "alert"
+    if state.startswith("Открыт"):
+        return "unlock"
+    return "lock" if state.startswith("Заперт") else "clock"
 
 
 class Row(QWidget):
@@ -192,7 +249,8 @@ class Row(QWidget):
             p.drawPixmap(QRectF(box.left() + 16, box.center().y() - 16, 32, 32).toRect(), self.icon)
         left = box.left() + 70
         status = self.act.x() - 14
-        wide = p.fontMetrics().horizontalAdvance(self.state) + 40
+        said = QFontMetrics(face(11, 800)).horizontalAdvance(self.state)
+        wide = said + 13 + 6 + 26
         pill = QRectF(status - wide, box.center().y() - 12, wide, 24)
         room = max(60, pill.left() - left - 10)
         text(p, QRectF(left, box.top() + 13, room, 20), self.name, 14, T["fg"], 800,
@@ -204,7 +262,10 @@ class Row(QWidget):
         p.setPen(Qt.NoPen)
         p.setBrush(back)
         p.drawRoundedRect(pill, 12, 12)
-        text(p, pill, self.state, 11, T[self.tone], 800)
+        start = pill.center().x() - (13 + 6 + said) / 2
+        draw_icon(p, state_sign(self.state, self.tone), start, pill.center().y() - 6.5, 13, self.tone)
+        text(p, QRectF(start + 19, pill.top(), said + 4, pill.height()), self.state, 11, T[self.tone], 800,
+             align=Qt.AlignLeft | Qt.AlignVCenter)
         if self.share is not None:
             bar = QRectF(left, box.bottom() - 7, box.right() - left - 18, 3)
             p.setBrush(QColor(T["soft"]))
@@ -229,7 +290,8 @@ class LockerPage(FullPage):
         self.working = {}               # запись → доля сделанного
         self.queue, self.results = [], []
         self.drag = False
-        self.tab = GlassSegmented((("files", "Файлы"), ("apps", "Программы")), "files", 112, 34)
+        self.drop_box = None            # зона под списком: сюда тянуть, тут же кнопки «добавить»
+        self.tab = Tabs((("files", "Файлы", "file"), ("apps", "Программы", "apps")), "files", 132, 34)
         self.tab.setParent(self)
         self.tab.changed.connect(lambda _: self.reload())
         self.area = GlideScroll(self)
@@ -249,6 +311,8 @@ class LockerPage(FullPage):
         self.add_app = Big("pc", "Добавить программу", self.pick_app, True, self)
         self.enable = Big("shield", "Включить защиту программ", self.enable_guard, True, self)
         self.big = Lock(104, self)
+        self.little = Lock(56, self)
+        self.little.hide()
         self.gear = Small("Настройки", lambda: flows.settings(self), False, self)
         self.shut = Small("Запереть всё", self.lock_all, True, self)
         self.clock = QTimer(self)
@@ -313,12 +377,27 @@ class LockerPage(FullPage):
                 x -= 8
         wide = min(760, width - 2 * SIDE)
         left = (width - wide) // 2
-        self.area.setGeometry(left, TOP + 104, wide, max(80, height - TOP - 104 - 86))
+        top = TOP + 104
+        self.drop_box = None
+        if self.shown_empty() is None:
+            # список по высоте своих строк, всё остальное место — зоне «перетащи ещё»
+            count = len(self.rows if self.tab.key() == "files" else self.app_rows)
+            tall = max(ROW, min(count * ROW + max(0, count - 1) * 4, height - top - 18 - ZONE - 10))
+            self.area.setGeometry(left, top, wide, tall)
+            under = top + tall + 10
+            self.drop_box = QRect(left, under, wide, max(150, height - 18 - under))
         middle = TOP + 104 + max(0, (height - TOP - 104 - 320) // 2)
         items = [b for b in (self.add_file, self.add_folder, self.add_app) if not b.isHidden()]
         x = (width - sum(b.width() for b in items) - 12 * max(0, len(items) - 1)) // 2
-        # на пустом экране кнопки сразу под пояснением, при списке — внизу, но не впритык к краю
-        y = middle + 216 if self.shown_empty() is not None else height - 70
+        # на пустом экране кнопки сразу под пояснением, при списке — посередине зоны под ним
+        if self.drop_box is None:
+            y = middle + 216
+            self.little.hide()
+        else:
+            start = self.drop_box.y() + (self.drop_box.height() - 140) // 2
+            y = start + 100
+            self.little.move((width - self.little.width()) // 2, start)
+            self.little.show()
         for item in items:
             item.move(x, y)
             x += item.width() + 12
@@ -342,13 +421,22 @@ class LockerPage(FullPage):
 
     def paintEvent(self, _):
         p = painter(self)
-        header(p, self.title, self.status(), TOP, SIDE, room=max(160, self.width() - 2 * SIDE - 52 - 260))
+        header(p, self.title, self.status(), TOP, SIDE, room=max(160, self.width() - 2 * SIDE - 52 - 310))
         empty = self.shown_empty()
         if empty:
             top = self.big.y() + 126
             text(p, QRectF(SIDE, top, self.width() - 2 * SIDE, 26), empty[0], 17, T["fg"], 800)
             text(p, QRectF((self.width() - 480) / 2, top + 30, 480, 44), empty[1], 12, T["mu"], 600,
                  align=Qt.AlignHCenter | Qt.AlignTop | Qt.TextWordWrap)
+        elif self.drop_box is not None:
+            edge = QColor(T["ac" if self.drag else "mu"])
+            edge.setAlphaF(.8 if self.drag else .28)
+            p.setPen(QPen(edge, 1.2, Qt.DashLine))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(QRectF(self.drop_box).adjusted(1, 1, -1, -1), 20, 20)
+            words = ("Перетащи сюда ещё папку или файл" if self.tab.key() == "files"
+                     else "Мессенджер, браузер, игра: запри ещё одну")
+            text(p, QRectF(self.drop_box.x(), self.little.y() + 68, self.drop_box.width(), 20), words, 13, T["mu"], 700)
         if self.drag:
             pen = QPen(QColor(T["ac"]), 2, Qt.DashLine)
             p.setPen(pen)
@@ -383,6 +471,8 @@ class LockerPage(FullPage):
             self.big.show_state(False)
         self.big.setVisible(empty)
         self.area.setVisible(not empty)
+        if empty:
+            self.little.hide()
         self.arrange()
         self.update()
 
@@ -449,15 +539,16 @@ class LockerPage(FullPage):
             return
         entries = []
         if self.vault.exposed(ident, record):
-            entries += [("Запереть заново", lambda: self.add([record["at"]])), ("Открыть запертое", lambda: self.open_item(ident))]
+            entries += [("Запереть заново", lambda: self.add([record["at"]]), mark("lock")),
+                        ("Открыть запертое", lambda: self.open_item(ident), mark("unlock"))]
         if record["state"] == "open":
-            entries += [("Показать открытое", lambda: reveal(record["at"])),
-                        ("Ещё на время", lambda: (self.vault.keep_open(ident, self.minutes()), self.reload()))]
+            entries += [("Показать открытое", lambda: reveal(record["at"]), mark("eye")),
+                        ("Ещё на время", lambda: (self.vault.keep_open(ident, self.minutes()), self.reload()), mark("clock"))]
         if self.vault.box_of(ident, record):
-            entries += [("Показать в папке", lambda: reveal(record["box"])),
-                        ("Снять замок совсем", lambda: self.unlock_for_good(ident))]
+            entries += [("Показать в папке", lambda: reveal(record["box"]), mark("folder")),
+                        ("Снять замок совсем", lambda: self.unlock_for_good(ident), mark("unlock"))]
         else:
-            entries += [("Убрать из списка", lambda: (self.vault.forget(ident), self.reload()))]
+            entries += [("Убрать из списка", lambda: (self.vault.forget(ident), self.reload()), mark("bin"))]
         row = self.rows[ident]
         menu(self, entries).exec(row.more.mapToGlobal(row.more.rect().bottomLeft()))
 
@@ -752,9 +843,9 @@ class LockerPage(FullPage):
         def remove():
             flows.ask_pin(self, "Убрать замок", rule["name"], lambda pin: guard.ask("remove", id=ident, pin=pin),
                           lambda _: (self.say("Замок с программы снят"), self.ask_rules()))
-        entries = [("Убрать замок", remove)]
+        entries = [("Убрать замок", remove, mark("unlock"))]
         if rule["running"]:
-            entries.append(("Закрыть сейчас", lambda: self.close_app(rule)))
+            entries.append(("Закрыть сейчас", lambda: self.close_app(rule), mark("power")))
         row = self.app_rows[ident]
         menu(self, entries).exec(row.more.mapToGlobal(row.more.rect().bottomLeft()))
 
@@ -816,7 +907,8 @@ class LockerPage(FullPage):
             self.add_program(path, name)
 
         for path, name in running:
-            row = Small(name[:40], lambda p=path, n=name: choose(p, n))
+            row = Small(name[:40], lambda p=path, n=name: choose(p, n),
+                        sign=QFileIconProvider().icon(QFileInfo(path)).pixmap(QSize(32, 32)))
             row.setFixedWidth(372)
             sheet.add(row)
 

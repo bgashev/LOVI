@@ -3,9 +3,9 @@ import math
 import threading
 import time
 
-from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, QTimer, Signal, Slot
+from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 from shiboken6 import isValid
 
 from .. import pace
@@ -360,6 +360,50 @@ class FaceRing(QWidget):
         text(p, QRectF(0, RING + 18, self.width(), 24), self.words, 12, T["fg"], 700)
 
 
+class Option(QAbstractButton):
+    """Строка настроек: значок на плашке, что это и короткое пояснение; справа стрелка или тумблер.
+    Без slot — просто заголовок со значком."""
+
+    def __init__(self, sign, title, note="", slot=None, on=None):
+        super().__init__()
+        self.sign, self.note, self.slot, self.on = sign, note, slot, on
+        self.setText(title)
+        self.setAccessibleName(title)
+        self.setAttribute(Qt.WA_Hover)
+        self.setFixedHeight(54 if note else 46)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setFocusPolicy(Qt.TabFocus if slot else Qt.NoFocus)
+        if slot:
+            self.setCursor(Qt.PointingHandCursor)
+            self.clicked.connect(lambda _=False: slot())
+
+    def sizeHint(self):
+        return QSize(300, self.height())
+
+    def paintEvent(self, _):
+        from ..prefs.kit import draw_icon, glass_switch, tile     # не тянуть настройки в окно PIN у программ
+        p = painter(self)
+        box = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
+        if self.slot:
+            p.setPen(QPen(QColor(T["ac"]), 1.5) if self.hasFocus() else Qt.NoPen)
+            p.setBrush(QColor(T["soft"]) if self.underMouse() else Qt.NoBrush)
+            p.drawRoundedRect(box, 14, 14)
+        tile(p, self.sign, 8, (self.height() - 32) / 2)
+        right = 64 if self.on is not None else 28 if self.slot else 4
+        wide = self.width() - 52 - right
+        if self.note:
+            text(p, QRectF(52, 6, wide, 17), self.text(), 13, T["fg"], 800, align=Qt.AlignLeft | Qt.AlignVCenter)
+            text(p, QRectF(52, 24, wide, 28), self.note, 11, T["mu"], 600,
+                 align=Qt.AlignLeft | Qt.AlignTop | Qt.TextWordWrap)
+        else:
+            text(p, QRectF(52, 0, wide, self.height()), self.text(), 13, T["fg"], 800,
+                 align=Qt.AlignLeft | Qt.AlignVCenter)
+        if self.on is not None:
+            glass_switch(p, QRectF(self.width() - 56, (self.height() - 28) / 2, 48, 28), 1.0 if self.on else 0.0)
+        elif self.slot:
+            draw_icon(p, "next", self.width() - 24, self.height() / 2 - 8, 16, "mu")
+
+
 class PinCard:
     """Наполнение карточки: замок, слова, клавиши PIN и при желании лицо.
 
@@ -423,6 +467,7 @@ class PinCard:
         self.sheet.layout_.insertWidget(self.sheet.layout_.indexOf(self.pad), self.ring, 0, Qt.AlignHCenter)
         self.pad.hide()
         self.lock.hide()
+        self.ring.show()        # без этого layout покажет круг позже и карточка посчитает высоту без него
         self.ring.passed.connect(self.recognised)
         self.ring.failed.connect(self.unrecognised)
         self.sheet.place()

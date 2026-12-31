@@ -169,6 +169,22 @@ class Screen(unittest.TestCase):
         self.assertTrue(got)
         self.assertTrue(keys.open_pin("135790"))
 
+    def test_face_ring_fits_the_card(self):
+        with mock.patch.object(parts.lovi_lock, "face_allowed", lambda: True), \
+                mock.patch.object(parts.FaceRing, "start", lambda _: None):
+            card = flows.ask_pin(self.page, "Открыть", "Test", lambda _: True, lambda _: None, face=lambda: True)
+            rest()
+            card.look()
+            rest()
+            self.shot("10-face")
+            sheet = self.sheet()
+            ring = card.ring.geometry()
+            self.assertLessEqual(ring.bottom(), sheet.card.height())
+            for item in sheet.card.findChildren(parts.QWidget):
+                if item.isVisible() and getattr(item, "text", None) and callable(item.text) and item.text() == "Отмена":
+                    self.assertGreater(item.geometry().top(), ring.bottom())
+            sheet.close_()
+
 
 if __name__ == "__main__":
     unittest.main()
