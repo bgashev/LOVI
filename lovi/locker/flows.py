@@ -32,7 +32,7 @@ class Code(QWidget):
             text(p, box, part, 17, T["fg"], 800, True)
 
 
-def setup(page, done):
+def setup(page, done, cancelled=lambda: None):
     """Первый PIN, затем код восстановления. Ключи пишутся только после «Сохранил»."""
     vault = page.vault
     lovi = lovi_lock.enabled()
@@ -65,7 +65,8 @@ def setup(page, done):
         except Refused as error:
             page.say(str(error))
             return
-        show_code(page, code, lambda: (vault.keys.write(data), done(private, pin, code)))
+        state["pin_done"] = True
+        show_code(page, code, lambda: (vault.keys.write(data), done(private, pin, code)), cancelled)
 
     title = "PIN-код от LOVI" if lovi else "Придумай PIN для Locker"
     words = "Locker будет открываться им же" if lovi else "От 4 до 8 цифр, потом галочка. Надёжнее шесть и больше"
@@ -84,11 +85,12 @@ def setup(page, done):
 
     card.pad.done.disconnect()
     card.pad.done.connect(entered)
+    sheet.closed.connect(lambda: state.get("pin_done") or cancelled())
     sheet.open()
     card.pad.setFocus()
 
 
-def show_code(page, code, saved):
+def show_code(page, code, saved, cancelled=lambda: None):
     sheet = Sheet(page, 372, keep=True)
     sheet.label("Код восстановления", 18, weight=800)
     sheet.label("Забудешь PIN — откроешь этим кодом. Он открывает запертые файлы даже после переустановки Windows. "
@@ -119,7 +121,11 @@ def show_code(page, code, saved):
         sheet.close_()
         saved()
 
-    later, ready = sheet.buttons(("Позже", "soft", sheet.close_), ("Готово", "go", go))
+    def postpone():
+        sheet.close_()
+        cancelled()
+
+    later, ready = sheet.buttons(("Позже", "soft", postpone), ("Готово", "go", go))
     ready.setEnabled(False)
     sure.toggled.connect(ready.setEnabled)
     sheet.open()

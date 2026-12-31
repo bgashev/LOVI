@@ -265,8 +265,8 @@ class Sheet(QWidget):
         p.drawRoundedRect(QRectF(self.card.geometry()).adjusted(-.5, -.5, .5, .5), 26, 26)
 
 
-def confirm(page, title, words, yes, slot, danger=False):
-    sheet = Sheet(page, 360)
+def confirm(page, title, words, yes, slot, cancelled=None):
+    sheet = Sheet(page, 360, keep=True)     # щелчок мимо не должен молча отменять замок
     sheet.add(Lock(60, opened=0.0))
     sheet.label(title, 17, weight=800)
     sheet.label(words, 12, "mu")
@@ -274,7 +274,11 @@ def confirm(page, title, words, yes, slot, danger=False):
     def go():
         sheet.close_()
         slot()
-    sheet.buttons(("Отмена", "soft", sheet.close_), (yes, "go", go))
+    def no():
+        sheet.close_()
+        if cancelled:
+            cancelled()
+    sheet.buttons(("Отмена", "soft", no), (yes, "go", go))
     return sheet.open()
 
 
