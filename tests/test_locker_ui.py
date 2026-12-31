@@ -169,6 +169,17 @@ class Screen(unittest.TestCase):
         self.assertTrue(got)
         self.assertTrue(keys.open_pin("135790"))
 
+    def test_program_picker(self):
+        programs = [(sys.executable, "Claude"), (os.path.join(self.root, "нет такой.exe"), "Twinkle Tray")]
+        with mock.patch.object(locker_page.windows, "programs", lambda: programs):
+            self.page.vault.keys.create("2580")
+            self.page.pick_app()
+            rest()
+            self.shot("11-pick")
+            names = [w.text() for w in self.sheet().card.findChildren(parts.Option)]
+            self.assertEqual(names, ["Claude", "Twinkle Tray", "Выбрать другой файл .exe"])
+            self.sheet().close_()
+
     def test_face_ring_fits_the_card(self):
         with mock.patch.object(parts.lovi_lock, "face_allowed", lambda: True), \
                 mock.patch.object(parts.FaceRing, "start", lambda _: None):

@@ -1,68 +1,35 @@
+"""Что LOVI AI знает о минуте и компьютере: дата верная, личного нет, в разговоре стоит при своей реплике."""
 import os
 import sys
-import tempfile
 import time
 import unittest
-from pathlib import Path
+from unittest import mock
 
-import numpy
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
-
-from lovi.neural import device  # noqa: E402
+from lovi.llm import device  # noqa: E402
 
 
-class Fake:
-    def __init__(self, delay, fail=False, value=1.0):
-        self.delay, self.fail, self.value, self.runs = delay, fail, value, 0
+class Note(unittest.TestCase):
+    def test_date_time_and_zone(self):
+        moment = time.struct_time((2027, 1, 1, 2, 24, 0, 4, 1, 0, "+05", 5 * 3600))
+        with mock.patch.object(device.time, "localtime", lambda _=None: moment):
+            self.assertEqual(device.stamp(), "пятница, 1 января 2027, 02:24, UTC+05:00")
 
-    def run(self, outputs, feed):
-        self.runs += 1
-        if self.fail:
-            raise RuntimeError("нет")
-        time.sleep(self.delay)
-        return [numpy.full(2, self.value, numpy.float32)]
+    def test_nothing_personal(self):
+        note = device.note()
+        self.assertIn("Компьютер: ", note)
+        self.assertNotIn(os.path.expanduser("~"), note)
+        self.assertNotIn(os.sep + "Users", note)
 
-
-class Options:
-    pass
-
-
-class Device(unittest.TestCase):
-    def setUp(self):
-        old = device.enabled
-        device.enabled = lambda: True
-        self.addCleanup(setattr, device, "enabled", old)
-        device.verdicts.clear()
-
-    def net(self, cpu, gpu):
-        return device.Net("m", Options, lambda path, options, on_gpu: gpu if on_gpu else cpu)
-
-    def test_faster_wins(self):
-        for slow_gpu in (False, True):
-            device.verdicts.clear()
-            cpu, gpu = Fake(.002 if slow_gpu else .05), Fake(.05 if slow_gpu else .002)
-            net = self.net(cpu, gpu)
-            for _ in range(6):
-                net.run(None, {})
-            self.assertEqual(device.verdicts["m"], "cpu" if slow_gpu else "gpu")
-            self.assertEqual((cpu.runs, gpu.runs), (4, 3) if slow_gpu else (1, 6))
-
-    def test_broken_gpu_falls_back(self):
-        for gpu in (Fake(0, fail=True), Fake(0, value=float("nan"))):
-            device.verdicts.clear()
-            cpu = Fake(0)
-            net = self.net(cpu, gpu)
-            self.assertEqual(net.run(None, {})[0][0], 1.0)
-            net.run(None, {})
-            self.assertEqual((gpu.runs, cpu.runs), (1, 2))
-
-    def test_off(self):
-        device.enabled = lambda: False
-        cpu, gpu = Fake(0), Fake(0)
-        self.net(cpu, gpu).run(None, {})
-        self.assertEqual((cpu.runs, gpu.runs), (1, 0))
+    def test_stays_with_its_question(self):
+        from lovi.llm import page
+        history = page.spoken([{"role": "user", "content": "какое сегодня число?", "now": "[сейчас 1 января]"},
+                               {"role": "assistant", "content": "Первое января"},
+                               {"role": "user", "content": "а время?"}])
+        self.assertEqual(history[0]["content"], "[сейчас 1 января]\nкакое сегодня число?")
+        self.assertEqual(history[2]["content"], "а время?")
 
 
 if __name__ == "__main__":

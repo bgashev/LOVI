@@ -5,6 +5,7 @@
 Запирает только крошечную пробную программу, которую сам же собирает во временной папке."""
 import base64
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -41,6 +42,40 @@ def investigate(probe, run):
                     winreg.SetValueEx(one, "FilterFullPath", 0, winreg.REG_SZ, path)
                     winreg.SetValueEx(one, "Debugger", 0, winreg.REG_SZ, stop)
         print(label, "-> запустилась" if run(probe, "look").exists() else "-> остановлена", flush=True)
+
+
+PLAIN = '''import ctypes, json, sys
+sys.path.insert(0, sys.argv[1])
+from lovi.locker import guard
+out = {"admin": bool(ctypes.windll.shell32.IsUserAnAdmin())}
+try:
+    out["rules"] = len(guard.ask("list", wait=10)["rules"])
+    guard.ask("check", pin="4321")
+    out["pin"] = True
+except Exception as error:
+    out["why"] = str(error)
+# прежняя проверка «службы»: номер сеанса её процесса. Для отчёта, чтобы причина была видна, а не угадана
+session = ctypes.c_ulong(99)
+out["old"] = bool(ctypes.WinDLL("kernel32").ProcessIdToSessionId(guard._service_pid(), ctypes.byref(session)))
+with open(sys.argv[2], "w", encoding="utf-8") as made:
+    json.dump(out, made)'''
+
+
+def as_person(work):
+    """То же самое из-под человека без прав администратора: на сборке всё идёт админом, и именно это
+    однажды скрыло, что у обычного пользователя замок на программы не работает совсем."""
+    script, result = work / "plain.py", work / "plain.json"
+    script.write_text(PLAIN, encoding="utf-8")
+    line = subprocess.list2cmdline([sys.executable, str(script), str(ROOT), str(result)])
+    subprocess.run(["runas", "/trustlevel:0x20000", line], check=True, timeout=60)
+    for _ in range(120):
+        time.sleep(.5)
+        if result.exists():
+            try:
+                return json.loads(result.read_text(encoding="utf-8"))
+            except ValueError:
+                pass
+    raise AssertionError("проверка без прав администратора не ответила")
 
 
 def main():
@@ -92,14 +127,19 @@ def main():
 
     code = "ABCD-EFGH-JKLM-NPQR-STUV-WXYZ"
     salt = os.urandom(16)
-    plain = code.replace("-", "").encode()
+    bare = code.replace("-", "").encode()
     guard.install("4321", {"salt": base64.b64encode(salt).decode(),
-                           "hash": base64.b64encode(hashlib.pbkdf2_hmac("sha256", plain, salt, 210000, 32)).decode()})
+                           "hash": base64.b64encode(hashlib.pbkdf2_hmac("sha256", bare, salt, 210000, 32)).decode()})
     step("служба установлена")
     refused(lambda: guard.ask("add", pin="0000", path=str(probe)))
     refused(lambda: guard.ask("add", pin="4321", path=os.path.join(os.environ["WINDIR"], "System32", "whoami.exe")))
     ident = guard.ask("add", pin="4321", path=str(probe))["id"]
     step("замок поставлен, чужой PIN и системную программу не принял")
+
+    plain = as_person(work)
+    print("без прав администратора:", plain, flush=True)
+    assert not plain["admin"] and plain.get("pin") and plain.get("rules") == 1, plain
+    step("обычный пользователь: служба узнана и PIN принят")
 
     if run(probe, "one").exists():          # не заперлось: показать, что в реестре, и какая запись сработала бы
         investigate(probe, run)

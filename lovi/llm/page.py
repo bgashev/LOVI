@@ -27,7 +27,7 @@ from ..studio import TOP, SIDE, FullPage
 from ..toolbox import Work, suits
 from ..toolwork import Cancelled, Failed
 from ..widgets import T, button, reduced_motion
-from . import retire, beforeafter, chain, chips, catalog, listen, engine, guides, lens, media, parts, plaque, skills, store
+from . import retire, beforeafter, chain, chips, catalog, listen, device, engine, guides, lens, media, parts, plaque, skills, store
 from . import ears, glasscard, hear, memos, metrocard, modelpop, nocode, persona, squeeze, sure, tunercard, speechask
 from .ask import Card
 from .. import photo
@@ -959,10 +959,13 @@ def spoken(messages):
     for message in messages:
         if message.get("meet"):  # вопросы знакомства: их итог уже в правилах персоны
             continue
+        content = message["content"]
+        if message.get("now"):      # когда спрошено и на каком компьютере: хранится с репликой, начало не меняется
+            content = message["now"] + "\n" + content
         if out and out[-1]["role"] == message["role"]:
-            out[-1]["content"] += "\n\n" + message["content"]
+            out[-1]["content"] += "\n\n" + content
         else:
-            out.append({"role": message["role"], "content": message["content"]})
+            out.append({"role": message["role"], "content": content})
     return out
 
 
@@ -2882,6 +2885,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             tools = skills.schemas()
             self.chat["acts"] = True
             self.chat["kit"] = kit = route.kit(question, beside, self.chat.get("kit") or ())
+        message["now"] = device.note()
         self.chat["messages"].append(message)
         self.place(Message("user", question, "", files))
         self.input.clear()

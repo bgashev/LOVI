@@ -220,6 +220,8 @@ class Sheet(QWidget):
         self.layout_.activate()
         self.card.setFixedHeight(self.layout_.totalHeightForWidth(self.card.width())
                                  if self.layout_.hasHeightForWidth() else self.layout_.sizeHint().height())
+        self.layout_.invalidate()       # иначе после смены содержимого детали остаются на местах от прежней высоты
+        self.layout_.setGeometry(self.card.rect())
         lift = 0 if reduced_motion() else round(22 * (1 - self.shown) ** 2)
         self.card.move((self.width() - self.card.width()) // 2,
                        max(8, (self.height() - self.card.height()) // 2 + lift))
@@ -388,7 +390,10 @@ class Option(QAbstractButton):
             p.setPen(QPen(QColor(T["ac"]), 1.5) if self.hasFocus() else Qt.NoPen)
             p.setBrush(QColor(T["soft"]) if self.underMouse() else Qt.NoBrush)
             p.drawRoundedRect(box, 14, 14)
-        tile(p, self.sign, 8, (self.height() - 32) / 2)
+        if isinstance(self.sign, str):
+            tile(p, self.sign, 8, (self.height() - 32) / 2)
+        else:                       # значок самой программы
+            p.drawPixmap(QRectF(10, (self.height() - 28) / 2, 28, 28).toRect(), self.sign)
         right = 64 if self.on is not None else 28 if self.slot else 4
         wide = self.width() - 52 - right
         if self.note:

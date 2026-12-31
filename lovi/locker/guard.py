@@ -13,6 +13,7 @@ import time
 from .vault import Refused
 
 PIPE = r"\\.\pipe\LOVILockerGuard"
+SERVICE = "LOVILockerGuard"
 USER_KEY = r"SOFTWARE\LOVI\Locker"
 
 
@@ -38,6 +39,36 @@ def installed():
         return False
 
 
+def _service_pid():
+    """Номер процесса нашей службы по словам диспетчера служб Windows; 0 — не работает. Спросить об этом
+    может любой человек, а поставить службу под этим именем — только администратор."""
+    import ctypes
+    from ctypes import wintypes
+    a = ctypes.WinDLL("advapi32", use_last_error=True)
+    a.OpenSCManagerW.restype = a.OpenServiceW.restype = wintypes.HANDLE
+    a.OpenSCManagerW.argtypes = (wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD)
+    a.OpenServiceW.argtypes = (wintypes.HANDLE, wintypes.LPCWSTR, wintypes.DWORD)
+    a.QueryServiceStatusEx.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD,
+                                       ctypes.POINTER(wintypes.DWORD))
+    a.CloseServiceHandle.argtypes = (wintypes.HANDLE,)
+    manager = a.OpenSCManagerW(None, None, 0x0001)          # только подключиться
+    if not manager:
+        return 0
+    try:
+        service = a.OpenServiceW(manager, SERVICE, 0x0004)  # только узнать состояние
+        if not service:
+            return 0
+        try:
+            state, need = (wintypes.DWORD * 9)(), wintypes.DWORD()      # SERVICE_STATUS_PROCESS
+            if not a.QueryServiceStatusEx(service, 0, state, ctypes.sizeof(state), ctypes.byref(need)):
+                return 0
+            return state[7]
+        finally:
+            a.CloseServiceHandle(service)
+    finally:
+        a.CloseServiceHandle(manager)
+
+
 def _connect(wait):
     import ctypes
     import msvcrt
@@ -47,7 +78,6 @@ def _connect(wait):
     k.CreateFileW.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
                               wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)
     k.GetNamedPipeServerProcessId.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.ULONG))
-    k.ProcessIdToSessionId.argtypes = (wintypes.DWORD, ctypes.POINTER(wintypes.DWORD))
     k.CloseHandle.argtypes = (wintypes.HANDLE,)
     until = time.monotonic() + wait
     while True:
@@ -56,13 +86,17 @@ def _connect(wait):
         if handle != wintypes.HANDLE(-1).value:
             break
         if time.monotonic() > until:
-            raise Refused("Служба замка не отвечает")
+            raise Refused("Служба замка не отвечает: перезагрузи компьютер")
         time.sleep(.1)
-    server, session = wintypes.ULONG(), wintypes.DWORD(1)
-    if not (k.GetNamedPipeServerProcessId(handle, ctypes.byref(server))
-            and k.ProcessIdToSessionId(server.value, ctypes.byref(session)) and session.value == 0):
+    # PIN уходит только тому процессу, который диспетчер служб называет нашей службой. Раньше тут спрашивали номер
+    # сеанса самого процесса: без прав администратора Windows его не отдаёт, и своя служба выглядела чужой
+    server, mine = wintypes.ULONG(), _service_pid()
+    if not mine:
         k.CloseHandle(handle)
-        raise Refused("Под именем службы замка отвечает чужая программа: PIN ей не отдаю")
+        raise Refused("Служба замка не запущена: перезагрузи компьютер")
+    if not (k.GetNamedPipeServerProcessId(handle, ctypes.byref(server)) and server.value == mine):
+        k.CloseHandle(handle)
+        raise Refused("Вместо службы замка отвечает другая программа, PIN ей не отправлен. Перезагрузи компьютер")
     return msvcrt.open_osfhandle(handle, os.O_BINARY)
 
 

@@ -5,7 +5,7 @@ import sys
 import time
 
 from PySide6.QtCore import QFileInfo, QPointF, QRect, QRectF, QSize, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QFontMetrics, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QDesktopServices, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import QAbstractButton, QFileDialog, QFileIconProvider, QScrollArea, QVBoxLayout, QWidget
 
 from .. import pace
@@ -17,7 +17,7 @@ from ..toolparts import painter
 from ..voiceparts import header, place_header
 from ..widgets import T, button, reduced_motion
 from . import flows, guard, keeper, keys, store, windows
-from .parts import Lock, Sheet, Task, confirm, padlock, styles
+from .parts import Lock, Option, Sheet, Task, confirm, padlock, styles
 from .vault import EXT, Refused
 
 SIDE = 22
@@ -69,7 +69,7 @@ class Small(QAbstractButton):
             self.update()
 
     def glyph(self):
-        """Имя значка, картинка программы или None."""
+        """Имя значка или None."""
         return SIGNS.get(self.text()) if self.sign is None else self.sign
 
     def fit(self):
@@ -102,10 +102,7 @@ class Small(QAbstractButton):
                 return
             wide = QFontMetrics(face(12, 800)).horizontalAdvance(self.text())
             left = box.center().x() - (15 + 6 + wide) / 2
-            if isinstance(sign, QPixmap):
-                p.drawPixmap(QRectF(left, box.center().y() - 8, 16, 16).toRect(), sign)
-            else:
-                draw_icon(p, sign, left, box.center().y() - 7.5, 15, ink)
+            draw_icon(p, sign, left, box.center().y() - 7.5, 15, ink)
             text(p, QRectF(left + 21, box.top(), wide + 4, box.height()), self.text(), 12, T[ink], 800,
                  align=Qt.AlignLeft | Qt.AlignVCenter)
 
@@ -898,6 +895,7 @@ class LockerPage(FullPage):
 
     def pick_app(self):
         sheet = Sheet(self, 420)
+        sheet.add(Lock(56))
         sheet.label("Какую программу запереть", 17, weight=800)
         running = windows.programs()[:6]
         sheet.label("Из открытых сейчас" if running else "Выбери файл программы", 12, "mu")
@@ -906,18 +904,21 @@ class LockerPage(FullPage):
             sheet.close_()
             self.add_program(path, name)
 
+        rows = QVBoxLayout()
+        rows.setSpacing(2)
         for path, name in running:
-            row = Small(name[:40], lambda p=path, n=name: choose(p, n),
-                        sign=QFileIconProvider().icon(QFileInfo(path)).pixmap(QSize(32, 32)))
-            row.setFixedWidth(372)
-            sheet.add(row)
+            icon = QFileIconProvider().icon(QFileInfo(path)).pixmap(QSize(64, 64))
+            rows.addWidget(Option("pc" if icon.isNull() else icon, name[:40], "",
+                                  lambda p=path, n=name: choose(p, n)))
+        sheet.layout_.addLayout(rows)
 
         def browse():
             path, _ = QFileDialog.getOpenFileName(self.window(), "Программа", os.environ.get("ProgramFiles", ""),
                                                   "Программы (*.exe)")
             if path:
                 choose(os.path.normpath(path), os.path.splitext(os.path.basename(path))[0])
-        sheet.buttons(("Отмена", "soft", sheet.close_), ("Выбрать .exe", "go", browse))
+        rows.addWidget(Option("search", "Выбрать другой файл .exe", "Любая программа на этом компьютере", browse))
+        sheet.buttons(("Отмена", "soft", sheet.close_))
         sheet.open()
 
     def add_program(self, path, name):
