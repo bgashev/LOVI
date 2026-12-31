@@ -101,7 +101,11 @@ def restricted(words):
 def as_person(work):
     """То же самое без прав администратора: на сборке всё идёт админом, и именно это однажды скрыло,
     что у обычного пользователя замок на программы не работает совсем."""
-    script, result = work / "plain.py", work / "plain.json"
+    # временная папка сборки открыта только админам: урезанному процессу нужна своя, доступная всем
+    shared = Path(os.environ.get("PUBLIC", r"C:\Users\Public")) / f"lovi-plain-{os.getpid()}"
+    shared.mkdir(exist_ok=True)
+    subprocess.run(["icacls", str(shared), "/grant", "*S-1-1-0:(OI)(CI)F"], check=True, stdout=subprocess.DEVNULL)
+    script, result = shared / "plain.py", shared / "plain.json"
     script.write_text(PLAIN, encoding="utf-8")
     code = restricted([sys.executable, str(script), str(ROOT), str(result)])
     assert result.exists(), f"проверка без прав администратора не ответила, код выхода {code}"
