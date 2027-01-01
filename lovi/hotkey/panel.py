@@ -519,7 +519,7 @@ class Panel(QWidget):
     def app_field(self, place, name):
         """Одна программа: строка со значком, по ней открывается выбор с поиском."""
         starts = "kind" in place                       # это «Открылась программа»: ждём её в списке запущенных
-        empty = "Та, что в «Если»" if place.get("do") == "waitapp" and place.get("what") == "close" else "Активное окно" if place.get("do") in ("place", "focus", "pin", "close", "kill") else "Выбрать программу"
+        empty = "Та, что в «Если»" if place.get("do") == "waitapp" and place.get("what") == "close" else "Активное окно" if place.get("do") in ("place", "focus", "pin", "close", "kill") else "Выбрать программу или игру"
         row = self.put(programs.AppRow(place.get(name, ""), empty))
 
         def took(one):
@@ -543,7 +543,7 @@ class Panel(QWidget):
             row = self.put(programs.AppRow(one, ""))
             row.clicked.connect(choose)
             row.cleared.connect(lambda one=one: put([v for v in mine if v != one]))
-        self.put(Flat("Изменить список" if mine else "Выбрать программы", "plus", not mine, choose))
+        self.put(Flat("Изменить список" if mine else "Выбрать программы и игры", "plus", not mine, choose))
         self.label("Закрываются полностью, вместе со значком у часов. Если программа спросит о сохранении, LOVI её не тронет.")
 
     def layout_field(self, step, name):

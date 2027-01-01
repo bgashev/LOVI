@@ -207,7 +207,7 @@ class Rows(QWidget, Icons):
         low = word.lower().strip()
         fits = [one for one in items if not low or low in one["title"].lower() or low in one["who"]]
         fits.sort(key=lambda one: (not one["title"].lower().startswith(low)) if low else 0)
-        for title, some in (("Сейчас открыты", [o for o in fits if o["open"] is True]), ("Работают в фоне", [o for o in fits if o["open"] == "back"]), ("Все программы", [o for o in fits if not o["open"]])):
+        for title, some in (("Сейчас открыты", [o for o in fits if o["open"] is True]), ("Работают в фоне", [o for o in fits if o["open"] == "back"]), ("Все программы и игры", [o for o in fits if not o["open"]])):
             if not some:
                 continue
             self.rows.append((title, QRectF(14, y, 300, HEAD)))
@@ -305,7 +305,7 @@ class Picker(QWidget):
         self.setGeometry(host.rect())
         host.installEventFilter(self)
         self.find = QLineEdit(self)
-        self.find.setPlaceholderText("Найти программу")
+        self.find.setPlaceholderText("Найти программу или игру")
         self.find.setStyleSheet(f"QLineEdit {{ background: {cool().name()}; color: {T['fg']}; border: 0; border-radius: 15px; padding: 0 14px 0 42px; font-size: 14px; }}")
         self.find.textChanged.connect(self.search)
         Lens(self.find)
@@ -475,7 +475,7 @@ class Picker(QWidget):
         path = QPainterPath()
         path.addRoundedRect(box, 26, 26)
         p.fillPath(path, QColor(T["card"]))
-        text(p, QRectF(box.left() + 22, box.top() + 14, box.width() - 80, 34), "Какие закрыть" if self.many else "Программа", 17, T["fg"], 800, True, LEFT)
+        text(p, QRectF(box.left() + 22, box.top() + 14, box.width() - 80, 34), "Какие закрыть" if self.many else "Программа или игра", 17, T["fg"], 800, True, LEFT)
         p.setPen(Qt.NoPen)                            # кнопка, а не голый крестик: кружок и отклик под мышью
         p.setBrush(blend(T["card"], T["fg"], .18 if self.near else .08))
         p.drawEllipse(self.cross())
