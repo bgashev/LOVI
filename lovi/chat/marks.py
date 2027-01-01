@@ -6,7 +6,7 @@ from PySide6.QtGui import QColor, QImageReader, QPainterPath, QPen, QPixmap
 
 from ..studio import face, text
 from ..widgets import T
-from .draw import icon, mix, square
+from .draw import mix, square
 
 WIDE, SHOWN, CROP = 264.0, 3, 66
 MINE, THEIRS = "#FF6B4A", "#8B6CF0"
@@ -78,11 +78,11 @@ def measure(talk, item, message):
         share = talk.opening.get((mid, n), 1.0 if (mid, n) in talk.unfolded else 0.0)
         body = lines_of(mark["t"], WIDE - 56 - (CROP + 10 if shot else 0))
         big = max(CROP + 16.0 if shot else 0.0, body[2] + 34)
-        rows.append((34 + (big - 34) * share, share, body))
+        rows.append((30 + (big - 30) * share, share, body))
     more = len(message["marks"]) - SHOWN
     tail = 28 if more > 0 else 0
     item["marked"] = shot, head, rows, more
-    return WIDE, head + 8 + sum(r[0] + 4 for r in rows) + tail + 22
+    return WIDE, head + 6 + sum(r[0] for r in rows) + tail + 22
 
 
 def paint(talk, p, item, box):
@@ -91,7 +91,7 @@ def paint(talk, p, item, box):
     if shot:
         area = QRectF(box.x() + 8, box.y() + 8, box.width() - 16, head - 8)
         clip = QPainterPath()
-        clip.addRoundedRect(area, 14, 14)
+        clip.addRoundedRect(area, 8, 8)
         p.save()
         p.setClipPath(clip, Qt.IntersectClip)
         p.fillRect(area, mix(T["card"], "#000000", .08))
@@ -104,40 +104,48 @@ def paint(talk, p, item, box):
             hot = (mid, n) in talk.unfolded
             pin(p, point, n + 1, colour(mark, me), 22 if hot else 18)
             talk.hits.append((square(point.x(), point.y(), 24), "pin", mid, str(n)))
-        badge = QRectF(area.right() - 30, area.y() + 6, 24, 24)
+        tag = QRectF(area.right() - 78, area.y() + 6, 72, 18)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(0, 0, 0, 130))
-        p.drawEllipse(badge)
-        icon(p, "pin", square(badge.center().x(), badge.center().y(), 13), "#FFFFFF", 2.2)
+        p.setBrush(QColor(0, 0, 0, 165))
+        p.drawRoundedRect(tag, 4, 4)
+        text(p, tag, f"ПРАВКИ  {len(message['marks'])}", 9, "#FFFFFF", 800)
     else:
         talk.file(p, message, QRectF(box.x(), box.y(), box.width(), head))
-    y = box.y() + head + 8
+    y = box.y() + head + 6
     for n, (high, share, body) in enumerate(rows):
         mark = message["marks"][n]
         tone = colour(mark, me)
         plate = QRectF(box.x() + 8, y, box.width() - 16, high)
-        p.setPen(QPen(QColor(tone), 1.4) if share > .5 else Qt.NoPen)
-        p.setBrush(mix(T["card"], tone, .05 * share))
-        p.drawRoundedRect(plate, 13, 13)
-        pin(p, QPointF(plate.x() + 18, plate.y() + 17), n + 1, tone, 18)
-        left = plate.x() + 34
+        hair = mix(T["card"], T["mu"], .28)
+        p.setPen(Qt.NoPen)
+        if n:
+            p.setBrush(hair)
+            p.drawRect(QRectF(plate.x() + 4, plate.y(), plate.width() - 8, 1))
+        if share:                                          # раскрытая строка: цветная черта слева
+            bar = QColor(tone)
+            bar.setAlphaF(share)
+            p.setBrush(bar)
+            p.drawRect(QRectF(plate.x(), plate.y() + 6, 2, high - 12))
+        text(p, QRectF(plate.x() + 10, plate.y() + 7, 18, 16), str(n + 1), 11, tone, 800,
+             align=Qt.AlignLeft | Qt.AlignVCenter)
+        left = plate.x() + 28
         p.save()
         p.setClipRect(plate, Qt.IntersectClip)
         if share < .5:                                     # свёрнуто: одна строка
             p.setOpacity(1 - share * 2)
-            text(p, QRectF(left, plate.y(), plate.width() - 58, 34), mark["t"].replace("\n", " "), 12, T["fg"], 700,
+            text(p, QRectF(left, plate.y(), plate.width() - 52, 30), mark["t"].replace("\n", " "), 12, T["fg"], 500,
                  align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
         else:                                              # раскрыто: кто, текст целиком и лупа
             p.setOpacity(share * 2 - 1)
             who = "Ты" if bool(mark.get("mine")) == me else talk.peer_name or "Собеседник"
-            text(p, QRectF(left, plate.y() + 8, 140, 16), who, 11, tone, 800, align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
+            text(p, QRectF(left, plate.y() + 7, 140, 16), who, 10, T["mu"], 800, align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
             p.setPen(QColor(T["fg"]))
             for layout, top in body[0]:
                 layout.draw(p, QPointF(left, plate.y() + 27 + top))
             if shot:
-                loupe = QRectF(plate.right() - CROP - 8, plate.y() + 8, CROP, CROP)
+                loupe = QRectF(plate.right() - CROP - 4, plate.y() + 8, CROP, CROP)
                 ring = QPainterPath()
-                ring.addRoundedRect(loupe, 16, 16)
+                ring.addRoundedRect(loupe, 6, 6)
                 p.save()
                 p.setClipPath(ring, Qt.IntersectClip)
                 p.fillRect(loupe, QColor(T["soft"]))
@@ -145,18 +153,18 @@ def paint(talk, p, item, box):
                 cut = square(mark["x"] * shot.width(), mark["y"] * shot.height(), side)
                 p.drawPixmap(loupe, shot, cut)
                 p.restore()
-                p.setPen(QPen(QColor(tone), 2))
+                p.setPen(QPen(QColor(tone), 1.4))
                 p.setBrush(Qt.NoBrush)
-                p.drawRoundedRect(loupe, 16, 16)
-                p.drawEllipse(square(loupe.center().x(), loupe.center().y(), 14))
+                p.drawRoundedRect(loupe, 6, 6)
+                p.drawRoundedRect(square(loupe.center().x(), loupe.center().y(), 13), 3, 3)
         p.restore()
         if share < .5:
-            p.setPen(QPen(QColor(T["mu"]), 1.8, Qt.SolidLine, Qt.RoundCap))
-            x, c = plate.right() - 16, plate.y() + 17
+            p.setPen(QPen(QColor(T["mu"]), 1.3, Qt.SolidLine, Qt.RoundCap))
+            x, c = plate.right() - 12, plate.y() + 15
             p.drawLine(QPointF(x - 4, c - 2), QPointF(x, c + 2))
             p.drawLine(QPointF(x, c + 2), QPointF(x + 4, c - 2))
         talk.hits.append((plate, "pin", mid, str(n)))
-        y += high + 4
+        y += high
     if more > 0:
         line = QRectF(box.x() + 8, y, box.width() - 16, 24)
         every = (mid, "all") in talk.unfolded

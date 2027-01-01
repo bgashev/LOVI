@@ -72,6 +72,10 @@ class Bench(QWidget):
         appear(self)
         super().showEvent(event)
 
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        self.page.field.setFocus()              # иначе фокус уезжает на случайную кнопку и она обводится
+
     def __init__(self, page):
         super().__init__(page)
         self.page, self.mode, self.state = page, "", ""
