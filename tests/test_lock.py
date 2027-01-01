@@ -148,6 +148,20 @@ class Liveness(unittest.TestCase):
         self.assertEqual(state["stage"], "done", state)
         self.assertLess(took, 2.6)
 
+    def test_weak_lids_count_when_the_picture_of_the_eyes_changes(self):
+        def run(eyes, gloss):
+            check = liveness.Check(ME, [], 0.0)
+            state, now = {"stage": "find"}, 0.0
+            while now < 20 and state["stage"] not in ("done", "failed"):
+                now += 1 / 20
+                shut = now % 3.0 > 2.0                  # прикрыл на секунду
+                faces, points = head(eyes=eyes if shut else 1.0)
+                state = check.update(faces, points, now, lambda marks: ME, None, gloss if shut else .30)
+            return state["stage"]
+        self.assertEqual(run(.72, .12), "done")         # сетка недожала веки, но зрачков не видно
+        self.assertEqual(run(1.0, .12), "failed")       # веки на месте: одной картинки мало
+        self.assertEqual(run(.1, .30), "done")          # сетка увидела сама
+
     def test_a_still_picture_never_passes(self):
         state, _ = play(lambda s, t: head())
         self.assertEqual((state["stage"], state["reason"]), ("failed", "slow"))

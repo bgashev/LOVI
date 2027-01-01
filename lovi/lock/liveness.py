@@ -17,11 +17,14 @@ MATCH = .40                    # похожесть прямо: строже, ч
 STRICT = .03                   # насколько строже сравниваем с образцами, где голова повёрнута
 SHUT, OPENED = .68, .82        # доля от своего обычного раскрытия глаз: прикрыты / открыты
 LID = .07                      # на столько веко сдвинулось само, в долях ширины глаза
-BLINK_WITHIN = 1.2             # закрыл и открыл за столько секунд
+BLINK_WITHIN = 3.0             # закрыл и открыл за столько секунд: можно прикрыть глаза и подольше
+SOFT = .86                     # сетка «недожимает» веки: тогда хватит этого, если и картинка глаз изменилась
+GLOSS = .72                    # доля от обычной контрастности глаз: зрачок спрятался под веком
+SOFT_LID = .035
 CALM = .12                     # в миг моргания голова почти не повернулась
 TURN, DEPTH = .17, .030        # повернулся настолько: нос обязан «отстать» от плоскости не меньше
 FLAT_FRAMES = 6                # столько таких кадров без глубины — это картинка
-LOOK, BLINK, PATIENCE = 8.0, 10.0, 20.0      # секунд найти лицо, дождаться моргания и на всё
+LOOK, BLINK, PATIENCE = 8.0, 14.0, 26.0      # секунд найти лицо, дождаться моргания и на всё
 GONE = 1.2                     # лицо пропало дольше — сначала
 LIVE = .3                      # средняя по кадрам оценка «живое лицо», ниже которой это экран или фото
 CLOSE = 130                    # лицо ниже этого (кадр 640 точек) для такой оценки мелковато
@@ -41,6 +44,21 @@ def eyes_open(points):
     """Насколько раскрыты глаза: высота к ширине, в среднем по двум."""
     return sum(_gap(points, top, low) / max(_gap(points, a, b), 1e-6)
                for a, b, top, low in (RIGHT_EYE, LEFT_EYE)) / 2
+
+
+def eye_gloss(gray, points):
+    """Насколько «пёстрые» глаза на картинке: у открытых зрачок рядом с белком, у закрытых ровная кожа."""
+    found = []
+    for a, b, _top, _low in (RIGHT_EYE, LEFT_EYE):
+        centre = (points[a] + points[b]) / 2
+        wide = _gap(points, a, b)
+        x0, x1 = int(centre[0] - wide * .35), int(centre[0] + wide * .35)
+        y0, y1 = int(centre[1] - wide * .16), int(centre[1] + wide * .16)
+        patch = gray[max(y0, 0):max(y1, 0), max(x0, 0):max(x1, 0)]
+        if patch.size < 12:
+            return None
+        found.append(float(patch.std()) / (float(patch.mean()) + 16.0))
+    return sum(found) / 2
 
 
 def homography(source, target):
@@ -87,6 +105,8 @@ class Check:
         self.reason = ""
         self.matched, self.strangers, self.sampled, self.confirmed = 0, 0, 0.0, False
         self.usual = 0.0                        # обычное раскрытие глаз этого человека
+        self.opens = deque(maxlen=40)           # недавние кадры с открытыми глазами
+        self.shines = deque(maxlen=40)          # и контрастность глаз в них
         self.opened, self.open_yaw = None, 0.0  # последний кадр с открытыми глазами
         self.first = None                       # (поворот, сетка) для проверки объёма
         self.shut, self.blinked = None, False
@@ -100,17 +120,19 @@ class Check:
     def fail(self, reason):
         self.stage, self.reason = "failed", reason
 
-    def update(self, faces, points, now, numbers, live=None):
+    def update(self, faces, points, now, numbers, live=None, gloss=None):
         """faces — лица кадра, крупные первыми; points — сетка (468, 2) главного лица или None;
         numbers(пять точек) → 128 чисел; live(рамка) → (оценка «живое лицо», темно ли).
         Возвращает состояние для экрана."""
         hint = ""
         if self.stage not in ("done", "failed"):
-            hint = self._step(faces, points, now, numbers, live) or ""
+            hint = self._step(faces, points, now, numbers, live, gloss) or ""
+            if self.stage == "act" and self.shut is not None:
+                hint = "open"                   # увидел закрытые глаза: говорим открыть
         return {"stage": self.stage, "action": "blink" if self.stage == "act" else "", "hint": hint,
                 "reason": self.reason, "box": faces[0]["box"] if faces else None, "depth": self.deep}
 
-    def _step(self, faces, points, now, numbers, live):
+    def _step(self, faces, points, now, numbers, live, gloss):
         step_dt, self.last = now - self.last, now
         if now - self.born > PATIENCE:
             return self.fail("slow")
@@ -139,10 +161,19 @@ class Check:
             score, self.dim = live(main["box"])
             self.lives.append(score)
         eyes = eyes_open(points)
-        self.usual = max(eyes, self.usual * .995)
+        # «обычное» раскрытие — по открытым кадрам, один выпученный кадр его не задирает
+        if not self.opens or eyes >= .85 * self.usual:
+            self.opens.append(eyes)
+        self.usual = float(np.percentile(self.opens, 70))
         ratio = eyes / max(self.usual, .15)
-        self._blink(points, ratio, yaw, now)
-        if ratio >= OPENED:
+        shine = 1.0
+        if gloss is not None:
+            if ratio >= OPENED and self.shut is None:
+                self.shines.append(gloss)
+            if len(self.shines) >= 3:
+                shine = gloss / max(float(np.median(self.shines)), 1e-6)
+        self._blink(points, ratio, shine, yaw, now)
+        if ratio >= OPENED and self.shut is None:
             self.opened, self.open_yaw = points.copy(), yaw
             if self.first is None:
                 self.first = (yaw, points.copy())
@@ -183,14 +214,16 @@ class Check:
             return self.fail("stranger" if self.strangers else "nobody")
         return hint
 
-    def _blink(self, points, ratio, yaw, now):
+    def _blink(self, points, ratio, shine, yaw, now):
         """Веко опустилось само, а не вместе со всей картинкой, и снова поднялось."""
         if self.blinked or self.opened is None:
             return
         if self.shut is not None and now - self.shut > BLINK_WITHIN:
             self.shut = None
-        if ratio < SHUT:
-            if abs(yaw - self.open_yaw) < CALM and lids(self.opened, points) >= LID and self.shut is None:
+        soft = ratio < SOFT and shine < GLOSS
+        if ratio < SHUT or soft:
+            if (self.shut is None and abs(yaw - self.open_yaw) < CALM
+                    and lids(self.opened, points) >= (LID if ratio < SHUT else SOFT_LID)):
                 self.shut = now
-        elif ratio >= OPENED and self.shut is not None:
+        elif ratio >= OPENED and shine >= GLOSS and self.shut is not None:
             self.blinked, self.shut = True, None

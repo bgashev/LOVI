@@ -78,7 +78,11 @@ def look(image, task, faces, mesh, numbers, live, now):
         if state["stage"] == "done":
             shot["enrolled"], shot["views"] = state["owner"], state["views"]
     elif isinstance(task, liveness.Check):
-        shot["check"] = task.update(found, points, now, vector, lambda box: live.score(picture, box))
+        gloss = None
+        if points is not None:
+            import numpy as np
+            gloss = liveness.eye_gloss(np.asarray(picture.convert("L"), np.float32), points)
+        shot["check"] = task.update(found, points, now, vector, lambda box: live.score(picture, box), gloss)
     return shot
 
 
