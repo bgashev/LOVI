@@ -37,6 +37,7 @@ KINDS = (
     ("stamp", "Печать", "Отрыв"),
     ("skew", "Рывок", "Рывком прочь"),
     ("flicker", "Мерцание", "Затухание лампы"),
+    ("typing", "Набор", "Стирание"),
 )
 KEYS = tuple(k for k, _, _ in KINDS)
 
@@ -165,7 +166,7 @@ def draw(painter, canvas, box, image, kind_in="", p_in=1.0, kind_out="", p_out=1
     painter.setRenderHint(QPainter.Antialiasing)
     opacity, dx, dy, sx, sy, angle = painter.opacity(), 0.0, 0.0, 1.0, 1.0, 0.0
     glitch = None
-    pieces, streak, leak = None, 0.0, None
+    pieces, streak, leak, caret = None, 0.0, None, None
     for kind, p in active:
         p = clamp(p)
         away = (1 - p) ** 3          # движение тормозит у цели
@@ -273,6 +274,10 @@ def draw(painter, canvas, box, image, kind_in="", p_in=1.0, kind_out="", p_out=1
         elif kind == "flicker":
             lit = random.Random(int(p * 18)).random() < p * 1.15
             opacity *= (1.0 if lit else .12) * clamp(p * 4)
+        elif kind == "typing":              # открывается шагами, как будто набирают; за текстом курсор
+            typed = math.floor(p * 24) / 24
+            painter.setClipRect(QRectF(box.left(), box.top(), box.width() * typed, box.height()), Qt.IntersectClip)
+            caret = typed if int(p * 30) % 2 == 0 else None
         elif kind == "zoomhit":
             sx = sy = sx * (1 + 1.3 * away)
             image = _white(image, (1 - p) ** 2 * .9)
@@ -314,6 +319,9 @@ def draw(painter, canvas, box, image, kind_in="", p_in=1.0, kind_out="", p_out=1
                           box.width(), box.height() / bands + .6)
             source = QRectF(0, image.height() * i / bands, image.width(), image.height() / bands)
             painter.drawImage(part, image, source)
+    if caret:
+        painter.setOpacity(1)
+        painter.fillRect(QRectF(box.left() + box.width() * caret - 3, box.top() + box.height() * .22, 3, box.height() * .56), QColor(255, 255, 255, 220))
     if leak:                                 # тёплый засвет, как от плёнки
         glare = QRadialGradient(QPointF(box.left() + box.width() * (1.1 - leak * .7), box.top() + box.height() * .3), box.width() * .9)
         glare.setColorAt(0, QColor(255, 214, 150, int(240 * leak)))

@@ -563,7 +563,8 @@ def sample(p, box, name, preset, t):
     image = titles.picture(name, titles.look(preset), (1000, 560))
     k = min(box.width() * .86 / image.width(), box.height() * .72 / image.height())
     w, h = image.width() * k, image.height() * k
-    anim.draw(p, box, QRectF(box.center().x() - w / 2, box.center().y() - h / 2, w, h), image, "pop", min(1.0, (t % 1.8) / .5))
+    came = titles.starts(preset)[1]
+    anim.draw(p, box, QRectF(box.center().x() - w / 2, box.center().y() - h / 2, w, h), image, came, min(1.0, (t % 1.8) / (1.1 if came == "typing" else .6)))
 
 
 def spoken(p, box, style, t):

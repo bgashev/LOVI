@@ -1617,8 +1617,9 @@ class CutPage(FullPage):
     def add_title(self, preset="title"):
         self.engine.pause()
         look = titles.look(preset)
+        words, came, gone = titles.starts(preset)
         try:
-            info = titles.render("Твой текст", look, self.project.size, shelfstore.cache())
+            info = titles.render(words, look, self.project.size, shelfstore.cache())
         except OSError as error:
             return self.say(str(error))
         t = min(self.engine.t, max(0.0, self.project.duration() - .5))
@@ -1626,8 +1627,8 @@ class CutPage(FullPage):
             return self.say("Дорожки титров заперты")
         track = next((name for name in ("text", "text2") if not self.project.flag(name, "lock") and self.project.free_start(name, t, 3.0) == self.project.q(t)), self.project.open_track("text"))
         clip = self.project.add(info, track, t, dur=3.0)
-        clip.text, clip.look, clip.y = "Твой текст", look, next(p[3] for p in titles.PRESETS if p[0] == preset)
-        clip.anim_in, clip.anim_out, clip.anim_in_dur, clip.anim_out_dur = "pop", "fade", .45, .25
+        clip.text, clip.look, clip.y = words, look, next(p[3] for p in titles.PRESETS if p[0] == preset)
+        clip.anim_in, clip.anim_out, clip.anim_in_dur, clip.anim_out_dur = came, gone, 1.2 if came == "typing" else .45, .25
         self.ribbon.selected, self.props.open_ = clip.id, "words"
         self.commit()
         self.selected(clip.id)
