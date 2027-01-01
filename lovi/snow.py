@@ -50,13 +50,24 @@ def switch(on):
             pass
 
 
+def seen(window, dock) -> bool:
+    """Поле ввода правда на виду, а не под настройками или другой панелью поверх страницы."""
+    if not dock.isVisible():
+        return False
+    for share in (.25, .5, .75):
+        top = window.childAt(dock.mapTo(window, QPoint(round(dock.width() * share), dock.height() // 2)))
+        if top is not None and (top is dock or dock.isAncestorOf(top)):
+            return True
+    return False
+
+
 def leave(window, then) -> bool:
     """Окно сворачивают: если на поле лежит сугроб, он сначала свалится, потом вызовем then().
     False — сваливать нечего, сворачивайте сразу."""
     if getattr(window, "_snow_leaving", False):
         return True
     drifts = [d for d in _live if isinstance(d, Drift) and d.window() is window and d.isVisible()
-              and d.shed is None and d.heights]
+              and d.shed is None and d.heights and seen(window, d.dock)]
     if not active() or not drifts:
         return False
     window._snow_leaving = True
