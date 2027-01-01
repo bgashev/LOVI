@@ -52,6 +52,8 @@ def brief(message):
         return "Пока пусто"
     kind = message["kind"]
     if kind == "notice":
+        if message["side"] == "key":
+            return "Новый ключ: сверь значки"
         return f"Исчезают {message['text']}" if message["side"] == "burn" and message["text"] != "выключены" else (
             "Больше не исчезают" if message["side"] == "burn" else "Нужно обновление")
     if message.get("spoiler"):
@@ -331,12 +333,15 @@ class Talk(QWidget):
             if kind == "notice":
                 words = (f"Исчезающие сообщения: {message['text']}" if message["side"] == "burn" else
                          f"У собеседника старая версия: «{message['text']}» не открылось. Отправили ему приглашение обновиться."
-                         if message["side"] == "mine" else f"Чтобы открыть «{message['text']}», обнови LOVI.")
+                         if message["side"] == "mine" else
+                         f"У «{message['text']}» новый ключ. Переустановили LOVI или это другой компьютер? "
+                         "Сверь значки, прежде чем писать важное."
+                         if message["side"] == "key" else f"Чтобы открыть «{message['text']}», обнови LOVI.")
                 wide = min(360.0, self.wide - 60)
                 if message["side"] == "burn":       # короткая строка — короткая плашка
                     wide = min(wide, QFontMetricsF(face(12, 600)).horizontalAdvance(words) + 30)
                 item["text"] = lines(words, face(12, 600), wide - 28)
-                high = item["text"][2] + 22 + (40 if message["side"] == "theirs" else 0)
+                high = item["text"][2] + 22 + (40 if message["side"] in ("theirs", "key") else 0)
                 item["box"] = QRectF((self.wide - wide) / 2, y + 6, wide, high)
                 y += high + 16
                 side = None
@@ -447,6 +452,10 @@ class Talk(QWidget):
                 button = QRectF(box.center().x() - 70, box.bottom() - 42, 140, 30)
                 self.pill(p, button, "Обновить LOVI", "ac", "on")
                 self.hits.append((button, "update", mid, ""))
+            if message["side"] == "key":
+                button = QRectF(box.center().x() - 70, box.bottom() - 42, 140, 30)
+                self.pill(p, button, "Сверить значки", "ac", "on")
+                self.hits.append((button, "check", mid, ""))
             return
         ground = mix(T["card"], T["ac"], .20) if me else QColor(T["soft"])
         stamp_y = box.bottom() - 20

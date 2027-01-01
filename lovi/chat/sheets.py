@@ -4,9 +4,9 @@ import time
 
 from PySide6.QtCore import QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPen
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QLineEdit, QWidget
 
-from ..studio import text
+from ..studio import face, text
 from ..toolparts import painter
 from ..widgets import T
 from .draw import SYMBOLS, TINTS, Round, icon, square
@@ -21,6 +21,14 @@ class Sheet(QWidget):
         super().__init__(parent)
         self.kind, self.buttons, self.name, self.code = "", [], "", None
         self.born = 0.0
+        self.access = None        # (что мешает, подпись кнопки, действие) — строка в окне «по адресу»
+        self.extra = None
+        self.address = QLineEdit(self)
+        self.address.setPlaceholderText("IP второго компьютера")
+        self.address.setAccessibleName("IP второго компьютера")
+        self.address.setAlignment(Qt.AlignCenter)
+        self.address.setMaxLength(15)
+        self.address.hide()
         self.clock = QTimer(self)
         self.clock.setInterval(40)
         self.clock.timeout.connect(self.update)
@@ -28,12 +36,24 @@ class Sheet(QWidget):
 
     def present(self, kind, buttons, name="", code=None):
         """buttons: [(подпись, главная, действие)]."""
-        for old in self.buttons:
+        for old in self.buttons + ([self.extra] if self.extra else []):
             old.deleteLater()
+        self.extra = None
         self.kind, self.name, self.code, self.born = kind, name, code, time.monotonic()
         self.buttons = [Round(self, "", words, lambda slot=slot: self.done(slot), 34,
                               "ac" if main else "soft", "on" if main else "fg", words)
                         for words, main, slot in buttons]
+        self.address.setVisible(kind == "find")
+        if kind == "find":
+            self.address.setFont(face(15, 700))
+            self.address.setStyleSheet(f"QLineEdit {{ background: {T['soft']}; border: 1px solid transparent; "
+                                       f"border-radius: 19px; color: {T['fg']}; }} "
+                                       f"QLineEdit:focus {{ border: 1px solid {T['line']}; }}")
+            if self.access:
+                words, slot = self.access[1], self.access[2]
+                self.extra = Round(self, "", words, slot, 30, "soft", "fg", words)
+                self.extra.show()
+            self.address.setFocus()
         self.setGeometry(self.parentWidget().rect())
         self.arrange()
         for button in self.buttons:
@@ -53,7 +73,7 @@ class Sheet(QWidget):
         slot()
 
     def card(self):
-        high = 400 if self.kind == "info" else 232
+        high = 400 if self.kind == "info" else (296 if self.access else 222) if self.kind == "find" else 232
         return QRectF((self.width() - 370) / 2, (self.height() - high) / 2, 370, high)
 
     def arrange(self):
@@ -63,6 +83,9 @@ class Sheet(QWidget):
         for button in self.buttons:
             button.move(int(x), int(card.bottom() - 52))
             x += button.width() + 8
+        self.address.setGeometry(int(card.center().x() - 110), int(card.top() + 100), 220, 38)
+        if self.extra:
+            self.extra.move(int(card.center().x() - self.extra.width() / 2), int(card.top() + 186))
 
     def resizeEvent(self, _):
         self.arrange()
@@ -93,6 +116,14 @@ class Sheet(QWidget):
                          align=Qt.AlignLeft | Qt.AlignVCenter)
                 y += 46
             text(p, QRectF(card.x(), y + 4, card.width(), 16), "Принятые файлы остаются в папке.", 11, T["mu"], 500)
+            return
+        if self.kind == "find":
+            text(p, QRectF(card.x(), top + 22, card.width(), 22), "Не видно компьютер?", 17, T["fg"], 800)
+            text(p, QRectF(card.x(), top + 50, card.width(), 16), "Открой на нём LOVI → «Рядом» и впиши его IP.", 11, T["mu"], 500)
+            text(p, QRectF(card.x(), top + 68, card.width(), 16), "Адрес этого компьютера: " + (self.name or "нет сети"),
+                 11, T["fg"], 700)
+            if self.access:
+                text(p, QRectF(card.x() + 20, top + 158, card.width() - 40, 18), self.access[0], 11, T["mu"], 600)
             return
         text(p, QRectF(card.x() + 16, top + 20, card.width() - 32, 22), f"Это точно «{self.name}»?", 15, T["fg"], 800,
              elide=True)

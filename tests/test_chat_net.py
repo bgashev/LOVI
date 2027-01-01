@@ -188,3 +188,38 @@ def test_article_and_knock(tmp_path):
     assert mine.nudge(other.id) and not mine.nudge(other.id)
     assert wait(lambda: any(e[0] == "nudge" for e in events))
     mine.stop(), other.stop()
+
+
+def test_new_key_under_known_name_is_flagged(tmp_path):
+    saved, events = [], []
+    mine = engine.Engine("Мой", str(tmp_path / "in"), tmp_path / "me.key", port=0, remember=saved.append,
+                         emit=lambda *event: events.append(event))
+    mine.start()
+    first = make(tmp_path, "Марат", [])
+    meet(mine, first)
+    mine.send_text(first.id, "привет")
+    assert saved[-1] == {first.id: "Марат"} and not mine.suspect(mine.peers[first.id])
+    (tmp_path / "2").mkdir()
+    second = make(tmp_path / "2", "Марат", [])
+    meet(mine, second)
+    peer = mine.peers[second.id]
+    assert mine.suspect(peer) and [m["side"] for m in peer.log] == ["key"] and second.id not in mine.known
+    mine.trust(second.id, True)
+    assert not mine.suspect(peer) and not peer.log and mine.known[second.id] == "Марат"
+    for node in (mine, first, second):
+        node.stop()
+
+
+def test_connect_by_address(tmp_path):
+    a, b = make(tmp_path, "А", []), make(tmp_path, "Б", [])
+    sent = []
+    a.knock_at = b.knock_at = sent.append
+    a.ips = ["192.168.1.2"]
+    assert a.reach("8.8.8.8") and a.reach("abc") and a.reach("192.168.1.2")
+    assert a.reach(" 192.168.1.7 ") == "" and a.manual == {"192.168.1.7": None}
+    b.heard(a.hello(True), "192.168.1.2")
+    assert b.peers[a.id].online and b.manual["192.168.1.2"] and sent[-1] == "192.168.1.2"
+    a.heard(b.hello(True), "192.168.1.7")
+    assert a.peers[b.id].online and a.manual["192.168.1.7"] is None
+    a.stop()
+    b.stop()

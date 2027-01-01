@@ -315,3 +315,40 @@ def test_spoilers(tmp_path, monkeypatch):
     assert page.field.text() == "||секрет||" and log[-1]["kind"] == "notice" and len(log) == before + 1
     mine.stop()
     other.stop()
+
+
+def test_lost_computer_and_new_key(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOVI_DATA", str(tmp_path / "data"))
+    app = QApplication.instance() or QApplication([])
+    window = ui.Window()
+    window.show()
+    window.open_start()
+    window.skip_intro()
+    mine = net.Engine("Мой", str(tmp_path / "in"), tmp_path / "me.key", port=0, known={"old": "Ноутбук Марата"})
+    window.chat_hub = service.Hub(window, mine)
+    mine.start()
+    window.settings["chat_told"] = True
+    window.tools.open("chat")
+    page = window.tools.screen("chat")
+    page.reload()
+    assert page.lost.isVisible()
+    mine.ips = ["192.168.1.2"]
+    page.access = lambda: ("Брандмауэр Windows может не пускать соседей", "Разрешить в брандмауэре", lambda: None)
+    page.find_by_ip()
+    assert page.sheet.isVisible() and page.sheet.address.isVisible()
+    QTest.qWait(200)
+    if os.environ.get("SHOTS"):
+        window.grab().save(f"{os.environ['SHOTS']}/find.png")
+    page.sheet.address.setText("192.168.1.7")
+    page.sheet.done(lambda: page.reach(page.sheet.address.text()))
+    assert window.settings["chat_ips"] == ["192.168.1.7"]
+    other = make(tmp_path, "Ноутбук Марата", [])
+    meet(mine, other)
+    page.pick(other.id)
+    QTest.qWait(700)
+    page.talk.grab()
+    assert [h for h in page.talk.hits if h[1] == "check"]
+    if os.environ.get("SHOTS"):
+        window.grab().save(f"{os.environ['SHOTS']}/key.png")
+    mine.stop()
+    other.stop()

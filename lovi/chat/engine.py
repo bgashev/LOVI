@@ -68,13 +68,16 @@ class Peer:
 
 class Engine:
     def __init__(self, name, folder, keyfile, verified=(), keep=lambda ids: None,
-                 emit=lambda what, pid, message: None, port=PORT):
+                 emit=lambda what, pid, message: None, port=PORT, known=None, remember=lambda known: None, ips=()):
         self.name, self.folder, self.port = name[:60] or "Компьютер", folder, port
         self.static = crypto.load(keyfile)
         self.once = crypto.X25519PrivateKey.generate()
         self.pub = crypto.public(self.static)
         self.id = crypto.ident(self.pub)
         self.verified, self.keep, self.emit = set(verified), keep, emit
+        self.known, self.save_known = dict(known or {}), remember   # id → имя: кто был знаком раньше
+        self.manual = dict.fromkeys(ips)   # адрес → None (введён человеком) или когда он сам стучался к нам
+        self.ips = []                      # наши адреса в сети, обновляет beacon
         self.lock = threading.RLock()
         self.replying = {}      # собеседник → на какое сообщение отвечаем следующим
         self.veiled = set()      # кому сейчас шлём под спойлером
@@ -120,8 +123,9 @@ class Engine:
                     self.drop_part(message)
 
     # --- поиск ---
-    def hello(self):
-        return json.dumps({"app": "lovi-chat", "v": 1, "name": self.name, "os": system(),
+    def hello(self, direct=False):
+        extra = {"direct": True} if direct else {}      # «пришёл по адресу, ответь тем же»
+        return json.dumps({**extra, "app": "lovi-chat", "v": 1, "name": self.name, "os": system(),
                            "port": self.server.server_address[1], "key": self.pub.hex(),
                            "once": crypto.public(self.once).hex(), "ver": __version__, "can": list(FEATURES)}).encode()
 
@@ -129,14 +133,38 @@ class Engine:
         radio, flag = self.radio, self.stop_flag
         while not flag.is_set():
             targets = {"255.255.255.255"}
-            targets |= {ip.rsplit(".", 1)[0] + ".255" for ip in bridge.addresses()}
+            self.ips = bridge.addresses()
+            targets |= {ip.rsplit(".", 1)[0] + ".255" for ip in self.ips}
             for target in targets:
                 try:
                     radio.sendto(self.hello(), (target, self.port))
                 except (OSError, AttributeError):
                     pass
+            for ip, asked in list(self.manual.items()):     # широковещание не доходит: стучим напрямую
+                if asked is not None and time.monotonic() - asked > 60:
+                    self.manual.pop(ip, None)
+                else:
+                    self.knock_at(ip)
             self.sweep()
             flag.wait(BEAT)
+
+    def knock_at(self, ip):
+        try:
+            self.radio.sendto(self.hello(True), (ip, self.port))
+        except (OSError, AttributeError):
+            pass
+
+    def reach(self, ip):
+        """Подключиться по адресу. Возвращает причину отказа или пустую строку."""
+        ip = ip.strip()
+        parts = ip.split(".")
+        if len(parts) != 4 or not all(x.isdigit() and int(x) < 256 for x in parts) or not local(ip):
+            return "Нужен адрес из вашей сети, например 192.168.1.15"
+        if ip in self.ips:
+            return "Это адрес этого компьютера"
+        self.manual[ip] = None
+        self.knock_at(ip)
+        return ""
 
     def listen(self):
         radio, flag = self.radio, self.stop_flag
@@ -162,6 +190,11 @@ class Engine:
                 return
         except (ValueError, KeyError, TypeError, AttributeError):
             return
+        if said.get("direct") and self.manual.get(ip, 0) is not None and (ip in self.manual or len(self.manual) < 64):
+            first = ip not in self.manual
+            self.manual[ip] = time.monotonic()
+            if first:
+                self.knock_at(ip)
         with self.lock:
             peer = self.peer(pub)
             if peer is None:
@@ -178,11 +211,37 @@ class Engine:
         if restore:
             self.post(peer, {"type": "sync", "items": self.pack(peer)})
         if fresh:
+            self.warn(peer)
             self.emit("people", peer.id, None)
             for mid in list(peer.wipe):                     # связь пропадала: досылаем удаление
                 self.post(peer, {"type": "delete", "id": mid})
             for message in [m for m in peer.log if m.get("stalled")]:   # вернулся: докачиваем сами
                 self.fetch(peer.id, message["id"])
+
+    # --- знакомые и их ключи ---
+    def suspect(self, peer):
+        """Имя знакомое, а ключ нет: переустановка или кто-то выдаёт себя за него."""
+        if peer.id in self.known or peer.id in self.verified or not peer.name:
+            return False
+        name = peer.name.casefold()
+        return any(str(n).casefold() == name for n in self.known.values())
+
+    def remember(self, peer, sure=False):
+        if peer.name and (sure or not self.suspect(peer)) and self.known.get(peer.id) != peer.name:
+            self.known[peer.id] = peer.name
+            while len(self.known) > 200:
+                del self.known[next(iter(self.known))]
+            self.save_known(dict(self.known))
+
+    def warn(self, peer):
+        with self.lock:
+            if not self.suspect(peer) or any(m.get("side") == "key" for m in peer.log):
+                return
+            message = {"id": secrets.token_hex(8), "me": False, "kind": "notice", "side": "key", "text": peer.name,
+                       "ts": time.time(), "state": "sent", "mine": None, "theirs": None}
+            self.add(peer, message)
+            peer.unread += 1
+        self.emit("message", peer.id, message)
 
     def peer(self, pub):
         pid = crypto.ident(pub)
@@ -280,6 +339,8 @@ class Engine:
         with self.lock:
             peer.log.append(message)
             del peer.log[:-MAX_LOG]
+        if message["kind"] != "notice":
+            self.remember(peer)
 
     def compose(self, kind, **extra):
         return dict({"id": secrets.token_hex(8), "me": True, "kind": kind, "ts": time.time(),
@@ -567,6 +628,7 @@ class Engine:
                 self.invite_update(peer, value.get("label") or "новое сообщение")
                 return None
             message = self.clean(value["item"], False)
+            self.warn(peer)
             with self.lock:
                 if peer.find(message["id"]):
                     return None
@@ -671,6 +733,12 @@ class Engine:
 
     def trust(self, pid, good):
         self.verified.add(pid) if good else self.verified.discard(pid)
+        peer = self.peers.get(pid)
+        if good and peer:
+            with self.lock:                       # сверили: предупреждение больше не нужно
+                peer.log[:] = [m for m in peer.log if m.get("side") != "key"]
+                peer.unread = min(peer.unread, sum(not m["me"] for m in peer.log))
+            self.remember(peer, True)
         self.keep(sorted(self.verified))
         self.emit("people", pid, None)
 

@@ -50,7 +50,7 @@ setkey CFBundleShortVersionString "$VERSION"
 setkey CFBundleVersion "$VERSION"
 setkey LSApplicationCategoryType public.app-category.utilities
 setkey NSAppleEventsUsageDescription "LOVI спрашивает у Finder, где лежат значки (чтобы персонаж лазал по ним) и какие файлы выделены (для Drop)."
-setkey NSLocalNetworkUsageDescription "TouchPad и Drop принимают соединения от телефона в твоей сети Wi-Fi."
+setkey NSLocalNetworkUsageDescription "TouchPad, Drop и чат «Рядом» принимают соединения от телефона в твоей сети Wi-Fi."
 setkey NSCameraUsageDescription "Visor видит твою руку через камеру, чтобы управлять мышью. Кадры не сохраняются."
 setkey NSMicrophoneUsageDescription "LOVI слушает микрофон только когда ты диктуешь, записываешь голос или экран со звуком."
 # «Открыть с помощью → LOVI»: любой файл уходит в «Мост»; программой по умолчанию не становимся

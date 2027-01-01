@@ -23,12 +23,16 @@ class Hub(QObject):
             name, os.path.join(settings["folder"], "Рядом"), store.data_dir() / "chat.key",
             verified=settings.get("chat_verified") or (),
             keep=lambda ids: self.happened.emit("keep", "", ids),
+            known=settings.get("chat_known"), ips=settings.get("chat_ips") or (),
+            remember=lambda known: self.happened.emit("known", "", known),
             emit=lambda what, pid, value: self.happened.emit(what, pid, value))
         self.happened.connect(self.here)
 
     def here(self, what, pid, value):
         if what == "keep":
             self.host.set_option("chat_verified", value)
+        elif what == "known":
+            self.host.set_option("chat_known", value)
         elif what == "verify":
             peer = self.engine.peers.get(pid)
             if peer:
@@ -47,7 +51,7 @@ class Hub(QObject):
         from .view import brief
         if self.toast is None:
             self.toast = Toast()
-        line = "Тук-тук! Тебя зовут" if message["kind"] == "knock" else f"Обнови LOVI, чтобы открыть «{message['text']}»" if message["kind"] == "notice" else brief(message)
+        line = "Тук-тук! Тебя зовут" if message["kind"] == "knock" else "Новый ключ: сверь значки" if message.get("side") == "key" else f"Обнови LOVI, чтобы открыть «{message['text']}»" if message["kind"] == "notice" else brief(message)
         self.toast.tell(peer.name, line, lambda: self.open(pid))
 
     def open(self, pid):

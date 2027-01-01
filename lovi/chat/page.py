@@ -1,5 +1,6 @@
 """«Рядом»: большое окно инструмента."""
 import os
+import sys
 import threading
 import time
 
@@ -7,7 +8,7 @@ from PySide6.QtCore import QEvent, QPoint, QRectF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication, QKeySequence, QPen
 from PySide6.QtWidgets import QFileDialog, QFrame, QLineEdit, QScrollArea, QWidget
 
-from .. import appupdate
+from .. import appupdate, bridge
 from ..studio import TOP, FullPage, face, menu, text
 from ..toolparts import painter
 from ..voiceparts import header, place_header
@@ -114,6 +115,8 @@ class ChatPage(FullPage):
         self.sonar.picked.connect(self.pick)
         self.knock_btn = Round(self, "knock", "Тук-тук", self.knock, 30)
         self.field.installEventFilter(self)
+        words = "Не видно компьютер?"
+        self.lost = Round(self, "wifi", words, self.find_by_ip, 34, "soft", "fg", words)
         self.composer = Composer(self)
         self.composer.send.connect(self.send_article)
         self.reader = Reader(self)
@@ -212,6 +215,7 @@ class ChatPage(FullPage):
         self.wave.setGeometry(x + 60, row, w - 60 - 60, 40)
         self.send_btn.move(x + w - 52, row)
         self.sheet.setGeometry(self.rect())
+        self.lost.move(int(right.center().x() - self.lost.width() / 2), int(right.bottom()) - 72)
         self.picker.setGeometry(self.rect())
         self.sonar.setGeometry(right.toRect().adjusted(2, 2, -2, -2))
         for cover in (self.composer, self.reader, self.stage):
@@ -253,6 +257,11 @@ class ChatPage(FullPage):
         peer = self.peer()
         self.sonar.show_peers([(p.id, p.name) for p in everyone if p.online], self.engine.name)
         self.sonar.setVisible(peer is None)
+        self.lost.setVisible(peer is None)
+        self.lost.raise_()
+        for cover in (self.composer, self.reader, self.sheet, self.picker, self.stage):
+            if cover.isVisible():
+                cover.raise_()
         self.knock_btn.setVisible(bool(peer))
         self.knock_btn.setEnabled(bool(peer and peer.online))
         ready = bool(peer and peer.online)
@@ -420,6 +429,48 @@ class ChatPage(FullPage):
         self.answer = None
         if redraw:
             self.reload()
+
+    # --- брандмауэр и вход по адресу ---
+    def access(self):
+        """Что может не пускать соседей: (пояснение, кнопка, действие) или None."""
+        host = self.box.host
+        if os.name == "nt" and getattr(sys, "frozen", False) and host.settings.get("firewall_udp") != sys.executable:
+            def allow():
+                if bridge.allow_in_firewall():
+                    host.set_option("firewall_udp", sys.executable)
+                    host.set_option("firewall", sys.executable)
+                    self.sheet.done(lambda: self.say("Брандмауэр пропускает LOVI"))
+            return "Брандмауэр Windows может не пускать соседей", "Разрешить в брандмауэре", allow
+        if sys.platform == "darwin":
+            url = QUrl("x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork")
+            return ("Включи LOVI Studio в «Локальной сети»", "Открыть настройки macOS",
+                    lambda: QDesktopServices.openUrl(url))
+        return None
+
+    def find_by_ip(self):
+        self.sheet.access = self.access()
+        self.sheet.address.clear()
+        mine = ", ".join(self.engine.ips[:2])
+        self.sheet.present("find", (("Закрыть", False, lambda: None),
+                                    ("Подключить", True, lambda: self.reach(self.sheet.address.text()))), mine)
+        if not getattr(self, "entered", False):
+            self.entered = True
+            self.sheet.address.returnPressed.connect(
+                lambda: self.sheet.done(lambda: self.reach(self.sheet.address.text())))
+
+    def reach(self, ip):
+        ip = ip.strip()
+        problem = self.engine.reach(ip)
+        if problem:
+            return self.say(problem)
+        saved = [x for x in self.box.host.settings.get("chat_ips") or [] if x != ip]
+        self.box.host.set_option("chat_ips", (saved + [ip])[-10:])
+        self.say(f"Стучусь на {ip}…")
+        QTimer.singleShot(5000, lambda: self.reached(ip))
+
+    def reached(self, ip):
+        found = next((p for p in self.engine.contacts() if p.online and p.ip == ip), None)
+        self.say(f"Нашёлся: {found.name}" if found else f"{ip} молчит. Проверь адрес и брандмауэр у него")
 
     # --- спойлер ---
     def set_veil(self, on):
@@ -680,6 +731,8 @@ class ChatPage(FullPage):
     def act(self, what, mid, extra):
         if what == "info":
             return self.about()
+        if what == "check":
+            return self.check()
         if what == "reveal":
             return self.talk.reveal(mid)
         if what == "reply":
@@ -929,7 +982,8 @@ class ChatPage(FullPage):
         text(p, QRectF(me.x() + 62, me.y() + 12, left.width() - 72, 18), "Этот компьютер", 13, T["fg"], 700,
              align=Qt.AlignLeft | Qt.AlignVCenter)
         text(p, QRectF(me.x() + 62, me.y() + 31, left.width() - 72, 16),
-             "виден в сети" if self.engine.running else "сеть не открылась", 11, T["mu"], 500,
+             ("виден · " + self.engine.ips[0] if self.engine.ips else "виден в сети")
+             if self.engine.running else "сеть не открылась", 11, T["mu"], 500,
              align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
         peer = self.peer()
         if not peer:
@@ -951,7 +1005,9 @@ class ChatPage(FullPage):
         wide = right.width() - 70 - self.lock.width() - self.burn.width() - 76
         text(p, QRectF(right.x() + 66, right.y() + 13, wide, 20), peer.name, 14, T["fg"], 700,
              align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
-        text(p, QRectF(right.x() + 66, right.y() + 34, wide, 16), "в сети" if peer.online else "не в сети", 11,
-             T["mu"], 500, align=Qt.AlignLeft | Qt.AlignVCenter)
+        odd = self.engine.suspect(peer)
+        state = ("в сети" if peer.online else "не в сети") + (" · новый ключ!" if odd else "")
+        text(p, QRectF(right.x() + 66, right.y() + 34, wide, 16), state, 11, T["ac" if odd else "mu"], 700 if odd else 500,
+             align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
         p.setPen(QPen(QColor(T["line"]), 1))
         p.drawLine(int(right.x()), int(right.y()) + HEAD_H - 1, int(right.right()), int(right.y()) + HEAD_H - 1)
