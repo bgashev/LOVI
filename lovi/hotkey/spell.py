@@ -511,6 +511,24 @@ def twice(word, lang):
     return ranked[0] if ranked and (len(ranked) == 1 or table[ranked[0]] - table[ranked[1]] >= 1.5) else None
 
 
+# короткие слова, которые можно отлепить: служебные и самые частые. Прочие двухбуквенные куски почти всегда часть слова
+GLUE = {"ru": set("не на по за из от до но да то мы вы он ты же ли бы уж ещё еще как так что это где там тут вот все всё уже или для без под над при про чтобы".split()),
+        "en": set("the and for you are not but can was this that with from your have".split())}
+
+
+def unglued(low, lang):
+    """Пропущенный пробел: «приветкак» → «привет как». Только когда обе половины частые и разрез один-единственный."""
+    if len(low) < 7:
+        return None
+    table, glue, found = data()[lang], GLUE[lang], []
+    for i in range(2, len(low) - 1):
+        a, b = low[:i], low[i:]
+        if all(part in glue or len(part) >= 4 and often(part, lang) >= (4.0 if len(part) == 4 else 3.0) and part in table for part in (a, b)) and not (a in glue and b in glue):
+            found.append((min(table.get(a, 0.0), table.get(b, 0.0)), f"{a} {b}"))
+    found.sort(reverse=True)
+    return found[0][1] if found and (len(found) == 1 or found[0][0] - found[1][0] >= .8) else None
+
+
 def dropped(low, made):
     """Пропущена одна буква внутри или в конце: самая частая ошибка быстрой печати, верим ей охотнее."""
     return len(made) == len(low) + 1 and made[0] == low[0]
@@ -667,6 +685,12 @@ def typo(word, kazakh=False, calm=0.0, start=False, before=()):
                 dotted = next((w for w in [best, *twin] if any(a != b and b == "ё" for a, b in zip(low, w))), best)
                 ranked = [(ranked[0][0], dotted, ranked[0][2]), *[r for r in ranked[1:] if r[1].replace("ё", "е") != plainly]]
         extra = calm + (1.2 if core != low and not start else 0)         # с большой буквы посреди фразы чаще имя, чем ошибка
+        # одна промашка в частое слово важнее разреза; без такой — это два слова без пробела
+        if core == low and not (doubt or guess or calm) and not (ranked and often(ranked[0][1], lang) >= 3.5):
+            made = unglued(low, lang)
+            if made:
+                spot = word.index(core)
+                return word[:spot] + made + word[spot + len(core):]
         both = two_heard(low) if lang == "ru" and not (doubt or guess or extra) else None
         if both and (not ranked or ranked[0][2] > CONFUSED):               # одна похожая на промах пальца правка важнее
             ranked = [(9.0, both, 0.0)]
