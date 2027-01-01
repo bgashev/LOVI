@@ -68,7 +68,7 @@ def quoted(message):
     """Что показать в цитате."""
     if not message:
         return "Сообщение удалено"
-    if message["kind"] == "sticker":
+    if message["kind"] == "sticker" and not message.get("spoiler"):
         return "Стикер · " + stickers.name(message.get("sticker", ""))
     return brief(dict(message, me=False))
 

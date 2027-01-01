@@ -286,6 +286,8 @@ def test_spoilers(tmp_path, monkeypatch):
     assert log[-1]["spoiler"] and not page.veil and brief(log[-1]) == "Вы: Спойлер"
     page.panel.veiled.emit("cat:1")
     assert log[-1]["spoiler"] and log[-1]["sticker"] == "cat:1"
+    from lovi.chat.view import quoted
+    assert quoted(log[-1]) == "Спойлер"          # название стикера не выдаём
     (tmp_path / "секрет.cdr").write_bytes(b"x" * 100)
     page.set_veil(True)
     page.add([str(tmp_path / "секрет.cdr")])
