@@ -262,7 +262,7 @@ static void disc(DWORD* px, int w, int h, F cx, F cy, F r, DWORD c, F a) {      
     for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) {
         F d = sqrtf((x + .5f - cx) * (x + .5f - cx) + (y + .5f - cy) * (y + .5f - cy)), k = clamp(r + .5f - d, 0, 1) * a;
         if (k <= 0) continue;
-        DWORD& v = px[y * w + x]; F j = 1 - k;
+        DWORD& v = px[y * w + x]; k *= (v >> 24) / 255.f; F j = 1 - k;          // за скруглённые углы окна не красим
         v = (DWORD)(clamp(((v >> 24) & 255) * j + 255 * k, 0, 255)) << 24 | (DWORD)(((v >> 16) & 255) * j + cr * k) << 16 | (DWORD)(((v >> 8) & 255) * j + cg * k) << 8 | (DWORD)((v & 255) * j + cb * k);
     }
 }
@@ -281,14 +281,13 @@ static void sphere(DWORD* px, int w, int h, F cx, F cy, F radius, F gather) {
         DWORD colour = colours[s.r < .5f ? 0 : s.r < .8f ? 1 : 2];
         if (gather >= 0) {                       // искра ждёт своей доли и летит на место
             F sx = (cosf(s.a) * s.reach + .03f * sinf(time * .9f + s.o * 11)) * radius * .94f, sy = (sinf(s.a) * s.reach * .82f + .03f * cosf(time * .7f + s.o * 13)) * radius * .94f;
-            sx = std::min(sx, W - 10 - cx);          // за край окна искры не улетают
             F g = clamp((gather * 1.12f - s.o * .92f) * 9, 0, 1), e = g * g * (3 - 2 * g); x = sx + (x - sx) * e; y = sy + (y - sy) * e;
             if (g <= 0) { colour = t.mu; depth = .2f + .3f * s.o; }
         }
         spot[i] = {x, y, depth, colour};
     }
     std::sort(spot, spot + SPARKS, [](const Spot& p, const Spot& q) { return p.d < q.d; });
-    for (auto& s : spot) disc(px, w, h, (cx + s.x) * z0, (cy + s.y) * z0, (1.f + s.d * 1.6f) * (radius / 85) * z0, s.c, .25f + .75f * s.d);
+    for (auto& s : spot) disc(px, w, h, (cx + s.x) * z0, (cy + s.y) * z0, (1.f + s.d * 1.6f) * sqrtf(radius / 82) * 1.05f * z0, s.c, .25f + .75f * s.d);
 }
 
 static F enter(F late) { return A->still ? 1.f : clamp((g_clock - A->born - late) / .45f, 0, 1); }
@@ -314,7 +313,7 @@ static void zone_if(int id, RectF r) { zone(id, r); }
 static F button(Graphics& g, F right, F y, const float* icon, const Str& words, int id, bool main_) {
     const Theme& t = A->T(); F tw = wide(g, words, SEMI, 13), w = tw + 16 + 8 + 30; RectF r(right - w, y, w, 36); bool on = hot(id);
     if (main_) { fill(g, r, 9, tone(on ? mix(t.ac, 0xFFFFFF, .10f) : t.ac)); }
-    else { if (on) fill(g, r, 9, tone(t.soft)); ring(g, r, 9, tone(t.line), 1.2f); }
+    else { fill(g, r, 9, tone(on ? t.soft : t.bg)); ring(g, r, 9, tone(t.line), 1.2f); }      // под кнопкой может быть сфера
     Color ink = main_ ? Color(255, 255, 255, 255) : tone(t.fg);
     sign(g, icon, r.X + 23, y + 18, 15, ink); say(g, words, r.X + 38, y + 18, SEMI, 13, ink); zone_if(id, r);
     return r.X;
@@ -399,10 +398,10 @@ static int stage_now() { App& a = *A; return a.state == HELLO ? 0 : a.state == C
 
 // где на этом экране сфера: 0 — её нет
 static F ball_of(F& cx, F& cy, F& gather) {
-    App& a = *A; cx = W - 130; cy = 168; gather = -1;
-    if (a.state == HELLO && !a.picking) return 82;
-    if (a.state == WORK && a.deed != DROP) { gather = a.p; return 82; }
-    if (a.state == READY) return 82;
+    App& a = *A; cx = W - 62; cy = H - 46; gather = -1;      // крупная, выглядывает из правого нижнего угла
+    if (a.state == HELLO && !a.picking) return 164;
+    if (a.state == WORK && a.deed != DROP) { gather = a.p; return 164; }
+    if (a.state == READY) return 164;
     return 0;
 }
 
@@ -501,7 +500,8 @@ static void frame(F d) {
         fill(g, RectF(SIDE, 1, 1, H - 2), 0, tone(t.line));
         if (radius > 0) {
             GraphicsPath glow; glow.AddEllipse(cx - radius * 1.45f, cy - radius * 1.45f, radius * 2.9f, radius * 2.9f); PathGradientBrush light(&glow); Color none = tone(t.ac, 0); INT one = 1;
-            light.SetCenterColor(tone(t.ac, gather >= 0 ? .05f + .16f * gather : .18f)); light.SetSurroundColors(&none, &one); g.FillPath(&light, &glow);
+            light.SetCenterColor(tone(t.ac, gather >= 0 ? .05f + .16f * gather : .18f)); light.SetSurroundColors(&none, &one);
+            GraphicsPath window; round_path(window, RectF(0, 0, W, H), 14); g.SetClip(&window); g.FillPath(&light, &glow); g.ResetClip();
         }
         g.Flush(FlushIntentionSync);
     }
