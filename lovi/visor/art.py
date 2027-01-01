@@ -6,12 +6,11 @@ import numpy as np
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QBrush, QColor, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import QBrush, QColor, QLinearGradient, QPainter, QPainterPath, QPen
 
 from ..widgets import T
 from . import facemesh
 
-ICONS = Path(__file__).parent / "icons"
 # ключ, название, подсказка
 OWN = ("own", "plus")        # карточки своих жестов и «добавить»
 GESTURES = (("move", "Вести курсор", "указательный палец"), ("click", "Клик", "большой + указательный"),
@@ -26,13 +25,6 @@ MEDIA = (("play", "Пауза и пуск", "ладонь на полсекун�
          ("feed", "Следующее", "взмах вверх или вниз"), ("volume", "Громкость", "щипни и крути"),
          ("shush", "Тсс", "палец к губам: звук"), ("sleep", "Усыпить", "кулак на 1 секунду"))
 BONES = ((0, 1, 2, 3, 4), (0, 5, 6, 7, 8), (9, 10, 11, 12), (13, 14, 15, 16), (0, 17, 18, 19, 20), (5, 9, 13, 17))
-_cache = {}
-
-
-def hand_pixmap(key):
-    if key not in _cache:
-        _cache[key] = QPixmap(str(ICONS / f"{key}.png"))
-    return _cache[key]
 
 
 def pose_of(key, t):
@@ -152,50 +144,100 @@ def badge(p, key, box):
     p.restore()
 
 
-# правый клик рисуется скелетом: эмодзи «большой + средний» не бывает, а щепоть сбоку никто не понимал
+# жесты нарисованы скелетом руки, каким его видит камера: 21 точка, рабочие пальцы цветом программы
 _W = (110, 188)
-PINCH_IDLE = ((_W, (80, 120), (75, 91), (70, 63), (66, 36)), (_W, (124, 118), (129, 90), (133, 64), (138, 38)),
-              (_W, (141, 130), (152, 108), (161, 89), (170, 72)), ((80, 120), (102, 114), (124, 118), (141, 130)))
-PINCH_LIVE = ((_W, (102, 114), (101, 88), (72, 94), (58, 123)), (_W, (82, 168), (54, 165), (38, 142), (58, 123)))
+_MCP = {"i": (80, 120), "m": (102, 114), "r": (124, 118), "p": (141, 130)}
+_UP = {"i": ((75, 91), (70, 63), (66, 36)), "m": ((102, 85), (103, 56), (104, 28)),
+       "r": ((129, 90), (133, 64), (138, 38)), "p": ((152, 108), (161, 89), (170, 72))}
+_BENT = {"i": ((78, 100), (86, 119), (88, 137)), "m": ((102, 93), (106, 113), (106, 134)),
+         "r": ((126, 97), (127, 117), (124, 136)), "p": ((145, 112), (142, 130), (136, 143))}
+_THUMB = {"open": ((56, 154), (38, 134), (24, 116)), "wide": ((52, 160), (28, 150), (6, 144)),
+          "fold": ((66, 143), (82, 130), (101, 131)), "up": ((70, 141), (62, 112), (58, 84)),
+          "index": ((56, 160), (38, 142), (46, 121)), "middle": ((54, 165), (38, 142), (58, 123))}
+_PINCH = {"index": ("i", ((66, 97), (50, 103), (46, 121))), "middle": ("m", ((101, 88), (72, 94), (58, 123)))}
+# поза: вытянутые пальцы, большой, рабочие пальцы (t — большой)
+POSES = {"move": ("i", "fold", "i"), "click": ("", "index", "it"), "right": ("irp", "middle", "mt"),
+         "drag": ("mrp", "index", "it"), "scroll": ("im", "fold", "im"), "snipe": ("i", "wide", "it"),
+         "wake": ("imrp", "open", "imrpt"), "sleep": ("", "fold", "imrpt"), "like": ("", "up", "t"),
+         "dislike": ("", "up", "t"), "play": ("imrp", "open", "imrpt"), "seek": ("imrp", "open", "imrpt"),
+         "feed": ("im", "fold", "im"), "volume": ("", "index", "it"), "zoom": ("", "index", "it"),
+         "shush": ("i", "fold", "i")}
 
 
-def pinch_hand(p, size, t=None):
-    """Рука правого клика: (0, 0) — середина низа квадрата со стороной size."""
-    unit = size / 180
-    spot = lambda q: QPointF((q[0] - 104) * unit, (q[1] - 203) * unit)
-    live = QColor(T["ac"])
-    for chains, colour, alpha in ((PINCH_IDLE, QColor(T["mu"]), .75), (PINCH_LIVE, live, 1.0)):
-        colour.setAlphaF(alpha)
+def bones(key):
+    """(пальцы: [(рабочий ли, точки)], точка щипка или None)."""
+    up, thumb, live = POSES[key]
+    pinched, tips = _PINCH.get(thumb, ("", ()))
+    chains = [(f in live, (_W, _MCP[f], *(tips if f == pinched else _UP[f] if f in up else _BENT[f]))) for f in "imrp"]
+    chains.append(("t" in live, (_W, (82, 168), *_THUMB[thumb])))
+    chains.append((False, tuple(_MCP.values())))
+    if key == "dislike":                                         # тот же кулак вверх ногами
+        chains = [(on, tuple((x, 224 - y) for x, y in points)) for on, points in chains]
+    return chains, tips[-1] if tips else None
+
+
+def _draw(p, key, spot, unit, t):
+    chains, touch = bones(key)
+    for active in (False, True):
+        colour = QColor(T["ac" if active else "mu"])
+        colour.setAlphaF(1.0 if active else .75)
+        mine = [points for on, points in chains if on == active]
         p.setPen(QPen(colour, max(1.4, 6 * unit), Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         p.setBrush(Qt.NoBrush)
-        for chain in chains:
-            p.drawPolyline([spot(q) for q in chain])
+        for points in mine:
+            p.drawPolyline([spot(q) for q in points])
         p.setPen(Qt.NoPen)
         p.setBrush(colour)
-        for point in {q for chain in chains for q in chain}:
+        for point in {q for points in mine for q in points}:
             p.drawEllipse(spot(point), 6.5 * unit, 6.5 * unit)
-    wave = .45 if t is None else (t % 1.2) / 1.2             # кольцо расходится в точке касания
+    if touch is None:
+        return
+    wave = .45 if t is None else (t % 1.2) / 1.2                 # кольцо расходится в точке касания
     ring = QColor(T["ac"])
     ring.setAlphaF(1.0 if t is None else 1 - wave)
     p.setPen(QPen(ring, max(1.2, 5 * unit)))
     p.setBrush(Qt.NoBrush)
-    p.drawEllipse(spot((58, 123)), (9 + 18 * wave) * unit, (9 + 18 * wave) * unit)
+    p.drawEllipse(spot(touch), (9 + 18 * wave) * unit, (9 + 18 * wave) * unit)
+
+
+def figure(p, key, size, t=None):
+    """Рисунок жеста: (0, 0) — середина низа квадрата со стороной size."""
+    unit = size / 180
+    every = [q for _, points in bones(key)[0] for q in points]
+    middle = (min(x for x, _ in every) + max(x for x, _ in every)) / 2
+    low = max(y for _, y in every)
+    if key == "zoom":                                            # две руки: вторая зеркально
+        small = unit * .66
+        for side in (-1, 1):
+            _draw(p, key, lambda q: QPointF(side * (size * .25 - (q[0] - middle) * small),
+                                            (q[1] - low) * small - size * .34), small, t)
+        return
+    if key == "shush":                                           # лицо и палец у губ
+        at = lambda x, y: QPointF((x - 100) * unit, (y - 206) * unit)
+        face = QColor(T["mu"])
+        face.setAlphaF(.75)
+        p.setPen(QPen(face, max(1.4, 6 * unit), Qt.SolidLine, Qt.RoundCap))
+        p.setBrush(Qt.NoBrush)
+        p.drawEllipse(at(100, 88), 66 * unit, 66 * unit)
+        p.drawLine(at(82, 112), at(118, 112))
+        p.setPen(Qt.NoPen)
+        p.setBrush(face)
+        for x in (77, 123):
+            p.drawEllipse(at(x, 70), 8 * unit, 8 * unit)
+        _draw(p, key, lambda q: at(60 + q[0] * .6, 80 + q[1] * .6), unit * .75, t)
+        return
+    _draw(p, key, lambda q: QPointF((q[0] - middle) * unit, (q[1] - low) * unit - size * .05), unit, t)
 
 
 def hand(p, key, box, t=None, with_badge=True):
     """Рука жеста в квадрате box; t — время для движения."""
-    picture = hand_pixmap(key)
     dx, dy, scale, turn = pose_of(key, t) if t is not None else (0, 0, 1, 0)
     size = box.width()
     p.save()
-    p.setRenderHint(QPainter.SmoothPixmapTransform)
     p.translate(box.center().x() + dx * size, box.bottom() + dy * size)
     p.rotate(turn)
     p.scale(scale, scale)
-    if key == "right":
-        pinch_hand(p, size, t)
-    else:
-        p.drawPixmap(QRectF(-size / 2, -size, size, size), picture, QRectF(picture.rect()))
+    figure(p, key, size, t)
     p.restore()
     if with_badge:
         side = max(16, size * .42)
@@ -320,21 +362,42 @@ def dots(p, box, points):
     at = [box.center() + QPointF(float(x), float(y)) for x, y in spots]
     hands = len(at) // 21
     k = min(box.width(), box.height()) / 88 * (.8 if hands > 1 else 1.0)
-    p.save()
-    colour = QColor(T["mu"])
-    colour.setAlphaF(.55)
-    p.setPen(QPen(colour, 2.2 * k, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    # тот же вид, что у готовых жестов: рабочие пальцы цветом программы, остальные серые
+    chains, touches = [], []
     for hand_ in range(hands):
-        for chain in BONES:
-            for one, two in zip(chain, chain[1:]):
-                p.drawLine(at[hand_ * 21 + one], at[hand_ * 21 + two])
-    p.setPen(Qt.NoPen)
-    for i, spot in enumerate(at):
-        tip = i % 21 in (4, 8, 12, 16, 20)
-        p.setBrush(QColor(T["ac"] if tip else T["fg"]))
-        size = (3.6 if tip else 2.4) * k
-        p.drawEllipse(spot, size, size)
+        raw = np.array(points, np.float64).reshape(-1, 2)[hand_ * 21:hand_ * 21 + 21] * (16, 9)
+        on, touch = working(raw)
+        chains += [(live, [at[hand_ * 21 + i] for i in chain]) for live, chain in zip(on, BONES)]
+        touches += [at[hand_ * 21 + i] for i in touch]
+    p.save()
+    for active in (False, True):
+        colour = QColor(T["ac" if active else "mu"])
+        colour.setAlphaF(1.0 if active else .75)
+        mine = [spots_ for live, spots_ in chains if live == active]
+        p.setPen(QPen(colour, 2.9 * k, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setBrush(Qt.NoBrush)
+        for spots_ in mine:
+            p.drawPolyline(spots_)
+        p.setPen(Qt.NoPen)
+        p.setBrush(colour)
+        for spot in (q for spots_ in mine for q in spots_):
+            p.drawEllipse(spot, 3.1 * k, 3.1 * k)
+    p.setBrush(Qt.NoBrush)
+    p.setPen(QPen(QColor(T["ac"]), 2.4 * k))
+    for spot in touches:
+        p.drawEllipse(spot, 7.5 * k, 7.5 * k)
     p.restore()
+
+
+def working(hand_points):
+    """По 21 точке: какие из цепочек BONES цветные (разогнутые и сомкнутые пальцы) и где пальцы касаются большого."""
+    far = lambda a, b: float(np.linalg.norm(hand_points[a] - hand_points[b]))
+    palm = max(far(9, 0), 1e-6)
+    on = [far(4, 17) > 1.1 * far(3, 17), *(far(tip, 0) > 1.15 * far(tip - 2, 0) for tip in (8, 12, 16, 20)), False]
+    touch = [tip for tip in (8, 12, 16, 20) if far(4, tip) < .3 * palm and far(tip, 0) > 1.1 * palm]
+    for tip in touch:
+        on[0] = on[tip // 4 - 1] = True
+    return on, touch
 
 
 def head(p, box, yaw, pitch, roll, now, mood="", alpha=1.0):

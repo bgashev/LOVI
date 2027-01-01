@@ -282,7 +282,7 @@ class Nets(unittest.TestCase):
         self.assertIsNone(tracker.Tracker().find(Image.new("RGB", (640, 480))))
         self.assertEqual(len(tracker.anchors()), 2016)
         for key, *_ in art.GESTURES:
-            self.assertFalse(art.hand_pixmap(key).isNull())
+            self.assertTrue(art.bones(key)[0])
 
 
 class Smooth(unittest.TestCase):
