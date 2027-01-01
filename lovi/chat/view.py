@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QWidget
 
 from ..haze import puff
 from ..home import draw_thing
-from . import article, picker, spoil, stick, stickers
+from . import article, marks, picker, spoil, stick, stickers
 from ..studio import face, text
 from ..toolparts import painter
 from ..widgets import T
@@ -59,6 +59,8 @@ def brief(message):
     if message.get("spoiler"):
         return ("Вы: " if message["me"] else "") + "Спойлер"
     said = spoil.mask(message.get("text", ""))
+    if message.get("marks"):
+        return ("Вы: " if message["me"] else "") + f"Правки на фото · {len(message['marks'])}"
     words = {"text": said.replace("\n", " "), "voice": "Голосовое", "photo": "Фото",
              "sticker": "Стикер",
              "article": "Статья: " + article.parts(said)[0] if kind == "article" else "",
@@ -213,6 +215,7 @@ class Talk(QWidget):
         self.moving = False     # есть стикеры на экране: им нужны часы
         self.lit = {}           # id → когда подсветили
         self.peer_name = ""
+        self.unfolded, self.opening, self.anims = set(), {}, {}     # раскрытые плашки правок
         self.opened = {}        # id открытого спойлера → (когда, откуда разлетается)
         self.veils = {}         # id → размытая копия фото
         self.gaps = []          # (время убранного сообщения, его высота, когда убрали): остальные съезжаются плавно
@@ -265,6 +268,7 @@ class Talk(QWidget):
         if who != self.who:
             self.who, self.seen, self.born, self.gaps, self.stuck = who, {m["id"] for m in log}, {}, [], {}
             self.opened = {}
+            self.unfolded, self.opening, self.anims = set(), {}, {}
         for message in log:
             if message["id"] not in self.seen:
                 self.seen.add(message["id"])
@@ -357,8 +361,11 @@ class Talk(QWidget):
             side = me
             stamp = QFontMetricsF(face(10, 500)).horizontalAdvance(clock(message["ts"])) + (20 if me else 0)
             item["stamp"] = stamp
-            picture = kind == "photo" and message.get("path") and self.thumb(message["path"])
-            if kind == "sticker":
+            noted = bool(message.get("marks")) and not (message.get("spoiler") and message["id"] not in self.opened)
+            picture = not noted and kind == "photo" and message.get("path") and self.thumb(message["path"])
+            if noted:
+                width, height = marks.measure(self, item, message)
+            elif kind == "sticker":
                 width, height = stick.SIDE, stick.SIDE + 2
             elif kind == "text":
                 plain, hidden = spoil.parse(message["text"])
@@ -480,6 +487,8 @@ class Talk(QWidget):
             item = dict(item, box=box)
         if veiled:
             self.veil(p, item)
+        elif "marked" in item:
+            marks.paint(self, p, item, box)
         elif "picture" in item:
             inner = QRectF(box.x() + 4, box.y() + 4, 240, 148)
             clip = QPainterPath()
@@ -664,6 +673,11 @@ class Talk(QWidget):
             area = box.adjusted(0, 0, 0, -18)
             spoil.dust(p, area, "card", T["fg"], now)
         self.hits.append((area, "reveal", mid, ""))
+
+    def relayout(self):
+        """Пересчитать высоты (раскрывается плашка) и перерисовать."""
+        self.show_log(self.who, self.log, self.typing, self.wide)
+        self.update()
 
     def quote(self, p, item):
         origin, who, words = item["quote"]

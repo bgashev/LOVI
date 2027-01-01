@@ -13,7 +13,8 @@ from ..studio import TOP, FullPage, face, menu, text
 from ..toolparts import painter
 from ..voiceparts import header, place_header
 from ..widgets import T
-from . import prefs, service, spoil, stickers
+from . import marks, prefs, service, spoil, stickers
+from .board import Board
 from .article import LONG, Composer, Reader
 from .dictation import Dictation
 from .draw import Round, signed, square
@@ -123,6 +124,7 @@ class ChatPage(FullPage):
         self.composer = Composer(self)
         self.options = prefs.Prefs(self)
         self.finder = Finder(self)
+        self.board = Board(self)
         self.talk.peel = prefs.on(box.host.settings, "peel")
         self.composer.send.connect(self.send_article)
         self.reader = Reader(self)
@@ -209,6 +211,7 @@ class ChatPage(FullPage):
         self.gear.move(int(left.x()) + wide - 38, int(left.y()))
         self.options.setGeometry(self.rect())
         self.finder.setGeometry(self.rect())
+        self.board.fill()
         self.list.setGeometry(int(left.x()) + 6, int(left.y()) + 54, wide - 12, int(left.height()) - 54 - 72)
         self.people.setFixedWidth(wide - 12)
         self.lock.move(int(right.right()) - self.lock.width() - 14, int(right.y()) + 17)
@@ -269,7 +272,7 @@ class ChatPage(FullPage):
         self.sonar.setVisible(peer is None)
         self.lost.setVisible(peer is None)
         self.lost.raise_()
-        for cover in (self.composer, self.reader, self.sheet, self.picker, self.options, self.finder, self.stage):
+        for cover in (self.composer, self.reader, self.sheet, self.picker, self.options, self.finder, self.board, self.stage):
             if cover.isVisible():
                 cover.raise_()
         self.knock_btn.setVisible(bool(peer))
@@ -379,6 +382,8 @@ class ChatPage(FullPage):
 
     def pick(self, pid):
         if self.current != pid:
+            if self.board.isVisible():
+                self.board.close_()
             self.dictate.cancel()
             self.drop_record()
             self.player.stop()
@@ -749,9 +754,16 @@ class ChatPage(FullPage):
             QTimer.singleShot(0, self.reload)
 
     def attach_menu(self):
-        entries = [("Файл с компьютера", lambda: self.choose(False)), ("Статья", lambda: self.compose_article(self.field.text())), ("Инструмент LOVI", self.picker.present)]
+        entries = [("Файл с компьютера", lambda: self.choose(False)), ("Статья", lambda: self.compose_article(self.field.text())), ("Инструмент LOVI", self.picker.present), ("Фото с правками", self.mark_new)]
         box = menu(self.window(), signed(entries))
         box.popup(self.clip.mapToGlobal(self.clip.rect().topLeft()) - QPoint(0, box.sizeHint().height() + 6))
+
+    def mark_new(self):
+        """Своё фото: сначала расставить точки, потом отправить."""
+        masks = "Фото (*.jpg *.jpeg *.png *.gif *.webp *.bmp *.tif *.tiff)"
+        path, _ = QFileDialog.getOpenFileName(self.window(), "Фото для правок", self.box.host.settings.get("folder", ""), masks)
+        if path:
+            self.board.present(path)
 
     def send_tool(self, key):
         known = about_tool(key)
@@ -782,6 +794,11 @@ class ChatPage(FullPage):
             return self.about()
         if what == "check":
             return self.check()
+        if what == "pin":
+            return marks.toggle(self.talk, mid, int(extra))
+        if what == "marks_all":
+            self.talk.unfolded.symmetric_difference_update({(mid, "all")})
+            return self.talk.relayout()
         if what == "reveal":
             return self.talk.reveal(mid)
         if what == "reply":
@@ -802,6 +819,11 @@ class ChatPage(FullPage):
         message = peer and peer.find(mid)
         if not message:
             return
+        if what in ("board", "open") and message["kind"] == "photo" and message.get("path"):
+            if not os.path.exists(message["path"]):
+                return self.say("Файл переместили или удалили")
+            if self.board.present(message["path"], message.get("marks") or (), message["me"]):
+                return
         if what == "read":
             return self.reader.present(spoil.strip(message["text"]))
         if what == "react":
@@ -818,7 +840,7 @@ class ChatPage(FullPage):
             problem = self.player.toggle(mid, message["data"])
             if problem:
                 self.say(problem)
-        elif what in ("open", "folder") and message.get("path"):
+        elif what in ("open", "folder", "board") and message.get("path"):
             path = message["path"]
             if not os.path.exists(path):
                 return self.say("Файл переместили или удалили")
@@ -848,6 +870,8 @@ class ChatPage(FullPage):
             entries.append(("Копировать", lambda: QGuiApplication.clipboard().setText(spoil.strip(message["text"]))))
             playing = self.player.playing == "say" + mid
             entries.append(("Остановить" if playing else "Прослушать", lambda: self.read_out(mid)))
+        if message["kind"] == "photo" and message.get("path") and not self.talk.hides(message):
+            entries.append(("Пометить на фото", lambda: self.act("board", mid, "")))
         if message.get("path") and not self.talk.hides(message):
             entries.append(("Показать в папке", lambda: self.act("folder", mid, "")))
         if peer.online:

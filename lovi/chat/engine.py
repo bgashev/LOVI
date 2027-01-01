@@ -34,10 +34,10 @@ CHUNK = 256 * 1024
 KINDS = ("text", "file", "photo", "voice", "tool", "article", "sticker")
 REACTIONS = ("❤️", "👍", "😂", "🔥", "😮", "👌")
 # что умеет эта версия; новую функцию добавляем сюда и в LABELS, старым соседям придёт карточка «обнови»
-FEATURES = ("text", "file", "photo", "voice", "react", "burn", "resume", "tool", "delete", "article", "nudge", "sticker", "reply", "spoiler")
+FEATURES = ("text", "file", "photo", "voice", "react", "burn", "resume", "tool", "delete", "article", "nudge", "sticker", "reply", "spoiler", "marks")
 LABELS = {"text": "сообщения", "file": "файлы", "photo": "фото", "voice": "голосовые", "react": "реакции",
           "burn": "исчезающие сообщения", "resume": "докачку", "tool": "инструмент LOVI", "delete": "удаление сообщений",
-          "article": "статью", "nudge": "тук-тук", "sticker": "стикер", "reply": "ответы на сообщения", "spoiler": "спойлер"}
+          "article": "статью", "nudge": "тук-тук", "sticker": "стикер", "reply": "ответы на сообщения", "spoiler": "спойлер", "marks": "правки на фото"}
 BURNS = {0: "выключены", 60: "через минуту", 3600: "через час", 86400: "через сутки"}
 PICTURES = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".heic", ".tif", ".tiff")
 
@@ -367,6 +367,9 @@ class Engine:
         if message["kind"] not in peer.can:
             self.too_old(peer, message["kind"], LABELS.get(message["kind"], "это"))
             return None
+        if message.get("marks") and "marks" not in peer.can:     # без плашек это просто то же фото
+            self.too_old(peer, "marks", LABELS["marks"])
+            return None
         veiled = pid in self.veiled
         if (veiled or spoil.MARK.search(message.get("text", ""))) and "spoiler" not in peer.can:
             self.too_old(peer, "spoiler", LABELS["spoiler"])     # старая версия показала бы скрытое: не шлём вовсе
@@ -503,6 +506,27 @@ class Engine:
         return self.send(pid, self.compose(kind, name=name, size=os.path.getsize(path), path=str(path),
                                            fid=secrets.token_hex(12), fkey=secrets.token_hex(32)))
 
+    def send_marks(self, pid, path, points):
+        """Фото вместе с точками-замечаниями."""
+        points = self.tidy_marks(points)
+        if not points or not os.path.isfile(path):
+            return None
+        name = os.path.basename(path)
+        return self.send(pid, self.compose("photo", name=name, size=os.path.getsize(path), path=str(path),
+                                           fid=secrets.token_hex(12), fkey=secrets.token_hex(32), marks=points))
+
+    @staticmethod
+    def tidy_marks(points):
+        found = []
+        for point in list(points)[:30]:
+            try:
+                x, y, words = float(point["x"]), float(point["y"]), str(point["t"]).strip()[:300]
+            except (KeyError, TypeError, ValueError):
+                continue
+            if words and 0 <= x <= 1 and 0 <= y <= 1:
+                found.append({"x": x, "y": y, "t": words, "mine": bool(point.get("mine"))})
+        return found
+
     def send_article(self, pid, words):
         words = words.strip()[:MAX_ARTICLE]
         return self.send(pid, self.compose("article", text=words)) if words else None
@@ -534,7 +558,7 @@ class Engine:
 
     def wire(self, peer, message):
         """Сообщение так, как его увидит сеть: без путей на этом компьютере."""
-        item = {k: message[k] for k in ("id", "kind", "ts", "me", "mine", "theirs", "text", "sticker", "reply", "spoiler", "name",
+        item = {k: message[k] for k in ("id", "kind", "ts", "me", "mine", "theirs", "text", "sticker", "reply", "spoiler", "marks", "name",
                                          "size", "fid", "fkey", "secs", "burn", "tool", "title") if k in message}
         if message.get("dies"):
             item["left"] = max(0.0, message["dies"] - time.time())
@@ -553,6 +577,7 @@ class Engine:
                 if message["kind"] == "notice" or message.get("hidden_there"):
                     continue
                 weight += len(message.get("data", b"")) * 4 // 3 + len(message.get("text", "")) * 6 + 400
+                weight += sum(len(m["t"]) * 6 + 80 for m in message.get("marks", ()))
                 if weight > MAX_BODY // 2:
                     break
                 items.append(self.wire(peer, message))
@@ -633,6 +658,9 @@ class Engine:
             if len(bytes.fromhex(fid)) != 12 or len(bytes.fromhex(fkey)) != 32 or int(item["size"]) < 0:
                 raise ValueError("файл")
             message.update(name=bridge.safe_name(item["name"]), size=int(item["size"]), fid=fid, fkey=fkey)
+            points = self.tidy_marks(item.get("marks") or []) if kind == "photo" else []
+            if points:
+                message["marks"] = points
         return message
 
     def handle(self, peer, value):

@@ -473,3 +473,80 @@ def test_dictation_in_the_field(tmp_path, monkeypatch):
     assert page.field.text() == "Марат, макет готов" and not page.field.isReadOnly()
     mine.stop()
     other.stop()
+
+
+def test_marks_on_photo(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOVI_DATA", str(tmp_path / "data"))
+    app = QApplication.instance() or QApplication([])
+    window = ui.Window()
+    window.show()
+    window.open_start()
+    window.skip_intro()
+    other = make(tmp_path, "Марат", [])
+    mine = net.Engine("Мой", str(tmp_path / "in"), tmp_path / "me.key", port=0)
+    window.chat_hub = service.Hub(window, mine)
+    mine.start()
+    meet(mine, other)
+    mine.trust(other.id, True)
+    window.settings["chat_told"] = True
+    window.tools.open("chat")
+    page = window.tools.screen("chat")
+    page.pick(other.id)
+    from PIL import Image, ImageDraw
+    art = Image.new("RGB", (900, 600), "#F4E9DC")
+    draw = ImageDraw.Draw(art)
+    draw.rounded_rectangle((60, 60, 300, 180), 30, "#1F1B18")
+    draw.ellipse((520, 120, 820, 420), "#FF6B4A")
+    draw.rectangle((60, 440, 600, 520), "#8B6CF0")
+    art.save(tmp_path / "макет.png")
+    other.send_file(mine.id, str(tmp_path / "макет.png"))
+    assert wait(lambda: mine.peers[other.id].log and mine.peers[other.id].log[0].get("path"))
+    first = mine.peers[other.id].log[0]
+    QTest.qWait(1200)
+    page.act("open", first["id"], "")
+    board = page.board
+    assert board.isVisible() and not board.marks
+    shot = lambda name: window.grab().save(f"{os.environ['SHOTS']}/{name}.png") if os.environ.get("SHOTS") else None
+    shot("board_empty")
+    for x, y, words in ((.2, .2, "Логотип левее и крупнее"), (.74, .45, "Круг сделай спокойнее, слишком кричит, перетягивает всё внимание с названия"),
+                        (.36, .8, "Другой шрифт"), (.9, .9, "")):
+        at = board.picture()
+        QTest.mouseClick(board, Qt.LeftButton, pos=QPoint(int(at.x() + x * at.width()), int(at.y() + y * at.height())))
+        assert board.field.isVisible()
+        board.field.setText(words)
+        board.commit()
+        board.pick = None
+    assert len(board.marks) == 3                          # пустая точка не остаётся
+    QTest.mouseClick(board, Qt.LeftButton, pos=board.rows()[1].center().toPoint())
+    QTest.qWait(900)
+    assert board.zoom[0] > 2
+    shot("board_zoom")
+    board.close_()
+    assert not board.isVisible()
+    page.act("board", first["id"], "")
+    assert len(board.marks) == 3                          # черновик не потерялся
+    board.send()
+    assert not board.isVisible()
+    sent = mine.peers[other.id].log[-1]
+    assert len(sent["marks"]) == 3 and sent["marks"][0]["mine"]
+    assert wait(lambda: len(other.peers[mine.id].log) == 2)
+    got = other.peers[mine.id].log[-1]
+    assert [m["t"] for m in got["marks"]] == [m["t"] for m in sent["marks"]]
+    QTest.qWait(600)
+    page.reload()
+    page.talk.grab()
+    assert [h for h in page.talk.hits if h[1] == "pin"] and [h for h in page.talk.hits if h[1] == "board"]
+    item = next(i for i in page.talk.items if i["m"]["id"] == sent["id"])
+    small = item["box"].height()
+    page.act("pin", sent["id"], "1")
+    QTest.qWait(500)
+    item = next(i for i in page.talk.items if i["m"]["id"] == sent["id"])
+    assert item["box"].height() > small + 20
+    page.flow.verticalScrollBar().setValue(page.flow.verticalScrollBar().maximum())
+    QTest.qWait(100)
+    shot("board_chat")
+    mine.peers[other.id].can = ("photo",)
+    assert mine.send_marks(other.id, str(tmp_path / "макет.png"), [{"x": .5, "y": .5, "t": "а"}]) is None
+    assert mine.tidy_marks([{"x": 2, "y": 0, "t": "мимо"}, {"x": "?"}]) == []
+    mine.stop()
+    other.stop()
