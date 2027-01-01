@@ -1,0 +1,512 @@
+"""Холсты «Рядом»: список людей и переписка. Всё рисуется само, пузыри — по размеру содержимого."""
+import math
+import os
+import random
+import time
+
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import (QColor, QFontMetricsF, QImageReader, QPainter, QPainterPath, QPen, QPixmap,
+                           QTextLayout, QTextOption)
+from PySide6.QtWidgets import QWidget
+
+from ..studio import face, text
+from ..toolparts import painter
+from ..widgets import T
+from .draw import icon, mix, square
+from .engine import REACTIONS
+from .sound import bars
+
+ROW = 56
+GLYPHS = "▚▞◆◇0123456789ABCDEF#%&"
+
+
+def clock(ts):
+    return time.strftime("%H:%M", time.localtime(ts))
+
+
+def weight(size):
+    for unit in ("Б", "КБ", "МБ"):
+        if size < 1024:
+            return f"{size:.0f} {unit}" if unit != "МБ" or size >= 10 else f"{size:.1f} {unit}"
+        size /= 1024
+    return f"{size:.1f} ГБ"
+
+
+def brief(message):
+    """Строка под именем в списке."""
+    if not message:
+        return "Пока пусто"
+    kind = message["kind"]
+    if kind == "notice":
+        return "Нужно обновление"
+    words = {"text": message.get("text", "").replace("\n", " "), "voice": "Голосовое", "photo": "Фото",
+             "file": message.get("name", "Файл")}[kind]
+    return ("Вы: " if message["me"] else "") + words
+
+
+def device(name):
+    return "lap" if any(w in name.lower() for w in ("book", "laptop", "ноут")) else "desk"
+
+
+def avatar(p, box, name, online, ground):
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(T["soft"]))
+    p.drawRoundedRect(box, 14, 14)
+    icon(p, device(name), square(box.center().x(), box.center().y(), 21), T["fg" if online else "mu"])
+    if online:
+        p.setPen(QPen(QColor(ground), 2.5))
+        p.setBrush(QColor(T["ok"]))
+        p.drawEllipse(square(box.right() - 2, box.bottom() - 2, 11))
+
+
+class People(QWidget):
+    picked = Signal(str)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMouseTracking(True)
+        self.rows, self.places, self.current, self.over = [], [], None, None
+
+    def show_rows(self, rows, current):
+        """rows: ("head", подпись) или ("peer", id, имя, в сети, строка, время, непрочитанные) или ("old", имя)."""
+        self.rows, self.current = rows, current
+        self.setFixedHeight(sum(26 if r[0] == "head" else ROW for r in rows) + 4)
+        self.update()
+
+    def paintEvent(self, _):
+        p = painter(self)
+        y, self.places = 2, []
+        for row in self.rows:
+            if row[0] == "head":
+                text(p, QRectF(10, y + 4, self.width() - 20, 20), row[1], 11, T["mu"], 700,
+                     align=Qt.AlignLeft | Qt.AlignVCenter)
+                y += 26
+                continue
+            box = QRectF(1, y + 1, self.width() - 2, ROW - 2)
+            y += ROW
+            if row[0] == "old":
+                p.setOpacity(.55)
+                avatar(p, QRectF(box.x() + 8, box.y() + 7, 40, 40), row[1], False, T["card"])
+                wide = box.width() - 66
+                text(p, QRectF(box.x() + 58, box.y() + 9, wide, 18), row[1], 13, T["fg"], 700,
+                     align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
+                text(p, QRectF(box.x() + 58, box.y() + 28, wide, 16), "Старая LOVI: пусть обновится", 11,
+                     T["mu"], 500, align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
+                p.setOpacity(1)
+                continue
+            _, pid, name, online, line, when, unread = row
+            self.places.append((box, pid))
+            if pid == self.current:
+                edge = QColor(T["ac"])
+                edge.setAlphaF(.55)
+                p.setPen(QPen(edge, 1.6))
+                p.setBrush(Qt.NoBrush)
+                p.drawRoundedRect(box, 15, 15)
+            elif pid == self.over:
+                p.setPen(Qt.NoPen)
+                p.setBrush(mix(T["card"], T["soft"], .55))
+                p.drawRoundedRect(box, 15, 15)
+            p.setOpacity(1 if online else .55)
+            avatar(p, QRectF(box.x() + 8, box.y() + 7, 40, 40), name, online, T["card"])
+            wide = box.width() - 108
+            text(p, QRectF(box.x() + 58, box.y() + 9, wide, 18), name, 13, T["fg"], 700,
+                 align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
+            text(p, QRectF(box.x() + 58, box.y() + 28, wide, 16), line, 11, T["mu"], 500,
+                 align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
+            text(p, QRectF(box.right() - 50, box.y() + 10, 42, 16), when, 10, T["mu"], 500,
+                 align=Qt.AlignRight | Qt.AlignVCenter)
+            if unread:
+                wide = max(18, 8 + 7 * len(str(unread)))
+                badge = QRectF(box.right() - 8 - wide, box.y() + 29, wide, 17)
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(T["ac"]))
+                p.drawRoundedRect(badge, 8.5, 8.5)
+                text(p, badge, str(unread), 10, T["on"], 800)
+            p.setOpacity(1)
+
+    def at(self, point):
+        return next((pid for box, pid in self.places if box.contains(point)), None)
+
+    def mouseMoveEvent(self, event):
+        self.over = self.at(event.position())
+        self.setCursor(Qt.PointingHandCursor if self.over else Qt.ArrowCursor)
+        self.update()
+
+    def leaveEvent(self, _):
+        self.over = None
+        self.update()
+
+    def mousePressEvent(self, event):
+        pid = self.at(event.position())
+        if pid and event.button() == Qt.LeftButton:
+            self.picked.emit(pid)
+
+
+def lines(words, font, wide):
+    """Разложить текст по ширине: ([QTextLayout], ширина, высота, ширина последней строки)."""
+    layouts, width, height, last = [], 0.0, 0.0, 0.0
+    option = QTextOption()
+    option.setWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)
+    for part in words.split("\n"):
+        layout = QTextLayout(part or " ", font)
+        layout.setTextOption(option)
+        layout.beginLayout()
+        top = 0.0
+        while True:
+            line = layout.createLine()
+            if not line.isValid():
+                break
+            line.setLineWidth(wide)
+            line.setPosition(QPointF(0, top))
+            top += line.height()
+            width, last = max(width, line.naturalTextWidth()), line.naturalTextWidth()
+        layout.endLayout()
+        layouts.append((layout, height))
+        height += top
+    return layouts, width, height, last
+
+
+class Talk(QWidget):
+    """Переписка. act(что, id сообщения, добавка) — нажатия."""
+    act = Signal(str, str, str)
+    menu = Signal(str, object)
+
+    def __init__(self, player, parent=None):
+        super().__init__(parent)
+        self.setMouseTracking(True)
+        self.player = player
+        self.log, self.items, self.over, self.wide = [], [], None, 600
+        self.born, self.seen, self.who = {}, set(), None
+        self.thumbs, self.waves = {}, {}
+        self.typing = False
+        self.clock = QTimer(self)
+        self.clock.setInterval(40)
+        self.clock.timeout.connect(self.tick)
+
+    def tick(self):
+        now = time.monotonic()
+        self.born = {k: v for k, v in self.born.items() if now - v < .7}
+        if not self.born and not self.typing:
+            self.clock.stop()
+        self.update()
+
+    def show_log(self, who, log, typing, wide):
+        if who != self.who:
+            self.who, self.seen, self.born = who, {m["id"] for m in log}, {}
+        for message in log:
+            if message["id"] not in self.seen:
+                self.seen.add(message["id"])
+                if message["kind"] == "text":
+                    self.born[message["id"]] = time.monotonic()
+        self.log, self.typing, self.wide = list(log), typing, wide
+        self.arrange()
+        if self.born or typing:
+            self.clock.start()
+        self.update()
+
+    def thumb(self, path):
+        if path not in self.thumbs:
+            reader = QImageReader(path)
+            reader.setAutoTransform(True)
+            size = reader.size()
+            if size.isValid() and os.path.getsize(path) < 60 * 1024 * 1024:
+                reader.setScaledSize(size.scaled(QSize(480, 296), Qt.KeepAspectRatioByExpanding))
+                image = reader.read()
+                self.thumbs[path] = QPixmap.fromImage(image) if not image.isNull() else None
+            else:
+                self.thumbs[path] = None
+        return self.thumbs[path]
+
+    # --- раскладка ---
+    def arrange(self):
+        limit = max(240.0, self.wide * .66)
+        font = face(13, 500)
+        y, self.items, side = 44.0, [], None
+        for message in self.log:
+            kind, me = message["kind"], message["me"]
+            item = {"m": message}
+            if kind == "notice":
+                words = (f"У собеседника старая версия: «{message['text']}» не открылось. Отправили ему приглашение обновиться."
+                         if message["side"] == "mine" else f"Чтобы открыть «{message['text']}», обнови LOVI.")
+                wide = min(360.0, self.wide - 60)
+                item["text"] = lines(words, face(12, 600), wide - 28)
+                high = item["text"][2] + 22 + (40 if message["side"] == "theirs" else 0)
+                item["box"] = QRectF((self.wide - wide) / 2, y + 6, wide, high)
+                y += high + 16
+                side = None
+                self.items.append(item)
+                continue
+            if side is not None and side != me:
+                y += 8
+            side = me
+            stamp = QFontMetricsF(face(10, 500)).horizontalAdvance(clock(message["ts"])) + (20 if me else 0)
+            item["stamp"] = stamp
+            picture = kind == "photo" and message.get("path") and self.thumb(message["path"])
+            if kind == "text":
+                layouts, wide, high, last = lines(message["text"], font, limit - 26)
+                item["text"] = (layouts, wide, high, last)
+                inline = last + stamp + 10 <= limit - 26
+                width = max(wide, last + stamp + 10 if inline else stamp) + 26
+                height = high + 16 + (0 if inline else 15)
+            elif picture:
+                width, height = 248.0, 148 + 8 + 20
+                item["picture"] = picture
+            elif kind == "voice":
+                width, height = 268.0, 66.0
+            else:
+                name = message.get("name", "")
+                need = QFontMetricsF(face(13, 700)).horizontalAdvance(name) + 118
+                width = min(max(240.0, need), max(240.0, limit))
+                height = 78.0
+                if not me and not message.get("path") and message.get("progress") is None:
+                    height += 36
+            box = QRectF(self.wide - width - 14 if me else 14, y, width, height)
+            item["box"] = box
+            y += height + 3 + (14 if message.get("mine") or message.get("theirs") else 0)
+            self.items.append(item)
+        if self.typing:
+            y += 38
+        self.setFixedSize(int(self.wide), int(y + 10))
+
+    # --- краска ---
+    def paintEvent(self, event):
+        p = painter(self)
+        self.hits = []
+        note = "Только по локальной сети · чат временный"
+        wide = QFontMetricsF(face(11, 700)).horizontalAdvance(note) + 40
+        pill = QRectF((self.width() - wide) / 2, 8, wide, 24)
+        p.setPen(QPen(QColor(T["line"]), 1))
+        p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(pill, 12, 12)
+        icon(p, "wifi", square(pill.x() + 17, pill.center().y(), 13), T["mu"])
+        text(p, pill.adjusted(28, 0, -6, 0), note, 11, T["mu"], 700, align=Qt.AlignLeft | Qt.AlignVCenter)
+        self.hits.append((pill, "info", "", ""))
+        seen = QRectF(event.rect())
+        for item in self.items:
+            if item["box"].adjusted(-220, -20, 220, 40).intersects(seen):
+                self.bubble(p, item)
+        if self.typing:
+            y = self.height() - 44
+            box = QRectF(14, y, 54, 30)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(T["soft"]))
+            p.drawRoundedRect(box, 15, 15)
+            for i in range(3):
+                hop = max(0.0, math.sin(time.monotonic() * 7 - i * .8)) * 4
+                p.setBrush(QColor(T["ac" if hop > 2 else "mu"]))
+                p.drawEllipse(square(box.x() + 17 + 10 * i, box.center().y() - hop, 6))
+        over = next((i for i in self.items if i["m"]["id"] == self.over and i["m"]["kind"] != "notice"), None)
+        if over:
+            self.picker(p, over)
+
+    def bubble(self, p, item):
+        message, box = item["m"], item["box"]
+        mid, kind, me = message["id"], message["kind"], message["me"]
+        p.setPen(Qt.NoPen)
+        if kind == "notice":
+            p.setBrush(mix(T["card"], T["ac"], .10))
+            edge = QColor(T["ac"])
+            edge.setAlphaF(.4)
+            p.setPen(QPen(edge, 1.2))
+            p.drawRoundedRect(box, 16, 16)
+            p.setPen(QColor(T["fg"]))
+            for layout, top in item["text"][0]:
+                layout.draw(p, QPointF(box.x() + 14, box.y() + 11 + top))
+            if message["side"] == "theirs":
+                button = QRectF(box.center().x() - 70, box.bottom() - 42, 140, 30)
+                self.pill(p, button, "Обновить LOVI", "ac", "on")
+                self.hits.append((button, "update", mid, ""))
+            return
+        ground = mix(T["card"], T["ac"], .20) if me else QColor(T["soft"])
+        p.setBrush(ground)
+        p.drawRoundedRect(box, 18, 18)
+        stamp_y = box.bottom() - 20
+        if "picture" in item:
+            inner = QRectF(box.x() + 4, box.y() + 4, 240, 148)
+            clip = QPainterPath()
+            clip.addRoundedRect(inner, 15, 15)
+            p.save()
+            p.setClipPath(clip)
+            shot = item["picture"]
+            part = QRectF(0, 0, inner.width() * 2, inner.height() * 2)
+            part.moveCenter(QRectF(shot.rect()).center())
+            p.setRenderHint(QPainter.SmoothPixmapTransform)
+            p.drawPixmap(inner, shot, part)
+            p.restore()
+            self.hits.append((inner, "open", mid, ""))
+        elif kind == "text":
+            p.setPen(QColor(T["fg"]))
+            born = self.born.get(mid)
+            if born:
+                share = min(1.0, (time.monotonic() - born) / .6)
+                words = message["text"]
+                cut = int(len(words) * share)
+                shown = words[:cut] + "".join(c if c.isspace() else random.choice(GLYPHS) for c in words[cut:])
+                layouts = lines(shown, face(13, 500), box.width() - 22)[0]
+                p.save()
+                p.setClipRect(box)
+                p.setPen(QColor(T["ac"] if share < .5 else T["fg"]))
+                for layout, top in layouts:
+                    layout.draw(p, QPointF(box.x() + 13, box.y() + 8 + top))
+                p.restore()
+            else:
+                for layout, top in item["text"][0]:
+                    layout.draw(p, QPointF(box.x() + 13, box.y() + 8 + top))
+            stamp_y = box.bottom() - 21
+        elif kind == "voice":
+            self.voice(p, message, box)
+        else:
+            self.file(p, message, box)
+        # время и пометки о доставке
+        right = box.right() - 11
+        colour = T["mu"]
+        if me:
+            state = message["state"]
+            mark = {"sent": "checks", "read": "checks", "failed": "x", "sending": "check"}.get(state, "check")
+            ink = T["ok"] if state == "read" else T["bad"] if state == "failed" else T["mu"]
+            icon(p, mark, QRectF(right - 13, stamp_y + 1, 13, 13), ink)
+            if state == "failed":
+                self.hits.append((QRectF(right - 22, stamp_y - 6, 28, 26), "retry", mid, ""))
+            right -= 17
+        text(p, QRectF(right - 60, stamp_y, 60, 15), clock(message["ts"]), 10, colour, 500,
+             align=Qt.AlignRight | Qt.AlignVCenter)
+        if "picture" in item and message.get("name"):
+            text(p, QRectF(box.x() + 13, stamp_y, box.width() - 90, 15), message["name"], 11, T["mu"], 500,
+                 align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
+        self.chips(p, message, box, ground)
+
+    def pill(self, p, box, words, fill, ink):
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T[fill]))
+        p.drawRoundedRect(box, box.height() / 2, box.height() / 2)
+        text(p, box, words, 12, T[ink], 700)
+
+    def voice(self, p, message, box):
+        mid = message["id"]
+        button = QRectF(box.x() + 11, box.y() + 9, 34, 34)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["fg"]))
+        p.drawEllipse(button)
+        playing = self.player.playing == mid
+        icon(p, "pause" if playing else "play", square(button.center().x() + (0 if playing else 1), button.center().y(), 15),
+             T["card"], 2.2, not playing)
+        if mid not in self.waves:
+            self.waves[mid] = bars(message["data"])
+        share = self.player.share if playing else 0
+        p.setPen(Qt.NoPen)
+        for i, level in enumerate(self.waves[mid]):
+            high = 4 + level * 22
+            p.setBrush(QColor(T["ac"]) if i / 30 < share else mix(T["soft"], T["mu"], .65))
+            p.drawRoundedRect(QRectF(box.x() + 56 + i * 5.6, box.y() + 26 - high / 2, 3, high), 1.5, 1.5)
+        text(p, QRectF(box.right() - 44, box.y() + 18, 34, 16),
+             f"{message['secs'] // 60}:{message['secs'] % 60:02d}", 11, T["mu"], 600, align=Qt.AlignRight | Qt.AlignVCenter)
+        self.hits.append((button, "play", mid, ""))
+
+    def file(self, p, message, box):
+        mid, me = message["id"], message["me"]
+        badge = QRectF(box.x() + 11, box.y() + 11, 44, 44)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["bg"]))
+        p.drawRoundedRect(badge, 14, 14)
+        ext = os.path.splitext(message["name"])[1].lstrip(".").upper()[:4] or "ФАЙЛ"
+        text(p, badge, ext, 10, T["ac"], 800)
+        share = message.get("progress")
+        if share is not None:
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor(T["ac"]), 2.4, Qt.SolidLine, Qt.RoundCap))
+            p.drawArc(badge.adjusted(1.5, 1.5, -1.5, -1.5), 90 * 16, -int(360 * 16 * share))
+        wide = box.width() - 112
+        text(p, QRectF(box.x() + 66, box.y() + 13, wide, 18), message["name"], 13, T["fg"], 700,
+             align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
+        note = weight(message["size"])
+        if share is not None:
+            note += f" · {share * 100:.0f}%"
+        elif message.get("failed"):
+            note += " · не пришёл"
+        text(p, QRectF(box.x() + 66, box.y() + 33, wide, 16), note, 11, T["mu"], 500,
+             align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
+        path = message.get("path")
+        if path:
+            folder = QRectF(box.right() - 44, box.y() + 15, 34, 34)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(T["bg"]))
+            p.drawEllipse(folder)
+            icon(p, "folder", square(folder.center().x(), folder.center().y(), 17), T["fg"])
+            self.hits.append((folder, "folder", mid, ""))
+            self.hits.append((QRectF(box.x(), box.y(), box.width() - 50, 58), "open", mid, ""))
+        elif not me and share is None:
+            button = QRectF(box.x() + 11, box.y() + 62, 96, 28)
+            self.pill(p, button, "Повторить" if message.get("failed") else "Принять", "ac", "on")
+            self.hits.append((button, "accept", mid, ""))
+
+    def chips(self, p, message, box, ground):
+        """Реакции уголком на нижнем краю пузыря."""
+        found = [e for e in (message.get("mine"), message.get("theirs")) if e]
+        x = box.x() + 10
+        for emoji in dict.fromkeys(found):
+            wide = 28 if found.count(emoji) == 1 else 40
+            chip = QRectF(x, box.bottom() - 10, wide, 24)
+            p.setPen(QPen(QColor(T["card"]), 2.5))
+            p.setBrush(mix(T["card"], T["ac"], .35) if message.get("mine") == emoji else QColor(T["soft"]))
+            p.drawRoundedRect(chip, 12, 12)
+            text(p, chip, emoji + (" 2" if wide > 28 else ""), 12, T["fg"], 700)
+            self.hits.append((chip, "react", message["id"], emoji))
+            x += wide - 6
+
+    def picker(self, p, item):
+        """Капсула реакций рядом с пузырём."""
+        box, me = item["box"], item["m"]["me"]
+        wide = len(REACTIONS) * 30 + 8
+        x = box.left() - wide - 6 if me else box.right() + 6
+        x = max(4.0, min(self.width() - wide - 4.0, x))
+        capsule = QRectF(x, box.center().y() - 18, wide, 36)
+        p.setPen(QPen(QColor(T["line"]), 1))
+        p.setBrush(QColor(T["soft"]))
+        p.drawRoundedRect(capsule, 18, 18)
+        for i, emoji in enumerate(REACTIONS):
+            cell = QRectF(capsule.x() + 4 + i * 30, capsule.y() + 3, 30, 30)
+            hot = cell.contains(self.mouse)
+            text(p, cell.translated(0, -2 if hot else 0), emoji, 19 if hot else 15, T["fg"], 500)
+            self.hits.append((cell, "react", item["m"]["id"], emoji))
+        # зона от пузыря до капсулы, чтобы она не пропадала по дороге
+        self.bridge_zone = capsule.united(box).adjusted(-4, -6, 4, 6)
+
+    # --- мышь ---
+    hits = ()
+    mouse = QPointF()
+    bridge_zone = QRectF()
+
+    def hit(self, point):
+        return next((h for h in reversed(self.hits) if h[0].contains(point)), None)
+
+    def under(self, point):
+        return next((i["m"]["id"] for i in self.items if i["box"].adjusted(0, -2, 0, 12).contains(point)), None)
+
+    def mouseMoveEvent(self, event):
+        self.mouse = event.position()
+        found = self.under(self.mouse)
+        if found:
+            self.over = found
+        elif not self.bridge_zone.contains(self.mouse):
+            self.over = None
+        self.setCursor(Qt.PointingHandCursor if self.hit(self.mouse) else Qt.ArrowCursor)
+        self.update()
+
+    def leaveEvent(self, _):
+        self.over = None
+        self.update()
+
+    def mousePressEvent(self, event):
+        found = self.hit(event.position())
+        if event.button() == Qt.LeftButton and found:
+            self.act.emit(found[1], found[2], found[3])
+
+    def mouseDoubleClickEvent(self, event):
+        mid = self.under(event.position())
+        if mid and not self.hit(event.position()):
+            self.act.emit("react", mid, REACTIONS[0])
+
+    def contextMenuEvent(self, event):
+        mid = self.under(QPointF(event.pos()))
+        if mid:
+            self.menu.emit(mid, event.globalPos())

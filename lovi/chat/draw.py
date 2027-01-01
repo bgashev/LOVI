@@ -1,0 +1,107 @@
+"""Значки и мелкие кисти «Рядом»."""
+from PySide6.QtCore import QByteArray, QRectF, Qt, Signal
+from PySide6.QtGui import QColor
+from PySide6.QtSvg import QSvgRenderer
+from PySide6.QtWidgets import QAbstractButton
+
+from ..studio import text
+from ..toolparts import painter
+from ..widgets import T
+
+PATHS = {
+    "lap": '<rect x="5" y="5" width="14" height="10" rx="2"/><path d="M3 19h18"/>',
+    "desk": '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M9 20h6M12 16v4"/>',
+    "clip": '<path d="M20 11l-8 8a5 5 0 01-7-7l9-9a3.3 3.3 0 015 5l-9 9a1.7 1.7 0 01-2.4-2.4L15 7"/>',
+    "photo": '<rect x="4" y="5" width="16" height="14" rx="3"/><circle cx="9" cy="10" r="1.4"/><path d="M5 17l5-4 3 2.5 3-3 3 3"/>',
+    "mic": '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/>',
+    "up": '<path d="M12 19V5M6 11l6-6 6 6"/>',
+    "lock": '<path d="M8 11V8a4 4 0 018 0v3"/><rect x="5" y="11" width="14" height="9" rx="3"/>',
+    "play": '<path d="M8 5l11 7-11 7z"/>', "pause": '<path d="M8 5v14M16 5v14"/>',
+    "check": '<path d="M5 13l4 4 10-11"/>', "checks": '<path d="M3 13l4 4 7-9M12 17l9-10"/>',
+    "x": '<path d="M6 6l12 12M18 6L6 18"/>',
+    "folder": '<path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/>',
+    "wifi": '<path d="M4 9a12 12 0 0116 0M7 13a7.5 7.5 0 0110 0M10 17a3 3 0 014 0"/>',
+    "redo": '<path d="M20 11a8 8 0 10-2.3 6.3M20 5v6h-6"/>',
+    "moon": '<path d="M20 14.5A8.5 8.5 0 019.5 4 8.5 8.5 0 1020 14.5z"/>',
+    "note": '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
+    "leaf": '<path d="M5 19c0-9 5-14 15-14 0 10-5 15-14 14zM5 19l8-8"/>',
+    "bolt": '<path d="M13 3L5 14h6l-1 7 8-11h-6z"/>',
+    "heart": '<path d="M12 20s-8-5-8-11a4.5 4.5 0 018-2.5A4.5 4.5 0 0120 9c0 6-8 11-8 11z"/>',
+    "star": '<path d="M12 3l2.7 5.8 6.3.7-4.7 4.3 1.3 6.2L12 16.8 6.4 20l1.3-6.2L3 9.5l6.3-.7z"/>',
+    "drop": '<path d="M12 3s7 7.5 7 12a7 7 0 01-14 0c0-4.500 7-12 7-12z"/>',
+    "sun": '<circle cx="12" cy="12" r="4.500"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/>',
+    "cup": '<path d="M5 9h12v5a6 6 0 01-12 0zM17 10h1.500a2.500 2.500 0 010 5H17M8 3v3M12 3v3"/>',
+    "key": '<circle cx="8" cy="8" r="4.500"/><path d="M11 11l9 9M16 16l2.500-2.500"/>',
+    "fish": '<path d="M3 12c4-6 11-6 15 0-4 6-11 6-15 0zM18 12l3-4v8z"/>',
+    "tree": '<path d="M12 3l6 8h-3l4 6H5l4-6H6zM12 17v4"/>',
+    "bell": '<path d="M6 17V11a6 6 0 0112 0v6l2 1H4zM10 21h4"/>',
+    "cube": '<path d="M12 3l8 4.500v9L12 21l-8-4.500v-9zM4 7.500l8 4.500 8-4.500M12 12v9"/>',
+    "kite": '<path d="M12 3l7 7-7 9-7-9zM12 3v16M5 10h14"/>',
+}
+SYMBOLS = ("moon", "note", "leaf", "bolt", "heart", "star", "drop", "sun",
+           "cup", "key", "fish", "tree", "bell", "cube", "kite", "wifi")
+TINTS = ("#FF6B4A", "#43BC88", "#6AA8FF", "#E7B43C")
+_made = {}
+
+
+def icon(p, name, box, color, width=1.9, fill=False):
+    color = QColor(color)
+    key = (name, color.name(), width, fill)
+    if key not in _made:
+        svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="{color.name() if fill else "none"}" '
+               f'stroke="{color.name()}" stroke-width="{width}" stroke-linecap="round" stroke-linejoin="round">'
+               f'{PATHS[name]}</svg>')
+        _made[key] = QSvgRenderer(QByteArray(svg.encode()))
+    _made[key].render(p, QRectF(box))
+
+
+def square(center_x, center_y, side):
+    return QRectF(center_x - side / 2, center_y - side / 2, side, side)
+
+
+def mix(first, second, share):
+    a, b = QColor(first), QColor(second)
+    return QColor(*(round(x + (y - x) * share) for x, y in
+                    ((a.red(), b.red()), (a.green(), b.green()), (a.blue(), b.blue()))))
+
+
+class Round(QAbstractButton):
+    """Круглая кнопка со значком; с подписью — капсула по размеру текста."""
+    hovered = Signal()
+
+    def __init__(self, parent, glyph, name, slot, side=36, fill=None, ink=None, label=""):
+        super().__init__(parent)
+        self.glyph, self.fill, self.ink, self.label = glyph, fill, ink, label
+        self.setAccessibleName(name)
+        self.setToolTip(name if not label else "")
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.TabFocus)
+        self.setAttribute(Qt.WA_Hover)
+        self.setFixedHeight(side)
+        if label:
+            from ..studio import face
+            from PySide6.QtGui import QFontMetrics
+            self.setFixedWidth(QFontMetrics(face(12, 700)).horizontalAdvance(label) + (44 if glyph else 28))
+        else:
+            self.setFixedWidth(side)
+        self.clicked.connect(lambda _=False: slot())
+
+    def paintEvent(self, _):
+        p = painter(self)
+        box = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        fill = QColor(T[self.fill or "soft"])
+        if self.underMouse():
+            fill = fill.lighter(112) if fill.lightness() < 160 else fill.darker(105)
+        p.setPen(QColor(T["ac"]) if self.hasFocus() else Qt.NoPen)
+        p.setBrush(fill)
+        p.drawRoundedRect(box, box.height() / 2, box.height() / 2)
+        ink = T[self.ink or "fg"]
+        if not self.label:
+            icon(p, self.glyph, square(box.center().x(), box.center().y(), box.height() * .5), ink)
+            return
+        left = 14
+        if self.glyph:
+            icon(p, self.glyph, square(20, box.center().y(), 15), ink)
+            left = 32
+        text(p, QRectF(left, 0, self.width() - left - 10, self.height()), self.label, 12, ink, 700,
+             align=Qt.AlignVCenter | (Qt.AlignLeft if self.glyph else Qt.AlignHCenter))

@@ -15,7 +15,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler
 
-from . import bridge
+from . import __version__, bridge
 
 PORT = 47654          # сюда слушаем сигналы соседей
 BEAT = 2.0            # как часто подаём свой
@@ -93,7 +93,7 @@ class Service:
     # --- поиск ---
     def hello(self):
         return json.dumps({"app": "lovi", "v": 1, "id": self.ident, "name": self.name,
-                           "os": system(), "port": self.server.server_address[1]}).encode()
+                           "os": system(), "port": self.server.server_address[1], "ver": __version__}).encode()
 
     def beacon(self):
         radio, flag = self.radio, self.stop_flag
@@ -132,7 +132,7 @@ class Service:
         with self.lock:
             if ident in self.seen or len(self.seen) < 32:
                 self.seen[ident] = {"id": ident, "name": str(said.get("name", ""))[:60] or ip,
-                                    "os": str(said.get("os", ""))[:12], "ip": ip, "port": port,
+                                    "os": str(said.get("os", ""))[:12], "ip": ip, "port": port, "ver": str(said.get("ver", ""))[:16],
                                     "at": time.monotonic()}
 
     def peers(self):

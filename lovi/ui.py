@@ -3662,8 +3662,14 @@ class Window(QWidget):
             QTimer.singleShot(soon if quick else after, wake)
         if self.settings.get("nearby_always", True):
             QTimer.singleShot(400, self.radar.wake)
+            QTimer.singleShot(1500, self.wake_chat)
         QTimer.singleShot(800, self.spot.refresh)
         QTimer.singleShot(1200, self.wake_devices)
+
+    def wake_chat(self):
+        """«Рядом» слушает сеть, пока открыта программа: иначе сообщения и уведомления не придут."""
+        from .chat import service as chat
+        chat.wake(self)
 
     # --- удалённое управление -------------------------------------------------------
     def wake_devices(self):
@@ -5094,6 +5100,8 @@ class Window(QWidget):
         self.phone_page.shut()
         self.spot.shutdown()
         self.radar.shutdown()
+        if getattr(self, "chat_hub", None):
+            self.chat_hub.shutdown()          # вышли из программы: переписка в памяти пропадает
         self.tools.shutdown()
         if visor._shared:
             visor._shared.stop()

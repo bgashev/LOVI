@@ -1,0 +1,75 @@
+"""«Рядом»: окно открывается, переписка и реакции рисуются и нажимаются."""
+import os
+
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
+
+from lovi import ui
+from lovi.chat import engine as net
+from lovi.chat import page as chat_page
+from lovi.chat import service
+
+from test_chat_net import make, meet, wait
+
+
+def test_page_shows_and_answers(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOVI_DATA", str(tmp_path / "data"))
+    app = QApplication.instance() or QApplication([])
+    window = ui.Window()
+    window.show()
+    window.open_start()
+    window.skip_intro()
+    other_events = []
+    other = make(tmp_path, "Ноутбук Марата", other_events)
+    mine = net.Engine("Мой", str(tmp_path / "in"), tmp_path / "me.key", port=0)
+    hub = window.chat_hub = service.Hub(window, mine)
+    mine.start()
+    meet(mine, other)
+    window.settings["chat_told"] = True
+    window.tools.open("chat")
+    page = window.tools.screen("chat")
+    assert isinstance(page, chat_page.ChatPage)
+    page.reload()
+    assert page.current == other.id
+    page.field.setText("привет")
+    page.primary()
+    assert wait(lambda: other.peers.get(mine.id) and other.peers[mine.id].log)
+    other.send_text(mine.id, "Огонь, отправляю в печать")
+    assert wait(lambda: (QApplication.processEvents(), len(mine.peers[other.id].log) == 2)[1])
+    QTest.qWait(900)
+    page.reload()
+    box = page.talk.items[-1]["box"]
+    assert box.width() < page.talk.width() * .5          # пузырь по размеру текста
+    QTest.mouseMove(page.talk, box.center().toPoint())
+    page.talk.grab()
+    heart = next(h for h in page.talk.hits if h[1] == "react" and h[3] == "❤️")
+    QTest.mouseClick(page.talk, Qt.LeftButton, pos=heart[0].center().toPoint())
+    assert mine.peers[other.id].log[-1]["mine"] == "❤️"
+    source = tmp_path / "макет.cdr"
+    source.write_bytes(b"x" * 5000)
+    page.add([str(source)])
+    other.send_voice(mine.id, __import__("lovi.chat.sound").chat.sound.pack(b"\x10\x20" * 16000, 16000), 2)
+    mine.too_old(mine.peers[other.id], "voice", "голосовые")
+    assert wait(lambda: (QApplication.processEvents(), len(mine.peers[other.id].log) == 5)[1])
+    QTest.qWait(900)
+    page.reload()
+    QApplication.processEvents()
+    shots = os.environ.get("SHOTS")
+    if shots:
+        window.resize(1040, 680)
+        QTest.qWait(500)
+        window.grab().save(f"{shots}/chat.png")
+        page.about()
+        QTest.qWait(400)
+        window.grab().save(f"{shots}/info.png")
+        page.sheet.present("verify", (("Не те", False, lambda: None), ("Совпали", True, lambda: None)),
+                           "Ноутбук Марата", [(0, 0), (1, 1), (2, 2), (3, 3)])
+        QTest.qWait(100)
+        window.grab().save(f"{shots}/verify.png")
+    hub.shutdown()
+    other.stop()
+    window.deleteLater()
+    assert app
+
+

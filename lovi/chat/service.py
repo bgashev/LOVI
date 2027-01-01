@@ -1,0 +1,76 @@
+"""Связка сети с программой: живёт, пока открыта LOVI, показывает уведомления."""
+import os
+import socket
+
+from PySide6.QtCore import QObject, Signal
+
+from .. import store
+from . import engine as net
+
+
+class Hub(QObject):
+    happened = Signal(str, str, object)   # из сетевых потоков в главный
+
+    def __init__(self, host, engine=None):
+        super().__init__(host if isinstance(host, QObject) else None)
+        self.host = host
+        self.toast = None
+        self.watching = None      # id открытой на экране переписки
+        self.codes = lambda pid, code: None
+        settings = host.settings
+        name = str(settings.get("user_name") or "").strip() or socket.gethostname()
+        self.engine = engine or net.Engine(
+            name, os.path.join(settings["folder"], "Рядом"), store.data_dir() / "chat.key",
+            verified=settings.get("chat_verified") or (),
+            keep=lambda ids: self.happened.emit("keep", "", ids),
+            emit=lambda what, pid, value: self.happened.emit(what, pid, value))
+        self.happened.connect(self.here)
+
+    def here(self, what, pid, value):
+        if what == "keep":
+            self.host.set_option("chat_verified", value)
+        elif what == "verify":
+            peer = self.engine.peers.get(pid)
+            if peer:
+                self.open(pid)
+                self.codes(pid, value)
+        elif what == "message" and pid != self.watching:
+            self.notify(pid, value)
+
+    def notify(self, pid, message):
+        peer = self.engine.peers.get(pid)
+        if not peer:
+            return
+        from .toast import Toast
+        from .view import brief
+        if self.toast is None:
+            self.toast = Toast()
+        line = f"Обнови LOVI, чтобы открыть «{message['text']}»" if message["kind"] == "notice" else brief(message)
+        self.toast.tell(peer.name, line, lambda: self.open(pid))
+
+    def open(self, pid):
+        """Показать окно и переписку с этим компьютером."""
+        self.host.wake()
+        self.host.open_target("chat")
+        page = self.host.tools.screen("chat")
+        page.pick(pid)
+
+    def shutdown(self):
+        if self.toast:
+            self.toast.hide()
+        self.engine.stop()
+
+
+def shared(host):
+    hub = getattr(host, "chat_hub", None)
+    if hub is None:
+        hub = host.chat_hub = Hub(host)
+    try:
+        hub.engine.start()
+    except OSError:
+        pass
+    return hub
+
+
+def wake(host):
+    return shared(host)
