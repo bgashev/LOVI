@@ -10,7 +10,7 @@ from PySide6.QtGui import QColor, QImage, QPainter
 
 from .. import convert, pdfmaker
 from ..convert import Failed
-from . import anim
+from . import anim, matte
 from .model import BACKS, place
 
 
@@ -60,7 +60,7 @@ def render(project, clip, length, source, writer, progress=lambda *_: None,
             data = fresh or data  # файл кончился на кадр раньше: держим последний
             if data is None:
                 raise Failed("не прочитать кадры: " + clip.name)
-            frame = QImage(data, w, h, w * 4, QImage.Format_ARGB32)
+            frame = matte.apply(QImage(data, w, h, w * 4, QImage.Format_ARGB32), clip)   # хромакей и маска
             canvas.fill(QColor(BACKS[project.back]) if background else Qt.transparent)
             t = clip.start + number / project.fps
             came, stays = anim.progress(clip, t)

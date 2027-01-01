@@ -12,7 +12,7 @@ import tempfile
 
 from .. import convert, journal
 from ..convert import Failed
-from . import captions, colour, grade, frames, gpu
+from . import captions, colour, matte, grade, frames, gpu
 from .media import tonemap
 from .model import BACKS, LAYERS, place, q
 
@@ -112,7 +112,7 @@ def _faded(clip):
 
 
 def animated(clip):
-    return clip is not None and bool(clip.anim_in or clip.anim_out or clip.keys or clip.join and clip.track == "main")
+    return clip is not None and bool(clip.anim_in or clip.anim_out or clip.keys or clip.join and clip.track == "main" or matte.active(clip))
 
 
 def frames_commands(project, clip, length, out, background):

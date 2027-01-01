@@ -2,6 +2,7 @@
 import os
 import threading
 import time
+from dataclasses import replace
 
 from PySide6.QtCore import QEasingCurve, QObject, QPoint, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetricsF, QImage, QPainterPath, QPen
@@ -18,7 +19,7 @@ from ..toolbox import Work
 from ..toolparts import painter
 from ..voiceparts import cool, header, place_header
 from ..widgets import T, animate, reduced_motion
-from . import captions, colour, export, extra, glyphs, media, newproject, shelfstore, studio, titles
+from . import captions, colour, export, extra, glyphs, matte, media, newproject, shelfstore, studio, titles
 from .bin import Bin
 from .keys import letter
 from .model import FORMATS, LAYERS, POSE, History, Project, own_size, sort
@@ -382,7 +383,7 @@ class CutPage(FullPage):
         self.sizes = {m: {k: max(LIMITS[k][0], min(LIMITS[k][1], int(saved.get(m, {}).get(k, v)) if isinstance(saved.get(m), dict) and isinstance(saved[m].get(k, v), (int, float)) else v)) for k, v in table.items()} for m, table in SIZES.items()}
         self.one = shelfstore.fresh("9:16" if self.mode == "reel" else "16:9")
         self.arts, self.magnet, self.drawer = {}, True, False
-        self.mic, self.mic_rolling, self.voice_at = None, False, 0.0
+        self.mic, self.mic_rolling, self.voice_at, self.picking = None, False, 0.0, None
         self.clipboard, self.gone = None, set()             # скопированные клипы и файлы, которых нет на диске
         self.keyed = QTimer(self)                           # головка встала: у клипа с ключами цифры справа другие
         self.keyed.setSingleShot(True)
@@ -1058,7 +1059,7 @@ class CutPage(FullPage):
             made = self.project.paste(rows, max(self.project.get(i).end for i in idents))
             return self.took(made)
         if clip.track == "main":
-            from dataclasses import asdict
+            from dataclasses import replace, asdict
             from .model import Clip
             self.project.push(clip.end, clip.dur)
             self.project.last_id += 1
@@ -1488,6 +1489,65 @@ class CutPage(FullPage):
         self.commit()
         self.selected(clip.id)
         self.say("Озвучка на ленте" if track else "Озвучка на ленте: рядом было занято, встала в свободное место")
+
+    # --- хромакей и маска --------------------------------------------------------------------
+    def shot_of(self, clip):
+        """Кадр клипа без дыр: из него берут цвет фона."""
+        side = round(max(self.view.width(), self.view.height()))
+        image = self.engine.ready(replace(clip, key={}, mask={}), side)
+        if image.isNull():
+            image = self.sample_of(clip)
+        return image
+
+    def set_part(self, ident, part, live=False, **changes):
+        """part: "key" или "mask". Пустой вызов без изменений выключает."""
+        clip = self.project.get(ident)
+        if clip is None or self.project.locked(clip):
+            return
+        setattr(clip, part, {**getattr(clip, part), **changes} if changes else {})
+        if live:
+            self.touched()
+            self.settle.start()
+        else:
+            self.commit(False)
+
+    def toggle_key(self, ident, on):
+        clip = self.project.get(ident)
+        if clip is None:
+            return
+        self.picking = None
+        self.set_part(ident, "key", **({**matte.KEY, "color": matte.backdrop(self.shot_of(clip))} if on else {}))
+
+    def toggle_mask(self, ident, shape):
+        """Щелчок по форме включает её, повторный по той же — выключает."""
+        clip = self.project.get(ident)
+        if clip is None:
+            return
+        if clip.mask.get("shape") == shape:
+            return self.set_part(ident, "mask")
+        self.set_part(ident, "mask", **{**matte.MASK, **clip.mask, "shape": shape})
+
+    def pipette(self, ident):
+        self.picking = None if self.picking == ident else ident
+        self.say("Щёлкни по фону на кадре" if self.picking else "")
+        self.view.setCursor(Qt.CrossCursor if self.picking else Qt.ArrowCursor)
+        self.props.build(ident)
+
+    def picked_colour(self, at):
+        """Щелчок пипеткой по кадру."""
+        clip = self.project.get(self.picking)
+        self.picking = None
+        self.view.setCursor(Qt.ArrowCursor)
+        self.say("")
+        if clip is None:
+            return
+        box, image = self.view.box(clip), self.shot_of(clip)
+        if image.isNull() or not box.contains(at):
+            self.props.build(clip.id)
+            return self.say("Щёлкни по самому кадру клипа")
+        x = min(image.width() - 1, int((at.x() - box.x()) / box.width() * image.width()))
+        y = min(image.height() - 1, int((at.y() - box.y()) / box.height() * image.height()))
+        self.set_part(clip.id, "key", color=image.pixelColor(x, y).name().upper())
 
     # --- переходы ----------------------------------------------------------------------------
     def join_target(self):

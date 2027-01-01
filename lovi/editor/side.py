@@ -13,7 +13,7 @@ from ..toolparts import painter
 from ..viewers.stage import Fader
 from ..voiceparts import cool
 from ..widgets import T, reduced_motion
-from . import anim, captions, colour, extra, glyphs, titles, tunes  # noqa: F401
+from . import anim, captions, colour, matte, extra, glyphs, titles, tunes  # noqa: F401
 from .model import SPEEDS, sort
 from .ribbon import tall_time
 
@@ -612,9 +612,9 @@ class Tones(QWidget):
     """Кружки цвета."""
     picked = Signal(str)
 
-    def __init__(self, now):
+    def __init__(self, now, colours=None):
         super().__init__()
-        self.now = now.upper()
+        self.now, self.colours = now.upper(), tuple(colours or titles.COLOURS)
         self.setFixedHeight(34)
         self.setCursor(Qt.PointingHandCursor)
 
@@ -622,10 +622,10 @@ class Tones(QWidget):
         return QRectF(2 + n * 32, 3, 27, 27)
 
     def mousePressEvent(self, event):
-        for n, tone in enumerate(titles.COLOURS):
+        for n, tone in enumerate(self.colours):
             if self.cell(n).contains(event.position()):
                 return self.picked.emit(tone)
-        if self.cell(len(titles.COLOURS)).contains(event.position()):
+        if self.cell(len(self.colours)).contains(event.position()):
             from PySide6.QtWidgets import QColorDialog
             found = QColorDialog.getColor(QColor(self.now), self.window(), "Цвет")
             if found.isValid():
@@ -633,7 +633,7 @@ class Tones(QWidget):
 
     def paintEvent(self, _):
         p = painter(self)
-        for n, tone in enumerate((*titles.COLOURS, "+")):
+        for n, tone in enumerate((*self.colours, "+")):
             box = self.cell(n)
             on = tone.upper() == self.now
             p.setPen(QPen(QColor(T["ac"]), 2.4) if on else QPen(QColor(T["line"]), 1))
@@ -677,6 +677,7 @@ class Props(QWidget):
     def turn(self, key):
         self.open_ = "" if self.open_ == key else key
         self.build(self.clip)
+        self.page.view.update()                              # контур маски появляется вместе с разделом
 
     def build(self, ident):
         same = ident == self.clip and self.area is not None
@@ -705,6 +706,26 @@ class Props(QWidget):
     def slide(self, name, low, high, value, show, key, turn):
         """Ползунок правит клип сразу, в историю ложится одним шагом, когда рука остановилась."""
         return Fader(name, low, high, round(value), show, lambda v: self.page.tweak(self.clip, key, turn(v)))
+
+    def matte_folds(self, clip, pc):
+        """«Убрать фон» по цвету и маска: у видео и фото."""
+        page, ident = self.page, clip.id
+        part = lambda name, key: lambda v: page.set_part(ident, name, True, **{key: v / 100})
+        key = [Flip("Убрать фон по цвету", bool(clip.key), lambda on: page.toggle_key(ident, on))]
+        if clip.key:
+            tones = Tones(clip.key["color"], matte.KEY_COLOURS)
+            tones.picked.connect(lambda c: page.set_part(ident, "key", color=c))
+            key += [tones, wide(Flat("Взять цвет с кадра", "cut:pipette", page.picking == ident, lambda: page.pipette(ident), 36)),
+                    Fader("Сколько убирать", 0, 100, round(clip.key["amount"] * 100), pc, part("key", "amount")), Fader("Мягкость края", 0, 100, round(clip.key["soft"] * 100), pc, part("key", "soft")),
+                    Flip("Гасить цветной отсвет", clip.key["spill"], lambda on: page.set_part(ident, "key", spill=on))]
+        mask = [wide(Flat(name, "cut:" + shape, clip.mask.get("shape") == shape, lambda s=shape: page.toggle_mask(ident, s), 36)) for shape, name in matte.SHAPES]
+        if clip.mask:
+            mask += [Fader("Ширина", 2, 150, round(clip.mask["w"] * 100), pc, part("mask", "w")), Fader("Высота", 2, 150, round(clip.mask["h"] * 100), pc, part("mask", "h")),
+                     Fader("Влево и вправо", 0, 100, round(clip.mask["x"] * 100), pc, part("mask", "x")), Fader("Вверх и вниз", 0, 100, round(clip.mask["y"] * 100), pc, part("mask", "y")),
+                     Fader("Мягкость края", 0, 100, round(clip.mask["soft"] * 100), pc, part("mask", "soft")),
+                     Flip("Вырезать внутри", clip.mask["invert"], lambda on: page.set_part(ident, "mask", invert=on))]
+        return [self.fold("chroma", "cut:chroma", "Хромакей", "вкл" if clip.key else "нет", *key),
+                self.fold("mask", "cut:mask", "Маска", dict(matte.SHAPES).get(clip.mask.get("shape"), "нет"), *mask)]
 
     def parts(self, clip):
         page, pc, out = self.page, lambda v: f"{v}%", []
@@ -741,6 +762,7 @@ class Props(QWidget):
             flip = wide(Flat("Отразить", "cut:flip", False, lambda: page.toggle(ident, "mirror"), 36))
             out.append(self.fold("frame", "cut:crop", "Кадр", pc(round(now["scale"] * 100)), self.slide("Масштаб", 10, 300, now["scale"] * 100, pc, "scale", lambda v: v / 100),
                                  self.slide("Влево и вправо", -100, 100, now["x"] * 100, pc, "x", lambda v: v / 100), self.slide("Вверх и вниз", -100, 100, now["y"] * 100, pc, "y", lambda v: v / 100), see, fill, turn, flip, *([Flip("Лёгкий предпросмотр", page.engine.proxies.enabled, page.set_proxy)] if extra.heavy(clip) else [])))
+            out += self.matte_folds(clip, pc)
             if clip.kind == "video":
                 steady = wide(Flat("Дрожание убрано" if clip.steady else "Убрать дрожание", "cut:steady", clip.steady, lambda: page.steady(ident), 36))
                 out.append(self.fold("steady", "cut:steady", "Стабилизация", "есть" if clip.steady else "нет", Heading("Рука дрогнула", "Выровняю в готовом ролике"), steady))

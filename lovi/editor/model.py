@@ -6,7 +6,7 @@
 import json
 import os
 from dataclasses import asdict, dataclass, field, fields, replace
-from . import grade
+from . import grade, matte
 
 FPS = 30                       # частота нового проекта, если не выбрана другая
 RATES = (24, 25, 30, 50, 60)   # кадров в секунду; у всех кадр — целое число долей по 1/600 с
@@ -121,6 +121,8 @@ class Clip:
     crop_r: float = 0.0
     crop_b: float = 0.0
     keys: list = field(default_factory=list)  # ключевые кадры [[метка, x, y, масштаб, прозрачность]], по метке
+    key: dict = field(default_factory=dict)   # хромакей (matte.py): {color, amount, soft, spill}
+    mask: dict = field(default_factory=dict)  # маска (matte.py): {shape, x, y, w, h, soft, invert}
     vkeys: list = field(default_factory=list)  # ключи громкости [[метка, громкость]], по метке
     lead: float = 0.0       # для картинок и титров: сдвиг меток, когда клип режут слева (у видео это делает src)
 
@@ -1043,6 +1045,7 @@ class Project:
                     raise ValueError
                 c.lead = float(c.lead)
                 c.grade = grade.clean(c.grade)
+                c.key, c.mask = matte.clean_key(c.key), matte.clean_mask(c.mask)
                 if not isinstance(c.rev, dict) or c.rev and not {"path", "src", "span", "length", "hdr"} <= c.rev.keys() \
                         or not 0 <= c.denoise <= 1:
                     raise ValueError

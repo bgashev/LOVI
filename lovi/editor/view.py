@@ -9,7 +9,7 @@ from ..hotkey import art
 from ..studio import text
 from ..toolparts import painter
 from ..widgets import T
-from . import anim, captions, colour
+from . import anim, captions, colour, matte
 from .playback import cropped
 from .model import BACKS, LAYERS, place
 
@@ -55,6 +55,22 @@ class View(QWidget):
                 return clip
         return None
 
+    def masked(self, clip):
+        return (clip is not None and bool(clip.mask) and self.page.props.open_ == "mask" and self.page.props.clip == clip.id
+                and clip.covers(self.page.engine.t) and self.free(clip))
+
+    def outline(self, p, clip):
+        """Контур маски поверх кадра, пока открыт её раздел."""
+        box, m = self.box(clip), clip.mask
+        shape = QRectF(box.x() + (m["x"] - m["w"] / 2) * box.width(), box.y() + (m["y"] - m["h"] / 2) * box.height(), m["w"] * box.width(), m["h"] * box.height())
+        p.setBrush(Qt.NoBrush)
+        for pen in (QPen(QColor(0, 0, 0, 140), 3.4), QPen(QColor("#FFC531"), 1.6, Qt.DashLine)):
+            p.setPen(pen)
+            p.drawEllipse(shape) if m["shape"] == "ellipse" else p.drawRect(shape)
+        p.setPen(QPen(QColor(0, 0, 0, 160), 1))
+        p.setBrush(QColor("#FFC531"))
+        p.drawEllipse(shape.center(), 5, 5)
+
     def corner(self, clip):
         box = self.box(clip)
         return QRectF(box.right() - 9, box.bottom() - 9, 18, 18)
@@ -62,6 +78,12 @@ class View(QWidget):
     def mousePressEvent(self, event):
         at, own = event.position(), self.page.project.get(self.page.ribbon.selected)
         if event.button() != Qt.LeftButton:
+            return
+        if self.page.picking:
+            return self.page.picked_colour(at)
+        if self.masked(own) and self.box(own).contains(at):          # открыт раздел «Маска»: тянем саму маску
+            self.page.engine.pause()
+            self.hold = {"mode": "mask", "clip": own.id, "at": at, "x": own.mask["x"], "y": own.mask["y"], "moved": False}
             return
         if own and own.covers(self.page.engine.t) and own.track in LAYERS and own.kind != "adjust" and self.free(own) and self.corner(own).contains(at):
             self.page.engine.pause()
@@ -177,6 +199,8 @@ class View(QWidget):
             p.setPen(QPen(QColor("#FFFFFF"), 2))
             p.setBrush(QColor(T["ac"]))
             p.drawEllipse(self.corner(own).center(), 7, 7)
+        if self.masked(own) and not engine.playing:
+            self.outline(p, own)
         p.setPen(QPen(QColor("#FFC531"), 1.4))
         if "v" in self.lines:
             p.drawLine(QPointF(canvas.center().x(), canvas.top()), QPointF(canvas.center().x(), canvas.bottom()))
@@ -221,7 +245,7 @@ class View(QWidget):
                 image = thumbs[max(0, min(len(thumbs) - 1, int((before.src + before.dur * before.speed) / max(.1, before.length) * len(thumbs) - .5)))]
             if before.rotate:
                 image = image.transformed(QTransform().rotate(before.rotate))
-            image = colour.apply(cropped(image.mirrored(True, False) if before.mirror else image, before), before)
+            image = matte.apply(colour.apply(cropped(image.mirrored(True, False) if before.mirror else image, before), before), before)
         p.setOpacity(before.pose(before.end)["opacity"])
         p.drawImage(self.box(before, before.end), image)
         p.setOpacity(1)

@@ -8,7 +8,7 @@ from PySide6.QtCore import QElapsedTimer, QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QImage, QTransform
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QVideoSink
 
-from . import colour, extra, grade, shelfstore
+from . import colour, matte, extra, grade, shelfstore
 from .model import CROP
 
 AHEAD = 1.5     # за сколько секунд до стыка открывать следующий клип
@@ -307,17 +307,17 @@ class Engine(QObject):
         image = self.picture(clip)
         if image.isNull():
             return image
-        key = image.cacheKey(), clip.rotate, clip.mirror, clip.bright, clip.contrast, clip.sat, clip.warm, grade.key(clip.grade), side, *(getattr(clip, n) for n in CROP)
+        key = image.cacheKey(), clip.rotate, clip.mirror, clip.bright, clip.contrast, clip.sat, clip.warm, grade.key(clip.grade), side, *(getattr(clip, n) for n in CROP), str(clip.key), str(clip.mask)
         kept = self.tinted.get(clip.id)
         if kept and kept[0] == key:
             return kept[1]
-        if clip.tinted and max(image.width(), image.height()) > side:
+        if (clip.tinted or matte.active(clip)) and max(image.width(), image.height()) > side:
             image = image.scaled(side, side, Qt.KeepAspectRatio, Qt.SmoothTransformation)
         if clip.rotate:
             image = image.transformed(QTransform().rotate(clip.rotate))
         if clip.mirror:
             image = image.mirrored(True, False)
-        image = colour.apply(cropped(image, clip), clip)
+        image = matte.apply(colour.apply(cropped(image, clip), clip), clip)
         if len(self.tinted) > 24:
             self.tinted.clear()
         self.tinted[clip.id] = key, image
