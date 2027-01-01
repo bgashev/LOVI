@@ -554,6 +554,9 @@ class TaskDock(QWidget):
                 if outcome in ("done", "error") and now - row.born >= PATIENCE:
                     row.state, row.ended = outcome, now
                     row.job.share = row.shown = 1.0
+                    if outcome == "error":
+                        from .llm import notebook
+                        notebook.error(f"{short(row.job.name, 60)}: не получилось")
                     if not row.seen:
                         self.say(("Готово: " if outcome == "done" else "Не получилось: ") + short(row.job.name, 34), now)
                 else:

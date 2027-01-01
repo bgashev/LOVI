@@ -31,6 +31,7 @@ from . import retire, beforeafter, chain, chips, catalog, listen, device, engine
 from . import ears, glasscard, hear, memos, metrocard, modelpop, nocode, persona, squeeze, sure, tunercard, speechask
 from . import ready as warmup
 from . import switches
+from . import callcheck, notebook
 from .ask import Card
 from .. import photo
 from . import cards
@@ -653,7 +654,8 @@ class Message(QFrame):
         row.setContentsMargins(0, 0, 0, 0)
         self.copy_btn = lens.Round("copy", "Копировать", self.copy, 28)
         self.again_btn = lens.Round("retry", "Другой вариант", self.again_answer, 28)
-        self.pill = flow.Pill(self.copy_btn, self.again_btn)
+        self.miss_btn = lens.Round("thumb", "Не то: записать промах", self.missed, 28)
+        self.pill = flow.Pill(self.copy_btn, self.again_btn, self.miss_btn)
         row.addWidget(self.pill)
         self.say_btn = None
         self.speed = QLabel()
@@ -915,6 +917,11 @@ class Message(QFrame):
     def toggle(self):
         self.open = not self.open
         self.show_parts(self.content, self.reason)
+
+    def missed(self):
+        if self.page is not None:
+            self.page.missed(self)
+            self.miss_btn.set("check")
 
     def copy(self):
         QGuiApplication.clipboard().setText(self.content)
@@ -2800,6 +2807,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         quoted = bool(self.cite.text and question)
         if quoted:   # вопрос о выделенном: цитата идёт вместе с ним
             question = "> " + " ".join(self.cite.text.split()) + "\n\n" + question
+        if question and not files and self.chat["messages"] and notebook.NOT_THAT.match(question.lower()):
+            self.input.clear()
+            return self.missed()
         self.rewind(question)
         if question and nocode.task(question):      # задание виджета или персонажа для большого ИИ
             return self.say_fixed("Задание для ИИ", nocode.TASK)
@@ -2901,7 +2911,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.stick = True
         self.idle.stop()
         memo = guides.context(question, lambda key: bool(self.models.path(key)))
-        guide = "\n\n".join(filter(None, (memos.context(question), switches.context(self.box.host, question))))
+        guide = "\n\n".join(filter(None, (memos.context(question), switches.context(self.box.host, question),
+                                       notebook.context(self.box.host, question))))
         # Начало у всех вопросов одинаковое: прочитав его раз, модель дальше берёт готовое. Всё, что
         # зависит от вопроса (памятки, вид документа), едет вместе с последней репликой.
         prompt, called = self.system_prompt(), skills.IN_CHAT if tools else ""
@@ -2957,7 +2968,10 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 result = server.chat(history, think, emit, cancelled)
             if cancelled():
                 raise Cancelled()
-            return (*result, list(getattr(server, "calls", ())) if tools else [])
+            calls = list(getattr(server, "calls", ())) if tools else []
+            if calls:   # кривые настройки правим сами, а если нельзя — один раз переспрашиваем модель
+                calls = callcheck.ask(server, history, calls, think, emit, cancelled, offer)
+            return (*result, calls)
 
         self.reply.start(job)
         self.save_chats()
@@ -3116,6 +3130,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                  if key != "download" or str(args.get("url", "")) in said]
         steps, fixes = skills.tidy(steps, attached or earlier)
         self.flying = steps if asked else None
+        self.last_did = [key for key, _ in steps]
         phone = [key == "to_phone" or (key == "open_tool" and args.get("tool") == "phone")
                  for key, args in steps]
         steps = [step for step, mine in zip(steps, phone) if not mine]
@@ -3379,6 +3394,23 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.stick = True
         self.status_line.setText("" if started else player.problem)
         self.save_chats()
+
+    def missed(self, message=None):
+        """«Не то»: последняя просьба и что по ней сделали — в файл на этом компьютере."""
+        said = [m for m in self.chat["messages"] if m["role"] == "user" and not notebook.NOT_THAT.match(m.get("content", "").lower())]
+        if not said:
+            return self.note_here("Пока нечего записывать.")
+        asked = said[-1]
+        if message is not None and message.content:      # кнопка под старым ответом: берём просьбу перед ним
+            for n, one in enumerate(self.chat["messages"]):
+                if one["role"] == "assistant" and one.get("content") == message.content:
+                    asked = next((m for m in reversed(self.chat["messages"][:n]) if m["role"] == "user"), asked)
+        did = (getattr(self, "last_did", None) if asked is said[-1] else None) or ["ответ текстом"]
+        try:
+            notebook.miss(asked.get("shown") or asked.get("content", ""), asked.get("paths", []), did)
+        except OSError:
+            return self.status_line.setText("Не получилось записать промах")
+        self.status_line.setText("Записал промах в llm_misses.jsonl. Скажи иначе или нажми «Другой вариант»")
 
     def note_here(self, line):
         """Короткий ответ без плашки: что сделано или почему не вышло."""
@@ -4491,6 +4523,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if not stopped and not error:
             stats.track("tool.llm")
         self.task_end(made, "stop" if stopped else "fail" if error else "done", error)
+        if error and not stopped:
+            notebook.error(f"действие в чате: {error}")
         if made.get("compare") and not stopped and not error:
             self.compare(*made["compare"])
         if task.get("phone") and not stopped and not error:  # «сожми и отправь на телефон»
