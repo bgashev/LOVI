@@ -16,7 +16,7 @@ import numpy as np
 from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QImage
 
-from . import custom, enroll, face, facemesh, gestures, magnet, mouse, owner, sound, watch, window, youtube
+from . import custom, enroll, face, facemesh, gestures, headaim, latency, magnet, mouse, owner, posenet, sound, tracker as tracking, watch, window, youtube
 from .mover import Mover
 from .. import journal
 
@@ -33,7 +33,7 @@ QUIET = ("sleep", "lost", "rest")      # пока рука ничего не д�
 
 # «Подстроить под руку»: что по очереди показать и сколько держать
 STEPS = {"open": "Раскрытая ладонь", "fist": "Кулак", "point": "Один указательный палец", "two": "Два пальца",
-         "pinch": "Сомкни большой и указательный"}
+         "pinch": "Сомкни большой и указательный", "idle": "Расслабь руку и двигай ею"}
 STEP_TIME, STEP_SKIP = 3.2, 1.0      # первую секунду не берём: руку ещё складывают
 
 
@@ -44,7 +44,7 @@ def settings_of(host):
     out = {**gestures.DEFAULTS, "yield": True, "ring": True, "sound": False, "background": False, "camera": "",
            "taught": False, "auto": True, "offered": bool(kept),   # урок уже предлагали: сам не выскакивает
            "owner": [], "views": [], "onlyme": True, "eyes": True, "lock": False, "blur": False, "pause": False, "screens": False,
-           "custom": [], "mine": {}}
+           "custom": [], "mine": {}, "gpu": True, "head": False, "smart": True}
     for key, value in out.items():
         got = kept.get(key, value)
         if isinstance(value, bool):
@@ -55,7 +55,7 @@ def settings_of(host):
             out[key] = [dict(one) for one in got if custom.good(one)] if isinstance(got, list) else []
             out[key] = custom.trim(out[key])
         elif key == "mine":            # образцы поз твоей руки
-            out[key] = {name: one for name, one in got.items() if name in STEPS
+            out[key] = {name: one for name, one in got.items() if name in STEPS and name != "idle"
                         and custom.good({**one, "id": name, "action": name} if isinstance(one, dict) else one)
                         } if isinstance(got, dict) else {}
         elif key == "owner":
@@ -176,6 +176,7 @@ class Worker(threading.Thread):
         self.enrolling = None       # идёт «Запомнить меня»: enroll.Enrollment
         self.loud, self.listened = sound.Loud(), 0.0
         self.note = ("", 0.0)       # короткая новость про лицо: что и до какого мига
+        self.aim = headaim.HeadAim()
         self.places = {}            # где был курсор на каждом мониторе
         self.did = ""               # что сделал свой жест
         self.lit, self.dim = 0.0, ""
@@ -183,7 +184,7 @@ class Worker(threading.Thread):
     def see(self, picture, found, now):
         """Лица кадра: пять раз в секунду, а пока Visor ждёт кивка, вдвое чаще."""
         settings = self.engine.brain.settings
-        wanted = (self.engine.watching or found is not None or self.enrolling or settings["eyes"]
+        wanted = (self.engine.watching or found is not None or self.enrolling or settings["eyes"] or settings["head"]
                   or settings["lock"] or settings["blur"]
                   or settings["pause"] or settings["screens"] or settings["owner"])
         if not wanted:
@@ -204,7 +205,7 @@ class Worker(threading.Thread):
         """Сетка лица, в долях кадра: для картинки камеры и чтобы лицо в чёлке крутилось вместе с тобой.
         Пока не нужно ни то, ни другое, не считаем."""
         watching = self.engine.watching
-        if not (watching or self.engine.brain.settings["eyes"]):
+        if not (watching or self.engine.brain.settings["eyes"] or self.engine.brain.settings["head"]):
             if self.face_loop is not None:
                 self.face_loop.drop()
             return None
@@ -363,6 +364,21 @@ class Worker(threading.Thread):
                 engine.mover.apply([("key", what)], now)
         return out
 
+    def steer(self, actions, hand, now):
+        """Наведение головой: пока ведёшь рукой, поворот головы переносит курсор в нужную часть экрана."""
+        brain = self.engine.brain
+        pose = None
+        if (brain.settings["head"] and brain.settings["mode"] != "media" and hand is not None and brain.state == "move"
+                and not brain.held and self.face_loop is not None and self.face_loop.out is not None):
+            yaw, pitch, _ = facemesh.pose(self.face_loop.out[1])
+            if self.level is not None:
+                pose = (yaw, pitch)
+        if pose is None:
+            self.aim.reset()
+            return []
+        move = self.aim.update(pose, self.level, brain.screen, now)
+        return [move] if move else []
+
     def jump(self, side, now):
         """Голова повернулась к другому монитору: курсор туда, где был там в прошлый раз."""
         engine, mover = self.engine, self.engine.mover
@@ -398,11 +414,12 @@ class Worker(threading.Thread):
 
     def head(self):
         """(поворот, наклон, к плечу) головы в радианах: для лица в чёлке."""
-        if not self.engine.brain.settings["eyes"]:
+        eyes = self.engine.brain.settings["eyes"]
+        if not (eyes or self.engine.brain.settings["head"]):     # голова нужна чёлке или наведению
             return None
         out = None if self.face_loop is None else self.face_loop.out
         if out is None:
-            if not self.watch.there:
+            if not (eyes and self.watch.there):
                 return None
             return (self.watch.yaw * 1.4, self.watch.pitch * 2.5, 0.0)       # сетки нет: грубо, по пяти точкам
         yaw, pitch, roll = facemesh.pose(out[1])
@@ -416,7 +433,7 @@ class Worker(threading.Thread):
             away = abs(value - self.level[i])
             if away < .7:
                 self.level[i] += (value - self.level[i]) * dt / (3 if away < .15 else 15)
-        return (yaw - self.level[0], pitch - self.level[1], roll)
+        return (yaw - self.level[0], pitch - self.level[1], roll) if eyes else None
 
     def give(self, image):
         with self.lock:
@@ -442,7 +459,9 @@ class Worker(threading.Thread):
                 if image is None or self.over:
                     continue
                 self.busy = True
+                began = time.monotonic()
                 self.step(tracker, image)
+                engine.stages.add(max(0.0, began - engine.given), time.monotonic() - began)
                 self.busy = False
         except Exception as error:                  # сети не открылись или мышь отказала
             if not self.over:
@@ -563,6 +582,7 @@ class Worker(threading.Thread):
                 actions = [action for action in actions if action[0] != "mute"]
                 self.flip_sound(now)
             actions = self.own(actions, now)
+            actions = self.steer(actions, hand, now) + actions
             for action in actions:
                 if action[0] in ("like", "dislike"):
                     youtube.press_later(action[0])
@@ -633,6 +653,7 @@ class Engine(QObject):
         self.full, self.rate = (0, 0), (0.0, 0.0)
         self.got, self.done, self.measured = 0, 0, 0.0
         self.sound = None
+        self.stages, self.probe = latency.Stages(), None
         self.watch = QTimer(self)
         self.watch.setInterval(1000)
         self.watch.timeout.connect(self._silence)
@@ -662,6 +683,8 @@ class Engine(QObject):
         """Поменять на ходу, не сохраняя: пока тянут ползунок."""
         if self.brain:
             self.brain.settings[key] = value
+        if key == "gpu":
+            tracking.GPU["on"] = bool(value)
         if key == "smooth" and self.mover:
             self.mover.glide.stiff = stiffness(value)
 
@@ -683,7 +706,7 @@ class Engine(QObject):
         """Снять образцы поз и щипка. False — Visor выключен, мерить нечем."""
         if not self.on or self.brain is None:
             return False
-        self.samples, self.steps, self.shown = [], list(STEPS), {}
+        self.samples, self.steps, self.shown, self.frames = [], list(STEPS), {}, {}
         self.measure_till = time.monotonic() + STEP_TIME
         self.brain.hush = True
         self.hand_step.emit(self.steps[0])
@@ -697,6 +720,7 @@ class Engine(QObject):
                 self.samples.append(gestures.pinches(world)[0])
             else:
                 self.shown.setdefault(name, []).append((custom.shape(world), points))
+                self.frames.setdefault(name, []).append(posenet.features(world))
         if now < self.measure_till:
             return
         self.steps = self.steps[1:]
@@ -706,7 +730,7 @@ class Engine(QObject):
         self.measure_till = 0.0
         mine = {}
         for name, seen in self.shown.items():
-            if len(seen) < 6:
+            if len(seen) < 6 or name == "idle":
                 continue
             local = np.median([s[0][0] for s in seen], axis=0)
             up = np.median([s[0][1] for s in seen], axis=0)
@@ -716,7 +740,11 @@ class Engine(QObject):
         level = gestures.pinch_level([v for v in self.samples if v < .6])
         if mine:
             self.set("mine", mine)
-        self.hand_done.emit(len(mine) + bool(level))
+        net = posenet.train(self.frames)
+        if net:
+            posenet.save(net)
+            self.brain.settings["model"] = posenet.Model(net)
+        self.hand_done.emit(len(mine) + bool(level) + (len(self.shown.get("idle", ())) >= 6))
         self.measured_pinch.emit(level or 0.0)
 
     def _measured(self, level):
@@ -912,6 +940,9 @@ class Engine(QObject):
         """Всё, кроме камеры: мозг и поток. Отдельно, чтобы проверять без камеры."""
         self.video, self.measure_till = None, 0.0
         self.brain = gestures.Brain(settings_of(self.host), self.mouse.screen())
+        self.brain.settings["model"] = posenet.load()
+        tracking.GPU["on"] = self.brain.settings["gpu"]
+        self.stages = latency.Stages()
         self.mover = Mover(self.mouse, stiffness(self.brain.settings["smooth"]))
         self.mover.start()
         self.magnet = magnet.Magnet(self.brain, self.mover.target)
@@ -956,7 +987,7 @@ class Engine(QObject):
         self.brain, self.shot, self.school, self.preview = None, None, None, None
         self.full, self.rate, self.measured = (0, 0), (0.0, 0.0), 0.0
         self.slow_for, self.tried_small = 0, False
-        self.steps, self.measure_till = [], 0.0
+        self.steps, self.measure_till, self.probe = [], 0.0, None
         if was:
             self.changed.emit(False)
 
@@ -991,11 +1022,14 @@ class Engine(QObject):
         if worker is None:
             return
         due = not worker.busy and (self.brain.awake or now - self.given >= DOZE)
-        if not due and not self.watching:          # окна не видно: лишние кадры не разбираем совсем
+        if not due and not self.watching and self.probe is None:          # окна не видно: лишние кадры не разбираем совсем
             return
         image = frame.toImage()
         if image.isNull():
             return
+        if self.probe is not None:       # идёт замер задержки: сколько света в кадре
+            tiny = image.scaled(16, 9).convertToFormat(QImage.Format_Grayscale8)
+            self.probe.seen(now, sum(tiny.pixelColor(x, y).red() for x in range(16) for y in range(9)) / 144)
         self.full = (image.width(), image.height())
         if image.width() > SHOW:
             image = image.scaledToWidth(SHOW, Qt.SmoothTransformation)
@@ -1006,6 +1040,15 @@ class Engine(QObject):
         if due:
             self.given = now
             worker.give(image.scaledToWidth(WIDE, Qt.SmoothTransformation) if image.width() > WIDE else image)
+
+    # --- замер задержки ---
+    def latency_report(self, flash):
+        from ..neural import device
+        wait, think = self.stages.median()
+        camera, done = self.rate
+        lag = latency.cursor_lag(stiffness(self.settings()["smooth"]), done)
+        on_gpu = any(device.verdicts.get(str(Path(tracking.HERE) / name)) == "gpu" for name in ("palm.onnx", "hand.onnx")) and self.settings()["gpu"]
+        return latency.report(flash, wait, think, lag, camera, done, on_gpu)
 
     def measure(self):
         """Раз в секунду: сколько кадров даёт камера и сколько из них успеваем разобрать."""

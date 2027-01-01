@@ -337,7 +337,15 @@ class Brain:
         return [("snap", *aim)] if math.dist(aim, cursor) >= 1 else []
 
     def pose_of(self, world):
-        """Сначала сверяем с твоими образцами, потом общие правила."""
+        """Сначала сеть, обученная на твоей руке, потом твои образцы, потом общие правила."""
+        model = self.settings.get("model") if self.settings.get("smart", True) else None
+        seen = model.guess(world) if model else ""
+        if seen == "pinch" or model and pose(world) == "call":     # щипок и «позвони» считаются по своим правилам
+            seen = ""
+        if seen == "idle":                    # расслабленная рука: не команда, как бы ни легли пальцы
+            return "other"
+        if seen:
+            return "snipe" if seen == "point" and pose(world) == "snipe" else seen
         mine = self.settings.get("mine")
         return mine and learned(world, mine) or pose(world)
 

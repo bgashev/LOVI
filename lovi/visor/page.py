@@ -6,6 +6,7 @@ from PySide6.QtCore import QEasingCurve, QPointF, QRect, QRectF, Qt, QTimer, Sig
 from PySide6.QtGui import QColor, QFontMetrics, QFontMetricsF, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
 from PySide6.QtWidgets import QAbstractButton, QAbstractSlider, QFileDialog, QWidget
 
+from .flash import Flash
 from ..cutoutparts import Switch
 from ..prefs.kit import tile
 from ..showcase import GlassSegmented, glass_lens
@@ -774,7 +775,7 @@ class Settings(QWidget):
                  ("snipe", "Снайпер", "Отведи большой палец: курсор в 4 раза медленнее"),
                  ("ring", "Курсор-капля", "Вместо стрелки, пока ведёшь рукой"),
                  ("sound", "Звук щипка", "Тихий щелчок на клик"),
-                 ("calibrate", "Подстроить под руку", "Покажи 5 поз, 16 секунд"),
+                 ("calibrate", "Подстроить под руку", "Покажи 6 поз, 19 секунд"),
                  ("magnet", "Притяжение к кнопкам", "Над кнопкой курсор медленнее (Windows)"),
                  ("auto", "Сам включать «Пульт»", "На YouTube и в плеерах (Windows)"))
     RIGHT_ROWS = (("shush", "Жест «тсс»", "Палец к губам выключает и возвращает звук"),
@@ -908,6 +909,24 @@ class Settings(QWidget):
                     text(p, QRectF(left, top + 19 + 14 * n, room, 15), line, 11, T["mu"], 500, align=LEFT, elide=True)
 
 
+class Speed(Settings):
+    """Вкладка «Точность»: чем целиться и где считать."""
+    TITLES = ("Точнее целиться", "Быстрее отзываться")
+    LEFT_ROWS = (("head", "Наведение головой", "Повернул голову: курсор там, дальше доводишь рукой"),
+                 ("smart", "Умные жесты", "Учатся на твоей руке при «Подстроить под руку»"))
+    RIGHT_ROWS = (("gpu", "Считать на видеокарте", "Только если она быстрее процессора"),
+                  ("latency", "Замер задержки", "Экран поморгает 10 секунд"))
+    SIGNS = {"head": "face", "smart": "spark", "gpu": "pc", "latency": "aim"}
+
+    def make_buttons(self):
+        run = self.buttons["latency"] = self.pill(self.page.measure_latency, "Замерить задержку")
+        run.setText("Замерить")
+        run.adjustSize()
+
+    def note(self, key, words):
+        return self.said if key == "latency" and self.said else words
+
+
 class Face(Settings):
     """Вкладка «Лицо»: кого узнавать и что делать самому."""
     TITLES = ("Узнавать тебя", "Делать само")
@@ -991,7 +1010,7 @@ class VisorPage(FullPage):
         self.engine = eng.shared(box.host)
         self.overlay = Overlay(self.engine, self.come_back)
         self.tab = Marked((("cam", "Камера", "eyeon"), ("ges", "Жесты", "wand"), ("face", "Лицо", "person"),
-                           ("set", "Настройки", "gear")), "cam", 104, 34)
+                           ("set", "Настройки", "gear"), ("fast", "Точность", "bolt")), "cam", 104, 34)
         self.tab.setParent(self)
         self.tab.changed.connect(self.show_tab)
         self.keep = Keep(self)
@@ -1010,6 +1029,8 @@ class VisorPage(FullPage):
         self.settings = Settings(self)
         self.engine.look_screens()
         self.faces = Face(self)
+        self.speed = Speed(self)
+        self.flash = None
         self.lesson = self.teaching = self.faceid = None
         self.study = button("Обучение", "soft", self.teach)
         self.study.setParent(self)
@@ -1053,6 +1074,7 @@ class VisorPage(FullPage):
         self.cards.setGeometry(body)
         self.settings.setGeometry(body.adjusted(0, 6, 0, 0))
         self.faces.setGeometry(body.adjusted(0, 6, 0, 0))
+        self.speed.setGeometry(body.adjusted(0, 6, 0, 0))
         if self.lesson is not None:
             self.lesson.setGeometry(self.lesson_box())
         if self.teaching is not None:
@@ -1078,6 +1100,7 @@ class VisorPage(FullPage):
         self.cards.setVisible(key == "ges")
         self.settings.setVisible(key == "set")
         self.faces.setVisible(key == "face")
+        self.speed.setVisible(key == "fast")
         if key == "face":
             self.engine.look_screens()
             self.faces.name_button()
@@ -1106,6 +1129,21 @@ class VisorPage(FullPage):
             screen.hide()
             screen.deleteLater()
         self.cards.update()
+
+    def measure_latency(self):
+        if not self.engine.on:
+            self.speed.said = "Сначала включи Visor"
+            return self.speed.update()
+        if self.flash is not None:
+            return
+        self.speed.said = ""
+        self.flash = Flash(self.engine, self.window(), self.latency_done)
+        self.flash.start()
+
+    def latency_done(self):
+        screen, self.flash = self.flash, None
+        if screen is not None:
+            screen.deleteLater()
 
     def remember_face(self):
         """Окно «Запомнить меня» поверх страницы."""

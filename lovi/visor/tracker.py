@@ -8,6 +8,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from ..neural import device
+
 HERE = Path(__file__).parent
 PALM, HAND = 192, 224
 # точки, по которым ставится рамка следующего кадра: запястье и основания пальцев
@@ -24,13 +26,20 @@ def anchors():
     return np.array(out, np.float32)
 
 
-def open_net(name):
+GPU = {"on": True}          # галочка «Считать на видеокарте» в настройках Visor
+
+
+def _options():
     import onnxruntime
     options = onnxruntime.SessionOptions()
     options.log_severity_level = 3
-    options.intra_op_num_threads = 2      # камера идёт всё время: не занимать весь процессор
     options.add_session_config_entry("session.intra_op.allow_spinning", "0")
-    return onnxruntime.InferenceSession(str(HERE / name), options, providers=["CPUExecutionProvider"])
+    return options
+
+
+def open_net(name):
+    # сама проверит, что быстрее, видеокарта или процессор; на двух потоках: камера идёт всё время
+    return device.Net(HERE / name, _options, on=lambda: GPU["on"], threads=2)
 
 
 class Hand:

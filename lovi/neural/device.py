@@ -29,7 +29,8 @@ def provider():
 class Net:
     """Как InferenceSession (get_inputs и run), но сама выбирает, где считать."""
 
-    def __init__(self, path, make_options, fresh=None):
+    def __init__(self, path, make_options, fresh=None, on=None, threads=0):
+        self.on, self.threads = on, threads      # своя галочка вместо общей и своё число потоков
         self.path = str(path)
         self.make_options = make_options
         self.lock = threading.Lock()
@@ -42,7 +43,7 @@ class Net:
 
     def _create(self, on_gpu):
         options = self.make_options()
-        options.intra_op_num_threads = cores.calm()
+        options.intra_op_num_threads = self.threads or cores.calm()
         if on_gpu:
             options.enable_mem_pattern = False  # так требует DirectML
         if self.new:
@@ -70,7 +71,7 @@ class Net:
     def run(self, outputs, feed):
         with self.lock:
             verdict = verdicts.get(self.path)
-            if self.broken or verdict == "cpu" or not enabled() or not (self.new or provider()):
+            if self.broken or verdict == "cpu" or not (self.on or enabled)() or not (self.new or provider()):
                 last["where"] = "cpu"
                 return self._cpu().run(outputs, feed)
             try:
