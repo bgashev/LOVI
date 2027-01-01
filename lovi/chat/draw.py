@@ -37,6 +37,14 @@ PATHS = {
     "shield": '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM9 12l2 2 4-4"/>',
     "wave": '<path d="M4 10v4M8 6v12M12 9v6M16 4v16M20 10v4"/>',
     "pin": '<path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0113 0c0 5-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.4"/>',
+    "wand": '<path d="M4 20l11-11M14 5l1-2 1 2 2 1-2 1-1 2-1-2-2-1zM19 12l.7-1.5.8 1.500 1.5.7-1.500.8-.8 1.500-.7-1.500-1.500-.8z"/>',
+    "grow": '<path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/>',
+    "shrink": '<path d="M20 10h-6V4M14 10l7-7M4 14h6v6M10 14l-7 7"/>',
+    "vector": '<path d="M5 19C7 9 17 9 19 19"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="19" r="2"/><circle cx="12" cy="7" r="2"/><path d="M4 7h6M14 7h6"/>',
+    "feather": '<path d="M20 4C10 4 6 10 6 18M4 20l8-8M8 15h6l3-3h-5l3-3h4"/>',
+    "totext": '<path d="M4 6h16M4 11h16M4 16h10"/>',
+    "list": '<path d="M9 6h11M9 12h11M9 18h11M3.500 6l1 1 2-2M3.500 12l1 1 2-2M3.500 18l1 1 2-2"/>',
+    "plus": '<path d="M12 5v14M5 12h14"/>',
     "wifi": '<path d="M4 9a12 12 0 0116 0M7 13a7.5 7.5 0 0110 0M10 17a3 3 0 014 0"/>',
     "redo": '<path d="M20 11a8 8 0 10-2.3 6.3M20 5v6h-6"/>',
     "moon": '<path d="M20 14.5A8.5 8.5 0 019.5 4 8.5 8.5 0 1020 14.5z"/>',
@@ -67,7 +75,7 @@ def icon(p, name, box, color, width=1.9, fill=False):
     if key not in _made:
         svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="{color.name() if fill else "none"}" '
                f'stroke="{color.name()}" stroke-width="{width}" stroke-linecap="round" stroke-linejoin="round">'
-               f'{PATHS[name]}</svg>')
+               f'{PATHS.get(name) or PATHS["doc"]}</svg>')   # нет значка: ошибка в краске роняет всё окно
         _made[key] = QSvgRenderer(QByteArray(svg.encode()))
     _made[key].render(p, QRectF(box))
 
@@ -85,7 +93,7 @@ def mix(first, second, share):
 # значки строк в меню «Рядом»: по названию
 MENU = {"Файл с компьютера": "clip", "Статья": "doc", "Инструмент LOVI": "grid", "Ответить": "reply",
         "Показать спойлер": "eye", "Читать": "doc", "Копировать": "copy", "Прослушать": "speak", "Остановить": "x",
-        "Показать в папке": "folder", "Пометить на фото": "pin", "Фото с правками": "pin", "Удалить у себя": "trash", "Удалить у обоих": "trash"}
+        "Показать в папке": "folder", "Пометить на фото": "pin", "Фото с правками": "pin", "Убрать фон": "wand", "Увеличить ×2": "grow", "Увеличить ×4": "grow", "В вектор": "vector", "В текст": "totext", "Чек-лист": "list", "Удалить у себя": "trash", "Удалить у обоих": "trash"}
 
 
 def sign(name):

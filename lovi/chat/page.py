@@ -14,7 +14,10 @@ from ..toolparts import painter
 from ..voiceparts import header, place_header
 from ..widgets import T
 from . import marks, prefs, service, spoil, stickers
+from .bench import Bench, heavy
 from .board import Board
+from .todo import Maker
+from .heard import Transcriber
 from .article import LONG, Composer, Reader
 from .dictation import Dictation
 from .draw import Round, signed, square
@@ -125,6 +128,9 @@ class ChatPage(FullPage):
         self.options = prefs.Prefs(self)
         self.finder = Finder(self)
         self.board = Board(self)
+        self.bench = Bench(self)
+        self.maker = Maker(self)
+        self.scribe = Transcriber(self)
         self.talk.peel = prefs.on(box.host.settings, "peel")
         self.composer.send.connect(self.send_article)
         self.reader = Reader(self)
@@ -212,6 +218,8 @@ class ChatPage(FullPage):
         self.options.setGeometry(self.rect())
         self.finder.setGeometry(self.rect())
         self.board.fill()
+        self.bench.fill()
+        self.maker.fill()
         self.list.setGeometry(int(left.x()) + 6, int(left.y()) + 54, wide - 12, int(left.height()) - 54 - 72)
         self.people.setFixedWidth(wide - 12)
         self.lock.move(int(right.right()) - self.lock.width() - 14, int(right.y()) + 17)
@@ -272,7 +280,7 @@ class ChatPage(FullPage):
         self.sonar.setVisible(peer is None)
         self.lost.setVisible(peer is None)
         self.lost.raise_()
-        for cover in (self.composer, self.reader, self.sheet, self.picker, self.options, self.finder, self.board, self.stage):
+        for cover in (self.composer, self.reader, self.sheet, self.picker, self.options, self.finder, self.board, self.bench, self.maker, self.stage):
             if cover.isVisible():
                 cover.raise_()
         self.knock_btn.setVisible(bool(peer))
@@ -754,7 +762,7 @@ class ChatPage(FullPage):
             QTimer.singleShot(0, self.reload)
 
     def attach_menu(self):
-        entries = [("Файл с компьютера", lambda: self.choose(False)), ("Статья", lambda: self.compose_article(self.field.text())), ("Инструмент LOVI", self.picker.present), ("Фото с правками", self.mark_new)]
+        entries = [("Файл с компьютера", lambda: self.choose(False)), ("Статья", lambda: self.compose_article(self.field.text())), ("Инструмент LOVI", self.picker.present), ("Фото с правками", self.mark_new), ("Чек-лист", self.maker.present)]
         box = menu(self.window(), signed(entries))
         box.popup(self.clip.mapToGlobal(self.clip.rect().topLeft()) - QPoint(0, box.sizeHint().height() + 6))
 
@@ -784,6 +792,11 @@ class ChatPage(FullPage):
             return
         if not peer or not peer.online:
             return self.say("Сначала выбери компьютер, который сейчас в сети")
+        files = [path for path in paths if os.path.isfile(path)]
+        if len(files) > 10:                                # пачку удобнее одним архивом
+            return self.bench.bundle(peer.id, files)
+        if any(heavy(path) for path in paths[:50]):        # тяжёлое сначала предложим ужать
+            return self.bench.squeeze(peer.id, paths[:50])
         sent = [self.engine.send_file(peer.id, path) for path in paths[:50]]
         if any(sent):
             self.set_veil(False)
@@ -836,6 +849,15 @@ class ChatPage(FullPage):
             self.engine.fetch(peer.id, mid)
         elif what == "retry":
             self.engine.retry(peer.id, mid)
+        elif what == "tick":
+            if not self.engine.tick(peer.id, mid, int(extra)):
+                self.say("Отмечать можно, когда он в сети")
+        elif what == "totext":
+            self.scribe.ask(message)
+        elif what.startswith("do:") and message.get("path"):
+            if not os.path.exists(message["path"]):
+                return self.say("Файл переместили или удалили")
+            self.bench.photo(peer.id, mid, message["path"], what[3:])
         elif what == "play":
             problem = self.player.toggle(mid, message["data"])
             if problem:
@@ -872,6 +894,10 @@ class ChatPage(FullPage):
             entries.append(("Остановить" if playing else "Прослушать", lambda: self.read_out(mid)))
         if message["kind"] == "photo" and message.get("path") and not self.talk.hides(message):
             entries.append(("Пометить на фото", lambda: self.act("board", mid, "")))
+            for label, action in (("Убрать фон", "cut"), ("Увеличить ×2", "x2"), ("Увеличить ×4", "x4"), ("В вектор", "svg")):
+                entries.append((label, lambda action=action: self.act("do:" + action, mid, "")))
+        if message["kind"] == "voice" and not message.get("heard") and not self.talk.hides(message):
+            entries.append(("В текст", lambda: self.act("totext", mid, "")))
         if message.get("path") and not self.talk.hides(message):
             entries.append(("Показать в папке", lambda: self.act("folder", mid, "")))
         if peer.online:

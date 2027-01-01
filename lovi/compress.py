@@ -11,7 +11,7 @@ import tempfile
 import time
 from dataclasses import dataclass, field
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageFile, ImageOps
 
 from . import convert, pdfmaker
 from .convert import Failed, NO_WINDOW
@@ -22,6 +22,7 @@ PDF_QUALITY = (28, 48, 66, 80, 90)
 PIC_SCALE = (.35, .55, .75, 1.0, 1.0)
 PIC_QUALITY = (30, 50, 68, 82, 92)
 SIDES = (2160, 1440, 1080, 720, 480, 360, 240)
+ImageFile.MAXBLOCK = max(ImageFile.MAXBLOCK, 32 * 1024 * 1024)   # иначе на «шумных» фото запись JPEG падает
 SMALL_IMAGE = 8192  # картинки легче этого не трогаем: выигрыш ничтожный
 # «Жёстче»: те же пять ступеней, но дно заметно ниже
 HARD_PDF_DPI = (36, 56, 80, 120, 180)

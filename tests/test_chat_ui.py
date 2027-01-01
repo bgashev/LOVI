@@ -1,5 +1,6 @@
 """«Рядом»: окно открывается, переписка и реакции рисуются и нажимаются."""
 import os
+import time
 
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
@@ -548,5 +549,169 @@ def test_marks_on_photo(tmp_path, monkeypatch):
     mine.peers[other.id].can = ("photo",)
     assert mine.send_marks(other.id, str(tmp_path / "макет.png"), [{"x": .5, "y": .5, "t": "а"}]) is None
     assert mine.tidy_marks([{"x": 2, "y": 0, "t": "мимо"}, {"x": "?"}]) == []
+    mine.stop()
+    other.stop()
+
+
+def pump(done, seconds=20):
+    """Как wait, но интерфейс в это время живёт: фоновые работы шлют сигналы."""
+    if os.environ.get("TRACE"):
+        from PySide6.QtCore import QObject
+
+        class Spy(QObject):
+            def eventFilter(self, obj, event):
+                os.write(2, f"EV {type(obj).__name__} {int(event.type().value)}\n".encode())
+                return False
+
+        global spy
+        spy = Spy()
+        QApplication.instance().installEventFilter(spy)
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        QTest.qWait(40)
+        if done():
+            return True
+    return False
+
+
+def test_bench_and_voice_to_text(tmp_path, monkeypatch):
+    import io
+    import wave
+
+    from PIL import Image
+    monkeypatch.setenv("LOVI_DATA", str(tmp_path / "data"))
+    app = QApplication.instance() or QApplication([])
+    window = ui.Window()
+    window.show()
+    window.open_start()
+    window.skip_intro()
+    other = make(tmp_path, "Марат", [])
+    mine = net.Engine("Мой", str(tmp_path / "in"), tmp_path / "me.key", port=0)
+    window.chat_hub = service.Hub(window, mine)
+    mine.start()
+    meet(mine, other)
+    mine.trust(other.id, True)
+    window.settings["chat_told"] = True
+    window.tools.open("chat")
+    page = window.tools.screen("chat")
+    page.pick(other.id)
+    shot = lambda name: window.grab().save(f"{os.environ['SHOTS']}/{name}.png") if os.environ.get("SHOTS") else None
+
+    # тяжёлое фото: предлагаем ужать, а не шлём молча
+    noisy = Image.frombytes("RGB", (1800, 1200), os.urandom(1800 * 1200 * 3))
+    noisy.save(tmp_path / "тяжёлое.png")
+    page.add([str(tmp_path / "тяжёлое.png")])
+    assert page.bench.isVisible() and not mine.peers[other.id].log
+    assert pump(lambda: page.bench.state == "ready", 60)
+    QTest.qWait(200)
+    shot("squeeze")
+    page.bench.go()
+    assert pump(lambda: mine.peers[other.id].log and not page.bench.isVisible(), 90)
+    assert mine.peers[other.id].log[-1]["size"] < os.path.getsize(tmp_path / "тяжёлое.png")
+
+    # действие над фото и ответ результатом
+    art = Image.new("RGB", (400, 300), "#FF6B4A")
+    art.save(tmp_path / "лого.png")
+    other.send_file(mine.id, str(tmp_path / "лого.png"))
+    assert pump(lambda: mine.peers[other.id].log[-1].get("path") and not mine.peers[other.id].log[-1]["me"])
+    got = mine.peers[other.id].log[-1]
+    page.reload()
+    page.act("do:svg", got["id"], "")
+    assert pump(lambda: page.bench.state in ("ready", "failed"), 60)
+    assert page.bench.state == "ready", page.bench.note
+    assert page.bench.made.endswith(".svg")
+    QTest.qWait(200)
+    shot("bench_svg")
+    page.bench.go()
+    answer = mine.peers[other.id].log[-1]
+    assert answer["me"] and answer["reply"] == got["id"] and answer["name"].endswith(".svg")
+
+    # голосовое → текст
+    sound = io.BytesIO()
+    with wave.open(sound, "wb") as file:
+        file.setnchannels(1)
+        file.setsampwidth(2)
+        file.setframerate(16000)
+        file.writeframes(os.urandom(32000))
+    from lovi.chat.heard import words_of
+    assert words_of(sound.getvalue(), lambda audio: "перезвони мне") == "перезвони мне"
+    other.send_voice(mine.id, sound.getvalue(), 1)
+    assert pump(lambda: mine.peers[other.id].log[-1]["kind"] == "voice")
+    voice = mine.peers[other.id].log[-1]
+    page.reload()
+    page.talk.grab()
+    assert any(h[1] == "totext" for h in page.talk.hits)
+    from lovi.llm import ears
+    monkeypatch.setattr(page.dictate, "model", lambda: str(tmp_path / "model" / "a.onnx"))
+    monkeypatch.setattr(ears.Ears, "recognize", lambda self, audio: "Марат, макет посмотрел: логотип двигаем левее, и всё")
+    page.act("totext", voice["id"], "")
+    assert pump(lambda: voice.get("heard"), 20)
+    assert "логотип" in voice["heard"] and "heard" not in other.peers[mine.id].log[-1]
+    QTest.qWait(500)
+    page.flow.verticalScrollBar().setValue(page.flow.verticalScrollBar().maximum())
+    QTest.qWait(100)
+    shot("heard")
+    mine.stop()
+    other.stop()
+
+
+def test_checklist_and_zip(tmp_path, monkeypatch):
+    import zipfile
+    monkeypatch.setenv("LOVI_DATA", str(tmp_path / "data"))
+    app = QApplication.instance() or QApplication([])
+    window = ui.Window()
+    window.show()
+    window.open_start()
+    window.skip_intro()
+    other = make(tmp_path, "Марат", [])
+    mine = net.Engine("Мой", str(tmp_path / "in"), tmp_path / "me.key", port=0)
+    window.chat_hub = service.Hub(window, mine)
+    mine.start()
+    meet(mine, other)
+    mine.trust(other.id, True)
+    window.settings["chat_told"] = True
+    window.tools.open("chat")
+    page = window.tools.screen("chat")
+    page.pick(other.id)
+    shot = lambda name: window.grab().save(f"{os.environ['SHOTS']}/{name}.png") if os.environ.get("SHOTS") else None
+
+    page.maker.present()
+    page.maker.title.setText("Правки по баннеру")
+    for field, words in zip(page.maker.rows, ("Логотип левее и крупнее", "Убрать второй телефон, оставить только WhatsApp",
+                                              "Цена другим шрифтом")):
+        field.setText(words)
+    QTest.qWait(200)
+    shot("maker")
+    page.maker.send()
+    assert not page.maker.isVisible()
+    sent = mine.peers[other.id].log[-1]
+    assert sent["kind"] == "list" and len(sent["items"]) == 3
+    assert pump(lambda: other.peers[mine.id].log and other.peers[mine.id].log[-1]["kind"] == "list")
+    assert pump(lambda: sent["state"] != "sending")
+    page.act("tick", sent["id"], "0")
+    assert pump(lambda: other.peers[mine.id].log[-1]["items"][0]["done"])
+    assert other.tick(mine.id, sent["id"], 2)
+    assert pump(lambda: sent["items"][2]["done"])
+    page.reload()
+    page.talk.grab()
+    assert len([h for h in page.talk.hits if h[1] == "tick"]) == 3
+    QTest.qWait(300)
+    shot("list")
+
+    files = []
+    for n in range(12):
+        path = tmp_path / f"{n}.txt"
+        path.write_text("привет " * 200, encoding="utf-8")
+        files.append(str(path))
+    page.add(files)
+    assert page.bench.isVisible() and page.bench.mode == "pack"
+    QTest.qWait(200)
+    shot("pack")
+    page.bench.pack()
+    assert pump(lambda: not page.bench.isVisible(), 30)
+    packed = mine.peers[other.id].log[-1]
+    assert packed["name"].endswith(".zip")
+    with zipfile.ZipFile(packed["path"]) as box:
+        assert len(box.namelist()) == 12
     mine.stop()
     other.stop()

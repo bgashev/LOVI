@@ -31,13 +31,13 @@ KNOCK_EVERY = 4.0
 MAX_VOICE = 5 * 1024 * 1024
 MAX_LOG, MAX_PEERS = 2000, 64
 CHUNK = 256 * 1024
-KINDS = ("text", "file", "photo", "voice", "tool", "article", "sticker")
+KINDS = ("text", "file", "photo", "voice", "tool", "article", "sticker", "list")
 REACTIONS = ("❤️", "👍", "😂", "🔥", "😮", "👌")
 # что умеет эта версия; новую функцию добавляем сюда и в LABELS, старым соседям придёт карточка «обнови»
-FEATURES = ("text", "file", "photo", "voice", "react", "burn", "resume", "tool", "delete", "article", "nudge", "sticker", "reply", "spoiler", "marks")
+FEATURES = ("text", "file", "photo", "voice", "react", "burn", "resume", "tool", "delete", "article", "nudge", "sticker", "reply", "spoiler", "marks", "list")
 LABELS = {"text": "сообщения", "file": "файлы", "photo": "фото", "voice": "голосовые", "react": "реакции",
           "burn": "исчезающие сообщения", "resume": "докачку", "tool": "инструмент LOVI", "delete": "удаление сообщений",
-          "article": "статью", "nudge": "тук-тук", "sticker": "стикер", "reply": "ответы на сообщения", "spoiler": "спойлер", "marks": "правки на фото"}
+          "article": "статью", "nudge": "тук-тук", "sticker": "стикер", "reply": "ответы на сообщения", "spoiler": "спойлер", "marks": "правки на фото", "list": "чек-листы"}
 BURNS = {0: "выключены", 60: "через минуту", 3600: "через час", 86400: "через сутки"}
 PICTURES = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".heic", ".tif", ".tiff")
 
@@ -527,6 +527,33 @@ class Engine:
                 found.append({"x": x, "y": y, "t": words, "mine": bool(point.get("mine"))})
         return found
 
+    def send_list(self, pid, title, rows):
+        rows = self.tidy_rows([{"t": row} for row in rows])
+        return self.send(pid, self.compose("list", title=title.strip()[:80] or "Чек-лист", items=rows)) if rows else None
+
+    @staticmethod
+    def tidy_rows(rows):
+        found = []
+        for row in list(rows)[:30]:
+            words = str(row.get("t", "")).strip()[:200] if isinstance(row, dict) else ""
+            if words:
+                found.append({"t": words, "done": bool(row.get("done"))})
+        return found
+
+    def tick(self, pid, mid, n):
+        """Отметить пункт: видно обоим."""
+        with self.lock:
+            peer = self.peers.get(pid)
+            message = peer and peer.find(mid)
+            if not message or message["kind"] != "list" or not 0 <= n < len(message["items"]) or not peer.online:
+                return False
+            row = message["items"][n]
+            row["done"] = not row["done"]
+            done = row["done"]
+        self.post(peer, {"type": "tick", "id": mid, "row": n, "done": done})
+        self.emit("changed", pid, message)
+        return True
+
     def send_article(self, pid, words):
         words = words.strip()[:MAX_ARTICLE]
         return self.send(pid, self.compose("article", text=words)) if words else None
@@ -558,7 +585,7 @@ class Engine:
 
     def wire(self, peer, message):
         """Сообщение так, как его увидит сеть: без путей на этом компьютере."""
-        item = {k: message[k] for k in ("id", "kind", "ts", "me", "mine", "theirs", "text", "sticker", "reply", "spoiler", "marks", "name",
+        item = {k: message[k] for k in ("id", "kind", "ts", "me", "mine", "theirs", "text", "sticker", "reply", "spoiler", "marks", "title", "items", "name",
                                          "size", "fid", "fkey", "secs", "burn", "tool", "title") if k in message}
         if message.get("dies"):
             item["left"] = max(0.0, message["dies"] - time.time())
@@ -577,7 +604,7 @@ class Engine:
                 if message["kind"] == "notice" or message.get("hidden_there"):
                     continue
                 weight += len(message.get("data", b"")) * 4 // 3 + len(message.get("text", "")) * 6 + 400
-                weight += sum(len(m["t"]) * 6 + 80 for m in message.get("marks", ()))
+                weight += sum(len(m["t"]) * 6 + 80 for m in (*message.get("marks", ()), *message.get("items", ())))
                 if weight > MAX_BODY // 2:
                     break
                 items.append(self.wire(peer, message))
@@ -650,6 +677,10 @@ class Engine:
             message["tool"], message["title"] = str(item["tool"])[:32], str(item.get("title", ""))[:60]
         elif kind == "sticker":
             message["sticker"] = str(item["sticker"])[:24]
+        elif kind == "list":
+            message.update(title=str(item["title"])[:80], items=self.tidy_rows(item["items"]))
+            if not message["items"]:
+                raise ValueError("пустой список")
         elif kind == "voice":
             message["data"] = base64.b64decode(item["data"])[:MAX_VOICE]
             message["secs"] = max(1, min(600, int(item.get("secs", 1))))
@@ -690,6 +721,15 @@ class Engine:
                 if message and (emoji is None or emoji in REACTIONS):
                     message["theirs"] = emoji
             if message:
+                self.emit("changed", peer.id, message)
+        elif kind == "tick":
+            with self.lock:
+                message = peer.find(str(value.get("id")))
+                n = value.get("row")
+                ok = bool(message and message["kind"] == "list" and type(n) is int and 0 <= n < len(message["items"]))
+                if ok:
+                    message["items"][n]["done"] = bool(value.get("done"))
+            if ok:
                 self.emit("changed", peer.id, message)
         elif kind == "typing":
             peer.typing_at = time.monotonic()

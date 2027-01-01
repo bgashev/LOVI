@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QWidget
 
 from ..haze import puff
 from ..home import draw_thing
-from . import article, marks, picker, spoil, stick, stickers
+from . import article, marks, picker, spoil, stick, stickers, todo
 from ..studio import face, text
 from ..toolparts import painter
 from ..widgets import T
@@ -63,6 +63,7 @@ def brief(message):
         return ("Вы: " if message["me"] else "") + f"Правки на фото · {len(message['marks'])}"
     words = {"text": said.replace("\n", " "), "voice": "Голосовое", "photo": "Фото",
              "sticker": "Стикер",
+             "list": "Чек-лист: " + message.get("title", ""),
              "article": "Статья: " + article.parts(said)[0] if kind == "article" else "",
              "file": message.get("name", "Файл"), "tool": message.get("title", "Инструмент")}[kind]
     return ("Вы: " if message["me"] else "") + words
@@ -378,8 +379,15 @@ class Talk(QWidget):
             elif picture:
                 width, height = 248.0, 148 + 8 + 20
                 item["picture"] = picture
+            elif kind == "list":
+                width, height = todo.measure(item, message)
             elif kind == "voice":
                 width, height = 268.0, 66.0
+                if message.get("heard"):
+                    item["said"] = lines(message["heard"], face(12, 600), width - 28)
+                    height += item["said"][2] + 14
+                else:
+                    height += 30
             elif kind == "tool":
                 width, height = 262.0, 112.0
             elif kind == "article":
@@ -487,6 +495,8 @@ class Talk(QWidget):
             item = dict(item, box=box)
         if veiled:
             self.veil(p, item)
+        elif kind == "list":
+            todo.paint(self, p, item, box)
         elif "marked" in item:
             marks.paint(self, p, item, box)
         elif "picture" in item:
@@ -538,6 +548,7 @@ class Talk(QWidget):
             stamp_y = box.bottom() - 21
         elif kind == "voice":
             self.voice(p, message, box)
+            self.said(p, item, box)
         elif kind == "sticker":
             art = QRectF(box.x(), box.y(), stick.SIDE, stick.SIDE)
             stamp_y = box.bottom() - 18
@@ -728,6 +739,25 @@ class Talk(QWidget):
         text(p, QRectF(box.right() - 44, box.y() + 18, 34, 16),
              f"{message['secs'] // 60}:{message['secs'] % 60:02d}", 11, T["mu"], 600, align=Qt.AlignRight | Qt.AlignVCenter)
         self.hits.append((button, "play", mid, ""))
+
+    def said(self, p, item, box):
+        """Расшифровка под голосовым или кнопка «В текст»."""
+        message = item["m"]
+        if "said" in item:
+            p.setPen(QPen(QColor(T["line"]), 1))
+            p.drawLine(QPointF(box.x() + 14, box.y() + 52), QPointF(box.right() - 14, box.y() + 52))
+            p.setPen(QColor(T["fg"]))
+            for layout, top in item["said"][0]:
+                layout.draw(p, QPointF(box.x() + 14, box.y() + 60 + top))
+            return
+        chip = QRectF(box.x() + 11, box.y() + 52, 96, 24)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["bg"]))
+        p.drawRoundedRect(chip, 12, 12)
+        icon(p, "totext", square(chip.x() + 16, chip.center().y(), 13), T["ac"], 2.2)
+        text(p, chip.adjusted(28, 0, -4, 0), "Слушаю…" if message.get("hearing") else "В текст", 11, T["fg"], 800,
+             align=Qt.AlignLeft | Qt.AlignVCenter)
+        self.hits.append((chip, "totext", message["id"], ""))
 
     def article(self, p, item):
         message, box = item["m"], item["box"]
