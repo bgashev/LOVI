@@ -59,10 +59,21 @@ def _input(clip, length, fps):
     return ["-ss", f"{clip.src:.6f}", "-t", f"{length * clip.speed + .5:.6f}", "-i", clip.path]
 
 
+def _volume(clip):
+    """Громкость: ровная или по ключам. Суммой отрезков, без вложенных условий: ключей может быть много."""
+    if not clip.vkeys:
+        return f"volume={clip.volume:.3f}"
+    keys = [(mark - clip.src, value) for mark, value in clip.vkeys]          # секунды исходника от начала клипа
+    parts = [f"{keys[0][1]:.3f}"]
+    for (a, va), (b, vb) in zip(keys, keys[1:]):
+        parts.append(f"{vb - va:+.3f}*clip((t-({a:.4f}))/{max(1e-4, b - a):.4f},0,1)")
+    return f"volume=volume='{''.join(parts)}':eval=frame"
+
+
 def _sound(clip, length, rate):
     """Цепочка фильтров звука клипа: ровно length секунд."""
     chain = [f"aresample={rate}:async=1:first_pts=0",
-             "aformat=sample_fmts=fltp:channel_layouts=stereo", f"volume={clip.volume:.3f}"]
+             "aformat=sample_fmts=fltp:channel_layouts=stereo", _volume(clip)]
     if clip.denoise:          # гул и шипение: срезаем низ и вычитаем ровный шум
         chain += ["highpass=f=70", f"afftdn=nr={6 + clip.denoise * 30:.1f}:nf=-30:tn=1"]
     speed = clip.speed
@@ -166,6 +177,14 @@ def final_command(project, base, out, quality="normal", layers=None, subtitles=N
     inputs, graph = ["-i", base], []
     video, mix, number = "0:v", ["[0:a]"], 1
     for clip in [c for track in LAYERS for c in project.on(track)]:  # надписи поверх всего
+        if clip.kind == "adjust":                                    # красит всё, что уже лежит ниже
+            chain = grade.filters(clip.grade) + colour.filters(clip)
+            if chain:
+                graph.append(f"[{video}]split[under{clip.id}][pick{clip.id}]")
+                graph.append(f"[pick{clip.id}]{chain}format=rgba,colorchannelmixer=aa={clip.opacity:.4f}[tone{clip.id}]")
+                graph.append(f"[under{clip.id}][tone{clip.id}]overlay=0:0:enable='between(t,{clip.start - .5 / fps:.6f},{clip.end - .5 / fps:.6f})'[adj{clip.id}]")
+                video = f"adj{clip.id}"
+            continue
         w, h, left, top = place(clip, wide, high)
         ready = (layers or {}).get(clip.id)  # анимированный слой уже нарисован во весь кадр
         if ready:

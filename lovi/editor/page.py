@@ -12,6 +12,7 @@ from ..hotkey import art
 from ..hotkey.board import blend
 from ..hotkey.panel import LEFT, Flat
 from ..smart import halt
+from ..soundlab import rec
 from ..studio import TOP, FullPage, face, menu, text
 from ..toolbox import Work
 from ..toolparts import painter
@@ -381,6 +382,7 @@ class CutPage(FullPage):
         self.sizes = {m: {k: max(LIMITS[k][0], min(LIMITS[k][1], int(saved.get(m, {}).get(k, v)) if isinstance(saved.get(m), dict) and isinstance(saved[m].get(k, v), (int, float)) else v)) for k, v in table.items()} for m, table in SIZES.items()}
         self.one = shelfstore.fresh("9:16" if self.mode == "reel" else "16:9")
         self.arts, self.magnet, self.drawer = {}, True, False
+        self.mic, self.mic_rolling, self.voice_at = None, False, 0.0
         self.clipboard, self.gone = None, set()             # скопированные клипы и файлы, которых нет на диске
         self.keyed = QTimer(self)                           # головка встала: у клипа с ключами цифры справа другие
         self.keyed.setSingleShot(True)
@@ -974,7 +976,7 @@ class CutPage(FullPage):
         self.update(self.clock_at.toAlignedRect().adjusted(-4, -4, 40, 4)) if hasattr(self, "clock_at") else None
         self.edit_bar.update()
         clip = self.project.get(self.ribbon.selected)
-        if clip is not None and clip.keys and not self.engine.playing:
+        if clip is not None and (clip.keys or clip.vkeys) and not self.engine.playing:
             self.keyed.start()
 
     def follow_keys(self):
@@ -988,6 +990,8 @@ class CutPage(FullPage):
         getattr(self, "do_" + key)()
 
     def do_play(self):
+        if self.voicing:                                       # пробел и кнопка «играть» тоже заканчивают запись
+            return self.voice_stop()
         if self.project.clips:
             self.engine.toggle()
 
@@ -1107,7 +1111,7 @@ class CutPage(FullPage):
     # --- ключевые кадры -------------------------------------------------------------
     def keyable(self):
         clip = self.project.get(self.ribbon.selected)
-        if clip is None or clip.kind == "audio":
+        if clip is None or clip.kind in ("audio", "adjust"):
             return self.say("Выбери видео, фото или титр")
         if self.project.locked(clip):
             return self.say("Дорожка заперта")
@@ -1219,7 +1223,11 @@ class CutPage(FullPage):
         if clip is None or self.project.locked(clip):
             return
         value = round(value, 3) if isinstance(value, float) else value
-        if key in POSE:
+        if key == "volume":
+            if clip.vkeys:
+                self.engine.pause()
+            clip.set_volume(self.engine.t, value, self.project.fps)
+        elif key in POSE:
             if clip.keys:
                 self.engine.pause()
             clip.set_pose(self.engine.t, key, value, self.project.fps)
@@ -1336,6 +1344,8 @@ class CutPage(FullPage):
 
     def open_studio(self, ident=None):
         clip = self.project.get(ident) if ident else self.tint_target()
+        if clip is not None and clip.kind == "adjust":
+            return self.say("Цвет корректирующего слоя меняется в панели справа")
         if clip is None or clip.kind not in ("video", "image"):
             return self.say("Сначала положи клип на ленту")
         if self.studio.isVisible():
@@ -1345,9 +1355,11 @@ class CutPage(FullPage):
 
     def tint_target(self):
         clip = self.project.get(self.ribbon.selected)
-        return clip if clip and clip.kind in ("video", "image") else self.project.at("main", self.engine.t)
+        return clip if clip and clip.kind in ("video", "image", "adjust") else self.project.at("main", self.engine.t)
 
     def sample_of(self, clip):
+        if clip and clip.kind == "adjust":                    # своей картинки у слоя нет: показываем кадр под ним
+            clip = self.project.at("main", max(clip.start, min(self.engine.t, clip.end)))
         thumbs = self.art_of(clip)[0] if clip else None
         return thumbs[0] if thumbs else ghost("image")
 
@@ -1371,6 +1383,111 @@ class CutPage(FullPage):
                 clip.bright, clip.contrast, clip.sat, clip.warm = source.bright, source.contrast, source.sat, source.warm
         self.commit(False)
         self.say("Весь ролик в одном цвете")
+
+    def add_adjust(self):
+        """Корректирующий слой от головки: его цвет ложится на всё, что под ним."""
+        if not self.project.clips:
+            return self.say("Сначала положи клип на ленту")
+        self.engine.pause()
+        clip = self.project.adjust(self.engine.t)
+        if clip is None:
+            return self.say("Нет свободной дорожки поверх")
+        self.ribbon.selected = clip.id
+        self.commit()
+        self.selected(clip.id)
+
+    # --- громкость по ключам -----------------------------------------------------------------
+    def volume_key(self):
+        """Поставить ключ громкости под головкой или убрать стоящий."""
+        clip = self.project.get(self.ribbon.selected)
+        if clip is None or self.project.locked(clip):
+            return
+        self.engine.pause()
+        t, fps = self.engine.t, self.project.fps
+        if not clip.covers(t) and abs(t - clip.end) > 1 / fps:
+            return self.say("Поставь головку на этот клип")
+        if not clip.drop_vkey(t, fps):
+            clip.set_vkey(t, fps)
+        self.commit(False)
+
+    def volume_clear(self):
+        clip = self.project.get(self.ribbon.selected)
+        if clip is not None and not self.project.locked(clip):
+            clip.clear_vkeys(self.engine.t)
+            self.commit(False)
+
+    # --- озвучка -----------------------------------------------------------------------------
+    @property
+    def voicing(self):
+        return getattr(self, "mic", None) is not None and self.mic.on
+
+    def voice_toggle(self):
+        if self.voicing:
+            return self.voice_stop()
+        if not self.project.clips:
+            return self.say("Сначала положи клип на ленту")
+        if self.project.open_track("sound") is None:
+            return self.say("Звуковые дорожки заперты")
+        if getattr(self, "mic", None) is None:
+            self.mic = rec.Recorder(self)
+            self.mic.done.connect(self.voiced)
+            self.mic.failed.connect(self.voice_failed)
+            self.mic_clock = QTimer(self)
+            self.mic_clock.setInterval(250)
+            self.mic_clock.timeout.connect(self.voice_tick)
+        self.engine.pause()
+        self.voice_at = self.engine.t
+        folder = shelfstore.data_dir() / "voice"
+        folder.mkdir(parents=True, exist_ok=True)
+        self.mic.start(str(folder))
+        self.mic_clock.start()
+
+    def voice_tick(self):
+        if not self.voicing:
+            return
+        if not self.mic_rolling:                              # микрофон открылся: пускаем ролик, чтобы говорить под картинку
+            self.mic_rolling = True
+            self.engine.hush = True                           # без звука из колонок: иначе он попадёт в запись
+            self.engine.play()
+            if self.shelf.key == "music":
+                self.shelf.build()
+        s = int(self.mic.seconds())
+        self.say(f"Пишу голос · {s // 60}:{s % 60:02d}")
+
+    def voice_end(self):
+        self.mic_clock.stop()
+        self.mic_rolling = False
+        self.engine.hush = False
+        self.engine.pause()
+        if self.shelf.key == "music":
+            self.shelf.build()
+
+    def voice_stop(self, keep=True):
+        if self.voicing:
+            self.mic.stop(keep)
+        if getattr(self, "mic", None) is not None:
+            self.voice_end()
+
+    def voice_failed(self, why):
+        self.voice_end()
+        self.say(why)
+
+    def voiced(self, path):
+        try:
+            info = media.probe(path, shelfstore.cache())
+        except Exception:
+            journal.note()
+            return self.say("Запись не читается")
+        info["title"] = "Озвучка"
+        self.library[path] = info
+        self.draw_art(info)
+        at = self.project.q(self.voice_at)
+        track = next((n for n in ("sound", "sound2") if not self.project.flag(n, "lock") and self.project.free_start(n, at, info["length"]) == at), None)
+        clip = self.project.add(info, track or self.project.open_track("sound"), at)
+        self.ribbon.selected = clip.id
+        self.commit()
+        self.selected(clip.id)
+        self.say("Озвучка на ленте" if track else "Озвучка на ленте: рядом было занято, встала в свободное место")
 
     # --- переходы ----------------------------------------------------------------------------
     def join_target(self):
@@ -1734,9 +1851,9 @@ class CutPage(FullPage):
                     ("Копии рядом, Ctrl+D", self.do_copy, sign("cut:copy")), (f"Удалить ({many})", self.do_delete, sign("cut:bin"))]
         else:
             rows = [("Разрезать у головки", self.do_split, sign("cut:split")), ("Копировать, Ctrl+C", self.do_clip_copy, sign("cut:copy")), *paste, ("Копия рядом", self.do_copy, sign("cut:copy"))]
-            if clip.kind != "audio":
+            if clip.kind not in ("audio", "adjust"):
                 rows.append(("Ключевой кадр, D", self.do_key, sign("cut:key")))
-            if clip.kind != "text":
+            if clip.kind not in ("text", "adjust"):
                 rows.append(("Найти файл…" if clip.path in self.gone else "Заменить файл…", lambda: self.replace_file(ident), sign("cut:folder")))
             if clip.kind == "video" and clip.sound:
                 rows.append(("Звук отдельной дорожкой", lambda: self.detach(ident), sign("vol")))
@@ -1771,7 +1888,7 @@ class CutPage(FullPage):
     def replace_file(self, ident):
         """Другой файл в тот же клип. Пропавший меняется сразу во всех клипах, соседи по папке находятся сами."""
         clip = self.project.get(ident)
-        if clip is None or clip.kind == "text":
+        if clip is None or clip.kind in ("text", "adjust"):
             return
         if self.project.locked(clip):
             return self.say("Дорожка заперта")
@@ -1985,11 +2102,13 @@ class CutPage(FullPage):
 
     def hideEvent(self, event):
         if hasattr(self, "engine"):
+            self.voice_stop()
             self.engine.pause()
         super().hideEvent(event)
 
     def shutdown(self):
         self.work.cancel()
+        self.voice_stop(False)
         if getattr(self, "finder", None) is not None:
             self.finder.leave()
         for _, stop in getattr(self, "waiting", {}).values():

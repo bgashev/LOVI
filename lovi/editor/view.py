@@ -2,7 +2,7 @@
 import math
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QPainterPath, QPen, QTransform
+from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen, QTransform
 from PySide6.QtWidgets import QWidget
 
 from ..hotkey import art
@@ -51,7 +51,7 @@ class View(QWidget):
         t = self.page.engine.t
         for track in reversed(LAYERS):
             clip = self.page.project.at(track, t)
-            if clip and self.free(clip) and self.box(clip).adjusted(-3, -3, 3, 3).contains(at):
+            if clip and clip.kind != "adjust" and self.free(clip) and self.box(clip).adjusted(-3, -3, 3, 3).contains(at):
                 return clip
         return None
 
@@ -63,7 +63,7 @@ class View(QWidget):
         at, own = event.position(), self.page.project.get(self.page.ribbon.selected)
         if event.button() != Qt.LeftButton:
             return
-        if own and own.covers(self.page.engine.t) and own.track in LAYERS and self.free(own) and self.corner(own).contains(at):
+        if own and own.covers(self.page.engine.t) and own.track in LAYERS and own.kind != "adjust" and self.free(own) and self.corner(own).contains(at):
             self.page.engine.pause()
             c = self.box(own).center()
             self.hold = {"mode": "size", "clip": own.id, "far": max(8.0, math.hypot(at.x() - c.x(), at.y() - c.y())), "scale": own.pose(self.page.engine.t)["scale"], "moved": False}
@@ -80,7 +80,7 @@ class View(QWidget):
         at, hold = event.position(), self.hold
         if hold is None:
             own = self.page.project.get(self.page.ribbon.selected)
-            on = own and own.track in LAYERS and own.covers(self.page.engine.t) and self.corner(own).contains(at)
+            on = own and own.track in LAYERS and own.kind != "adjust" and own.covers(self.page.engine.t) and self.corner(own).contains(at)
             return self.setCursor(Qt.SizeFDiagCursor if on else Qt.OpenHandCursor if self.layer_at(at) else Qt.ArrowCursor)
         clip = self.page.project.get(hold["clip"])
         if clip is None:
@@ -134,9 +134,19 @@ class View(QWidget):
         if total and t >= total - 1e-6:
             t = total - 1 / 60
         side = round(max(canvas.width(), canvas.height()) * self.devicePixelRatioF())
+        screen, sheet = p, None
+        if any(c.kind == "adjust" and c.tinted and c.covers(t) and not project.flag(c.track, "hide") for c in project.clips):
+            sheet = self.sheet(canvas, project)             # есть корректирующий слой: кадр собираем отдельно и красим
+            p = self.onto(sheet, canvas)
         for track in ("main", *LAYERS):
             clip = project.at(track, t)
             if not clip or project.flag(track, "hide"):
+                continue
+            if clip.kind == "adjust":
+                if sheet is not None and clip.tinted:
+                    p.end()
+                    sheet = self.tone(sheet, clip)
+                    p = self.onto(sheet, canvas)
                 continue
             image = engine.ready(clip, side)
             if image.isNull():
@@ -148,6 +158,10 @@ class View(QWidget):
             p.setOpacity(clip.pose(t)["opacity"])
             anim.enter(p, canvas, self.box(clip, t), image, clip, came, stays, passed)
             p.setOpacity(1)
+        if sheet is not None:
+            p.end()
+            p = screen
+            p.drawImage(canvas, sheet)
         captions.paint(p, canvas, project, t)
         if not project.clips:
             text(p, canvas, "Здесь будет твой ролик", 14, "#8D857B", 600)
@@ -155,7 +169,7 @@ class View(QWidget):
             self.paint_guides(p, canvas)
         own = project.get(self.page.ribbon.selected)
         p.setClipping(False)
-        if own and own.track in LAYERS and own.covers(t) and self.free(own) and not engine.playing:
+        if own and own.track in LAYERS and own.kind != "adjust" and own.covers(t) and self.free(own) and not engine.playing:
             box = self.box(own)
             p.setBrush(Qt.NoBrush)
             p.setPen(QPen(QColor(T["ac"]), 2))
@@ -168,6 +182,28 @@ class View(QWidget):
             p.drawLine(QPointF(canvas.center().x(), canvas.top()), QPointF(canvas.center().x(), canvas.bottom()))
         if "h" in self.lines:
             p.drawLine(QPointF(canvas.left(), canvas.center().y()), QPointF(canvas.right(), canvas.center().y()))
+
+    # --- корректирующий слой ---
+    def sheet(self, canvas, project):
+        k = min(self.devicePixelRatioF(), 960 / max(1.0, canvas.width(), canvas.height()))    # больше 960 точек не красим: лагало бы
+        image = QImage(max(1, round(canvas.width() * k)), max(1, round(canvas.height() * k)), QImage.Format_ARGB32_Premultiplied)
+        image.fill(QColor(BACKS[project.back]))
+        return image
+
+    def onto(self, sheet, canvas):
+        p = QPainter(sheet)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        p.scale(sheet.width() / canvas.width(), sheet.height() / canvas.height())
+        p.translate(-canvas.x(), -canvas.y())
+        return p
+
+    def tone(self, sheet, clip):
+        done = colour.apply(sheet.convertToFormat(QImage.Format_ARGB32), clip).convertToFormat(QImage.Format_ARGB32_Premultiplied)
+        p = QPainter(sheet)
+        p.setOpacity(clip.opacity)
+        p.drawImage(0, 0, done)
+        p.end()
+        return sheet
 
     def under(self, p, project, engine, clip, canvas, side, passed):
         """Последний кадр прошлого клипа под переходом. Нет кадра — показываем без перехода."""

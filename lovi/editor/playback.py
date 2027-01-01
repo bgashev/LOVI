@@ -102,6 +102,8 @@ class Deck(QObject):
 
 
 class Engine(QObject):
+    hush = False        # пока пишут голос, ролик играет молча
+
     moved = Signal(float)   # где головка
     state = Signal(bool)    # играет или стоит
     redraw = Signal()
@@ -266,12 +268,12 @@ class Engine(QObject):
                 deck.seek(second)
         deck.roll(self.playing)
         deck.player.setPlaybackRate(self.rate * clip.speed)
-        level = clip.volume
+        level = clip.level(self.t)
         if clip.fade_in:
             level *= min(1.0, (self.t - clip.start) / clip.fade_in)
         if clip.fade_out:
             level *= min(1.0, (clip.end - self.t) / clip.fade_out)
-        if self.project.flag(clip.track, "mute"):
+        if self.project.flag(clip.track, "mute") or self.hush:
             level = 0.0
         deck.audio.setVolume(min(1.0, max(0.0, level)))  # громче 100% слышно только в файле
 

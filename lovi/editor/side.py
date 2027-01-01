@@ -455,19 +455,20 @@ class Shelf(QWidget):
         rows = [{"key": key, "name": name, "on": bool(clip) and (clip.bright, clip.contrast, clip.sat, clip.warm) == look, "shot": tinted(shot, look)} for key, name, look in colour.MOODS]
         grid = Grid(self, rows, 82, 96)
         grid.picked.connect(lambda row: page.set_mood(row["key"]))
-        return stack(Heading("Цвет", "Точная настройка справа" if clip else "Сначала положи клип на ленту"), grid, wide(Flat("На все клипы", "cut:copy", False, page.mood_all, 40)))
+        return stack(Heading("Цвет", "Точная настройка справа" if clip else "Сначала положи клип на ленту"), wide(Flat("Корректирующий слой", "cut:adjust", False, page.add_adjust, 40)), grid, wide(Flat("На все клипы", "cut:copy", False, page.mood_all, 40)))
 
     def tab_music(self):
         page = self.page
         from .tunesview import Finder
-        parts = [wide(Flat("Свой файл", "cut:music", True, page.choose_music, 42))]
+        parts = [wide(Flat("Свой файл", "cut:music", True, page.choose_music, 42)),
+                 wide(Flat("Закончить запись" if page.voicing else "Озвучить с микрофона", "cut:stop" if page.voicing else "mic", page.voicing, page.voice_toggle, 40))]
         songs = [c for c in page.project.clips if page.project.music(c) and c.kind == "audio"]
         beats = page.project.beat_times()
         if songs:
             if beats:
                 parts += [Heading("Ритм", f"Долей на ленте: {len(beats)}"), Flip("Доли видны и притягивают", captions.state(page.project)["beat"], lambda on: page.set_captions(beat=on)), wide(Flat("Стыки на доли", "cut:tight", False, page.to_beat, 40))]
             else:
-                parts += [Heading("Ритм", "Найду доли, и клипы встанут под музыку"), wide(Flat("Найти доли", "cut:tight", False, page.find_beats, 40))]
+                parts += [Heading("Ритм", "Клипы встанут под музыку"), wide(Flat("Найти доли", "cut:tight", False, page.find_beats, 40))]
             parts += [Heading("Тише под голос", "Музыка опустится там, где говорят"), wide(Flat("Приглушить под речью", "vol", False, page.duck, 40))]
             if tunes.credits([c.path for c in songs]):
                 parts += [Heading("Подписи авторов", "Вставь их в описание ролика"), wide(Flat("Скопировать подписи", "cut:copy", False, page.copy_credits, 40))]
@@ -717,6 +718,12 @@ class Props(QWidget):
             return [Heading("Дорожка заперта", "Клип не двигается и не меняется"),
                     wide(Flat("Отпереть дорожку", "cut:lock", False, lambda: page.turn_flag(clip.track, "lock"), 36))]
         now = clip.pose(page.engine.t)                      # с ключами цифры берутся под головкой
+        if clip.kind == "adjust":
+            return [Heading("Корректирующий слой", "Цвет всего, что ниже"),
+                    self.slide("Сила", 0, 100, now["opacity"] * 100, pc, "opacity", lambda v: v / 100),
+                    self.slide("Яркость", 40, 160, clip.bright * 100, pc, "bright", lambda v: v / 100), self.slide("Контраст", 40, 160, clip.contrast * 100, pc, "contrast", lambda v: v / 100),
+                    self.slide("Насыщенность", 0, 200, clip.sat * 100, pc, "sat", lambda v: v / 100), self.slide("Тепло", -100, 100, clip.warm * 100, pc, "warm", lambda v: v / 100),
+                    wide(Flat("Как снято", "cut:undo", False, lambda: page.set_mood("", ident), 36)), wide(Flat("Удалить слой", "cut:bin", False, page.do_delete, 36))]
         see = self.slide("Прозрачность", 0, 100, (1 - now["opacity"]) * 100, pc, "opacity", lambda v: 1 - v / 100) if clip.kind != "audio" else None
         if clip.kind == "text":
             look = titles.clean(clip.look)
@@ -757,12 +764,16 @@ class Props(QWidget):
             back = wide(Flat("Обычный ход" if clip.rev else "Задом наперёд", "cut:rewind", bool(clip.rev), lambda: page.reverse(ident), 36))
             out.append(self.fold("speed", "clock", "Скорость", f"×{clip.speed:g}" + (" · реверс" if clip.rev else ""), speeds, back))
         if clip.sound or clip.kind == "audio":
-            items = [self.slide("Громкость", 0, 200, clip.volume * 100, pc, "volume", lambda v: v / 100), self.slide("Нарастает", 0, 50, clip.fade_in * 10, lambda v: f"{v / 10:.1f} с".replace(".", ","), "fade_in", lambda v: v / 10),
+            keyed = clip.vkey_near(page.engine.t, page.project.fps) is not None
+            items = [self.slide("Громкость", 0, 200, clip.level(page.engine.t) * 100, pc, "volume", lambda v: v / 100),
+                     wide(Flat("Убрать ключ громкости" if keyed else "Ключ громкости здесь", "cut:key", keyed, page.volume_key, 36)),
+                     *([wide(Flat("Ровная громкость", "cut:bin", False, page.volume_clear, 36))] if clip.vkeys else []),
+                     self.slide("Нарастает", 0, 50, clip.fade_in * 10, lambda v: f"{v / 10:.1f} с".replace(".", ","), "fade_in", lambda v: v / 10),
                      self.slide("Затихает", 0, 50, clip.fade_out * 10, lambda v: f"{v / 10:.1f} с".replace(".", ","), "fade_out", lambda v: v / 10)]
             items.append(self.slide("Убрать шум в готовом ролике", 0, 100, clip.denoise * 100, lambda v: f"{v}%" if v else "выкл", "denoise", lambda v: v / 100))
             if clip.kind == "video":
                 items.append(wide(Flat("Отделить звук", "cut:split", False, lambda: page.detach(ident), 36)))
-            out.append(self.fold("sound", "vol", "Звук", pc(round(clip.volume * 100)), *items))
+            out.append(self.fold("sound", "vol", "Звук", f"ключей: {len(clip.vkeys)}" if clip.vkeys else pc(round(clip.volume * 100)), *items))
         if clip.kind != "audio" and kind != "main" or clip.kind != "audio" and not clip.join:
             names = dict((k, (a, b)) for k, a, b in anim.KINDS)
             for side, icon, title, now in (("in", "cut:up", "Появление", clip.anim_in), ("out", "cut:down", "Исчезание", clip.anim_out)):

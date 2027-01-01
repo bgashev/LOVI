@@ -72,7 +72,7 @@ def accepts(track, kind):
     track = sort(track)
     if track == "text":
         return kind == "text"
-    return kind == "audio" if track == "sound" else kind in ("video", "image")
+    return kind == "audio" if track == "sound" else kind in ("video", "image") or kind == "adjust" and track == "over"
 
 
 @dataclass
@@ -121,6 +121,7 @@ class Clip:
     crop_r: float = 0.0
     crop_b: float = 0.0
     keys: list = field(default_factory=list)  # ключевые кадры [[метка, x, y, масштаб, прозрачность]], по метке
+    vkeys: list = field(default_factory=list)  # ключи громкости [[метка, громкость]], по метке
     lead: float = 0.0       # для картинок и титров: сдвиг меток, когда клип режут слева (у видео это делает src)
 
     # --- ключевые кадры ----------------------------------------------------------
@@ -156,6 +157,51 @@ class Clip:
     def posed(self, t):
         """Клип таким, каким он виден в момент t."""
         return replace(self, **self.pose(t)) if self.keys else self
+
+    # --- громкость по ключам: метки те же, что у движения, но путь прямой ---
+    def level(self, t):
+        """Громкость клипа в момент t (без затуханий)."""
+        keys = self.vkeys
+        if not keys:
+            return self.volume
+        mark = self.mark_at(t)
+        if mark <= keys[0][0]:
+            return keys[0][1]
+        for a, b in zip(keys, keys[1:]):
+            if mark <= b[0]:
+                return a[1] + (b[1] - a[1]) * (mark - a[0]) / max(1e-9, b[0] - a[0])
+        return keys[-1][1]
+
+    def vkey_near(self, t, fps=FPS):
+        mark, reach = self.mark_at(t), .5 / fps * self.speed + 1e-6
+        return next((key for key in self.vkeys if abs(key[0] - mark) <= reach), None)
+
+    def set_volume(self, t, value, fps=FPS):
+        """Ползунок громкости: с ключами цифра ложится в ключ под головкой."""
+        if not self.vkeys:
+            self.volume = value
+            return
+        self.set_vkey(t, fps)[1] = value
+
+    def set_vkey(self, t, fps=FPS):
+        key = self.vkey_near(t, fps)
+        if key is None:
+            key = [round(self.mark_at(t), 6), self.level(t)]
+            self.vkeys.append(key)
+            self.vkeys.sort()
+        return key
+
+    def drop_vkey(self, t, fps=FPS):
+        key = self.vkey_near(t, fps)
+        if key is None:
+            return False
+        if len(self.vkeys) == 1:                              # последний ключ: громкость остаётся такой
+            self.volume = key[1]
+        self.vkeys.remove(key)
+        return True
+
+    def clear_vkeys(self, t):
+        self.volume, self.vkeys = self.level(t), []
 
     def key_near(self, t, fps=FPS):
         """Ключ, стоящий на этом кадре, или None."""
@@ -206,7 +252,7 @@ class Clip:
 
     @property
     def name(self):
-        return os.path.basename(self.path)
+        return os.path.basename(self.path) if self.path else "Коррекция"
 
     @property
     def tinted(self):
@@ -215,7 +261,7 @@ class Clip:
 
     @property
     def still(self):
-        return self.kind in ("image", "text")
+        return self.kind in ("image", "text", "adjust")
 
     def covers(self, t):
         return self.start - 1e-6 <= t < self.end - 1e-6
@@ -379,6 +425,22 @@ class Project:
                     media.get("hdr", ""))
         if sort(track) == "over":
             clip.scale = .5
+        self.clips.append(clip)
+        return clip
+
+    def adjust(self, t, dur=5.0):
+        """Корректирующий слой: его цвет ложится на всё, что под ним. None, если дорожки заперты."""
+        length = self.duration()
+        dur = self.q(max(LEAST, min(dur, length - t if length - t > 1 else dur)))
+        spot = self.q(max(0.0, t))
+        track = next((name for name in ("over", "over2") if not self.flag(name, "lock") and self.free_start(name, spot, dur) == spot), None)
+        if track is None:
+            track = self.open_track("over")
+            if track is None:
+                return None
+            spot = self.free_start(track, spot, dur)
+        self.last_id += 1
+        clip = Clip(self.last_id, track, "", "adjust", spot, dur)
         self.clips.append(clip)
         return clip
 
@@ -672,6 +734,7 @@ class Project:
         clip.rev = {"path": clip.path, "src": clip.src, "span": span, "length": clip.length, "hdr": clip.hdr}
         clip.path, clip.src, clip.length, clip.hdr = path, 0.0, span, ""
         clip.keys = sorted([q(max(0.0, mirror - k[0]), self.fps), *k[1:]] for k in clip.keys)
+        clip.vkeys = sorted([q(max(0.0, mirror - k[0]), self.fps), k[1]] for k in clip.vkeys)
         return clip
 
     def forward_clip(self, ident):
@@ -680,6 +743,7 @@ class Project:
         was, used = clip.rev, clip.dur * clip.speed
         mirror = was["src"] + was["span"]
         clip.keys = sorted([max(0.0, round(mirror - k[0], 6)), *k[1:]] for k in clip.keys)
+        clip.vkeys = sorted([max(0.0, round(mirror - k[0], 6)), k[1]] for k in clip.vkeys)
         clip.path, clip.length, clip.hdr = was["path"], was["length"], was["hdr"]
         clip.src = self.q(max(0.0, was["src"] + was["span"] - (clip.src + used)))
         clip.rev = {}
@@ -723,10 +787,9 @@ class Project:
                 or self.free_start("sound", clip.start, clip.dur) != clip.start:
             return None
         self.last_id += 1
-        sound = Clip(self.last_id, "sound", clip.path, "audio", clip.start, clip.dur, clip.src,
-                     clip.length, sound=True, volume=clip.volume, fade_in=clip.fade_in,
-                     fade_out=clip.fade_out, speed=clip.speed)
-        clip.sound, clip.volume, clip.fade_in, clip.fade_out = False, 0.0, 0.0, 0.0
+        sound = Clip(self.last_id, "sound", clip.path, "audio", clip.start, clip.dur, clip.src, clip.length, sound=True, volume=clip.volume,
+                     fade_in=clip.fade_in, fade_out=clip.fade_out, speed=clip.speed, vkeys=[list(k) for k in clip.vkeys], denoise=clip.denoise)
+        clip.sound, clip.volume, clip.fade_in, clip.fade_out, clip.vkeys = False, 0.0, 0.0, 0.0, []
         self.clips.append(sound)
         return sound
 
@@ -975,6 +1038,9 @@ class Project:
                         or not all(0 <= getattr(c, n) <= CROP_MOST for n in CROP) \
                         or c.crop_l + c.crop_r > CROP_MOST + 1e-6 or c.crop_t + c.crop_b > CROP_MOST + 1e-6:
                     raise ValueError
+                c.vkeys = sorted([float(v) for v in key] for key in c.vkeys)
+                if any(len(k) != 2 or not 0 <= k[1] <= 4 for k in c.vkeys):
+                    raise ValueError
                 c.lead = float(c.lead)
                 c.grade = grade.clean(c.grade)
                 if not isinstance(c.rev, dict) or c.rev and not {"path", "src", "span", "length", "hdr"} <= c.rev.keys() \
@@ -996,7 +1062,7 @@ class Project:
     def missing(self):
         # надписи не считаются: их картинку всегда можно нарисовать заново
         return sorted({c.path for c in self.clips
-                       if c.kind != "text" and not os.path.isfile(c.path)})
+                       if c.kind not in ("text", "adjust") and not os.path.isfile(c.path)})
 
 
 def write(path, text):

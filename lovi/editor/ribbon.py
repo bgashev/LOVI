@@ -640,6 +640,8 @@ class Ribbon(QWidget):
             if body.width() > 60:
                 text(p, body.adjusted(4, 0, -4, 0), "нет файла", 11, "#FFFFFF", 800)
         p.restore()
+        if clip.vkeys and (clip.sound or clip.kind == "audio"):
+            self.paint_volume(p, clip, body)
         for t in clip.key_times():                            # ключевые кадры: ромбы у нижнего края
             x, y = self.x(t), body.bottom() - 6
             x = max(body.left() + 4, min(body.right() - 4, x))
@@ -655,6 +657,23 @@ class Ribbon(QWidget):
             if body.width() > 26:
                 for x in (body.left() + 3.5, body.right() - 6.5):
                     p.drawRoundedRect(QRectF(x, body.center().y() - 8, 3, min(16, body.height() - 6)), 1.5, 1.5)
+
+    def paint_volume(self, p, clip, body):
+        """Линия громкости по ключам: низ — тишина, верх — 200 %."""
+        high = lambda v: body.bottom() - 3 - (body.height() - 6) * min(2.0, v) / 2
+        dots = [QPointF(self.x(t), high(value)) for t, value in ((clip.time_of(m), v) for m, v in clip.vkeys) if clip.start - 1e-6 <= t <= clip.end + 1e-6]
+        line = [QPointF(body.left(), high(clip.level(clip.start))), *dots, QPointF(body.right(), high(clip.level(clip.end)))]
+        p.save()
+        p.setClipRect(body, Qt.IntersectClip)
+        p.setBrush(Qt.NoBrush)
+        for pen in (QPen(QColor(0, 0, 0, 120), 3.4), QPen(QColor("#FFC531"), 1.6)):
+            p.setPen(pen)
+            p.drawPolyline(line)
+        p.setPen(QPen(QColor(0, 0, 0, 150), 1))
+        p.setBrush(QColor("#FFC531"))
+        for dot in dots:
+            p.drawEllipse(dot, 3.2, 3.2)
+        p.restore()
 
     def paint_wave(self, p, clip, box, wave):
         rate, tone = 20, QColor(255, 255, 255, 190)
