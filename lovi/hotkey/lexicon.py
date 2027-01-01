@@ -72,7 +72,7 @@ RU_AS_IS = """алматы шымкент тараз аксу орал оске�
 рилс рилса рилсе рилсы рилсов рилсам шортс сторис""".split()
 
 # --- английский. Заглавные там, где так пишет сам владелец: набранное не той раскладкой вернётся с ними же ---
-EN = """Pavlodar Astana Almaty Shymkent Karaganda Aktau Atyrau Aktobe Kostanay Ekibastuz Semey Taraz Oskemen Kokshetau Taldykorgan Turkistan Temirtau Irtysh Ertis Kazakhstan Kazakh
+EN = """corel coreldraw Pavlodar Astana Almaty Shymkent Karaganda Aktau Atyrau Aktobe Kostanay Ekibastuz Semey Taraz Oskemen Kokshetau Taldykorgan Turkistan Temirtau Irtysh Ertis Kazakhstan Kazakh
 Bishkek Tashkent Samarkand Tbilisi Batumi Yerevan Baku Dubai Antalya Istanbul Phuket Pattaya Bali Ljubljana Reykjavik Kyiv Lviv Minsk Novosibirsk Omsk Yekaterinburg Kazan Sochi
 Vlad Vladislav Bgashev Aigerim Daniyar Nurlan Yerlan Arman Aidar Aibek Askar Dauren Zhanna Madina Asel Aruzhan Inkar Dimash Alikhan Sergei Dmitry Ksenia Siobhan Aaliyah
 Figma FigJam CorelDRAW Photoshop Illustrator InDesign Lightroom Premiere AfterEffects DaVinci CapCut Blender Cinema4D Procreate Affinity Inkscape Krita Canva Behance Dribbble Pinterest

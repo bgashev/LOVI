@@ -372,6 +372,7 @@ HABIT = dict(pair.split("=") for pair in """вообщем=в общем|воб�
 ещо=еще|исчо=еще|зделай=сделай|зделали=сделали|зделано=сделано|вобще=вообще|вапще=вообще|вообщим=в общем|кароче=короче|чтоли=что ли|досвидания=до свидания|досвиданья=до свиданья|будте=будьте|нужон=нужен|пришол=пришел|нашол=нашел|ушол=ушел|знаиш=знаешь|непонимаю=не понимаю|неуверен=не уверен|зарание=заранее|придёться=придется|хочеться=хочется|нравиться мне=нравится мне|симпатично=симпатично|musci=music|taht=that|hte=the|adn=and|yuo=you|сдравствуйте=здравствуйте|здраствуй=здравствуй|извеняюсь=извиняюсь|будующее=будущее|будующие=будущие|прецендент=прецедент|инцедент=инцидент|эсклюзивный=эксклюзивный|експерт=эксперт|нащет=насчет|нащёт=насчёт|помоему=по-моему|подчерк=почерк|ксожалению=к сожалению|врядле=вряд ли|серебрянный=серебряный|учереждение=учреждение|вообщемто=в общем-то|симпатишный=симпатичный|переодически=периодически|прийти=прийти
 лутше=лучше|щастье=счастье|щитать=считать|карридор=коридор|брошура=брошюра|парашут=парашют|галлерея=галерея|алюминевый=алюминиевый|аппелляция=апелляция|привелегия=привилегия|беспрецендентный=беспрецедентный|подскользнуться=поскользнуться|подскользнулся=поскользнулся|черезчур=чересчур|через-чур=чересчур|вкрадце=вкратце|вряд-ли=вряд ли|итти=идти|жолтый=желтый|чорный=черный|шопот=шепот|симетрия=симметрия|дермантин=дерматин|юристконсульт=юрисконсульт|компроментировать=компрометировать|по-этому=поэтому|изредко=изредка|досихпор=до сих пор|какрас=как раз|тоже-самое=то же самое|неочень=не очень|нетак=не так|непонял=не понял|непоняла=не поняла|несмогу=не смогу|ненадо=не надо|ненужно=не нужно|несмог=не смог|нибыло=не было|симпотично=симпатично|сонце=солнце|извесный=известный|чуство=чувство|чуствовать=чувствовать|интерестный=интересный|интерестно=интересно|проффесия=профессия|проффесиональный=профессиональный|акуратно=аккуратно|оригенал=оригинал|орегинал=оригинал|презентабильный=презентабельный|растановка=расстановка|кореспондент=корреспондент|коректировка=корректировка|трафарэт=трафарет|аранжеровка=аранжировка|анонсс=анонс|теливизор=телевизор|кампозиция=композиция|копозиция=композиция|адназначно=однозначно|definetly=definitely|wether=whether|lenght=length|heigth=height|widht=width|reciept=receipt|calback=callback
 teh=the|accomodate=accommodate|acheive=achieve|arguement=argument|calender=calendar|embarass=embarrass|existance=existence|independant=independent|neccessary=necessary|noticable=noticeable|publically=publicly|succesful=successful|succesfull=successful|tounge=tongue|truely=truly|writting=writing|begining=beginning|belive=believe|foriegn=foreign|occassion=occasion|posession=possession|refered=referred|similer=similar|recieve=receive|recieved=received|definately=definitely|seperate=separate|occured=occurred|untill=until|wich=which|becuase=because|beleive=believe|adress=address|tommorow=tomorrow|tommorrow=tomorrow|alot=a lot|goverment=government|enviroment=environment|occurence=occurrence|thier=their|freind=friend|wierd=weird|dont=don't|doesnt=doesn't|cant=can't|wont=won't|didnt=didn't|isnt=isn't|im=I'm|ive=I've""".replace("\n", "|").split("|"))
+HABIT.update(pair.split("=") for pair in """банер=баннер|банера=баннера|банеру=баннеру|банеры=баннеры|банеров=баннеров|банером=баннером|пичать=печать|канешно=конечно|конешно=конечно|ищо=еще|скачят=скачают|жолтая=желтая|жолтые=желтые|чорная=черная|чорные=черные|офицально=официально|координальный=кардинальный|естесственно=естественно|естественый=естественный|исскуство=искусство|искуство=искусство|искуственный=искусственный|впоследствие=впоследствии|в следствие=вследствие|из под тишка=исподтишка|напримерр=например|напрмер=например|кстате=кстати|кстить=кстати|вообщемто=в общем-то|сдесть=здесь|потдержка=поддержка|потдержать=поддержать|подержка=поддержка|расчитан=рассчитан|расчитать=рассчитать|расматривать=рассматривать|расказать=рассказать|расказ=рассказ|росказывать=рассказывать|расчет=расчет|оригенальный=оригинальный|интелект=интеллект|колектив=коллектив|колекция=коллекция|кортинка=картинка|кортинки=картинки|апазиция=оппозиция|апелировать=апеллировать|апетит=аппетит|аккуратный=аккуратный|акуратный=аккуратный|балон=баллон|барьбер=барбер|блогадарю=благодарю|вестибуль=вестибюль|галерея=галерея|граматика=грамматика|граммота=грамота|дистрибьютер=дистрибьютор|жостко=жестко|жосткий=жесткий|каталок=каталог|кантакты=контакты|кантент=контент|капирайтер=копирайтер|лагика=логика|манитор=монитор|офсэт=офсет|палиграфия=полиграфия|трафорет=трафарет|фатограф=фотограф|фатография=фотография|teached=taught|definitly=definitely|definatly=definitely|seperately=separately|tommorow's=tomorrow's|neccesary=necessary|necesary=necessary|occurd=occurred|begginer=beginner|calander=calendar|collegue=colleague|comming=coming|commited=committed|concious=conscious|curiousity=curiosity|dissapear=disappear|dissapoint=disappoint|familar=familiar|finaly=finally|foward=forward|gaurd=guard|happend=happened|immediatly=immediately|knowlege=knowledge|liason=liaison|maintainance=maintenance|millenium=millennium|mispell=misspell|paralel=parallel|persistant=persistent|prefered=preferred|priviledge=privilege|realy=really|remeber=remember|responce=response|rythm=rhythm|sucess=success|suprise=surprise|tendancy=tendency|unfortunatly=unfortunately|wierdly=weirdly|agian=again|becasue=because|abotu=about|woudl=would|shoudl=should|coudl=could|liek=like|jsut=just|knwo=know|waht=what|whcih=which|wiht=with""".split("|"))
 HABIT = {a: b for a, b in HABIT.items() if a != b and "\u0301" not in a}
 
 
@@ -546,6 +547,14 @@ def reflexive(low):
     return made if often(made, "ru") >= 2.0 else None
 
 
+def soft_end(low):
+    """«можеь» → «можешь», «сделаь» → «сделать»: мягкий знак после гласной не бывает, значит, перед ним пропущена буква."""
+    if len(low) < 4 or not low.endswith("ь") or low[-2] not in VOWELS["ru"]:
+        return None
+    made = low[:-1] + ("шь" if low[-2] in "еи" else "ть")
+    return made if often(made, "ru") >= 2.0 else None
+
+
 def typo(word, kazakh=False, calm=0.0, start=False):
     """Слово с одной опечаткой → верное. None — слово настоящее, незнакомое или вариантов несколько.
     start — слово стоит в начале предложения: там заглавная ничего не говорит об имени."""
@@ -556,7 +565,7 @@ def typo(word, kazakh=False, calm=0.0, start=False):
         return None
     made = HABIT.get(low)
     if made is None and lang == "ru":
-        made = reflexive(low)
+        made = reflexive(low) or soft_end(low)
     if made is None:
         doubt = core == low and low in shaky()            # есть в частотах, но ни в одном словаре: часто это сама опечатка
         known = often(low, lang) or lang == "ru" and (low in data()["kk"] or real(low, "kk"))
@@ -593,6 +602,8 @@ def typo(word, kazakh=False, calm=0.0, start=False):
             score, made, price = ranked[0]
             # переставленные буквы — самая явная промашка: соперник послабее ей не помеха
             gap = .1 if price <= .6 and len(ranked) > 1 and ranked[1][2] >= .85 else .55
+            if dropped(low, made) and len(ranked) > 1 and ranked[1][1] == low[:-1]:
+                gap = 0.0                                  # «работет»: это «работает», а не «работе» с лишней буквой
             if score < need or len(ranked) > 1 and score - ranked[1][0] < gap:
                 return None
             if guess and not (price <= .6 and often(made, lang) >= 4.0):      # тут верим только переставленным буквам
