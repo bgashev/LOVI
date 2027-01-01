@@ -63,6 +63,8 @@ def _sound(clip, length, rate):
     """Цепочка фильтров звука клипа: ровно length секунд."""
     chain = [f"aresample={rate}:async=1:first_pts=0",
              "aformat=sample_fmts=fltp:channel_layouts=stereo", f"volume={clip.volume:.3f}"]
+    if clip.denoise:          # гул и шипение: срезаем низ и вычитаем ровный шум
+        chain += ["highpass=f=70", f"afftdn=nr={6 + clip.denoise * 30:.1f}:nf=-30:tn=1"]
     speed = clip.speed
     while speed < .5 - 1e-9:  # меньше половины atempo за один раз не умеет
         chain.append("atempo=0.5")
@@ -200,7 +202,7 @@ def final_command(project, base, out, quality="normal", layers=None, subtitles=N
                      f"adelay={round(clip.start * 1000)}:all=1[a{number}]")
         mix.append(f"[a{number}]")
         number += 1
-    graph.append(f"[{video}]format=yuv420p[vout]")
+    graph.append(f"[{video}]format={'yuv422p10le' if quality == 'prores' else 'yuv420p'}[vout]")
     if len(mix) > 1:
         graph.append(f"{''.join(mix)}amix=inputs={len(mix)}:duration=first:normalize=0,"
                      f"alimiter=limit=0.97:level=disabled[aout]")
@@ -209,9 +211,24 @@ def final_command(project, base, out, quality="normal", layers=None, subtitles=N
     return [convert.tool(), "-hide_banner", "-nostdin", "-y", "-v", "error", *inputs,
             "-filter_complex", ";".join(graph), "-map", "[vout]", "-map", "[aout]",
             "-frames:v", str(round(total * fps)),
-            *gpu.video(encoder, QUALITY[quality]),
-            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-t", f"{total:.6f}",
+            *_encoding(quality, encoder), "-movflags", "+faststart", "-t", f"{total:.6f}",
             "-progress", "pipe:1", "-nostats", out]
+
+
+def _encoding(quality, encoder):
+    if quality == "hevc":     # тег hvc1: без него айфон и Mac не открывают
+        return ["-c:v", "libx265", "-preset", "medium", "-crf", "25", "-tag:v", "hvc1", "-c:a", "aac", "-b:a", "192k"]
+    if quality == "prores":
+        return ["-c:v", "prores_ks", "-profile:v", "3", "-vendor", "apl0", "-c:a", "pcm_s16le"]
+    return [*gpu.video(encoder, QUALITY["normal" if quality == "gif" else quality]), "-c:a", "aac", "-b:a", "192k"]
+
+
+def gif(video, target, length, progress, cancelled):
+    """GIF из готового ролика: 15 кадров, ширина до 640, своя палитра на весь ролик."""
+    convert.run_ffmpeg([convert.tool(), "-hide_banner", "-nostdin", "-y", "-v", "error", "-i", video, "-vf",
+                        "fps=15,scale='min(640,iw)':-2:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];"
+                        "[b][p]paletteuse=dither=bayer:bayer_scale=4", "-loop", "0", "-progress", "pipe:1",
+                        "-nostats", target], length, progress, cancelled)
 
 
 def render(project, target, quality="normal", progress=lambda *_: None,
@@ -265,8 +282,9 @@ def render(project, target, quality="normal", progress=lambda *_: None,
                 source, writer = frames_commands(project, clip, clip.dur, layers[clip.id], False)
                 frames.render(project, clip, clip.dur, source, writer, cancelled=cancelled,
                               background=False)
-        out = os.path.join(work, "out.mp4")
-        sheet, encoder = captions.sheet(project, work), gpu.pick()
+        out = os.path.join(work, "out.mov" if quality == "prores" else "out.mp4")
+        sheet = captions.sheet(project, work)
+        encoder = None if quality in ("hevc", "prores") else gpu.pick()
         try:
             convert.run_ffmpeg(shorten(final_command(project, base, out, quality, layers, sheet, encoder), work), total,
                                report(total), cancelled)
@@ -277,6 +295,10 @@ def render(project, target, quality="normal", progress=lambda *_: None,
             gpu.drop(encoder)           # видеокарта отказала: тот же ролик собираем процессором
             convert.run_ffmpeg(shorten(final_command(project, base, out, quality, layers, sheet), work), total,
                                report(total), cancelled)
+        if quality == "gif":
+            picture = os.path.join(work, "out.gif")
+            gif(out, picture, total, lambda share: None, cancelled)
+            out = picture
         os.replace(out, target)
         progress(1.0)
         return target

@@ -13,7 +13,7 @@ from ..toolparts import painter
 from ..viewers.stage import Fader
 from ..voiceparts import cool
 from ..widgets import T, reduced_motion
-from . import anim, captions, colour, glyphs, titles, tunes  # noqa: F401
+from . import anim, captions, colour, extra, glyphs, titles, tunes  # noqa: F401
 from .model import SPEEDS, sort
 from .ribbon import tall_time
 
@@ -733,7 +733,7 @@ class Props(QWidget):
             turn = wide(Flat("Повернуть", "cut:turn", False, lambda: page.rotate(ident), 36))
             flip = wide(Flat("Отразить", "cut:flip", False, lambda: page.toggle(ident, "mirror"), 36))
             out.append(self.fold("frame", "cut:crop", "Кадр", pc(round(now["scale"] * 100)), self.slide("Масштаб", 10, 300, now["scale"] * 100, pc, "scale", lambda v: v / 100),
-                                 self.slide("Влево и вправо", -100, 100, now["x"] * 100, pc, "x", lambda v: v / 100), self.slide("Вверх и вниз", -100, 100, now["y"] * 100, pc, "y", lambda v: v / 100), see, fill, turn, flip))
+                                 self.slide("Влево и вправо", -100, 100, now["x"] * 100, pc, "x", lambda v: v / 100), self.slide("Вверх и вниз", -100, 100, now["y"] * 100, pc, "y", lambda v: v / 100), see, fill, turn, flip, *([Flip("Лёгкий предпросмотр", page.engine.proxies.enabled, page.set_proxy)] if extra.heavy(clip) else [])))
             if clip.kind == "video":
                 steady = wide(Flat("Дрожание убрано" if clip.steady else "Убрать дрожание", "cut:steady", clip.steady, lambda: page.steady(ident), 36))
                 out.append(self.fold("steady", "cut:steady", "Стабилизация", "есть" if clip.steady else "нет", Heading("Рука дрогнула", "Выровняю в готовом ролике"), steady))
@@ -754,12 +754,14 @@ class Props(QWidget):
         if not clip.still:
             speeds = Speeds(clip.speed)
             speeds.picked.connect(lambda s: page.set_speed(ident, s))
-            out.append(self.fold("speed", "clock", "Скорость", f"×{clip.speed:g}", speeds))
+            back = wide(Flat("Обычный ход" if clip.rev else "Задом наперёд", "cut:rewind", bool(clip.rev), lambda: page.reverse(ident), 36))
+            out.append(self.fold("speed", "clock", "Скорость", f"×{clip.speed:g}" + (" · реверс" if clip.rev else ""), speeds, back))
         if clip.sound or clip.kind == "audio":
             items = [self.slide("Громкость", 0, 200, clip.volume * 100, pc, "volume", lambda v: v / 100), self.slide("Нарастает", 0, 50, clip.fade_in * 10, lambda v: f"{v / 10:.1f} с".replace(".", ","), "fade_in", lambda v: v / 10),
                      self.slide("Затихает", 0, 50, clip.fade_out * 10, lambda v: f"{v / 10:.1f} с".replace(".", ","), "fade_out", lambda v: v / 10)]
+            items.append(self.slide("Убрать шум в готовом ролике", 0, 100, clip.denoise * 100, lambda v: f"{v}%" if v else "выкл", "denoise", lambda v: v / 100))
             if clip.kind == "video":
-                items.append(wide(Flat("Звук отдельной дорожкой", "cut:split", False, lambda: page.detach(ident), 36)))
+                items.append(wide(Flat("Отделить звук", "cut:split", False, lambda: page.detach(ident), 36)))
             out.append(self.fold("sound", "vol", "Звук", pc(round(clip.volume * 100)), *items))
         if clip.kind != "audio" and kind != "main" or clip.kind != "audio" and not clip.join:
             names = dict((k, (a, b)) for k, a, b in anim.KINDS)

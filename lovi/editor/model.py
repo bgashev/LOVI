@@ -100,6 +100,8 @@ class Clip:
     rotate: int = 0         # 0, 90, 180, 270 по часовой
     mirror: bool = False
     steady: bool = False    # убирать дрожание камеры (в готовом ролике)
+    denoise: float = 0.0    # насколько убирать шум из звука (0…1), в готовом ролике
+    rev: dict = field(default_factory=dict)  # клип идёт задом наперёд: {path, src, span, length, hdr} оригинала
     anim_in: str = ""       # как появляется (anim.KEYS) и за сколько секунд
     anim_in_dur: float = .6
     anim_out: str = ""
@@ -663,6 +665,26 @@ class Project:
             setattr(frozen, name, getattr(clip, name))
         return frozen
 
+    def reversed_clip(self, ident, path, span):
+        """Клип переезжает на файл, где его отрезок записан задом наперёд."""
+        clip = self.get(ident)
+        mirror = clip.src + span
+        clip.rev = {"path": clip.path, "src": clip.src, "span": span, "length": clip.length, "hdr": clip.hdr}
+        clip.path, clip.src, clip.length, clip.hdr = path, 0.0, span, ""
+        clip.keys = sorted([q(max(0.0, mirror - k[0]), self.fps), *k[1:]] for k in clip.keys)
+        return clip
+
+    def forward_clip(self, ident):
+        """Вернуть обычный ход: те же кадры из оригинала, даже если клип успели подрезать."""
+        clip = self.get(ident)
+        was, used = clip.rev, clip.dur * clip.speed
+        mirror = was["src"] + was["span"]
+        clip.keys = sorted([max(0.0, round(mirror - k[0], 6)), *k[1:]] for k in clip.keys)
+        clip.path, clip.length, clip.hdr = was["path"], was["length"], was["hdr"]
+        clip.src = self.q(max(0.0, was["src"] + was["span"] - (clip.src + used)))
+        clip.rev = {}
+        return clip
+
     def set_speed(self, ident, speed):
         """Ускорить или замедлить: кусок файла тот же, меняется длина на ленте.
 
@@ -955,6 +977,9 @@ class Project:
                     raise ValueError
                 c.lead = float(c.lead)
                 c.grade = grade.clean(c.grade)
+                if not isinstance(c.rev, dict) or c.rev and not {"path", "src", "span", "length", "hdr"} <= c.rev.keys() \
+                        or not 0 <= c.denoise <= 1:
+                    raise ValueError
             if project.fps not in RATES or project.rate not in SOUNDS or project.back not in BACKS:
                 raise ValueError
             if project.fmt not in FORMATS or any(

@@ -13,10 +13,11 @@ from ..hotkey.board import blend
 from ..hotkey.panel import LEFT, Flat
 from ..smart import halt
 from ..studio import TOP, FullPage, face, menu, text
+from ..toolbox import Work
 from ..toolparts import painter
 from ..voiceparts import cool, header, place_header
 from ..widgets import T, animate, reduced_motion
-from . import captions, colour, export, glyphs, media, newproject, shelfstore, studio, titles
+from . import captions, colour, export, extra, glyphs, media, newproject, shelfstore, studio, titles
 from .bin import Bin
 from .keys import letter
 from .model import FORMATS, LAYERS, POSE, History, Project, own_size, sort
@@ -392,6 +393,10 @@ class CutPage(FullPage):
         self.signals.task.connect(self.task_step)
         self.signals.done.connect(self.task_done)
         self.engine = Engine(self.project, self)
+        self.engine.proxies.enabled = self.box.host.settings.get("cut_proxy", True) is not False
+        self.prep = Work(self)
+        self.prep.progress.connect(lambda share, words: self.say(f"{words}, {round(share * 100)}%"))
+        self.prep.finished.connect(self.reversed_ready)
         self.history = History(self.project)
         self.view, self.ribbon = View(self), Ribbon(self)
         self.shelf, self.props = Shelf(self), Props(self)
@@ -1236,6 +1241,58 @@ class CutPage(FullPage):
             clip.crop_l, clip.crop_r = clip.crop_r, clip.crop_l
         self.commit(False)
 
+    def set_proxy(self, on):
+        self.box.host.settings["cut_proxy"] = bool(on)
+        from ..store import save_settings
+        save_settings(self.box.host.settings)
+        self.engine.proxies.enabled = bool(on)
+        self.engine.refresh()
+
+    def reverse(self, ident):
+        """Развернуть клип задом наперёд (или вернуть). Файл с обратным ходом делается в стороне."""
+        clip = self.project.get(ident)
+        if clip is None or self.project.locked(clip):
+            return
+        if self.prep.running:
+            return self.say("Дождись: ещё разворачиваю прошлый клип")
+        self.engine.pause()
+        if clip.rev:
+            self.project.forward_clip(ident)
+            return self.commit()
+        start, span, path = clip.src, round(clip.dur * clip.speed, 6), clip.path
+        video, sound, hdr, cache = clip.kind == "video", clip.sound or clip.kind == "audio", clip.hdr, shelfstore.cache()
+
+        def run(say, stop):
+            try:
+                made = extra.reverse(path, start, span, video, sound, hdr, cache,
+                                     lambda share: say(share, "Разворачиваю клип"), stop)
+            except pdfmaker.Cancelled:
+                raise toolwork.Cancelled() from None
+            except convert.Failed as problem:
+                raise toolwork.Failed(str(problem)) from None
+            return ident, path, start, span, made
+
+        self.prep.start(run)
+        self.say("Разворачиваю клип…")
+
+    def reversed_ready(self, result, error, stopped):
+        if stopped:
+            return
+        if error:
+            return self.say("Не развернулось: " + error)
+        ident, path, start, span, made = result
+        clip = self.project.get(ident)
+        # пока считали, клип могли удалить или подрезать: чужой отрезок не подставляем
+        if clip is None or clip.path != path or clip.src != start or round(clip.dur * clip.speed, 6) != span:
+            return self.say("Клип изменился, разверни ещё раз")
+        info = self.library.get(path)
+        if info and made not in self.library:       # имя, кадры и волна на ленте: те же, что у оригинала
+            self.library[made] = {**info, "path": made, "length": span, "hdr": ""}
+            self.draw_art(self.library[made])
+        self.project.reversed_clip(ident, made, span)
+        self.commit()
+        self.say("Готово: клип идёт задом наперёд")
+
     def steady(self, ident):
         self.toggle(ident, "steady")
         if self.project.get(ident).steady:
@@ -1582,7 +1639,9 @@ class CutPage(FullPage):
             return self.say("На ленте пусто")
         sign = lambda name: lambda p, box, ink: art.sign(p, name, box, ink)
         rows = [("Видео, высокое качество", lambda: self.export("high"), sign("cut:play")), ("Видео, обычное", lambda: self.export("normal"), sign("cut:play")), ("Видео, лёгкий файл", lambda: self.export("small"), sign("cut:export")),
-                ("Во всех форматах разом", lambda: self.export("normal", True), sign("cut:grid"))]
+                ("Во всех форматах разом", lambda: self.export("normal", True), sign("cut:grid")),
+                ("HEVC, вдвое меньше весит", lambda: self.export("hevc"), sign("cut:export")), ("ProRes для монтажа (.mov)", lambda: self.export("prores"), sign("cut:save")),
+                ("GIF без звука", lambda: self.export("gif"), sign("cut:gif"))]
         span = self.project.span()
         if span:
             words = f"{tall_time(span[0], True)}–{tall_time(span[1], True)}"
@@ -1604,7 +1663,8 @@ class CutPage(FullPage):
         if every:
             target = QFileDialog.getExistingDirectory(self, "Куда сложить ролики", self.home())
         else:
-            target, _ = QFileDialog.getSaveFileName(self, "Куда сохранить ролик", convert.free_path(self.home(), self.file_name(), "mp4"), "Видео MP4 (*.mp4)")
+            ext, kind = {"prores": ("mov", "Видео ProRes (*.mov)"), "gif": ("gif", "GIF (*.gif)")}.get(quality, ("mp4", "Видео MP4 (*.mp4)"))
+            target, _ = QFileDialog.getSaveFileName(self, "Куда сохранить ролик", convert.free_path(self.home(), self.file_name(), ext), kind)
         if target:
             self.make(target, quality, every, part)
 
@@ -1621,7 +1681,8 @@ class CutPage(FullPage):
             made, formats = [], [f for f, _, _ in FRAMES] if every else [None]
             for n, fmt in enumerate(formats):
                 project = Project.from_json(snapshot)
-                out = target if target.lower().endswith(".mp4") else target + ".mp4"
+                ext = {"prores": ".mov", "gif": ".gif"}.get(quality, ".mp4")
+                out = target if target.lower().endswith(ext) else target + ext
                 if fmt:
                     project.fmt = fmt
                     for clip in project.clips:

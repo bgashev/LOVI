@@ -8,7 +8,7 @@ from PySide6.QtCore import QElapsedTimer, QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QImage, QTransform
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QVideoSink
 
-from . import colour, grade
+from . import colour, extra, grade, shelfstore
 from .model import CROP
 
 AHEAD = 1.5     # за сколько секунд до стыка открывать следующий клип
@@ -111,6 +111,8 @@ class Engine(QObject):
         super().__init__(parent)
         self.project = project
         self.t, self.playing, self.rate = 0.0, False, 1.0
+        self.proxies = extra.Proxies(shelfstore.cache(), self)
+        self.proxies.ready.connect(self.refresh)
         self.decks = {name: Deck(self) for name in ("main", "next", "over", "over2", "sound", "sound2")}
         for deck in self.decks.values():
             deck.changed.connect(self.came)
@@ -172,6 +174,7 @@ class Engine(QObject):
         self.redraw.emit()
 
     def close(self):
+        self.proxies.close()
         self.timer.stop()
         self.playing = False
         for deck in self.decks.values():
@@ -238,9 +241,10 @@ class Engine(QObject):
             deck.roll(False)
             return
         second = clip.source_at(self.t)
+        path = self.proxies.source(clip)
         if deck.ident != clip.id:
             standby = self.decks["next"]
-            continues = (self.playing and not seek and deck.path == clip.path
+            continues = (self.playing and not seek and deck.path == path
                          and abs(deck.position() - second) < DRIFT)
             if track == "main" and clip.join and not deck.image.isNull():
                 self.passed = clip.id, deck.image                    # под переходом виден последний кадр прошлого
@@ -251,10 +255,10 @@ class Engine(QObject):
                 deck = standby
                 deck.roll(self.playing)
             elif not continues:
-                deck.show(clip.path, second, self.playing)
+                deck.show(path, second, self.playing)
             deck.ident = clip.id
         elif seek:
-            deck.show(clip.path, second, self.playing)
+            deck.show(path, second, self.playing)
         elif self.playing and deck.loaded() \
                 and abs(deck.position() - second) > DRIFT * self.rate * max(1.0, clip.speed):
             if self.since_seek.elapsed() > 500:
@@ -284,7 +288,7 @@ class Engine(QObject):
         standby = self.decks["next"]
         if standby.ident != ahead.id:
             standby.ident = ahead.id
-            standby.show(ahead.path, ahead.src, False)
+            standby.show(self.proxies.source(ahead), ahead.src, False)
 
     # --- что рисовать -----------------------------------------------------------
     def picture(self, clip):
@@ -294,7 +298,7 @@ class Engine(QObject):
                 image = self.stills[clip.path] = QImage(clip.path)
             return image
         deck = self.decks[clip.track]
-        return deck.image if deck.ident == clip.id or deck.path == clip.path else QImage()
+        return deck.image if deck.ident == clip.id or deck.path == self.proxies.source(clip) else QImage()
 
     def ready(self, clip, side):
         """Картинка клипа для окна: повёрнута, ужата до side точек и в своих красках. Один кадр считаем один раз."""
