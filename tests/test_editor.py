@@ -326,10 +326,10 @@ class Export(unittest.TestCase):
         self.assertEqual(green(picture(out, 5.5).resize((480, 270))), 0)
 
     def test_every_animation_renders(self):
-        """Все 15 появлений и 15 исчезаний доходят до готового файла."""
+        """Все появления и исчезания доходят до готового файла."""
         from lovi.editor import anim
         self.app()
-        self.assertEqual(len(anim.KEYS), 15)
+        self.assertEqual(len(anim.KEYS), 28)
         p = Project("1:1")
         for number, key in enumerate(anim.KEYS):
             clip = p.add(self.red if number % 2 == 0 else self.logo, dur=.4)
@@ -337,7 +337,7 @@ class Export(unittest.TestCase):
             clip.anim_in_dur = clip.anim_out_dur = .2
         out = os.path.join(self.folder, "anim.mp4")
         export.render(p, out, "small")
-        self.assertAlmostEqual(convert.probe(out)["duration"], 6, delta=.15)
+        self.assertAlmostEqual(convert.probe(out)["duration"], .4 * len(anim.KEYS), delta=.2)
         self.assertGreater(loudness(out, .15), .05)  # у видео звук не потерялся
         self.assertTrue(near(picture(out, .2).getpixel((540, 540)), (255, 0, 0)))
         self.assertTrue(near(picture(out, .6).getpixel((540, 540)), (0, 255, 0)))
