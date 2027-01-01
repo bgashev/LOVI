@@ -469,3 +469,27 @@ class Typing(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Sharper(unittest.TestCase):
+    """Смена раскладки посреди слова, опечатка после неё и падежи."""
+
+    def run_(self, word):
+        from lovi.hotkey.spell import correct
+        made = correct(word)
+        return made[0] if made else None
+
+    def test_switched_midword(self):
+        for was, now in (("ghbвет", "привет"), ("приdtn", "привет"), ("макtn", "макет")):
+            self.assertEqual(self.run_(was), now, was)
+        self.assertIsNone(self.run_("IPшник"))
+
+    def test_layout_and_slip(self):
+        self.assertEqual(self.run_("ghbdnt"), "привет")
+
+    def test_cases(self):
+        from lovi.hotkey.spell import typo
+        for was, now in (("дедлайонв", "дедлайнов"), ("рилсмаи", "рилсами"), ("нейросетмяи", "нейросетями"), ("презентациямми", "презентациями")):
+            self.assertEqual(typo(was), now, was)
+        for word in ("нейросетями", "инстаграмщик", "таргетологу", "раскадровками"):
+            self.assertIsNone(typo(word), word)

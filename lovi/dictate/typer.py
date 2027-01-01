@@ -16,8 +16,8 @@ def put(text):
     _keys[0].text(text)
 
 
-def caret():
-    """Где мигает курсор ввода в чужом окне (низ слева), иначе рядом с мышью."""
+def caret(guess=True):
+    """Где мигает курсор ввода в чужом окне (низ слева), иначе рядом с мышью; с guess=False — тогда None."""
     where = None
     if sys.platform == "win32":
         try:
@@ -42,5 +42,5 @@ def caret():
         except (OSError, AttributeError):
             where = None
     if where is None or not where.x() and not where.y():
-        where = QCursor.pos() + QPoint(14, 26)
+        where = QCursor.pos() + QPoint(14, 26) if guess else None
     return where

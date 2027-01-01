@@ -506,6 +506,7 @@ class Veil(Over):
         self.settings, self.finder, self.up = settings, threading.local(), threading.Event()
         self.old = self.new = self.show_ = None
         self.unseen = True
+        self.spot = None        # где стояло последнее слово: туда встанет капля, если накрыть его не вышло
         self.origin, self.k, self.began, self.looked, self.told = (0, 0), 1.0, None, 0.0, ""
         self.ready = False
         if system.WINDOWS:
@@ -538,10 +539,12 @@ class Veil(Over):
     # из потока сторожа
     def before(self, words, now):
         """Перед правкой: снять слово и накрыть его. Отдаёт, что снято, или None."""
+        if self.settings().get("layout_show", "wave") == "drop" and " " not in words:
+            self.spot = self.where(words)
         if not self.kind or not 2 <= len(words) <= 24 or len(now) > 24 or " " in words or reduced_motion():
             return None
         began = time.monotonic()
-        box = self.where(words)
+        box = self.spot = self.where(words)
         pixels = snap(box) if box else None
         glyphs = cut(pixels, words) if pixels is not None else None
         if glyphs is None:

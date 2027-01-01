@@ -408,7 +408,7 @@ class Service(QObject):
     def drip(self, was, now):
         """Капля рядом с курсором: когда слово накрыть нельзя или так выбрали."""
         if self.host.settings.get("layout_show", "wave"):
-            self.drop_.play(was, now)
+            self.drop_.play(was, now, self.veil.spot if self.veil is not None else None)
 
     def flip_chosen(self):
         """Перевернуть выделенное. Зовёт сторож из своего потока."""

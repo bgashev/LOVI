@@ -65,6 +65,10 @@ class Board:
     def front(self):
         return self.user.GetForegroundWindow()
 
+    def program(self, window):
+        """Имя программы, которой принадлежит окно."""
+        return system.owner(window)
+
     def focus(self):
         """Окно, куда на самом деле идёт ввод: у многих программ это не главное окно."""
         from ctypes import wintypes
@@ -162,6 +166,7 @@ class Guard(QObject):
         super().__init__(parent)
         self.thread, self.thread_id, self.on = None, 0, False
         self.word, self.window, self.last = "", None, None      # last: (было, стало, чем кончилось, когда)
+        self.dead = False               # впереди программа, которую не трогаем вовсе (HANGS)
         self.leave = set()              # белый список
         self.trail = []                 # до шести слов подряд перед текущим
         self.loose = False              # что стоит перед курсором, неизвестно: первое слово может быть хвостом чужого
@@ -420,6 +425,10 @@ class Guard(QObject):
         if window != self.window:
             self.forget()
             self.window, self.known = window, None
+            program = getattr(board, "program", None)
+            self.dead = bool(program) and program(window).startswith(HANGS)
+        if self.dead:                   # CapCut: даже раскладку и поле у него не спрашиваем
+            return False
         if vk == 0x08:
             if self.last and not self.word and time.monotonic() - self.last[3] < 4:
                 was, now = self.last[:2]
@@ -574,6 +583,8 @@ class Guard(QObject):
         lang = tongue(made) or "ru"
         if lang == "ru" and self.kazakh and not often(plain(made), "ru") and often(plain(made), "kk"):
             lang = "kk"
+        if self.veil is not None:
+            self.veil.spot = None
         shot = self.veil.before(was, now) if self.veil is not None and end == " " else None
         if shot and self.board.front() != window:
             self.veil.drop_.emit()

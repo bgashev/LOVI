@@ -292,6 +292,42 @@ def caps(word):
     return word.swapcase() if any(often(low, q) >= least for q in ("ru", "en", "kk")) else None
 
 
+def half(word):
+    """«ghbвет», «приdtn» → «привет»: раскладку переключили посреди слова. Правим, только если из двух половин выходит живое слово."""
+    core = word.strip(EDGE)
+    if len(core) < 4 or not re.fullmatch(r"[A-Za-z\[\];',.`]+[а-яё]+|[А-ЯЁа-яё]+[a-z\[\];',.`]+", core):
+        return None
+    ways = [(often(made.lower(), lang), made) for lang, made in (("ru", core.translate(TO_RU)), ("en", core.translate(TO_EN))) if SHAPE[lang].fullmatch(made.lower()) and not odd_case(made)]
+    z, made = max(ways, default=(0.0, ""))
+    return word.replace(core, made) if z >= 2.5 else None
+
+
+def mend(made):
+    """После смены раскладки в слове могла остаться и опечатка: «ghbdnt» → «привте» → «привет»."""
+    core = made.strip(EDGE).lower()
+    if len(core) < 5 or not core.isalpha() or often(core, tongue(core) or "ru"):
+        return made
+    return typo(made) or made
+
+
+def both_wrong(word, kazakh=False):
+    """И раскладка не та, и палец промахнулся: ни здесь, ни там такого слова нет, но одна правка даёт частое."""
+    core = word.strip(EDGE)
+    lang = tongue(core)
+    if len(core) < 5 or lang not in ("en", "ru") or odd_case(core) or NAMES.fullmatch(core) or re.search(r"\d", core) or core.lower() in slang.words():
+        return None
+    if native(core, lang) or real(core.lower(), lang) or typo(core) or lang == "en" and latin(core):
+        return None
+    other = core.translate(TO_RU if lang == "en" else TO_EN)
+    there = "ru" if lang == "en" else "en"
+    if not SHAPE[there].fullmatch(other.lower()):
+        return None
+    fixed = typo(other)
+    if not fixed or often(fixed.lower(), there) < 3.5 or odd(core.lower(), lang) - odd(fixed.lower(), there) < SURE:
+        return None
+    return word.replace(core, fixed)
+
+
 def correct(word, kazakh=False, before="", calm=0.0):
     """Всё сразу: раскладка и Caps Lock. (исправленное, выключить ли Caps) или None. calm — сколько уверенности просить сверху."""
     if plain(word) in UNITS:                                           # «шт» само по себе не станет «in»; рядом с чужой раскладкой его починит look_back
@@ -300,11 +336,18 @@ def correct(word, kazakh=False, before="", calm=0.0):
     if chat and not calm and not settled(before, word) and word.strip(EDGE)[1:].islower():
         core = word.strip(EDGE)
         return word.replace(core, chat.capitalize() if core[0].isupper() else chat), False
+    made = half(word)
+    if made:
+        return made, False
     calm, known = calm + (.9 if settled(before, word) else 0), plain(word) in LATIN and settled(before, word)
     found = None if known else weigh(word, kazakh)
     if found and found[1] >= calm:
         made = caps(found[0])
-        return made or found[0], bool(made)
+        return mend(made or found[0]), bool(made)
+    if not calm and not known:
+        made = both_wrong(word, kazakh)
+        if made:
+            return made, False
     made = caps(word)
     return (made, True) if made else None
 
@@ -476,7 +519,8 @@ def dropped(low, made):
 @functools.lru_cache(maxsize=1)
 def stems():
     """Частые русские слова по алфавиту: по их началам редкий падеж отличается от случайного совпадения отпечатков."""
-    return sorted(w for w, z in data()["ru"].items() if z >= 2.0 and len(w) >= 6)
+    mine = {w for w in (*ours("ru"), *slang.words()) if len(w) >= 6}       # наши слова во всех падежах: «нейросетями», «дедлайнов»
+    return sorted(mine.union(w for w, z in data()["ru"].items() if z >= 2.0 and len(w) >= 6))
 
 
 def rooted(stem):
@@ -486,11 +530,21 @@ def rooted(stem):
     return len(stem) >= 5 and at < len(words) and words[at].startswith(stem)
 
 
+def mixed_up(low, made):
+    """Две соседние буквы местами или буква нажата дважды: явный промах пальца."""
+    if made[:1] != low[:1]:
+        return False
+    if len(made) == len(low):
+        off = [i for i, (a, b) in enumerate(zip(low, made)) if a != b]
+        return len(off) == 2 and off[1] == off[0] + 1 and low[off[0]] == made[off[1]] and low[off[1]] == made[off[0]]
+    return len(made) == len(low) - 1 and any(low[i] == low[i - 1] and low[:i] + low[i + 1:] == made for i in range(1, len(low)))
+
+
 def rare_form(low):
     """«билбордми» → «билбордами»: такой падеж редок и в частых словах его нет. Берём, только если вариант один."""
     if len(low) < 7:
         return None
-    found = {m for m in slips(low, "ru") if dropped(low, m) and real(m, "ru") and rooted(m[:-3])}
+    found = {m for m in slips(low, "ru") if (dropped(low, m) or mixed_up(low, m)) and (real(m, "ru") and rooted(m[:-3]) or m in ours("ru") or m in slang.words())}
     return found.pop() if len(found) == 1 else None
 
 
@@ -526,11 +580,14 @@ def two_slips(low):
         while at < len(words) and words[at].startswith(head):
             made = words[at]
             at += 1
-            if abs(len(made) - len(low)) > 2 or table[made] < 3.0:
+            if abs(len(made) - len(low)) > 2:
+                continue
+            weight = table.get(made) or often(made, "ru")
+            if weight < 3.0:
                 continue
             cost = price(low, made, 2.3)
             if cost <= 2.3:
-                found.append((table[made] - cost * 1.7, made.replace("ё", "е"), made))
+                found.append((weight - cost * 1.7, made.replace("ё", "е"), made))
     if not found:
         return None
     found.sort(reverse=True)
@@ -575,7 +632,7 @@ def typo(word, kazakh=False, calm=0.0, start=False):
         if re.search(r"(.)\1\1", low):                                # «даааа» пишут нарочно
             return None
         table, mine = data()[lang], ours(lang)
-        ranked = sorted(((often(w, lang) - price * 1.7, w, price) for w, price in slips(low, lang).items() if w in table or len(w) > 5 and w in mine), reverse=True)[:6]
+        ranked = sorted(((often(w, lang) - price * 1.7, w, price) for w, price in slips(low, lang).items() if w in table or len(w) > 5 and (w in mine or lang == "ru" and w in slang.words())), reverse=True)[:6]
         if ranked and lang == "ru":                        # «дергается» и «дёргается» — одно слово, а не два соперника
             best = ranked[0][1]
             plainly = best.replace("ё", "е")
@@ -590,6 +647,8 @@ def typo(word, kazakh=False, calm=0.0, start=False):
         need = {4: 3.1, 5: 2.3, 6: 1.6}.get(len(low), 1.1) + extra
         if ranked and dropped(low, ranked[0][1]):
             need = {4: 3.1, 5: 2.0, 6: 1.2}.get(len(low), .6) + extra
+        elif ranked and len(low) >= 9 and mixed_up(low, ranked[0][1]):            # в длинном слове такую промашку ни с чем не спутать
+            need = .6 + extra
         elif ranked and swapped(low, ranked[0][1], lang):
             need = {4: 3.1, 5: 2.0, 6: 1.2}.get(len(low), .5) + extra
         if not ranked:

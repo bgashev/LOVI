@@ -2,8 +2,8 @@
 import math
 import time
 
-from PySide6.QtCore import QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFontMetricsF, QGuiApplication, QPainter, QPainterPath, QPen
+from PySide6.QtCore import QPoint, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QCursor, QFontMetricsF, QGuiApplication, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QVBoxLayout, QWidget
 
 from .. import pace
@@ -296,13 +296,21 @@ class Drop(Over):
         self.was = self.now = ""
         self.began = 0.0
 
-    def play(self, was, now):
+    def play(self, was, now, spot=None):
+        """spot — (x, y, ширина, высота) слова в точках экрана, если программа его назвала."""
         self.was, self.now = was.strip()[:self.MOST], now.strip()[:self.MOST]
         self.font_ = face(13, 700)
         size = QFontMetricsF(self.font_)
         self.cells = [max(size.horizontalAdvance(a), size.horizontalAdvance(b)) + .6 for a, b in zip(self.was, self.now)]
         wide = round(44 + sum(self.cells) + 18)
-        at = typer.caret()
+        if spot:
+            k = QGuiApplication.primaryScreen().devicePixelRatio() or 1.0
+            at = QPoint(round((spot[0] + spot[2]) / k), round((spot[1] + spot[3]) / k))
+        else:
+            at = typer.caret(guess=False)
+        if at is None:      # Chrome и подобные курсор не отдают: у мыши капля терялась, ставим внизу посередине экрана с мышью
+            room = (QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()).availableGeometry()
+            at = QPoint(room.center().x() + wide // 2 + PAD, room.bottom() - 24)
         screen = (QGuiApplication.screenAt(at) or QGuiApplication.primaryScreen()).availableGeometry()
         x = max(screen.left(), min(at.x() - wide - PAD - 4, screen.right() - wide - 2 * PAD))
         y = at.y() - 32 - 30 - 2 * PAD
