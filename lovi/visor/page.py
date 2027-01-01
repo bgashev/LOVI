@@ -202,6 +202,7 @@ class View(QWidget):
         self.problem = ""
         self.points = None          # скелет, который рисуем: догоняет свежие точки
         self.skin, self.skin_shown = None, 0.0      # сетка лица и насколько она проявилась
+        self.skin_age, self.skin_gone = 0.0, math.inf   # сколько собирается и сколько лица не видно
         self.scaled, self.scaled_key = None, None
         self.frame = None                       # где лежит кадр
         self.gauge, self.other = art.Gauge(), None
@@ -220,6 +221,11 @@ class View(QWidget):
             # голова движется — сетка идёт вплотную; стоит — сглаживаем, чтобы не дрожала
             share = 1.0 if fresh else min(1.0, dt * 25 + float(abs(mesh - self.skin).mean()) * 90)
             self.skin = mesh.copy() if fresh else self.skin + (mesh - self.skin) * share
+            # собираем заново после включения камеры или долгого отсутствия, а не после руки у лица
+            self.skin_age = 0.0 if self.skin_gone > 3 else self.skin_age + dt
+            self.skin_gone = 0.0
+        else:
+            self.skin_gone += dt
         self.skin_shown = min(1.0, max(0.0, self.skin_shown + dt * (4 if mesh is not None else -5)))
         second = shot.get("other") if shot else None
         def far(a, b):                  # управление перешло к другой руке: скелеты не летят через кадр
@@ -236,6 +242,7 @@ class View(QWidget):
 
     def wake(self, on):
         halt(self.anim)
+        self.skin_gone = math.inf
         goal = 1.0 if on else 0.0
         if self.isVisible() and not reduced_motion():
             self.anim = animate(self, self.reveal, goal, 700, self._reveal, QEasingCurve.InOutCubic)
@@ -266,7 +273,7 @@ class View(QWidget):
     def sleeping(self, p, box):
         p.fillRect(box, QColor(T["card"]))
         cx, cy = box.center().x(), box.height() * .40
-        drift = 0 if reduced_motion() else 3 * __import__("math").sin(self.t * 1.3)
+        drift = 0 if reduced_motion() else 3 * math.sin(self.t * 1.3)
         p.save()
         p.translate(cx - 22, cy - 8 + drift)
         p.rotate(-10)
@@ -320,7 +327,8 @@ class View(QWidget):
             return frame.left() + x * frame.width(), frame.top() + y * frame.height()
 
         if self.skin is not None and self.skin_shown > 0:
-            art.face_mesh(p, self.skin, place, self.skin_shown)
+            art.face_mesh(p, self.skin, place, self.skin_shown,
+                          None if reduced_motion() else self.skin_age)
         points = self.points if self.points is not None else shot["points"]
         if shot["points"] is not None:
             art.skeleton(p, points, place)

@@ -264,21 +264,70 @@ def skeleton(p, points, place, scale=1.0, alpha=1.0):
     p.restore()
 
 
-def face_mesh(p, points, place, alpha=1.0):
-    """Сетка лица поверх кадра: тонкие треугольники и точки, в тех же цветах, что и скелет руки."""
-    spots = [QPointF(*place(float(x), float(y))) for x, y in points]
-    size = max(math.hypot(spots[454].x() - spots[234].x(), spots[454].y() - spots[234].y()), 1.0)     # ширина лица
+# сборка сетки: точки слетаются из пыли, потом соединяются, по контурам пробегает вспышка
+ASSEMBLED = 2.6     # с этой секунды всё на месте
+_EDGE = np.array(facemesh.EDGES)
+_RND = np.random.RandomState(7).rand(468, 3)            # задержка, угол и дальность каждой точки
+_LATE = 1.5 + (np.arange(len(_EDGE)) % 97) / 140        # когда начинает тянуться каждое ребро
+_LOOPS = tuple(tuple(map(int, loop.split())) for loop in (
+    "33 7 163 144 145 153 154 155 133 173 157 158 159 160 161 246 33",
+    "263 249 390 373 374 380 381 382 362 398 384 385 386 387 388 466 263",
+    "61 146 91 181 84 17 314 405 321 375 291 409 270 269 267 0 37 39 40 185 61",
+    "10 338 297 332 284 251 389 356 454 323 361 288 397 365 379 378 400 377 152 148 176 149 150 136 172 58 132 93 "
+    "234 127 162 21 54 103 67 109 10"))
+
+
+def face_mesh(p, points, place, alpha=1.0, age=None):
+    """Сетка лица поверх кадра: тонкие треугольники и точки, в тех же цветах, что и скелет руки.
+    age — секунды с появления лица: сетка собирается у него на глазах. None — сразу готовая."""
+    spots = np.array([place(float(x), float(y)) for x, y in points])
+    size = max(math.hypot(*(spots[454] - spots[234])), 1.0)     # ширина лица
     grow = min(max(size / 300, .6), 1.6)
+    building = age is not None and age < ASSEMBLED
+    arrived = np.ones(len(spots))
+    if building:
+        arrived = 1 - (1 - np.clip((age - _RND[:, 0] * .7) / 1.1, 0, 1)) ** 3
+        angle = _RND[:, 1] * math.tau + (1 - arrived) * 2.5
+        away = (1 - arrived) * size * (.6 + .6 * _RND[:, 2])
+        spots = spots + np.stack([np.cos(angle), np.sin(angle)], 1) * away[:, None]
+    at = [QPointF(float(x), float(y)) for x, y in spots]
+
+    def pen(color, opacity, width):
+        color = QColor(color)
+        color.setAlpha(int(255 * min(max(opacity, 0.0), 1.0)))
+        p.setPen(QPen(color, width * grow, Qt.SolidLine, Qt.RoundCap))
+
     p.save()
     p.setOpacity(alpha)
-    line = QColor(T["ac"])
-    line.setAlpha(96)
-    p.setPen(QPen(line, grow, Qt.SolidLine, Qt.RoundCap))
-    p.drawLines([spots[i] for pair in facemesh.EDGES for i in pair])
-    dot = QColor("#ffffff")
-    dot.setAlpha(170)
-    p.setPen(QPen(dot, 2.3 * grow, Qt.SolidLine, Qt.RoundCap))
-    p.drawPoints(spots)
+    drawn = np.clip((age - _LATE) / .4, 0, 1) if building else np.ones(len(_EDGE))
+    pen(T["ac"], .38, 1.0)
+    whole = [at[i] for pair in _EDGE[drawn >= 1] for i in pair]
+    if whole:
+        p.drawLines(whole)
+    growing = []
+    for (a, b), u in zip(_EDGE, drawn):
+        if 0 < u < 1:
+            growing += [at[a], at[a] + (at[b] - at[a]) * float(u)]
+    if growing:
+        pen(T["ac"], .8, 1.0)
+        p.drawLines(growing)
+    flying = arrived < 1
+    if flying.any():
+        pen(T["ac"], .8, 2.6)
+        p.drawPoints([at[i] for i in np.flatnonzero(flying)])
+    pen("#ffffff", .67, 2.3)
+    landed = [at[i] for i in np.flatnonzero(~flying)]
+    if landed:
+        p.drawPoints(landed)
+    if age is not None and age >= ASSEMBLED:         # изредка мерцают отдельные точки, совсем чуть крупнее
+        spark = np.flatnonzero(np.sin(age * 3.3 + _RND[:, 0] * 90) > .985)
+        if len(spark):
+            pen("#ffffff", .95, 3.0)
+            p.drawPoints([at[i] for i in spark])
+    flash = max(0.0, 1 - abs(age - 2.35) / .25) if age is not None else 0.0
+    if flash:
+        pen("#ffffff", flash, 1.8)
+        p.drawLines([at[i] for loop in _LOOPS for pair in zip(loop, loop[1:]) for i in pair])
     p.restore()
 
 
