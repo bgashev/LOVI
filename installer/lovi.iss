@@ -59,6 +59,11 @@ Name: "{autodesktop}\LOVI"; Filename: "{app}\LOVI.exe"; AppUserModelID: "bgashev
 Name: "{autoprograms}\Восстановить LOVI"; Filename: "{app}\LOVI-Update.exe"; Parameters: "--repair"
 
 [Registry]
+; LOVI Camera пишется в реестр из самой программы, здесь только уборка при удалении
+Root: HKCU; Subkey: "Software\Classes\CLSID\{{7C1E5B0A-3C0E-4D5B-9E57-1A0B7F2C9D41}"; ValueType: none; Flags: dontcreatekey uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\CLSID\{{860BB310-5D01-11d0-BD3B-00A0C911CE86}\Instance\{{7C1E5B0A-3C0E-4D5B-9E57-1A0B7F2C9D41}"; ValueType: none; Flags: dontcreatekey uninsdeletekey
+Root: HKCU32; Subkey: "Software\Classes\CLSID\{{7C1E5B0A-3C0E-4D5B-9E57-1A0B7F2C9D41}"; ValueType: none; Flags: dontcreatekey uninsdeletekey
+Root: HKCU32; Subkey: "Software\Classes\CLSID\{{860BB310-5D01-11d0-BD3B-00A0C911CE86}\Instance\{{7C1E5B0A-3C0E-4D5B-9E57-1A0B7F2C9D41}"; ValueType: none; Flags: dontcreatekey uninsdeletekey
 ; отдельный обновлятор: после входа в систему проверяет, запускается ли LOVI (installer/rescue.cs)
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "LOVI-Update"; ValueData: """{app}\LOVI-Update.exe"" --auto"; Flags: uninsdeletevalue
 ; автозапуск включают в самой программе: при удалении убираем и его

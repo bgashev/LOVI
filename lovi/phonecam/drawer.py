@@ -12,6 +12,7 @@ from ..toolparts import painter
 from ..touchpad.page import Switch
 from ..viewers.sheet import PILL, pill, scrollbar
 from ..viewers.stage import Fader
+from . import vcam
 from ..widgets import T, label
 
 WIDE = 312  # вместе с полем под тень
@@ -80,6 +81,13 @@ class Drawer(QWidget):
         column.addWidget(item)
 
     def build_camera(self, column):
+        self.vcam = None
+        if vcam.supported():
+            self.vcam = Switch("LOVI Camera")
+            self.vcam.mark = "screen"
+            self.vcam.toggled.connect(self.page.set_camera)
+            column.addWidget(self.vcam)
+            column.addWidget(self.words("Видна в Zoom, Meet, Discord и OBS как обычная веб-камера. Открытые программы перезапусти."))
         self.segment(column, "mode", "Что передавать", MODES)
         self.segment(column, "res", "Качество", SIZES)
         self.segment(column, "fps", "Кадров в секунду", RATES)
@@ -116,6 +124,7 @@ class Drawer(QWidget):
         column.addWidget(self.firewall)         # сначала место в окне, потом показ: иначе кнопка мелькает отдельным окном
         self.firewall.setVisible(sys.platform == "win32")
         column.addWidget(self.words(
+            "Как веб-камера в Zoom: включи «LOVI Camera» на вкладке «Камера»." if vcam.supported() else
             "Как веб-камера в Zoom: «Окно камеры» → в OBS «Захват окна» → «Запустить виртуальную "
             "камеру»."))
         self.kick = pill("Отключить телефон", self.page.kick)
@@ -132,6 +141,11 @@ class Drawer(QWidget):
         page = self.page
         for name, item in self.segments.items():
             item.select((page.local if name in page.local else page.settings)[name])
+        if self.vcam is not None and self.vcam.isChecked() != bool(page.feed):
+            self.vcam.blockSignals(True)
+            self.vcam.setChecked(bool(page.feed))
+            self.vcam.slide(bool(page.feed))
+            self.vcam.blockSignals(False)
         for name, item in self.switches.items():
             if item.isChecked() != page.settings[name]:
                 item.blockSignals(True)

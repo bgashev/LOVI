@@ -8,13 +8,13 @@ from PySide6.QtCore import QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QShortcut, QTransform
 from PySide6.QtWidgets import QWidget
 
-from .. import bridge, stats, store
+from .. import journal, bridge, stats, store
 from ..screenrec.keys import Key
 from ..studio import FullPage, drop_menu
 from ..viewers.pdfview import Cap
 from ..viewers.stage import Pill
 from ..widgets import T
-from . import audio, cert, guide, record, pipe, server
+from . import audio, cert, guide, record, pipe, server, vcam
 from .drawer import WIDE, Drawer
 from .parts import EDGE, RecordButton, View, clock, fit
 
@@ -94,6 +94,7 @@ class PhoneCamPage(FullPage):
         self.latest_jpeg = None
         self.framed = 0.0                            # когда пришёл последний кадр
         self.muted = False
+        self.feed = vcam.open_feed()                 # «LOVI Camera», если её включили
         self.recorder, self.saving, self.saved = None, None, ""
         self.seen = 0
         self.stat = (time.monotonic(), 0, 0)
@@ -275,6 +276,25 @@ class PhoneCamPage(FullPage):
             return self.sync()
         self.start()
 
+    def set_camera(self, on):
+        """Добавить «LOVI Camera» в список камер Windows или убрать оттуда."""
+        try:
+            if on:
+                vcam.install()
+                self.feed = vcam.Feed()
+                if self.view.image is not None:
+                    self.feed.send(self.view.image)
+            else:
+                if self.feed is not None:
+                    self.feed.close()
+                    self.feed = None
+                vcam.remove()
+        except (OSError, ValueError):
+            journal.note()
+            self.feed = None
+            self.view.chip = "Камера не добавилась"
+        self.sync()
+
     def got_video(self, data):
         """Из потока сети: разбираем сразу, окну отдаём только самый свежий кадр."""
         image = QImage.fromData(data, "JPG")
@@ -307,6 +327,8 @@ class PhoneCamPage(FullPage):
         if image is None or image is self.shown_frame:
             return
         self.shown_frame = self.view.image = image
+        if self.feed is not None:
+            self.feed.send(image)
         self.view.update()
         if self.window_ is not None and self.window_.isVisible():
             self.window_.image = image
