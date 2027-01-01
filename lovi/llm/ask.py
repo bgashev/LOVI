@@ -23,14 +23,14 @@ LIST_QUALITY = (("best", "Максимум"), ("1080", "1080p"), ("720", "720p")
 FORMATS = (("mp4", "MP4"), ("mkv", "MKV"), ("mp3", "MP3"), ("wav", "WAV"))
 # пояснения под плитками: (ключ строки, ключ варианта) → пара слов
 HINTS = {
-    ("format", "mp4"): "смотреть везде", ("format", "mkv"): "без перепаковки",
-    ("format", "mp3"): "только звук", ("format", "wav"): "звук без сжатия",
+    ("format", "mp4"): "везде", ("format", "mkv"): "как есть",
+    ("format", "mp3"): "звук", ("format", "wav"): "без сжатия",
     ("format", "m4a"): "для iPhone", ("format", "svg"): "для макета", ("format", "pdf"): "для печати",
     ("format", "both"): "SVG и PDF",
     ("sub_format", "srt"): "для плееров", ("sub_format", "txt"): "просто читать",
     ("sub_format", "vtt"): "для сайта",
-    ("strength", "light"): "почти без потерь", ("strength", "medium"): "баланс",
-    ("strength", "strong"): "мельче, но мыльнее",
+    ("strength", "light"): "без потерь", ("strength", "medium"): "баланс",
+    ("strength", "strong"): "мельче, мыльнее",
     ("target_mb", ""): "как выйдет", ("target_mb", "8"): "для чата", ("target_mb", "25"): "для почты",
     ("keep", "minus"): "без голоса", ("keep", "voice"): "только голос", ("keep", "both"): "два файла",
     ("bitrate", "320"): "лучше всего", ("bitrate", "128"): "меньше файл",
@@ -451,6 +451,9 @@ class Card(QWidget):
     def write(self, p, rect, text, size, colour, bold=True, align=Qt.AlignLeft):
         p.setFont(font(size, bold))
         p.setPen(QColor(colour))
+        while size > 9 and QFontMetricsF(p.font()).horizontalAdvance(text) > rect.width() + 1:
+            size -= 1           # сначала мельче, и только потом многоточие
+            p.setFont(font(size, bold))
         text = QFontMetricsF(p.font()).elidedText(text, Qt.ElideRight, rect.width() + 1)
         p.drawText(rect, align | Qt.AlignVCenter, text)
 
@@ -599,7 +602,7 @@ class Card(QWidget):
             elif rect.height() >= TILE:
                 self.write(p, QRectF(words.left(), rect.top() + 6, words.width(), 18), name, 13,
                            T["fg"])
-                self.write(p, QRectF(words.left(), rect.top() + 23, words.width(), 16), hint, 11,
+                self.write(p, QRectF(words.left(), rect.top() + 23, rect.width() - 16, 16), hint, 11,
                            T["mu"], False)
             else:
                 self.write(p, words, name, 13, T["fg"])
