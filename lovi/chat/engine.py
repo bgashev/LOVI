@@ -21,6 +21,7 @@ from http.server import BaseHTTPRequestHandler
 from .. import __version__, bridge
 from ..nearby import local, system
 from . import crypto, fmt, spoil
+from .history import History
 from .groups import Groups
 
 PORT = 47655
@@ -35,10 +36,10 @@ CHUNK = 256 * 1024
 KINDS = ("text", "file", "photo", "voice", "tool", "article", "sticker", "list", "review", "poll")
 REACTIONS = ("❤️", "👍", "😂", "🔥", "😮", "👌")
 # что умеет эта версия; новую функцию добавляем сюда и в LABELS, старым соседям придёт карточка «обнови»
-FEATURES = ("text", "file", "photo", "voice", "react", "burn", "resume", "tool", "delete", "article", "nudge", "sticker", "reply", "spoiler", "marks", "list", "review", "format", "pin", "quiet", "edit", "group")
+FEATURES = ("text", "file", "photo", "voice", "react", "burn", "resume", "tool", "delete", "article", "nudge", "sticker", "reply", "spoiler", "marks", "list", "review", "format", "pin", "quiet", "edit", "group", "history")
 LABELS = {"text": "сообщения", "file": "файлы", "photo": "фото", "voice": "голосовые", "react": "реакции",
           "burn": "исчезающие сообщения", "resume": "докачку", "tool": "инструмент LOVI", "delete": "удаление сообщений",
-          "article": "статью", "nudge": "тук-тук", "sticker": "стикер", "reply": "ответы на сообщения", "spoiler": "спойлер", "marks": "правки на фото", "list": "чек-листы", "review": "правки по видео и звуку", "format": "оформление текста", "pin": "закреплённые сообщения", "quiet": "сообщения без звука", "edit": "исправление сообщений", "group": "групповые чаты"}
+          "article": "статью", "nudge": "тук-тук", "sticker": "стикер", "reply": "ответы на сообщения", "spoiler": "спойлер", "marks": "правки на фото", "list": "чек-листы", "review": "правки по видео и звуку", "format": "оформление текста", "pin": "закреплённые сообщения", "quiet": "сообщения без звука", "edit": "исправление сообщений", "group": "групповые чаты", "history": "загрузку переписки"}
 BURNS = {0: "выключены", 10: "через 10 секунд", 60: "через минуту", 3600: "через час", 86400: "через сутки"}
 PICTURES = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".heic", ".tif", ".tiff")
 
@@ -68,7 +69,7 @@ class Peer:
         return next((m for m in self.log if m["id"] == mid), None)
 
 
-class Engine(Groups):
+class Engine(Groups, History):
     def __init__(self, name, folder, keyfile, verified=(), keep=lambda ids: None,
                  emit=lambda what, pid, message: None, port=PORT, known=None, remember=lambda known: None, ips=()):
         self.name, self.folder, self.port = name[:60] or "Компьютер", folder, port
@@ -902,6 +903,8 @@ class Engine(Groups):
         kind = value.get("type")
         if kind == "vote":
             return self.voted(peer, value)
+        if str(kind).startswith("hist"):
+            return self.history_message(peer, value)
         if kind == "msg":
             if value["item"].get("kind") not in KINDS:   # из более новой версии
                 self.invite_update(peer, value.get("label") or "новое сообщение")
@@ -1060,7 +1063,7 @@ class Engine(Groups):
         chat = self.chat(pid)
         message = chat and chat.find(mid)
         peer = self.peers.get(message.get("from", pid)) if message else None
-        if peer is None or not message or message["me"] or message.get("path") or message.get("progress") is not None:
+        if peer is None or not message or (message["me"] and not message.get("restore")) or message.get("path") or message.get("progress") is not None:
             return
         message["progress"] = self.got(message) / max(1, message["size"])
         message.pop("failed", None)

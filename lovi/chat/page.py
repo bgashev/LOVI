@@ -14,7 +14,7 @@ from ..studio import TOP, FullPage, face, menu, text
 from ..toolparts import painter
 from ..voiceparts import header, place_header
 from ..widgets import T
-from . import extras, pins, links, marks, polls, prefs, service, spoil, stickers, walls
+from . import extras, loader, pins, links, marks, polls, prefs, service, spoil, stickers, walls
 from ..convert import AUDIO_TYPES as AUDIO, VIDEO_TYPES as VIDEO
 from .bench import Bench, heavy
 from .board import Board
@@ -138,6 +138,7 @@ class ChatPage(FullPage):
         self.reader = Reader(self)
         self.reader.listen.connect(self.listen_article)
         self.sheet = Sheet(self)
+        self.loader = loader.Loader(self)
         self.chosen_bar = extras.Chosen(self, lambda: self.forward(set(self.talk.picking or ())), self.remove_chosen,
                                         self.end_choose)
         self.tray = extras.Tray(self, self.add)
@@ -299,6 +300,7 @@ class ChatPage(FullPage):
         self.send_btn.move(x + w - 52, row)
         self.chosen_bar.setGeometry(x + 2, bottom - BAR + 1, w - 4, BAR - 3)
         self.tray.setGeometry(self.rect())
+        self.loader.setGeometry(self.rect())
         self.papers.setGeometry(self.rect())
         self.team_maker.setGeometry(self.rect())
         self.poll_maker.setGeometry(self.rect())
@@ -516,6 +518,7 @@ class ChatPage(FullPage):
 
     def pick(self, pid):
         if self.current != pid:
+            self.loader.close_()
             self.seek.hide()
             if self.reel.isVisible():
                 self.reel.close_()
@@ -542,6 +545,12 @@ class ChatPage(FullPage):
     def heard(self, what, pid, value):
         if what == "nudge":
             return self.knocked(pid)
+        if what == "history_ask":
+            self.pick(pid)
+            return self.loader.consent(pid, value)
+        if what == "history_done":
+            return self.say("Он не отдал переписку" if value < 0 else
+                            f"Переписка загружена: {value}" if value else "Новых сообщений не нашлось")
         if what == "changed" and pid == self.current and value and value.get("theirs") and self.isVisible():
             seen = (value["id"], value["theirs"])
             if seen not in self.cheered:      # его реакция тоже вылетает крупно
@@ -933,8 +942,17 @@ class ChatPage(FullPage):
         entries.append(("Включить уведомления" if quiet else "Выключить уведомления", lambda: self.toggle_mute(peer.id)))
         entries.append(("Обои чата", self.papers.present))
         if peer.online:
+            entries.append(("Загрузить переписку", self.load_history))
             entries.append(("Значки шифрования", self.check))
         self.drop_menu(entries)
+
+    def load_history(self):
+        peer = self.peer()
+        if not peer or not peer.online:
+            return self.say("Загрузить можно, когда он в сети")
+        if "history" not in peer.can:
+            return self.engine.too_old(peer, "history", "загрузку переписки")
+        self.loader.choose(peer.id)
 
     def burn_menu(self):
         peer = self.peer()

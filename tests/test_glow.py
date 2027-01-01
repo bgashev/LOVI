@@ -51,3 +51,22 @@ class Glow(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_shine_lights_in_the_dark_and_goes_with_its_window():
+    from PySide6.QtGui import QColor, QImage
+    from PySide6.QtWidgets import QApplication, QWidget
+
+    app = QApplication.instance() or QApplication([])
+    widget = QWidget()
+    widget.show()
+    shine = glow.Shine(widget)
+    dark = QImage(64, 48, QImage.Format_RGB888)
+    dark.fill(QColor(20, 20, 20))
+    shine.see(dark, None)
+    for _ in range(20):
+        shine.tick(.1)
+    assert shine.light.level > .5 and shine.veil.isVisible()
+    widget.hide()
+    shine.tick(.1)
+    assert shine.light.level == 0 and not shine.veil.isVisible()

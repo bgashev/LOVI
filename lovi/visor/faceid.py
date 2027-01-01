@@ -7,6 +7,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
+from ..lock import glow
 from ..studio import text
 from ..toolparts import painter
 from ..widgets import T, button
@@ -45,6 +46,7 @@ class FaceID(QWidget):
                                   f"min-height: {PILL_H}px; max-height: {PILL_H}px; padding: 0; font-size: 12px; font-weight: 700; }}"
                                   f"QPushButton:hover {{ background: {T['soft']}; }}")
         self.listening = True
+        self.shine = glow.Shine(self)          # в темноте экран подсвечивает лицо
         engine.seen.connect(self.seen)
         engine.broke.connect(self.broke)
         engine.changed.connect(self.switched)
@@ -68,6 +70,8 @@ class FaceID(QWidget):
         if got is None or self.stage in ("done", "failed"):
             return
         self.hush()
+        if shot.get("image") is not None:
+            self.shine.see(shot["image"], got["box"])
         now = time.monotonic()
         if sum(got["lit"]) > sum(self.lit) or got["stage"] != self.stage:
             self.moved = now
@@ -99,6 +103,7 @@ class FaceID(QWidget):
         dt, self.ticked = min(now - self.ticked, .1), now
         ease = lambda rate: 1 - math.exp(-dt * rate)
         self.shown = min(self.shown + dt * 3, 1.0)
+        self.shine.tick(dt, self.stage not in ("done", "failed"))
         for i, on in enumerate(self.lit):
             self.grow[i] += ((1.0 if on else 0.0) - self.grow[i]) * ease(14)
         if self.goal is not None:
@@ -250,6 +255,7 @@ class FaceID(QWidget):
             return
         self.listening = False
         self.clock.stop()
+        self.shine.off()
         for signal, slot in ((self.engine.seen, self.seen), (self.engine.broke, self.broke),
                              (self.engine.changed, self.switched)):
             signal.disconnect(slot)

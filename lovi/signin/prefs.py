@@ -9,6 +9,7 @@ from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QHBoxLayout, QWidget
 
 from .. import prefs
+from ..lock import glow
 from ..account.parts import Field, Soft
 from ..studio import face as letters
 from ..toolparts import painter
@@ -31,6 +32,7 @@ class Gestures(QWidget):
         self.eye, self.closed = eye, closed
         self.steps, self.ok, self.over = gestures.Steps(), False, None
         self.born, self.shown, self.fill = time.monotonic(), 0.0, 0.0
+        self.shine, self.ticked = glow.Shine(self), self.born
         self.setFocusPolicy(Qt.StrongFocus)
         self.setAccessibleName("Моргнуть и открыть рот")
         self.cancel = Soft("x", "Отмена", self.quit)
@@ -50,9 +52,14 @@ class Gestures(QWidget):
 
     def seen(self, shot):
         skin, image = shot.get("skin"), shot.get("image")
-        if self.over or skin is None or image is None:
+        if self.over or image is None:
             return
-        if self.steps.update(skin * (image.width(), image.height())) == "done":
+        if skin is None:
+            return self.shine.see(image, None)          # в темноте лица может и не быть видно
+        points = skin * (image.width(), image.height())
+        (left, top), (right, bottom) = points.min(0), points.max(0)
+        self.shine.see(image, (left, top, right - left, bottom - top))
+        if self.steps.update(points) == "done":
             self.ok, self.over = True, time.monotonic()
 
     def broke(self, _words):
@@ -62,6 +69,8 @@ class Gestures(QWidget):
     def tick(self):
         now = time.monotonic()
         self.shown = min(self.shown + .06, 1.0)
+        self.shine.tick(min(now - self.ticked, .1), not self.over)
+        self.ticked = now
         goal = {"blink": 0.0, "mouth": .5, "done": 1.0}[self.steps.stage]
         self.fill += (goal - self.fill) * .15
         if not self.over and now - self.born > 40:
@@ -74,6 +83,7 @@ class Gestures(QWidget):
         if self.closed is None:
             return
         self.clock.stop()
+        self.shine.off()
         self.eye.seen.disconnect(self.seen)
         self.eye.broke.disconnect(self.broke)
         closed, self.closed = self.closed, None

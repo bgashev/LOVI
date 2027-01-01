@@ -64,6 +64,8 @@ class Hub(QObject):
             if peer:
                 self.open(pid)
                 self.codes(pid, value)
+        elif what == "history_ask":
+            self.open(pid)                        # вопрос должен быть перед глазами
         elif what == "message" and pid != self.watching:
             self.show_island(pid, value)
             if not value.get("quiet") and not self.looking():

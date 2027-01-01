@@ -108,3 +108,26 @@ class Veil(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         self.light.paint(p, self.rect())
+
+
+class Shine:
+    """Тот же свет для окон записи лица: живёт вместе с окном и гаснет, когда его не видно."""
+
+    def __init__(self, widget):
+        self.widget, self.light = widget, Light()
+        self.veil = Veil(self.light)
+        widget.destroyed.connect(self.veil.deleteLater)
+
+    def see(self, image, box):
+        self.light.see(brightness(image, box))
+
+    def tick(self, dt, on=True):
+        window = self.widget.window()
+        if not self.widget.isVisible() or window.isMinimized():
+            return self.off()
+        self.light.step(dt, on)
+        self.veil.follow(window.screen())
+
+    def off(self):
+        self.light.level, self.light.seen = 0.0, None
+        self.veil.hide()
