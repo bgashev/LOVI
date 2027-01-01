@@ -112,6 +112,16 @@ class Files:
         text = "\n".join([*made.get("notes", []), made.get("error", "") if error else ""]).strip()
         self.note.setText(text)
         self.note.setVisible(bool(text))
+        self.fit_note()
+
+    def fit_note(self):
+        """Многострочной подписи нужна своя высота, иначе нижние строки режутся краем плашки."""
+        if self.note.text() and self.note.width() > 60:
+            high = self.note.heightForWidth(self.note.width())
+            if high != self.note.minimumHeight():
+                self.note.setMinimumHeight(high)
+        elif not self.note.text():
+            self.note.setMinimumHeight(0)
 
     def pictures(self):
         return [p for p in (getattr(self, "last", None) or {}).get("files", []) if shots.shown(p)]
@@ -346,6 +356,10 @@ class Plaque(Files, kit.Card):
         self.bar.setVisible(not (made.get("state", "run") == "run" and self.deed.begin(made.get("key", ""), made.get("src", ""))))
         self.deed.setVisible(not self.bar.isVisibleTo(self.line))
         self.show_made(made)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.fit_note()
 
     def look(self, made):
         """Значок шага берём у «Нити»: у неё на каждый инструмент свой."""

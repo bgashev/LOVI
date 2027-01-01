@@ -12,7 +12,7 @@ import urllib.request
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import cookiejar, links, subs, telegram, threads
+from . import cookiejar, journal, links, subs, telegram, threads
 
 QUALITIES = [
     ("best", "Максимум"),
@@ -304,7 +304,8 @@ class Job:
         else:
             order = [self._video]
         errors = []
-        for method in order:
+        self.stable = False
+        for method in order:                          # список может расти: обрыв защиты повторяем
             if self.cancel.is_set():
                 raise Cancelled()
             try:
@@ -320,6 +321,12 @@ class Job:
             except Exception as exc:
                 if self.cancel.is_set():
                     raise Cancelled()
+                if "ssl" in str(exc).lower() and method == self._video and order.count(self._video) < 3:
+                    # сначала просто ещё раз, потом другим защищённым соединением (как у браузера)
+                    self.stable = order.count(self._video) == 2
+                    order.append(method)
+                    self.cancel.wait(1.5)
+                    continue
                 errors.append(str(exc))
         raise failure(" | ".join(errors))
 
@@ -465,6 +472,10 @@ class Job:
         ffmpeg = ffmpeg_path()
         if ffmpeg:
             opts["ffmpeg_location"] = ffmpeg
+        if getattr(self, "stable", False):
+            target = browser_target()
+            if target:
+                opts["impersonate"] = target
         deno = deno_path()
         if deno:
             opts["js_runtimes"] = {"deno": {"path": deno}}
@@ -1215,6 +1226,34 @@ def fetch_image(url, headers=None) -> bytes:
 NEED_LOGIN = "Площадка просит вход в аккаунт."
 
 
+_preloading = []
+
+
+def preload():
+    """Прочитать yt-dlp в фоне заранее, один раз: первый импорт тяжёлый и подвешивает окно."""
+    if _preloading:
+        return
+
+    def read():
+        try:
+            import yt_dlp  # noqa: F401
+        except ImportError:
+            journal.note()
+
+    _preloading.append(threading.Thread(target=read, daemon=True))
+    _preloading[0].start()
+
+
+def browser_target():
+    """Соединение «как у Chrome» (curl_cffi): своя защита вместо питоновской. None, если библиотеки нет."""
+    try:
+        import curl_cffi  # noqa: F401
+        from yt_dlp.networking.impersonate import ImpersonateTarget
+    except ImportError:
+        return None
+    return ImpersonateTarget("chrome")
+
+
 def explain(error: str) -> str:
     """Переводит техническую ошибку на человеческий."""
     low = error.lower()
@@ -1222,6 +1261,7 @@ def explain(error: str) -> str:
     if "requested user could not be found" in low:
         return f"{NEED_LOGIN} Или попробуй позже."
     rules = [
+        (("[ssl", "sslerror", "ssl:"), "Защищённое соединение с сайтом обрывается. Выключи VPN или проверку HTTPS в антивирусе и попробуй ещё раз."),
         (("login", "log in", "sign in", "cookies", "rate-limit", "private", "authoriz"),
          NEED_LOGIN),
         (("unsupported url",), "Эта ссылка не поддерживается."),

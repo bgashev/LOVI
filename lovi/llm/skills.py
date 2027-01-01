@@ -1462,9 +1462,14 @@ def _compress_args(text):
 
 
 def _trim_args(text):
-    span = re.search(rf"(?:с|от)\s+{_TIME}\s*(?:сек\w*)?\s*(?:по|до|-)\s*{_TIME}", text)
+    unit = r"(?:\s*(час\w*|мин\w*|сек\w*))?"            # «с 0:00, до 10 минут»: запятая и единицы не мешают
+    span = re.search(rf"\b(?:с|от)\s+(?:{_TIME}{unit}|(начала))\s*[,;]?\s*(?:по|до|-|–|—)\s*{_TIME}{unit}", text)
     if span:
-        return {"start": _seconds(span[1]), "end": _seconds(span[2])}
+        def at(value, word):
+            times = 1 if not word or ":" in value else 3600 if word.startswith("час") else 60 if word.startswith("мин") else 1
+            return _seconds(value) * times
+        end = at(span[4], span[5])
+        return {"start": 0.0 if span[3] else at(span[1], span[2] or (span[5] if ":" not in span[4] else None)), "end": end}
     first = re.search(rf"перв\w+\s+{_TIME}\s*(сек|мин)", text)
     if first:
         return {"start": 0, "end": _seconds(first[1]) * (60 if first[2] == "мин" else 1)}

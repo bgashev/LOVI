@@ -27,6 +27,7 @@ from ..studio import TOP, SIDE, FullPage
 from ..toolbox import Work, suits
 from ..toolwork import Cancelled, Failed
 from ..widgets import T, button, reduced_motion
+from ..engine import preload as engine_preload
 from . import retire, beforeafter, chain, chips, catalog, listen, device, engine, guides, lens, media, parts, plaque, skills, store
 from . import ears, glasscard, hear, memos, metrocard, modelpop, nocode, persona, squeeze, sure, tunercard, speechask
 from . import ready as warmup
@@ -188,6 +189,9 @@ TABLES = ("Если просят сравнить, свести данные и�
 def reading_words(share):
     """Что сказать, пока модель читает вопрос: вместо процентов — ход мысли."""
     return "Вникаю" if share < .4 else "Ловлю мысль" if share < .8 else "Собираю ответ"
+
+
+SETTLE = 1.1        # с: столько идут анимации отправки
 
 
 class Markdown(QTextBrowser):
@@ -2507,6 +2511,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         """Человек пишет: сразу показываем, каким инструментом это будет сделано."""
         said = self.input.toPlainText()
         files = self.paths + self.loose
+        if skills.URL.search(said):
+            engine_preload()                    # загрузчик читается с диска, пока дописывают просьбу, а не при «отправить»
         found = None
         if self.isVisible() and not self.gate.locked and not self.reply.running and not self.editing and self.slash.isHidden():
             known = files or ([] if skills.URL.search(said) else self.earlier_files())
@@ -3264,7 +3270,12 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                      "web": any(key == "download" for key, _ in steps)}
         self.idle.stop()
 
+        # пока реплика летит и раскрывается карточка, тяжёлую работу не начинаем: она отбирает у окна кадры
+        calm = time.monotonic() + (SETTLE if self.isVisible() and not reduced_motion() else 0.0)
+
         def job(progress, cancelled):
+            while time.monotonic() < calm and not cancelled():
+                time.sleep(.05)
             return skills.run_plan(steps, attached, earlier, context, progress, cancelled, made)
 
         self.reply.start(job)
