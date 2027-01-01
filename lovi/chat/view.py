@@ -519,7 +519,8 @@ class Talk(QWidget):
                 self.items.append(item)
                 continue
             if kind == "notice" and message["side"] == "mine":     # у него старая: тихая строка под перепиской
-                words = f"Не ушло: {self.peer_name or 'собеседник'} со старой LOVI"
+                words = (f"Отправлю сам, когда {self.peer_name or 'собеседник'} обновит LOVI" if message.get("held")
+                         else f"Не ушло: {self.peer_name or 'собеседник'} со старой LOVI")
                 room = self.wide - 190
                 item["words"] = QFontMetricsF(face(11, 600)).elidedText(words, Qt.ElideRight, room)
                 item["box"] = QRectF(14, y - 2, self.wide - 28, 22)
@@ -1049,8 +1050,16 @@ class Talk(QWidget):
             high = 4 + level * 22
             p.setBrush(QColor(T["ac"]) if i / 30 < share else mix(T["soft"], T["mu"], .65))
             p.drawRoundedRect(QRectF(box.x() + 56 + i * 5.6, box.y() + 26 - high / 2, 3, high), 1.5, 1.5)
-        text(p, QRectF(box.right() - 44, box.y() + 18, 34, 16),
-             f"{message['secs'] // 60}:{message['secs'] % 60:02d}", 11, T["mu"], 600, align=Qt.AlignRight | Qt.AlignVCenter)
+        if playing:                  # пока играет, на месте длины — скорость
+            pill = QRectF(box.right() - 44, box.y() + 15, 36, 22)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(T["ac"] if self.player.speed > 1 else T["bg"]))
+            p.drawRoundedRect(pill, 11, 11)
+            text(p, pill, f"{self.player.speed:g}×".replace(".", ","), 11, T["on" if self.player.speed > 1 else "fg"], 800)
+            self.hits.append((pill, "speed", mid, ""))
+        else:
+            text(p, QRectF(box.right() - 44, box.y() + 18, 34, 16),
+                 f"{message['secs'] // 60}:{message['secs'] % 60:02d}", 11, T["mu"], 600, align=Qt.AlignRight | Qt.AlignVCenter)
         self.hits.append((button, "play", mid, ""))
 
     def said(self, p, item, box):

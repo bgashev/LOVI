@@ -91,14 +91,15 @@ class Tile(QAbstractButton):
 class Teach(QWidget):
     """one — уже записанный жест: тогда только меняем действие."""
 
-    def __init__(self, page, engine, closed, one=None):
+    def __init__(self, page, engine, closed, one=None, app=""):
         super().__init__(page)
+        self.app = (one or {}).get("app", "") or app
         self.engine, self.closed = engine, closed
         self.one = dict(one) if one else None
         self.scenarios = engine.scenarios()
         self.setFocusPolicy(Qt.StrongFocus)
         self.points = None
-        self.record = custom.Record(engine.settings()["custom"], lambda g: custom.title(g["action"], self.scenarios))
+        self.record = custom.Record([g for g in engine.settings()["custom"] if g.get("app", "") == self.app], lambda g: custom.title(g["action"], self.scenarios))
         self.cancel = self.pill("Отмена", self.quit)
         self.pills, self.columns, names = [], [], dict(custom.ACTIONS)
         self.born, self.chosen = 0.0, False
@@ -202,7 +203,8 @@ class Teach(QWidget):
         whole = QRectF(0, 0, self.width(), 40)
         if self.one is not None:
             drop = self.lift()
-            text(p, whole.translated(0, 8 + drop // 2), "Что делать этим жестом?", 22, None, 800, True)
+            words = f"Что делать этим жестом в {self.app.capitalize()}?" if self.app else "Что делать этим жестом?"
+            text(p, whole.translated(0, 8 + drop // 2), words, 22, None, 800, True)
             pair = custom.two(self.one)
             wide = 300 if pair else 200
             stage = QRectF((self.width() - wide) / 2, 54 + drop, wide, 156)
@@ -268,12 +270,14 @@ class Teach(QWidget):
     def pick(self, action):
         kept = [dict(one) for one in self.engine.settings()["custom"]]
         one = {**self.one, "action": action, "id": self.one.get("id") or uuid.uuid4().hex[:8]}
+        if self.app:
+            one["app"] = self.app
         place = next((i for i, other in enumerate(kept) if other["id"] == one["id"]), None)
         if place is None:
             kept.append(one)
         else:
             kept[place] = one
-        self.engine.set("custom", kept[:custom.LIMIT])
+        self.engine.set("custom", custom.trim(kept))
         self.quit()
 
     def keyPressEvent(self, event):

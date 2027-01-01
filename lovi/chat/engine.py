@@ -54,6 +54,7 @@ class Peer:
         self.outbox = None
         self.version, self.can = "", FEATURES
         self.nagged = set()      # о каких нехватках уже сказали
+        self.held = []           # (чего ему не хватает, сообщение): уйдут сами, когда обновится
         self.sas = None          # {"promise"|"mine", "theirs"}: идущая сверка
         self.burn = 0            # через сколько секунд после прочтения сообщение пропадает
         self.gone = set()        # удалённое здесь: из чужой истории обратно не берём
@@ -221,6 +222,7 @@ class Engine(Groups):
             for mid in list(peer.wipe):                     # связь пропадала: досылаем удаление
                 self.post(peer, {"type": "delete", "id": mid})
             self.flush(peer)
+            self.release(peer)
             for message in [m for m in peer.log if m.get("stalled")]:   # вернулся: докачиваем сами
                 self.fetch(peer.id, message["id"])
 
@@ -372,17 +374,14 @@ class Engine(Groups):
         if peer is None or not peer.online:
             return None
         if message["kind"] not in peer.can:
-            self.too_old(peer, message["kind"], LABELS.get(message["kind"], "это"))
-            return None
+            return self.hold(peer, message, message["kind"])
         if message.get("marks") and "marks" not in peer.can:     # без плашек это просто то же фото
-            self.too_old(peer, "marks", LABELS["marks"])
-            return None
+            return self.hold(peer, message, "marks")
         if message["kind"] == "text" and "format" not in peer.can:
             message["text"] = fmt.bare(message["text"])          # старой версии — без оформления, но с ||спойлером||
-        veiled = pid in self.veiled
+        veiled = message.pop("veil", False) or pid in self.veiled
         if (veiled or spoil.secret(message.get("text", ""))) and "spoiler" not in peer.can:
-            self.too_old(peer, "spoiler", LABELS["spoiler"])     # старая версия показала бы скрытое: не шлём вовсе
-            return None
+            return self.hold(peer, message, "spoiler")           # старая версия показала бы скрытое: пока не шлём
         if veiled:
             if message["kind"] == "text":
                 plain, spans = fmt.parse(message["text"])
@@ -413,6 +412,34 @@ class Engine(Groups):
         self.post(peer, {"type": "msg", "item": self.wire(peer, message)}, message)
         self.emit("changed", pid, message)
         return message
+
+    # --- ждут, пока он обновится ---
+    def hold(self, peer, message, need):
+        """Ему такое не открыть: говорим об этом и держим сообщение у себя до обновления."""
+        if pid_veiled := peer.id in self.veiled:
+            message["veil"] = pid_veiled
+        quoted = self.replying.pop(peer.id, None)
+        if quoted:
+            message["reply"] = quoted
+        extra = self.extra.get(peer.id) or {}
+        message.update({key: extra[key] for key in ("quiet", "burn") if extra.get(key)})
+        if extra:
+            extra["used"] = True
+        with self.lock:
+            peer.held = [*peer.held, (need, message)][-20:]
+        self.too_old(peer, need, LABELS.get(need, "это"), held=True)
+        return None
+
+    def release(self, peer):
+        """Обновился: досылаем то, что ждало."""
+        with self.lock:
+            ready = [m for need, m in peer.held if need in peer.can]
+            peer.held = [(need, m) for need, m in peer.held if need not in peer.can]
+        for message in ready:
+            if message.get("path") and not os.path.isfile(message["path"]):
+                continue
+            message["ts"] = time.time()
+            self.send(peer.id, message)
 
     # --- исчезающие ---
     def set_burn(self, pid, seconds):
@@ -523,11 +550,12 @@ class Engine(Groups):
         self.add(peer, message)
         return message
 
-    def too_old(self, peer, feature, label):
+    def too_old(self, peer, feature, label, held=False):
         """Он этого не умеет: говорим себе и шлём ему приглашение обновиться (его понимает любая версия чата)."""
         with self.lock:
             message = self.notice(peer, "mine", label)
         if message:
+            message["held"] = held
             self.post(peer, {"type": "need", "feature": feature, "label": label})
             self.emit("changed", peer.id, message)
 

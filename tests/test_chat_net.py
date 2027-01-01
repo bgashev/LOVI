@@ -223,3 +223,23 @@ def test_connect_by_address(tmp_path):
     assert a.peers[b.id].online and a.manual["192.168.1.7"] is None
     a.stop()
     b.stop()
+
+
+def test_held_message_leaves_after_update(pair):
+    a, b, seen_a, seen_b, _ = pair
+    a.peers[b.id].can = ("text",)
+    assert a.send_voice(b.id, b"RIFF....", 2) is None
+    assert a.peers[b.id].log[-1]["held"] and a.peers[b.id].held
+    a.peers[b.id].can = net.FEATURES                    # обновился
+    a.release(a.peers[b.id])
+    assert not a.peers[b.id].held
+    assert wait(lambda: a.id in b.peers and any(m["kind"] == "voice" for m in b.peers[a.id].log))
+
+
+def test_faster_voice_is_shorter():
+    from lovi.chat import sound
+
+    frames = b"".join((int(6000 * ((i % 80) / 80 - .5))).to_bytes(2, "little", signed=True) for i in range(32000))
+    for speed in (1.5, 2.0):
+        assert abs(len(sound.faster(frames, speed, 16000)) / len(frames) - 1 / speed) < .06
+    assert sound.faster(frames, 1.0, 16000) is frames

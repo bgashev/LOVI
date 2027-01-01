@@ -1194,3 +1194,18 @@ class Drop(unittest.TestCase):
                 ring.grab()
             ring.close()
             app.processEvents()
+
+
+def test_program_sets_override_common():
+    from lovi.visor import custom
+
+    def gesture(ident, shift, app=""):
+        return {"id": ident, "action": "play", "shape": [shift * (i % 7) / 7 for i in range(63)], "up": [0, 1],
+                "dots": [0] * 42, **({"app": app} if app else {})}
+    common, mine, other = gesture("a", .1), gesture("b", .1, "chrome"), gesture("c", 3.0)
+    kept = [common, mine, other]
+    assert [g["id"] for g in custom.active(kept, "")] == ["a", "c"]
+    assert [g["id"] for g in custom.active(kept, "chrome")] == ["b", "c"]
+    assert custom.apps(kept) == ["chrome"]
+    many = [gesture(str(i), i, "chrome") for i in range(9)] + [common]
+    assert len(custom.trim(many)) == custom.LIMIT + 1

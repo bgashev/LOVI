@@ -1177,6 +1177,8 @@ class ChatPage(FullPage):
             if not os.path.exists(message["path"]):
                 return self.say("Файл переместили или удалили")
             self.bench.photo(peer.id, mid, message["path"], what[3:])
+        elif what == "speed":
+            self.player.hurry()
         elif what == "play":
             problem = self.player.toggle(mid, message["data"])
             if problem:

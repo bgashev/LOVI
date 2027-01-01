@@ -11,11 +11,44 @@ MATCH_TWO, ALIKE_TWO = .30, .36  # то же для жеста двумя рук
 TIPS = [4, 8, 12, 16, 20]
 STEADY = .16                    # насколько поза может дрожать, пока её запоминают
 LEARN, FRAMES = 1.6, 8          # сколько секунд и кадров держать позу
-LIMIT = 6                       # своих жестов не больше
+LIMIT = 6                       # своих жестов не больше: в общем наборе и в каждом наборе программы
+SETS = 5                        # наборов для отдельных программ
 ACTIONS = (("dictate", "Диктовка"), ("play", "Пауза и пуск"), ("next", "Следующий трек"), ("prev", "Предыдущий трек"), ("mute", "Без звука"),
            ("desktop", "Рабочий стол"), ("app_next", "Другое окно"), ("overview", "Все окна"), ("enter", "Enter"),
            ("space", "Пробел"), ("esc", "Esc"), ("lock", "Заблокировать"), ("shot", "Снимок экрана"),
            ("snip", "Снимок области"))
+
+
+def trim(kept):
+    """Не больше LIMIT жестов в наборе и SETS наборов программ."""
+    out, sets = [], {}
+    for one in kept:
+        app = one.get("app", "")
+        if app and app not in sets and sum(bool(name) for name in sets) >= SETS:
+            continue
+        if sets.get(app, 0) < LIMIT:
+            sets[app] = sets.get(app, 0) + 1
+            out.append(one)
+    return out
+
+
+def apps(kept):
+    """Программы со своими наборами, в порядке появления."""
+    return list(dict.fromkeys(one["app"] for one in kept if one.get("app")))
+
+
+def active(kept, app=""):
+    """Жесты, что работают сейчас: набор программы впереди и общие, чьи позы он не занял."""
+    mine = [one for one in kept if app and one.get("app") == app]
+
+    def same(one, other):
+        if two(one) != two(other):
+            return False
+        far = apart(stored(one), stored(other))
+        if two(one):
+            far = (far + apart(stored(one["other"]), stored(other["other"]))) / 2
+        return far < (ALIKE_TWO if two(one) else ALIKE)
+    return mine + [one for one in kept if not one.get("app") and not any(same(one, other) for other in mine)]
 
 
 def title(action, scenarios=()):
@@ -62,7 +95,8 @@ def good(one):
 
     def hand(part):
         return isinstance(part, dict) and numbers(part.get("shape"), 63) and numbers(part.get("up"), 2) and numbers(part.get("dots"), 42)
-    if not (isinstance(one, dict) and isinstance(one.get("id"), str) and isinstance(one.get("action"), str) and hand(one)):
+    if not (isinstance(one, dict) and isinstance(one.get("id"), str) and isinstance(one.get("action"), str) and hand(one)
+            and isinstance(one.get("app", ""), str)):
         return False
     return "other" not in one or hand(one["other"]) and numbers(one.get("gap"), 2)
 

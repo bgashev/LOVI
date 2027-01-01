@@ -45,7 +45,8 @@ def settings_of(host):
         elif isinstance(value, float):
             out[key] = float(got) if isinstance(got, (int, float)) and 0 <= got <= 1 else value
         elif key == "custom":
-            out[key] = [dict(one) for one in got if custom.good(one)][:custom.LIMIT] if isinstance(got, list) else []
+            out[key] = [dict(one) for one in got if custom.good(one)] if isinstance(got, list) else []
+            out[key] = custom.trim(out[key])
         elif key == "owner":
             good = isinstance(got, list) and len(got) == owner.SIZE and all(isinstance(v, (int, float)) for v in got)
             out[key] = list(got) if good else []
@@ -665,6 +666,9 @@ class Engine(QObject):
 
     def follow_window(self, front=None):
         """Видео впереди — «Пульт», ушли с него — как было. Выбранное руками держится, пока окно не сменят."""
+        if self.on and self.brain:                          # какой набор своих жестов сейчас в силе
+            kept = self.brain.settings.get("custom") or []
+            self.brain.settings["app"] = (front or window.front())[1] if custom.apps(kept) else ""
         if not (self.on and self.brain and self.brain.settings.get("auto")) or self.school is not None:
             self.video = None
             return
@@ -693,6 +697,18 @@ class Engine(QObject):
     def _capture(self, what):
         """Свой жест «снимок»: чёлка прячется (см. overlay), и чуть погодя жмём системные клавиши."""
         QTimer.singleShot(160, self, lambda: self.mover is not None and self.mover.apply([("action", what)], time.monotonic()))
+
+    def programs(self):
+        """Запущенные программы с окнами: для них можно завести свой набор жестов."""
+        if not window.AVAILABLE:
+            return []
+        try:
+            from ..hotkey import system
+            found = [name for _, _, name in system.windows()]
+        except Exception as error:
+            journal.note(error)
+            return []
+        return [name for name in dict.fromkeys(found) if name and name not in ("lovi", "python", "pythonw", "explorer")]
 
     def scenarios(self):
         """[(id, название)] сценариев HotKey: ими можно занять свой жест."""

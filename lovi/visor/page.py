@@ -4,7 +4,7 @@ import time
 
 from PySide6.QtCore import QEasingCurve, QPointF, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QFontMetricsF, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
-from PySide6.QtWidgets import QAbstractButton, QAbstractSlider, QWidget
+from PySide6.QtWidgets import QAbstractButton, QAbstractSlider, QFileDialog, QWidget
 
 from ..cutoutparts import Switch
 from ..prefs.kit import tile
@@ -15,7 +15,7 @@ from ..toolparts import painter
 from ..voiceparts import cool
 from ..voiceparts import Marked
 from ..widgets import T, animate, button, raised, reduced_motion
-from . import art, custom, engine as eng, sound
+from . import art, custom, engine as eng, sound, window
 from .faceid import FaceID
 from .lesson import Lesson
 from .teach import Teach
@@ -553,37 +553,150 @@ class Cards(QWidget):
         self.t, self.over, self.born = 0.0, -1, 0.0
         self.page = parent
         self.items = art.GESTURES
+        self.point = None
+        self.app = ""           # чей набор открыт: "" — общий, иначе имя программы
+        self.fresh = ""         # программу выбрали, а жестов в её наборе ещё нет
         self.setMouseTracking(True)
         self.setAccessibleName("Все жесты")
 
     def entries(self):
         """Родные жесты, свои и плитка «добавить»."""
-        kept = self.page.engine.settings()["custom"]
-        out = [*self.items, *(("own", one) for one in kept)]
+        kept = [one for one in self.page.engine.settings()["custom"] if one.get("app", "") == self.app]
+        out = [*(() if self.app else self.items), *(("own", one) for one in kept)]
         if len(kept) < custom.LIMIT:
             out.append(("plus",))
         return out
+
+    # --- наборы по программам (только Windows: там видно, что впереди) ---
+    def head(self):
+        return 44 if window.AVAILABLE else 0
+
+    def sets(self):
+        kept = self.page.engine.settings()["custom"]
+        names = custom.apps(kept)
+        if self.fresh and self.fresh not in names:
+            names.append(self.fresh)
+        if self.app and self.app not in names:
+            self.app = ""
+        return names
+
+    def chips(self):
+        """[(ключ, подпись, рамка)]: «Везде», программы, «+ Программа». Не помещаются — подписи ужимаются."""
+        if not window.AVAILABLE:
+            return []
+        names = self.sets()
+        rows = [("", "Везде"), *((name, name.capitalize()) for name in names)]
+        if len(names) < custom.SETS:
+            rows.append(("+", "Программа"))
+        measure = QFontMetricsF(face(12, 700))
+
+        def span(key, label):
+            return measure.horizontalAdvance(label) + 46 + (22 if key == self.app and key else 0)
+        cut = 20
+        while sum(span(k, w) for k, w in rows) + 8 * (len(rows) - 1) > self.width() and cut > 4:
+            cut -= 1
+            rows = [(k, w if k in ("", "+") or len(k) <= cut else k.capitalize()[:cut] + "…") for k, w in rows]
+        out, x = [], 0.0
+        for key, label in rows:
+            wide = span(key, label)
+            out.append((key, label, QRectF(x, 0, wide, 30)))
+            x += wide + 8
+        return out
+
+    def add_program(self, at):
+        have = self.sets()
+        rows = [(name.capitalize(), lambda name=name: self.open_set(name))
+                for name in self.page.engine.programs() if name not in have][:14]
+        rows.append(("Выбрать файл программы…", self.browse))
+        menu(self, rows).popup(at)
+
+    def browse(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Программа", "", "Программы (*.exe *.lnk)")
+        if path:
+            from ..hotkey import system
+            self.open_set(system.program(path))
+
+    def open_set(self, name):
+        self.app = self.fresh = name
+        self.born = time.monotonic()
+        self.update()
+
+    def drop_set(self):
+        engine, gone = self.page.engine, self.app
+        engine.set("custom", [one for one in engine.settings()["custom"] if one.get("app", "") != gone])
+        self.app = self.fresh = ""
+        self.born = time.monotonic()
+        self.update()
+
+    def chip_at(self, spot):
+        return next(((key, box) for key, _, box in self.chips() if box.contains(spot)), None)
+
+    def paint_chips(self, p):
+        for key, label, box in self.chips():
+            on, over = key == self.app, self.point is not None and box.contains(self.point)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(T["ac"] if on else T["soft"] if over else T["card"]))
+            p.drawRoundedRect(box, 15, 15)
+            ink = QColor(T["on"] if on else T["fg"])
+            p.setPen(QPen(ink, 1.6, Qt.SolidLine, Qt.RoundCap))
+            p.setBrush(Qt.NoBrush)
+            c = QPointF(box.left() + 18, box.center().y())
+            if key == "+":
+                p.drawLine(c - QPointF(5, 0), c + QPointF(5, 0))
+                p.drawLine(c - QPointF(0, 5), c + QPointF(0, 5))
+            elif key == "":                                     # глобус: везде
+                p.drawEllipse(c, 6.5, 6.5)
+                p.drawEllipse(c, 3, 6.5)
+                p.drawLine(c - QPointF(6.5, 0), c + QPointF(6.5, 0))
+            else:                                               # окно программы
+                p.drawRoundedRect(QRectF(c.x() - 6.5, c.y() - 5.5, 13, 11), 2.5, 2.5)
+                p.drawLine(QPointF(c.x() - 6.5, c.y() - 2), QPointF(c.x() + 6.5, c.y() - 2))
+            text(p, QRectF(box.left() + 30, box.top(), box.width() - 30, box.height()), label, 12,
+                 T["on"] if on else T["fg"], 700, align=Qt.AlignLeft | Qt.AlignVCenter)
+            if on and key:                                      # убрать набор
+                x = QPointF(box.right() - 16, box.center().y())
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(255, 255, 255, 60))
+                p.drawEllipse(x, 9, 9)
+                p.setPen(QPen(ink, 1.6, Qt.SolidLine, Qt.RoundCap))
+                p.drawLine(x - QPointF(3, 3), x + QPointF(3, 3))
+                p.drawLine(x - QPointF(3, -3), x + QPointF(3, -3))
 
     def box(self, i):
         columns = self.COLUMNS
         rows = max(2, math.ceil(len(self.entries()) / columns))
         wide = (self.width() - (columns - 1) * 12) / columns
-        high = min(196, (self.height() - 40 - (rows - 1) * 12) / rows)
-        return QRectF((i % columns) * (wide + 12), (i // columns) * (high + 12), wide, high)
+        high = min(196, (self.height() - self.head() - 40 - (rows - 1) * 12) / rows)
+        return QRectF((i % columns) * (wide + 12), self.head() + (i // columns) * (high + 12), wide, high)
 
     def mouseMoveEvent(self, event):
         entries = self.entries()
+        self.point = event.position()
         self.over = next((i for i in range(len(entries)) if self.box(i).contains(event.position())), -1)
-        hand = 0 <= self.over < len(entries) and entries[self.over][0] in art.OWN
+        hand = 0 <= self.over < len(entries) and entries[self.over][0] in art.OWN or self.chip_at(self.point) is not None
         self.setCursor(Qt.PointingHandCursor if hand else Qt.ArrowCursor)
 
     def mousePressEvent(self, event):
+        chip = self.chip_at(event.position())
+        if chip is not None:
+            key, box = chip
+            if key == "+":
+                self.add_program(event.globalPosition().toPoint())
+            elif key and key == self.app and event.position().x() > box.right() - 28:
+                count = sum(one.get("app", "") == key for one in self.page.engine.settings()["custom"])
+                if not count:
+                    return self.drop_set()
+                menu(self, [(f"Убрать набор и его жесты ({count})", self.drop_set)]).popup(event.globalPosition().toPoint())
+            else:
+                self.app, self.born = key, time.monotonic()
+                self.update()
+            return
         entries = self.entries()
         i = next((i for i in range(len(entries)) if self.box(i).contains(event.position())), -1)
         if i < 0 or event.button() not in (Qt.LeftButton, Qt.RightButton):
             return
         if entries[i][0] == "plus":
-            self.page.teach_gesture()
+            self.page.teach_gesture(app=self.app)
         elif entries[i][0] == "own":
             one = entries[i][1]
             box = menu(self, [("Сменить действие", lambda: self.page.teach_gesture(one)),
@@ -596,11 +709,12 @@ class Cards(QWidget):
         self.update()
 
     def leaveEvent(self, _):
-        self.over = -1
+        self.over, self.point = -1, None
 
     def paintEvent(self, _):
         p = painter(self)
         since = time.monotonic() - self.born
+        self.paint_chips(p)
         entries = self.entries()
         names = self.page.engine.scenarios() if any(e[0] == "own" for e in entries) else []
         for i, entry in enumerate(entries):
@@ -615,7 +729,7 @@ class Cards(QWidget):
             side = min(88, box.height() - 94)
             icon = QRectF(box.center().x() - side / 2, box.top() + 18, side, side)
             if key == "plus":
-                title, note = "Свой жест", "покажи и назначь действие"
+                title, note = "Свой жест", "покажи и назначь"
                 p.setPen(Qt.NoPen)
                 p.setBrush(QColor(T["soft"]))
                 p.drawEllipse(icon.center(), side * .34, side * .34)
@@ -626,7 +740,7 @@ class Cards(QWidget):
             elif key == "own":
                 title = custom.title(entry[1]["action"], names)
                 both = custom.two(entry[1])
-                note = "двумя руками, полсекунды" if both else "свой жест: держать полсекунды"
+                note = "двумя руками" if both else "держать полсекунды"
                 if both:
                     art.dots(p, QRectF(box.left() + 14, icon.top(), box.width() - 28, icon.height()), art.both(entry[1]))
                 else:
@@ -637,14 +751,18 @@ class Cards(QWidget):
             if key in ("wake", "sleep", "shush", "dictate"):
                 art.ring(p, QPointF(box.right() - 24, box.top() + 24), 9, max(0.0, min(((self.t % 2.6) - .5) / 1.2, 1)), 3,
                          T["soft"])
-            text(p, QRectF(box.left() + 12, box.bottom() - 60, box.width() - 24, 20), title, 14, None, 800, align=LEFT)
+            size = 14                                      # узкое окно: название целиком, а не под край
+            while size > 10 and QFontMetricsF(face(size, 800)).horizontalAdvance(title) > box.width() - 20:
+                size -= 1
+            text(p, QRectF(box.left() + 12, box.bottom() - 60, box.width() - 18, 20), title, size, None, 800, align=LEFT)
             p.setFont(face(11, 500))                       # пояснение в две строки: карточек в ряду шесть
             p.setPen(QColor(T["mu"]))
             p.drawText(QRectF(box.left() + 12, box.bottom() - 40, box.width() - 24, 32),
                        Qt.AlignLeft | Qt.AlignTop | Qt.TextWordWrap, note)
         p.setOpacity(1)
         bottom = self.box(len(entries) - 1).bottom()
-        words = ("Пульт жмёт клавиши плеера: окно YouTube должно быть активным. Лайк и дизлайк только на Windows"
+        words = (f"Эти жесты работают, только когда впереди {self.app.capitalize()}, и важнее общих" if self.app else
+                 "Пульт жмёт клавиши плеера: окно YouTube должно быть активным. Лайк и дизлайк только на Windows"
                  if self.items is art.MEDIA else
                  "Щёлкни по своей карточке, чтобы сменить действие или удалить жест")
         text(p, QRectF(0, bottom + 14, self.width(), 20), words, 12, T["mu"], 500, elide=True)
@@ -959,12 +1077,12 @@ class VisorPage(FullPage):
 
     # --- работа ---
     # --- обучение ---
-    def teach_gesture(self, one=None):
+    def teach_gesture(self, one=None, app=""):
         """Записать свой жест или сменить ему действие."""
         if self.teaching is not None or self.lesson is not None:
             return
         self.free_camera()
-        self.teaching = Teach(self, self.engine, self.gesture_taught, one)
+        self.teaching = Teach(self, self.engine, self.gesture_taught, one, app)
         self.teaching.setGeometry(self.lesson_box())
         self.teaching.show()
         self.teaching.raise_()

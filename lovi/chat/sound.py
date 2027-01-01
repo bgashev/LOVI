@@ -111,17 +111,55 @@ class Recorder(QObject):
         return pack(samples, self.rate), seconds
 
 
+SPEEDS = (1.0, 1.5, 2.0)
+
+
+def faster(frames, speed, rate):
+    """Тот же голос быстрее: куски по 40 мс берутся с шагом пошире и склеиваются внахлёст, тон не меняется."""
+    from ..lazynp import np
+    sound = np.frombuffer(frames, np.int16).astype(np.float32)
+    size = max(64, rate // 25) & ~1
+    half, look = size // 2, size // 4
+    if speed <= 1 or len(sound) < size * 2:
+        return frames
+    fade = np.hanning(size + 1)[:size].astype(np.float32)       # половины соседних кусков дают ровно единицу
+    step = half * speed
+    count = int((len(sound) - size - look) / step)
+    out = np.zeros(count * half + size, np.float32)
+    at = 0
+    for number in range(count):
+        want = int(number * step)
+        if number:              # куска ищем поблизости тот, что продолжает прошлый без щелчка
+            tail = sound[at + half:at + half + look]
+            low = max(0, want - look)
+            near = sound[low:want + look + len(tail)]
+            want = low + int(np.argmax(np.correlate(near, tail, "valid")[:2 * look]))
+        at = want
+        out[number * half:number * half + size] += sound[at:at + size] * fade
+    return np.clip(out, -32768, 32767).astype(np.int16).tobytes()
+
+
 class Player(QObject):
     moved = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.sink, self.playing, self.share = None, None, 0.0
+        self.speed, self.data = 1.0, b""
         self.clock = QTimer(self)
         self.clock.setInterval(60)
         self.clock.timeout.connect(self.tick)
 
-    def toggle(self, key, data):
+    def hurry(self):
+        """Следующая скорость: 1× → 1,5× → 2×. Играющее продолжается с того же места."""
+        self.speed = SPEEDS[(SPEEDS.index(self.speed) + 1) % len(SPEEDS)]
+        if self.playing is not None:
+            key, data, share = self.playing, self.data, self.share
+            self.stop()
+            self.toggle(key, data, share)
+        self.moved.emit()
+
+    def toggle(self, key, data, start=0.0):
         again = self.playing == key
         self.stop()
         if again:
@@ -135,6 +173,8 @@ class Player(QObject):
         device = QMediaDevices.defaultAudioOutput()
         if device.isNull():
             return "Нет устройства вывода звука"
+        self.data, speed = data, self.speed if key != "take" else 1.0      # свой черновик слушают как есть
+        frames = faster(frames, speed, rate)
         form = QAudioFormat()
         form.setSampleRate(rate)
         form.setChannelCount(1)
@@ -143,9 +183,10 @@ class Player(QObject):
         self.buffer.setData(QByteArray(frames))
         self.buffer.open(QIODevice.ReadOnly)
         self.total = max(1, len(frames))
+        self.buffer.seek(int(len(frames) * start) & ~1)
         self.sink = QAudioSink(device, form, self)
         self.sink.start(self.buffer)
-        self.playing, self.share = key, 0.0
+        self.playing, self.share = key, start
         self.clock.start()
         self.moved.emit()
         return ""

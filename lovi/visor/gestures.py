@@ -334,7 +334,7 @@ class Brain:
         shape, near = pose(world), pinches(world)
         if not self.awake:
             return (shape, 3) if shape == "open" else ("", 0)
-        kept = self.settings.get("custom") or []
+        kept = self.mine_now()
         found = custom.closest(world, kept) if kept and min(near) > self.on_ else None
         if found is not None:
             return found["id"], 3
@@ -342,6 +342,14 @@ class Brain:
             return "pinch", 1                     # с телефоном пальцы часто сложены так же: щипок не в счёт
         levels = {"open": 2, "call": 2} if media else {"point": 2, "snipe": 2, "two": 2, "open": 1, "call": 2}     # кулак тоже похож на телефон
         return (shape, levels[shape]) if shape in levels else ("", 0)
+
+    def mine_now(self):
+        """Свои жесты для программы, что сейчас впереди."""
+        kept = self.settings.get("custom") or []
+        if not kept:
+            return []
+        from . import custom
+        return custom.active(kept, self.settings.get("app", ""))
 
     def busy(self, now):
         """Жест уже идёт: руку менять нельзя."""
@@ -388,7 +396,7 @@ class Brain:
         """Рука у лица, но это нарочный жест: ясная поза кистью вверх, пальцы не на лице, и рука на миг замерла.
         Раз поверили — верим, пока пальцы держат жест (можно вести, щипать, листать)."""
         from . import custom
-        kept = self.settings.get("custom") or []
+        kept = self.mine_now()
         mine = bool(kept) and min(near) > self.on_ and custom.closest(world, kept) is not None
         level = liked or upright(points, aspect)
         if self.sure:
@@ -410,7 +418,7 @@ class Brain:
     def _custom(self, world, near, now):
         """Свой жест: держать полсекунды; пока рука не сменит позу, второй раз не срабатывает."""
         from . import custom
-        kept = self.settings.get("custom") or []
+        kept = self.mine_now()
         found = None
         if kept and not self.held and not self.right and min(near) > self.on_:
             found = custom.closest(world, kept)
@@ -430,7 +438,7 @@ class Brain:
     def _two(self, points, world, other, now, aspect):
         """Свой жест двумя руками. None — это не он, идём дальше."""
         from . import custom
-        kept = [one for one in self.settings.get("custom") or [] if custom.two(one)]
+        kept = [one for one in self.mine_now() if custom.two(one)]
         if not kept or self.held or self.right:
             return None
         mine = self.made in {one["id"] for one in kept}
