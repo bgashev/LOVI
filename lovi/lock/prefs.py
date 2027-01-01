@@ -11,11 +11,11 @@ from ..studio import face as letters
 from ..studio import text
 from ..toolparts import painter
 from ..widgets import T, animate, label, reduced_motion, window_shape
-from . import core
+from . import core, intruders
 from .pad import PinPad
 
-HONEST = ("Face ID ждёт живого моргания и проверяет, не экран и не фото ли перед камерой. Это не гарантия: "
-          "если это важно, открывай PIN-кодом и выключи вход по лицу.")
+HONEST = ("Face ID проверяет моргание, действия и не экран ли перед камерой. Это не гарантия: обычную камеру "
+          "умелая подделка обмануть может. Если это важно, открывай PIN-кодом.")
 
 
 class Section(QObject):
@@ -25,7 +25,7 @@ class Section(QObject):
     def __init__(self, window, page):
         super().__init__(window)
         self.window_ = window
-        self.ritual = self.faceid = self.eye = None
+        self.ritual = self.faceid = self.eye = self.log = None
         tone = prefs.kit.TONES["lock"]
 
         self.pin_card = prefs.Card("lock", "PIN-код", "Выключен", tone)
@@ -49,12 +49,33 @@ class Section(QObject):
         self.face_card = prefs.Card("face", "Lovi Face ID", "Открывать по лицу", tone)
         self.enroll_btn = Soft("face", "Запомнить меня", self.enroll)
         self.forget_btn = Soft("trash", "Забыть", self.forget)
-        self.face_row = prefs.Row("face", "Твоё лицо", "Хранятся только числа, без снимков",
-                                  self.enroll_btn, self.forget_btn, top=False)
+        self.face_row = prefs.Row("face", "Твоё лицо", "Хранятся только числа, без снимков", top=False)
         self.face_card.add(self.face_row)
+        buttons = QHBoxLayout()                  # две короткие кнопки в один ряд, под подписью
+        buttons.setContentsMargins(55, 0, 0, 8)
+        buttons.setSpacing(8)
+        for button in (self.enroll_btn, self.forget_btn):
+            buttons.addWidget(button)
+        buttons.addStretch()
+        holder = QWidget()
+        holder.setLayout(buttons)
+        self.face_card.add(holder)
         honest = QLabel(HONEST)
         honest.setObjectName("muted")
         honest.setWordWrap(True)
+        self.strict_switch = prefs.SwitchRow("shield", "Строгая проверка", "Моргнуть и два действия наугад",
+                                             core.option("strict"))
+        self.learn_switch = prefs.SwitchRow("brain", "Учиться на мне", "После PIN запоминает новый вид",
+                                            core.option("learn"))
+        self.snap_switch = prefs.SwitchRow("cam", "Снимать чужих", "Фото, когда лицо не пустило",
+                                           core.option("snapshots"))
+        for switch, name in ((self.strict_switch, "strict"), (self.learn_switch, "learn"), (self.snap_switch, "snapshots")):
+            switch.toggled.connect(lambda on, name=name: core.set_option(name, on))
+            self.face_card.add(switch)
+        self.snap_switch.toggled.connect(lambda _on: self.refresh())
+        self.log_btn = Soft("eye", "Показать", self.show_log)
+        self.log_row = prefs.Row("clock", "Кто пытался войти", "Снимки только на этом компьютере", self.log_btn)
+        self.face_card.add(self.log_row)
         self.face_card.gap(4)
         self.face_card.add(honest)
         self.face_card.gap(10)
@@ -77,7 +98,7 @@ class Section(QObject):
         self.signin = None
         if sys.platform == "win32":
             from ..signin import prefs as signin_prefs
-            self.signin = signin_prefs.Section(host, page, tone, self)
+            self.signin = signin_prefs.Section(window, page, tone, self)
         self.refresh()
 
     # --- что показать ---
@@ -97,6 +118,14 @@ class Section(QObject):
         self.enroll_btn.setEnabled(on)
         self.enroll_btn.say("Записать заново" if known else "Запомнить меня")
         self.forget_btn.setVisible(known)
+        for switch, name in ((self.strict_switch, "strict"), (self.learn_switch, "learn"), (self.snap_switch, "snapshots")):
+            switch.setVisible(known)
+            switch.blockSignals(True)
+            switch.setChecked(core.option(name))
+            switch.t = float(core.option(name))
+            switch.blockSignals(False)
+            switch.update()
+        self.log_row.setVisible(on and (core.option("snapshots") or intruders.count() > 0))
         if on:
             self.tray_switch.blockSignals(True)
             self.tray_switch.setChecked(core.option("tray"))
@@ -119,6 +148,29 @@ class Section(QObject):
         self.message.setVisible(bool(words))
 
     # --- действия ---
+    def show_log(self):
+        # снимки показываем только после PIN: за открытой программой может сидеть кто угодно
+        self.ask(Ritual(self.window_.sheet, "verify", self._log, "Чтобы посмотреть снимки"))
+
+    def _log(self):
+        from .intrudersview import Log
+        sheet = self.window_.sheet
+        self.log = Log(sheet, self._log_closed)
+        self.log.setGeometry(sheet.rect())
+        sheet.installEventFilter(self)
+        self.log.show()
+        self.log.raise_()
+        self.log.setFocus()
+
+    def _log_closed(self):
+        widget, self.log = self.log, None
+        if widget is not None:
+            widget.hide()
+            widget.deleteLater()
+        self.window_.sheet.removeEventFilter(self)
+        self.window_.sheet.setFocus()
+        self.refresh()
+
     def ask(self, ritual):
         if self.ritual is not None:
             return
@@ -196,14 +248,16 @@ class Section(QObject):
         """Настройки закрылись или программа заперлась: камеру и окошки убираем."""
         if self.signin is not None:
             self.signin.cancel()
+        if self.log is not None:
+            self.log.quit()
         if self.faceid is not None:
             self.faceid.quit()
         if self.ritual is not None:
             self.ritual.close_()
 
     def eventFilter(self, watched, event):
-        if event.type() == QEvent.Resize and self.faceid is not None:
-            self.faceid.setGeometry(watched.rect())
+        if event.type() == QEvent.Resize and (self.faceid or self.log):
+            (self.faceid or self.log).setGeometry(watched.rect())
         elif event.type() == QEvent.Hide and watched is self.window_.sheet:
             self.cancel()
         return False

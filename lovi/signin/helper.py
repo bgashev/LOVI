@@ -15,7 +15,9 @@ SIDE = 192
 BACK, ACCENT, GOOD, BAD = QColor(22, 20, 18), QColor("#9194ff"), QColor("#5fd38d"), QColor("#ff8a70")
 REASONS = {"nobody": "Не вижу лица", "lost": "Лицо пропало", "stranger": "Не узнаю тебя",
            "dark": "Слишком темно", "screen": "Похоже на снимок или экран", "flat": "Похоже на снимок",
-           "jump": "Лицо сменилось", "slow": "Не дождался моргания"}
+           "jump": "Лицо сменилось", "slow": "Не дождался моргания", "wrong": "Не то движение"}
+ASK = {"blink": "Моргни разок", "left": "Поверни голову влево", "right": "Поверни голову вправо",
+       "mouth": "Открой рот", "straight": "Смотри прямо"}
 HINTS = {"lost": "Не вижу лица", "far": "Придвинься ближе", "straight": "Смотри прямо в камеру",
          "open": "Теперь открой глаза"}
 
@@ -121,11 +123,11 @@ class Watch:
             self.leave()
         elif check["stage"] == "failed":
             self.refuse(REASONS.get(check["reason"], "Не узнаю") + ". Пароль или PIN",
-                        count=check["reason"] in ("stranger", "screen", "flat", "jump"))
+                        count=check["reason"] in ("stranger", "screen", "flat", "jump", "wrong"))
         elif check["hint"] in HINTS:
             self.say(HINTS[check["hint"]])
         else:
-            self.say("Моргни или чуть поверни голову" if check["stage"] == "act" else "LOVI смотрит…")
+            self.say(ASK.get(check.get("action"), "Моргни разок") if check["stage"] == "act" else "LOVI смотрит…")
 
     def refuse(self, words, count=True):
         if self.over:

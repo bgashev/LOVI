@@ -18,7 +18,9 @@ FREE = 4                       # столько ошибок подряд без
 FIRST, MOST = 30, 900          # пауза после пятой ошибки и самая длинная
 FACE_TRIES = 3                 # неудач по лицу подряд, потом только PIN
 ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"      # без похожих 0/O и 1/I
-DEFAULTS = {"tray": True, "idle": 5, "system": True}
+DEFAULTS = {"tray": True, "idle": 5, "system": True, "strict": True, "learn": True, "snapshots": False}
+LEARN = .33                    # неузнанный вид должен быть хотя бы настолько похож на записанное лицо
+LEARNED = 3
 IDLE = (0, 1, 5, 15)           # минуты без мыши и клавиш; 0 — не запираться
 
 
@@ -169,7 +171,7 @@ def set_option(name: str, value):
 def face():
     """(образец прямо, [образцы с поворотом]) или ([], [])."""
     kept = load().get("face") or {}
-    return list(kept.get("owner") or []), [list(v) for v in kept.get("views") or []]
+    return list(kept.get("owner") or []), [list(v) for v in (kept.get("views") or []) + (kept.get("learned") or [])]
 
 
 def set_face(owner, views):
@@ -179,6 +181,22 @@ def set_face(owner, views):
                           "views": [[round(float(v), 5) for v in one] for one in views[:4]]}
         record["face_fails"] = 0
         _save(record)
+
+
+def learn(vectors) -> bool:
+    """После верного PIN-кода: запомнить, как хозяин выглядел, когда его не узнали."""
+    from ..visor import owner
+    record = load()
+    kept = record.get("face") if record else None
+    if not kept or not option("learn") or len(vectors) < 2:
+        return False
+    seen = owner.average(vectors)
+    if owner.like(seen, kept["owner"]) < LEARN:      # чужой, а PIN потом ввёл хозяин
+        return False
+    kept["learned"] = [*(kept.get("learned") or []), seen][-LEARNED:]
+    record["face_fails"] = 0
+    _save(record)
+    return True
 
 
 def forget_face():

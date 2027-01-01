@@ -1,11 +1,12 @@
 """Живой ли человек перед камерой и тот ли это. Без Qt и камеры: на вход лица, сетка и время.
 
-Одной похожести мало: фотография похожа не хуже. Заданий Face ID не даёт: он узнаёт лицо и ждёт обычного
-моргания. Моргание проверяется глубже, чем «глаза стали уже»: веко обязано сдвинуться отдельно от лица.
+Одной похожести мало: фотография похожа не хуже. Без строгой проверки Face ID заданий не даёт: он узнаёт лицо и ждёт обычного
+моргания, а в строгой проверке ещё двух действий наугад. Моргание проверяется глубже, чем «глаза стали уже»: веко обязано сдвинуться отдельно от лица.
 Фото, которое наклоняют и крутят, сплющивается вместе с веками целиком, и это не считается. Если голова при
 этом сама повернулась, нос обязан сместиться отдельно от глаз и рта: у плоской картинки так не бывает.
 Видео с хозяином на другом экране эти проверки не отличают, поэтому пока идёт узнавание, сеть из alive
 смотрит на кадры и говорит, не экран ли это и не распечатка. Это тоже без заданий. Она тоже ошибается."""
+import random
 from collections import deque
 
 import numpy as np
@@ -29,6 +30,11 @@ GONE = 1.2                     # лицо пропало дольше — сна
 LIVE = .3                      # средняя по кадрам оценка «живое лицо», ниже которой это экран или фото
 CLOSE = 130                    # лицо ниже этого (кадр 640 точек) для такой оценки мелковато
 ENOUGH, JUDGE = 3, 12          # со скольких кадров верим «живой» и по скольким говорим «нет»
+TASKS = ("left", "right", "mouth")     # после моргания — два из них наугад и в случайном порядке
+ASKED = 2                              # запись заранее не угадаешь, а лишнее движение — отказ
+REPLY = 7.0                    # секунд на задание
+HOME = .12                     # голова снова прямо
+NEAR = .30                     # похожесть, с которой неузнанный вид можно выучить после PIN-кода
 
 # точки сетки лица
 PLANE = (33, 133, 362, 263, 61, 291, 10, 152)      # уголки глаз и рта, лоб и подбородок: веки сюда не входят
@@ -38,6 +44,15 @@ RIGHT_EYE, LEFT_EYE = (33, 133, 159, 145), (362, 263, 386, 374)      # угол�
 
 def _gap(points, a, b):
     return float(np.linalg.norm(points[a] - points[b]))
+
+
+MOUTH = (13, 14, 78, 308)       # верхняя губа, нижняя губа и уголки рта
+GAPE, CALM_MOUTH = .38, .18     # раскрытие рта к его ширине
+
+
+def mouth(points):
+    top, low, a, b = MOUTH
+    return _gap(points, top, low) / max(_gap(points, a, b), 1e-6)
 
 
 def eyes_open(points):
@@ -98,8 +113,14 @@ def lids(before, after):
 
 
 class Check:
-    def __init__(self, known, views, now):
+    def __init__(self, known, views, now, extra=None):
+        """extra — задания после моргания: None (без них), "random" или перечень из TASKS."""
         self.known, self.views = known, views or []
+        rng = random.SystemRandom()
+        self.tasks = rng.sample(TASKS, ASKED) if extra == "random" else list(extra or ())
+        self.asked = None                    # когда задали, с какого положения головы и кадр
+        self.back = True
+        self.near = []                       # похожие, но не узнанные виды: на случай входа по PIN
         self.born = now
         self.stage, self.since = "find", now
         self.reason = ""
@@ -129,7 +150,8 @@ class Check:
             hint = self._step(faces, points, now, numbers, live, gloss) or ""
             if self.stage == "act" and self.shut is not None:
                 hint = "open"                   # увидел закрытые глаза: говорим открыть
-        return {"stage": self.stage, "action": "blink" if self.stage == "act" else "", "hint": hint,
+        action = "" if self.stage != "act" else self.tasks[0] if self.asked else "blink"
+        return {"stage": self.stage, "action": action, "near": list(self.near), "hint": hint,
                 "reason": self.reason, "box": faces[0]["box"] if faces else None, "depth": self.deep}
 
     def _step(self, faces, points, now, numbers, live, gloss):
@@ -184,12 +206,17 @@ class Check:
                 if self.flat >= FLAT_FRAMES:
                     return self.fail("flat")
             # два совпадения, а после моргания ещё одно: это он, и он живой
-            if now - self.sampled >= .12 and (self.matched < 2 or self.blinked and not self.confirmed):
+            if now - self.sampled >= .12 and (self.matched < 2 or self.blinked and not self.confirmed) \
+                    and (self.back or abs(yaw - self.first[0]) < HOME and mouth(points) <= CALM_MOUTH):
                 self.sampled = now
-                likeness = self.like(numbers(main["marks"]))
+                vector = numbers(main["marks"])
+                likeness = self.like(vector)
+                if NEAR <= likeness < MATCH and (live is None or (self.lives and np.median(self.lives) >= LIVE)):
+                    self.near = [*self.near, [float(v) for v in vector]][-5:]
                 if likeness >= MATCH:
                     self.matched += 1
                     self.confirmed = self.blinked
+                    self.back = True
                 elif likeness < owner.OTHER:
                     self.strangers += 1
                     if self.strangers >= 6:
@@ -198,16 +225,42 @@ class Check:
         if self.matched >= 2 and len(self.lives) >= JUDGE and real < LIVE:
             return self.fail("dark" if self.dim else "screen")
         alive = live is None or (len(self.lives) >= ENOUGH and real >= LIVE)
-        if self.confirmed and self.matched >= 2 and alive:
+        if self.blinked and self.confirmed and self.tasks:
+            if self.asked:
+                self._task(points, yaw, now)
+            elif abs(yaw - self.first[0]) < HOME and mouth(points) <= CALM_MOUTH:     # начинаем с покоя
+                self.asked, self.since = (now, yaw, points.copy()), now
+        if self.stage == "failed":
+            return ""
+        if self.confirmed and self.matched >= 2 and alive and not self.tasks:
             self.stage = "done"
         elif self.stage == "find":
             if self.matched >= 2:
                 self.stage, self.since = "act", now
             else:
                 return self._late(now, "")
-        elif now - self.since > BLINK:
+        elif now - self.since > (REPLY if self.tasks and self.blinked else BLINK):
             self.fail("slow")
         return "far" if live is not None and not alive and high < CLOSE else ""
+
+    def _task(self, points, yaw, now):
+        """Делают ровно то, что просили. Потом снова сверяем лицо: выполнить мог и кто-то другой."""
+        when, start, before = self.asked
+        wanted, turned, gap = self.tasks[0], yaw - start, mouth(points)
+        if wanted == "mouth":
+            if abs(turned) >= TURN:
+                return self.fail("wrong")
+            done = gap >= GAPE
+        else:
+            turned *= 1 if wanted == "right" else -1
+            if turned <= -TURN or gap >= GAPE:
+                return self.fail("wrong")
+            done = turned >= TURN
+            if done and depth(before, points) < DEPTH:
+                return self.fail("flat")            # повернули лист или экран: объёма нет
+        if done:
+            self.tasks.pop(0)
+            self.asked, self.confirmed, self.back, self.since = None, False, False, when + REPLY / 2   # ещё вернуться прямо
 
     def _late(self, now, hint):
         if now - self.since > LOOK:

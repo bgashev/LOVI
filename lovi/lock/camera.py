@@ -9,9 +9,17 @@ from PySide6.QtGui import QImage
 
 from ..visor import enroll, face, facemesh, owner
 from ..visor import engine as visor
-from . import alive, liveness
+from . import alive, core, liveness
 
 SILENT = 6.0
+# программные камеры: в них можно подсунуть любое видео, поэтому Face ID их не берёт (и свою тоже)
+VIRTUAL = ("virtual", "obs", "lovi", "manycam", "xsplit", "snap camera", "droidcam", "iriun", "epoccam", "splitcam",
+           "nvidia broadcast", "mmhmm", "camo", "ndi")
+
+
+def real(name: str) -> bool:
+    words = f" {name.lower()} "
+    return not any((f" {mark} " in words) if len(mark) < 5 else mark in words for mark in VIRTUAL)
 
 
 class Brains(threading.Thread):
@@ -118,7 +126,7 @@ class Eye(QObject):
         self.stop()
 
     def verify(self, known, views):
-        self.task = liveness.Check(known, views, time.monotonic())
+        self.task = liveness.Check(known, views, time.monotonic(), "random" if core.option("strict") else None)
         self.start()
 
     # --- камера ---
@@ -126,7 +134,8 @@ class Eye(QObject):
         if self.on:
             return
         lent = visor._shared
-        if lent is not None and lent.on:
+        used = getattr(lent, "camera", None) if lent is not None else None
+        if lent is not None and lent.on and (used is None or real(used.cameraDevice().description())):
             return self._run(self.borrowing.start)
         try:
             from PySide6.QtCore import QCameraPermission
@@ -153,6 +162,11 @@ class Eye(QObject):
         wanted = visor.settings_of(self.host)["camera"]      # та же камера, что выбрана в Visor
         device = next((c for c in devices if bytes(c.id()).decode("utf-8", "replace") == wanted),
                       QMediaDevices.defaultVideoInput())
+        if not real(device.description()):
+            device = next((c for c in devices if real(c.description())), None)
+            if device is None:
+                self.broke.emit("Для Face ID нужна настоящая камера, не виртуальная")
+                return
         self.camera = QCamera(device, self)
         formats = [f for f in device.videoFormats() if f.resolution().width() >= 600]
         if formats:

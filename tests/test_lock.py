@@ -93,7 +93,7 @@ def head(yaw=0.0, eyes=1.0, mouth=0.0, flat=False, shift=0):
     lid, gap = 6 * eyes, 2 + 34 * mouth
     spots = {33: (-60, -30, 0), 133: (-24, -30, 0), 362: (24, -30, 0), 263: (60, -30, 0),
              159: (-42, -30 - lid, 0), 145: (-42, -30 + lid, 0), 386: (42, -30 - lid, 0), 374: (42, -30 + lid, 0),
-             61: (-30, 45, 0), 291: (30, 45, 0), 13: (0, 45 - gap / 2, -5), 14: (0, 45 + gap / 2, -5),
+             61: (-30, 45, 0), 291: (30, 45, 0), 78: (-27, 45, 0), 308: (27, 45, 0), 13: (0, 45 - gap / 2, -5), 14: (0, 45 + gap / 2, -5),
              10: (0, -90, 8), 152: (0, 90, 8), 1: (0, 12, -36), 4: (0, 8, -34), 5: (0, -4, -28), 195: (0, -14, -22)}
     seen = rotate(spots, yaw, flat)
     points = np.zeros((468, 2))
@@ -325,3 +325,83 @@ def test_guard_locks_after_sleep(tmp_path, monkeypatch):
     watcher.seen -= guard.ASLEEP + 5
     watcher._rested()
     assert locked == [1] and app is not None
+
+
+def scene(tasks, video=None):
+    """Живой человек делает то, что просят; video(t) — ролик, которому всё равно, что просят."""
+    check = liveness.Check(ME, [], 0.0, tasks)
+    state, now, since, action = {"stage": "find", "action": ""}, 0.0, 0.0, ""
+    while now < 30 and state["stage"] not in ("done", "failed"):
+        now += 1 / 20
+        if state["action"] != action:
+            action, since = state["action"], now
+        if video:
+            faces, points = video(now)
+        elif action == "blink" or not action:
+            faces, points = blinking(state, now)
+        else:
+            late = now - since > .4
+            faces, points = head(yaw={"left": -30, "right": 30}.get(action, 0) if late else 0,
+                                 mouth=1.0 if late and action == "mouth" else 0)
+        state = check.update(faces, points, now, lambda marks: ME)
+    return state, now
+
+
+def test_owner_passes_random_tasks():
+    for tasks in (["left", "mouth"], ["mouth", "right"], ["right", "left"]):
+        state, took = scene(list(tasks))
+        assert state["stage"] == "done", (tasks, state)
+        assert took < 9, took
+
+
+def test_video_with_every_move_is_refused():
+    def video(t):                       # моргает, потом сам крутит головой и открывает рот по кругу
+        if t < 2.5:
+            return blinking(None, t)
+        step = int((t - 2.5) / .8) % 6
+        return head(yaw={1: 30, 3: -30}.get(step, 0), mouth=1.0 if step == 5 else 0)
+
+    for tasks in (["left", "mouth"], ["mouth", "right"]):
+        state, _ = scene(list(tasks), video)
+        assert (state["stage"], state["reason"]) == ("failed", "wrong"), state
+
+
+def test_random_tasks_differ():
+    seen = {tuple(liveness.Check(ME, [], 0.0, "random").tasks) for _ in range(200)}
+    assert len(seen) == 6 and all(a != b for a, b in seen)
+
+
+def test_learns_only_a_similar_look_and_camera_must_be_real(tmp_path, monkeypatch):
+    from lovi.lock import camera
+
+    monkeypatch.setenv("LOVI_DATA", str(tmp_path))
+    core.create("2580")
+    core.set_face(ME, [ME])
+    glasses = [.36, .933] + [0.0] * 126
+    assert not core.learn([OTHER, OTHER])               # чужой, а PIN потом ввёл хозяин
+    assert not core.learn([glasses])                    # одного кадра мало
+    assert core.learn([glasses, glasses])
+    assert len(core.face()[1]) == 2
+    core.set_face(ME, [ME])                             # записался заново — выученное забыто
+    assert len(core.face()[1]) == 1
+    for name in ("OBS Virtual Camera", "LOVI Camera", "ManyCam", "DroidCam Source"):
+        assert not camera.real(name), name
+    for name in ("Integrated Camera", "HP TrueVision HD", "Logitech HD Pro Webcam C920", "FaceTime HD Camera"):
+        assert camera.real(name), name
+
+
+def test_intruders_are_kept_and_wiped(tmp_path, monkeypatch):
+    from PySide6.QtGui import QImage
+
+    from lovi.lock import intruders
+
+    monkeypatch.setenv("LOVI_DATA", str(tmp_path))
+    shot = QImage(640, 360, QImage.Format_RGB888)
+    shot.fill(0x336699)
+    for i in range(intruders.KEEP + 3):
+        intruders.add(shot, "stranger", now=1000 + i)
+    intruders.add(None, "pin", now=5000)
+    found = intruders.entries()
+    assert len(found) == intruders.KEEP and found[0][1:] == ("pin", None) and found[1][2].width() == 320
+    intruders.clear()
+    assert not intruders.entries()

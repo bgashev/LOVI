@@ -18,7 +18,7 @@ from ..studio import text
 from ..toolparts import painter
 from ..typeface import DISPLAY
 from ..widgets import T, animate, reduced_motion, window_shape
-from . import camera, core, glow
+from . import intruders, camera, core, glow
 from ..visor.drop import Drop
 from .pad import PinPad
 
@@ -27,12 +27,16 @@ RING = 200                  # диаметр круга с камерой
 TICKS = 48
 COLUMN = 320
 CAMERA_REST = 20.0          # секунд без лица — камеру гасим
-WORDS = {"blink": ("Моргни разок", "Или прикрой глаза до сигнала")}
+WORDS = {"blink": ("Моргни разок", "Или прикрой глаза до сигнала"),
+         "left": ("Поверни голову влево", "Чуть-чуть, потом обратно"),
+         "right": ("Поверни голову вправо", "Чуть-чуть, потом обратно"),
+         "mouth": ("Открой рот", "И сразу закрой"),
+         "straight": ("Смотри прямо", "Ещё секунду")}
 HINTS = {"lost": "Покажи лицо камере", "far": "Сядь поближе", "straight": "Смотри прямо", "open": "Открывай по сигналу"}
 REASONS = {"stranger": "Не узнаю лицо", "nobody": "Не вижу лица", "lost": "Лицо пропало из кадра",
            "jump": "Картинка перескочила", "slow": "Не увидел моргания", "flat": "Похоже на фото, а не на живое лицо",
-           "screen": "Похоже на экран или фото", "dark": "Темно для Face ID"}
-COUNTED = ("stranger", "flat", "jump", "screen")     # это похоже на подмену: считаем попытки
+           "screen": "Похоже на экран или фото", "dark": "Темно для Face ID", "wrong": "Это не то движение"}
+COUNTED = ("stranger", "flat", "jump", "screen", "wrong")     # это похоже на подмену: считаем попытки
 
 
 def chime_sound():
@@ -67,6 +71,7 @@ class LockScreen(QWidget):
         self.light = glow.Light()        # подсветка экраном в темноте
         self.veil = glow.Veil(self.light)    # рисуется по краям всего монитора
         self.seen_at = 0.0
+        self.near, self.near_at = [], 0.0      # неузнанный вид: вдруг это хозяин в новых очках
         self.auto = True                # камеру включить самим, как только экран видно
         self.still, self.broken = None, ""
         self.player = None
@@ -201,6 +206,10 @@ class LockScreen(QWidget):
             self._leave()
         elif self.stage == "failed":
             self.reason = got["reason"]
+            if self.reason in ("stranger", "nobody", "slow") and got.get("near"):
+                self.near, self.near_at = got["near"], time.monotonic()
+            if self.reason in COUNTED and core.option("snapshots"):
+                intruders.add(self.eye.preview, self.reason)
             if begun or self.reason in COUNTED:
                 core.face_result(False)
             self.still = self.eye.preview
@@ -245,6 +254,8 @@ class LockScreen(QWidget):
 
     def _pin(self, pin):
         if core.check(pin):
+            if self.near and time.monotonic() - self.near_at < 60:
+                core.learn(self.near)
             self.eye.stop()
             self.pad.accept()
             self.say("")
@@ -253,6 +264,8 @@ class LockScreen(QWidget):
             self.pad.refuse()
             if not core.wait_left():
                 self.say("Неверный PIN-код", True)
+            elif core.option("snapshots"):
+                intruders.add(self.still, "pin")
 
     def _leave(self):
         """Зелёный миг, потом экран растворяется."""

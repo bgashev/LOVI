@@ -90,3 +90,20 @@ class Helper(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_lock_settings_open_on_windows(tmp_path, monkeypatch):
+    """Раздел «Блокировка» с карточкой входа в Windows строится (ветка только для Windows)."""
+    import types
+
+    from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
+
+    from lovi.lock import prefs
+
+    monkeypatch.setenv("LOVI_DATA", str(tmp_path))
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(prefs, "sys", types.SimpleNamespace(platform="win32"))
+    window = QWidget()
+    page = QWidget()
+    section = prefs.Section(window, QVBoxLayout(page))
+    assert section.signin is not None and app is not None
