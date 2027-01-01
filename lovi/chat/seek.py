@@ -14,6 +14,7 @@ from .draw import Round, appear, icon, mix, square
 
 LINK = re.compile(r"(?:https?://|www\.)\S+", re.I)
 # (вкладка, какие сообщения в неё попадают)
+GLYPHS = ("grid", "dots", "photo", "doc", "out", "mic")
 TABS = (("Всё", lambda m, words: True),
         ("Сообщения", lambda m, words: m["kind"] in ("text", "article", "list", "review")),
         ("Фото", lambda m, words: m["kind"] == "photo"),
@@ -128,8 +129,10 @@ class Seek(QWidget):
     # --- геометрия ---
     def tabs(self):
         metrics, x, boxes = QFontMetrics(face(12, 700)), 16.0, []
-        for name, _ in TABS:
-            wide = metrics.horizontalAdvance(name) + 16
+        full = [metrics.horizontalAdvance(name) + 30 for name, _ in TABS]
+        tight = sum(full) + 2 * len(full) + 24 > self.width()     # узко: подпись только у выбранной
+        for n, (name, _) in enumerate(TABS):
+            wide = 32 if tight and n != self.tab else full[n]
             boxes.append(QRectF(x, 58, wide, 30))
             x += wide + 2
         return boxes
@@ -233,7 +236,14 @@ class Seek(QWidget):
         boxes = self.tabs()
         for n, ((name, _), box) in enumerate(zip(TABS, boxes)):
             p.setPen(Qt.NoPen)
-            text(p, box, name, 12, T["fg" if n == self.tab else "mu"], 800 if n == self.tab else 600)
+            on = n == self.tab
+            ink = T["fg" if on else "mu"]
+            if box.width() <= 32:
+                icon(p, GLYPHS[n], square(box.center().x(), box.center().y(), 16), T["mu"])
+                continue
+            icon(p, GLYPHS[n], square(box.x() + 11, box.center().y(), 13), T["ac"] if on else T["mu"], 2.2)
+            text(p, QRectF(box.x() + 21, box.y(), box.width() - 21, box.height()), name, 12, ink, 800 if on else 600,
+                 align=Qt.AlignLeft | Qt.AlignVCenter)
         p.setPen(Qt.NoPen)
         p.setBrush(hair)
         p.drawRect(QRectF(0, 88, self.width(), 1))

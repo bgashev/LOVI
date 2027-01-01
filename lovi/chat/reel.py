@@ -403,8 +403,9 @@ class Reel(QWidget):
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(marks.PANEL))
         p.drawRoundedRect(QRectF(self.rect()), 14, 14)
-        text(p, QRectF(16, 10, 300, 18), "Разбор звука" if self.audio else "Разбор видео", 14, marks.INK, 800, align=Qt.AlignLeft | Qt.AlignVCenter)
-        text(p, QRectF(16, 29, self.width() - SIDE - 32, 14), os.path.basename(self.path), 11, marks.DIM, 500,
+        icon(p, "wave" if self.audio else "film", square(25, 27, 20), T["ac"])
+        text(p, QRectF(42, 10, 300, 18), "Разбор звука" if self.audio else "Разбор видео", 14, marks.INK, 800, align=Qt.AlignLeft | Qt.AlignVCenter)
+        text(p, QRectF(42, 29, self.width() - SIDE - 58, 14), os.path.basename(self.path), 11, marks.DIM, 500,
              align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
         stage, picture = self.stage(), self.picture()
         clip = QPainterPath()

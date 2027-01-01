@@ -23,7 +23,7 @@ from .todo import Maker
 from .heard import Transcriber
 from .article import LONG, Composer, Reader
 from .dictation import Dictation
-from .draw import Round, appear, sign, signed
+from .draw import Round, appear, sign, signed, SPANS, span
 from .find import Finder
 from .effects import Stage, knock_sound
 from .engine import BURNS, REACTIONS
@@ -940,8 +940,8 @@ class ChatPage(FullPage):
             return
         names = {0: "Не исчезают", 10: "Через 10 секунд после прочтения", 60: "Через минуту после прочтения", 3600: "Через час после прочтения",
                  86400: "Через сутки после прочтения"}
-        entries = [(("✓  " if peer.burn == secs else "     ") + names[secs],
-                    lambda secs=secs: self.choose_burn(secs)) for secs in BURNS]
+        entries = [(names[secs], lambda secs=secs: self.choose_burn(secs),
+                    sign("check") if peer.burn == secs else span(SPANS[secs]) if secs else sign("x")) for secs in BURNS]
         self.drop_menu(entries)
 
     def choose_burn(self, seconds):
@@ -1232,7 +1232,7 @@ class ChatPage(FullPage):
         how = self.engine.extra.get(peer.id) or {}
         quiet = how.get("quiet")
         entries = [("Вернуть звук" if quiet else "Без звука", lambda: self.set_how(quiet=not quiet))]
-        entries += [("Исчезнет " + BURNS[secs], lambda secs=secs: self.set_how(burn=secs))
+        entries += [("Исчезнет " + BURNS[secs], lambda secs=secs: self.set_how(burn=secs), span(SPANS[secs]))
                     for secs in (10, 60, 3600, 86400) if secs != how.get("burn")]
         if how.get("burn"):
             entries.append(("Без таймера", lambda: self.set_how(burn=0)))

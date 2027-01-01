@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QTextBrowser, QTextEdit, QWidget
 from ..studio import face, text
 from ..toolparts import painter
 from ..widgets import T
-from .draw import Round
+from .draw import icon, square, Round
 
 LONG = 600          # длиннее — это уже статья, а не сообщение
 MOST = 40000
@@ -55,11 +55,13 @@ class Sheet(QWidget):
     def __init__(self, parent):
         super().__init__(parent)
         self.tools = []
+        self.shut = Round(self, "x", "Закрыть", self.hide, 30)
         self.hide()
 
     def open(self):
         self.setGeometry(self.parentWidget().rect())
         self.style()
+        self.corner()
         self.arrange()
         self.show()
         self.raise_()
@@ -74,15 +76,20 @@ class Sheet(QWidget):
             f"QScrollBar::handle:vertical {{ background: {T['line']}; border-radius: 2px; min-height: 30px; }}"
             "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }")
 
-    def button(self, words, slot, main=False, label=True):
-        return Round(self, "", words, slot, 32, "ac" if main else "soft", "on" if main else "fg", words if label else "")
+    def button(self, words, slot, main=False, glyph=""):
+        return Round(self, glyph, words, slot, 32, "ac" if main else "soft", "on" if main else "fg", words)
 
     def card(self):
         wide, high = min(620, self.width() - 60), min(560, self.height() - 50)
         return QRectF((self.width() - wide) / 2, (self.height() - high) / 2, wide, high)
 
     def resizeEvent(self, _):
+        self.corner()
         self.arrange()
+
+    def corner(self):
+        card = self.card()
+        self.shut.move(int(card.right()) - 44, int(card.y()) + 12)
 
     def mousePressEvent(self, _):
         pass
@@ -99,9 +106,10 @@ class Sheet(QWidget):
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["card"]))
         p.drawRoundedRect(card, 24, 24)
-        text(p, QRectF(card.x() + 20, card.y() + 16, 200, 22), title, 15, T["fg"], 800, align=Qt.AlignLeft | Qt.AlignVCenter)
+        icon(p, "doc", square(card.x() + 30, card.y() + 27, 18), T["ac"])
+        text(p, QRectF(card.x() + 48, card.y() + 16, 200, 22), title, 15, T["fg"], 800, align=Qt.AlignLeft | Qt.AlignVCenter)
         if note:
-            text(p, QRectF(card.right() - 240, card.bottom() - 46, 120, 20), note, 11, T["mu"], 500,
+            text(p, QRectF(self.ok.x() - 132, self.ok.y(), 120, self.ok.height()), note, 11, T["mu"], 500,
                  align=Qt.AlignRight | Qt.AlignVCenter)
 
 
@@ -122,8 +130,8 @@ class Composer(Sheet):
             button.setToolTip(name)
             button.setAccessibleName(name)
             self.tools.append(button)
-        self.ok = self.button("Отправить", self.finish, True)
-        self.no = self.button("Отмена", self.hide)
+        self.ok = self.button("Отправить", self.finish, True, "up")
+        self.no = self.button("Отмена", self.hide, glyph="x")
 
     def present(self, words=""):
         self.edit.setPlainText(words)
@@ -223,9 +231,11 @@ class Reader(Sheet):
         self.words, self.size = "", 14
         self.page = Page(self)
         self.smaller, self.bigger = self.button("A−", lambda: self.zoom(-1)), self.button("A+", lambda: self.zoom(1))
-        self.voice = self.button("Прослушать", lambda: self.listen.emit(plain(self.words)))
-        self.copy = self.button("Копировать", lambda: QGuiApplication.clipboard().setText(plain(self.words)))
-        self.done = self.button("Закрыть", self.hide, True)
+        self.voice = self.button("Прослушать", lambda: self.listen.emit(plain(self.words)), glyph="speak")
+        self.copy = self.button("Копировать", lambda: QGuiApplication.clipboard().setText(plain(self.words)), glyph="copy")
+        self.done = self.button("Закрыть", self.hide, True, "x")
+        for button in (self.voice, self.copy, self.done):
+            button.full = button.width()
 
     def present(self, words):
         self.words = words
@@ -248,6 +258,14 @@ class Reader(Sheet):
         card = self.card()
         self.page.setGeometry(int(card.x()) + 16, int(card.y()) + 50, int(card.width()) - 32, int(card.height()) - 108)
         x, y = int(card.x()) + 16, int(card.bottom()) - 46
+        row = (self.smaller, self.bigger, self.voice, self.copy, self.done)
+        wordy = (self.voice, self.copy, self.done)
+        need = sum(b.full if b in wordy else b.width() for b in row) + 6 * 4 + 32
+        for button in wordy:                                  # узко — остаются значки с подсказкой
+            tight = need > card.width()
+            button.label = "" if tight else button.accessibleName()
+            button.setToolTip(button.accessibleName() if tight else "")
+            button.setFixedWidth(button.height() if tight else button.full)
         for button in (self.smaller, self.bigger, self.voice, self.copy):
             button.move(x, y)
             x += button.width() + 6

@@ -910,7 +910,7 @@ def test_memory_screen(tmp_path, monkeypatch):
     screen.select(lambda f: f["copy"] or time.time() - f["time"] > space.OLD)
     assert len(screen.picked) == 2
     QTest.qWait(200)
-    shot("memory")
+    QTest.qWait(900); shot("memory")
     trashed = []
     monkeypatch.setattr(space.QFile, "moveToTrash", lambda path: (trashed.append(path), os.remove(path))[1] is None)
     screen.remove()

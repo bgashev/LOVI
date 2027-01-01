@@ -925,7 +925,7 @@ class Talk(QWidget):
         for n, words in enumerate(("Переустановили LOVI или это чужой компьютер?", "Сверь значки до того, как писать важное.")):
             text(p, QRectF(box.x(), box.y() + 128 + n * 15, box.width(), 15), words, 11, T["fg" if not n else "mu"], 600)
         button = QRectF(box.center().x() - 80, box.bottom() - 42, 160, 30)
-        self.pill(p, button, "Сверить значки", "ac", "on")
+        self.pill(p, button, "Сверить значки", "ac", "on", "shield")
         self.hits.append((button, "check", item["m"]["id"], ""))
 
     def hidden_rects(self, item, box):
@@ -1003,11 +1003,17 @@ class Talk(QWidget):
         if origin:
             self.hits.append((plate, "jump", item["m"]["id"], origin["id"]))
 
-    def pill(self, p, box, words, fill, ink):
+    def pill(self, p, box, words, fill, ink, glyph=""):
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T[fill]))
         p.drawRoundedRect(box, box.height() / 2, box.height() / 2)
-        text(p, box, words, 12, T[ink], 700)
+        if not glyph:
+            return text(p, box, words, 12, T[ink], 700)
+        wide = QFontMetricsF(face(12, 700)).horizontalAdvance(words)
+        left = box.center().x() - (wide + 20) / 2
+        icon(p, glyph, square(left + 7, box.center().y(), 14), T[ink], 2.2)
+        text(p, QRectF(left + 20, box.y(), wide + 4, box.height()), words, 12, T[ink], 700,
+             align=Qt.AlignLeft | Qt.AlignVCenter)
 
     def voice(self, p, message, box):
         mid = message["id"]
@@ -1070,8 +1076,8 @@ class Talk(QWidget):
                 layout.draw(p, QPointF(box.x() + 14, y + top))
             p.restore()
             y += min(high, room) + 4
-        button = QRectF(box.x() + 14, box.bottom() - 38, 88, 28)
-        self.pill(p, button, "Читать", "ac", "on")
+        button = QRectF(box.x() + 14, box.bottom() - 38, 98, 28)
+        self.pill(p, button, "Читать", "ac", "on", "doc")
         self.hits.append((QRectF(box.x(), box.y(), box.width(), box.height() - 4), "read", message["id"], ""))
 
     def tool(self, p, message, box):
@@ -1089,12 +1095,12 @@ class Talk(QWidget):
              align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
         text(p, QRectF(box.x() + 68, box.y() + 34, wide, 16), note, 11, T["mu"], 500,
              align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
-        button = QRectF(box.x() + 11, box.y() + 70, 104, 28)
+        button = QRectF(box.x() + 11, box.y() + 70, 118 if known else 142, 28)
         if not here:
             text(p, button.adjusted(0, 0, 100, 0), "Нет на этом компьютере", 11, T["mu"], 600,
                  align=Qt.AlignLeft | Qt.AlignVCenter)
             return
-        self.pill(p, button, "Открыть" if known else "Обновить LOVI", "ac", "on")
+        self.pill(p, button, "Открыть" if known else "Обновить LOVI", "ac", "on", "out" if known else "down")
         self.hits.append((button, "tool" if known else "update", mid, key))
 
     def coming(self, p, message, box):
@@ -1159,8 +1165,8 @@ class Talk(QWidget):
              align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
         path = message.get("path")
         if path and message["name"].lower().endswith(VIDEO + AUDIO):
-            button = QRectF(box.x() + 11, box.y() + 62, 150, 28)
-            self.pill(p, button, "Оставить правки", "ac", "on")
+            button = QRectF(box.x() + 11, box.y() + 62, 160, 28)
+            self.pill(p, button, "Оставить правки", "ac", "on", "pencil")
             self.hits.append((button, "reel", mid, ""))
         if path:
             folder = QRectF(box.right() - 44, box.y() + 15, 34, 34)

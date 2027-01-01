@@ -7,7 +7,7 @@ from ..home import draw_thing
 from ..studio import face, text
 from ..toolparts import painter
 from ..widgets import T
-from .draw import Round
+from .draw import Round, icon, square
 
 CELL_W, CELL_H, COLS = 102, 100, 5
 
@@ -136,5 +136,6 @@ class Picker(QWidget):
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["card"]))
         p.drawRoundedRect(card, 24, 24)
-        text(p, QRectF(card.x() + 20, card.y() + 16, card.width() - 80, 22), "Отправить инструмент", 15, T["fg"], 800,
+        icon(p, "grid", square(card.x() + 30, card.y() + 27, 18), T["ac"])
+        text(p, QRectF(card.x() + 48, card.y() + 16, card.width() - 108, 22), "Отправить инструмент", 15, T["fg"], 800,
              align=Qt.AlignLeft | Qt.AlignVCenter)

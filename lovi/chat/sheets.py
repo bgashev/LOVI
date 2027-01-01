@@ -3,10 +3,10 @@ import math
 import time
 
 from PySide6.QtCore import QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QPen
+from PySide6.QtGui import QColor, QFontMetricsF, QPen
 from PySide6.QtWidgets import QWidget
 
-from ..studio import text
+from ..studio import face, text
 from ..toolparts import painter
 from ..widgets import T
 from .draw import SYMBOLS, TINTS, Round, icon, square
@@ -31,7 +31,8 @@ class Sheet(QWidget):
         for old in self.buttons:
             old.deleteLater()
         self.kind, self.name, self.code, self.born = kind, name, code, time.monotonic()
-        self.buttons = [Round(self, "", words, lambda slot=slot: self.done(slot), 34,
+        glyphs = {"Понятно": "check", "Не те": "x", "Совпали": "check"}
+        self.buttons = [Round(self, glyphs.get(words, "check"), words, lambda slot=slot: self.done(slot), 34,
                               "ac" if main else "soft", "on" if main else "fg", words)
                         for words, main, slot in buttons]
         self.setGeometry(self.parentWidget().rect())
@@ -94,8 +95,12 @@ class Sheet(QWidget):
                 y += 46
             text(p, QRectF(card.x(), y + 4, card.width(), 16), "Принятые файлы остаются в папке.", 11, T["mu"], 500)
             return
-        text(p, QRectF(card.x() + 16, top + 20, card.width() - 32, 22), f"Это точно «{self.name}»?", 15, T["fg"], 800,
-             elide=True)
+        words = f"Это точно «{self.name}»?"
+        wide = min(card.width() - 64, QFontMetricsF(face(15, 800)).horizontalAdvance(words) + 2)
+        left = middle - (wide + 26) / 2
+        icon(p, "shield", square(left + 9, top + 31, 18), T["ac"])
+        text(p, QRectF(left + 26, top + 20, wide, 22), words, 15, T["fg"], 800, elide=True,
+             align=Qt.AlignLeft | Qt.AlignVCenter)
         x = middle - (4 * 58 + 3 * 10) / 2
         for i in range(4):
             cell = QRectF(x + i * 68, top + 60, 58, 58)

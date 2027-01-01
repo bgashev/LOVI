@@ -10,7 +10,7 @@ from ..studio import face, text
 from ..toolparts import painter
 from ..widgets import T
 from . import marks
-from .draw import Round, appear, square
+from .draw import Round, appear, icon, square
 
 SIDE, TOP, ROW, LIMIT, LETTERS = 286, 64, 52, 30, 300
 
@@ -314,8 +314,9 @@ class Board(QWidget):
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(marks.PANEL))
         p.drawRoundedRect(QRectF(self.rect()), 14, 14)
-        text(p, QRectF(16, 12, 300, 20), "Фото перед отправкой" if self.sending else "Правки на фото", 14, marks.INK, 800, align=Qt.AlignLeft | Qt.AlignVCenter)
-        text(p, QRectF(16, 34, 440, 16), "Можно сразу отправить или отметить место и подписать правку" if self.sending else
+        icon(p, "pin", square(25, 22, 18), T["ac"])
+        text(p, QRectF(40, 12, 300, 20), "Фото перед отправкой" if self.sending else "Правки на фото", 14, marks.INK, 800, align=Qt.AlignLeft | Qt.AlignVCenter)
+        text(p, QRectF(40, 34, 440, 16), "Можно сразу отправить или отметить место и подписать правку" if self.sending else
              "Нажми на место, которое нужно поправить · метку можно перетащить", 11,
              marks.DIM, 500, align=Qt.AlignLeft | Qt.AlignVCenter)
         stage, at = self.stage(), self.picture()

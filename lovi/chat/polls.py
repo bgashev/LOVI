@@ -73,6 +73,7 @@ class Window(QWidget):
         self.send, self.note = send, ""
         self.no = Round(self, "x", "Отмена", self.hide, 34, "soft", "fg", "Отмена")
         self.yes = Round(self, ok_glyph, ok_words, self.done, 34, "ac", "on", ok_words)
+        self.shut = Round(self, "x", "Закрыть", self.hide, 30)
         self.hide()
 
     def field(self, placeholder, limit):
@@ -105,6 +106,7 @@ class Window(QWidget):
         x = card.right() - 18 - self.yes.width()
         self.yes.move(int(x), int(card.bottom() - 50))
         self.no.move(int(x - 8 - self.no.width()), int(card.bottom() - 50))
+        self.shut.move(int(card.right()) - 44, int(card.y()) + 14)
 
     def resizeEvent(self, _):
         self.arrange()

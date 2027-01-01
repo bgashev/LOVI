@@ -33,6 +33,7 @@ class Tray(QWidget):
         self.paths, self.rows, self.who = [], [], ""
         self.no = Round(self, "x", "Отмена", self.hide, 34, "soft", "fg", "Отмена")
         self.yes = Round(self, "up", "Отправить", self.done, 34, "ac", "on", "Отправить")
+        self.shut = Round(self, "x", "Закрыть", self.hide, 30)
         self.hide()
 
     def present(self, paths, who):
@@ -68,6 +69,7 @@ class Tray(QWidget):
         x = card.right() - 18 - self.yes.width()
         self.yes.move(int(x), int(card.bottom() - 50))
         self.no.move(int(x - 8 - self.no.width()), int(card.bottom() - 50))
+        self.shut.move(int(card.right()) - 44, int(card.y()) + 14)
 
     def resizeEvent(self, _):
         self.arrange()
@@ -82,7 +84,8 @@ class Tray(QWidget):
         p.setPen(QPen(QColor(T["line"]), 1))
         p.setBrush(QColor(T["card"]))
         p.drawRoundedRect(card, 22, 22)
-        text(p, QRectF(card.x() + 20, card.y() + 16, card.width() - 40, 22), "Отправить " + self.who, 15, T["fg"], 800,
+        icon(p, "up", square(card.x() + 30, card.y() + 27, 18), T["ac"], 2.4)
+        text(p, QRectF(card.x() + 48, card.y() + 16, card.width() - 100, 22), "Отправить " + self.who, 15, T["fg"], 800,
              align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
         total = sum(os.path.getsize(path) for path in self.paths if os.path.isfile(path))
         text(p, QRectF(card.x() + 20, card.y() + 38, card.width() - 40, 16), f"Файлов: {len(self.paths)} · {weigh(total)}",
@@ -308,10 +311,11 @@ class Wallpapers(QWidget):
             p.setClipPath(clip)
             p.fillRect(box, QColor(T["card"]))
             # миниатюра — уменьшенный настоящий экран, а не обрезок узора
-            scale = box.width() / 180
+            scale = box.width() / 108
             p.translate(box.topLeft())
             p.scale(scale, scale)
-            p.drawPixmap(0, 0, walls.picture(n, 180, 240, ratio, self.seen()))
+            for _ in range(4):           # в миниатюре узор накладываем несколько раз, чтобы его было видно
+                p.drawPixmap(0, 0, walls.picture(n, 108, 144, ratio, walls.HIGH))
             p.restore()
             edge = T["ac"] if n == chosen else T["mu"] if n == self.over else T["line"]
             p.setPen(QPen(QColor(edge), 2.2 if n == chosen else 1))

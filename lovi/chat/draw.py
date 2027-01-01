@@ -1,6 +1,6 @@
 """Значки и мелкие кисти «Рядом»."""
 from PySide6.QtCore import QByteArray, QEasingCurve, QRectF, QVariantAnimation, Qt, Signal
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QPen, QPainter, QColor
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QAbstractButton, QGraphicsOpacityEffect
 
@@ -72,6 +72,7 @@ PATHS = {
     "key": '<circle cx="8" cy="8" r="4.500"/><path d="M11 11l9 9M16 16l2.500-2.500"/>',
     "fish": '<path d="M3 12c4-6 11-6 15 0-4 6-11 6-15 0zM18 12l3-4v8z"/>',
     "tree": '<path d="M12 3l6 8h-3l4 6H5l4-6H6zM12 17v4"/>',
+    "film": '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9l5 3-5 3z"/>',
     "bell": '<path d="M6 17V11a6 6 0 0112 0v6l2 1H4zM10 21h4"/>',
     "cube": '<path d="M12 3l8 4.500v9L12 21l-8-4.500v-9zM4 7.500l8 4.500 8-4.500M12 12v9"/>',
     "kite": '<path d="M12 3l7 7-7 9-7-9zM12 3v16M5 10h14"/>',
@@ -106,7 +107,28 @@ def mix(first, second, share):
 # значки строк в меню «Рядом»: по названию
 MENU = {"Файл с компьютера": "clip", "Статья": "doc", "Инструмент LOVI": "grid", "Ответить": "reply",
         "Показать спойлер": "eye", "Читать": "doc", "Копировать": "copy", "Прослушать": "speak", "Остановить": "x",
-        "Показать в папке": "folder", "Пометить на фото": "pin", "Убрать фон": "wand", "Увеличить ×2": "grow", "Увеличить ×4": "grow", "В вектор": "vector", "В текст": "totext", "Чек-лист": "list", "Комментировать видео": "timer", "Видео или звук с правками": "timer", "Комментировать звук": "speak", "Фото": "photo", "Опрос": "poll", "Выйти из группы": "out", "Обои чата": "photo", "Изменить": "pencil", "Переслать": "out", "Выбрать": "checks", "Тук-тук": "knock", "Исчезающие сообщения": "timer", "Выключить уведомления": "mute", "Включить уведомления": "bell", "Значки шифрования": "lock", "Тихо или с таймером": "mute", "Без звука": "mute", "Вернуть звук": "bell", "Без таймера": "x", "Исчезнет через 10 секунд": "timer", "Исчезнет через минуту": "timer", "Исчезнет через час": "timer", "Исчезнет через сутки": "timer", "Закрепить у себя": "pushpin", "Закрепить у обоих": "pushpin", "Открепить": "x", "Открепить у себя": "x", "Открепить у обоих": "x", "Спойлер": "eyeoff", "Убрать спойлер": "eye", "Отправить голосом": "speak", "Удалить у себя": "trash", "Удалить у обоих": "trash"}
+        "Показать в папке": "folder", "Пометить на фото": "pin", "Убрать фон": "wand", "Увеличить ×2": "grow", "Увеличить ×4": "grow", "В вектор": "vector", "В текст": "totext", "Чек-лист": "list", "Комментировать видео": "timer", "Видео или звук с правками": "film", "Комментировать звук": "speak", "Фото": "photo", "Опрос": "poll", "Выйти из группы": "out", "Обои чата": "photo", "Изменить": "pencil", "Переслать": "out", "Выбрать": "checks", "Тук-тук": "knock", "Исчезающие сообщения": "timer", "Выключить уведомления": "mute", "Включить уведомления": "bell", "Значки шифрования": "lock", "Тихо или с таймером": "mute", "Без звука": "mute", "Вернуть звук": "bell", "Без таймера": "x", "Исчезнет через 10 секунд": "timer", "Исчезнет через минуту": "timer", "Исчезнет через час": "timer", "Исчезнет через сутки": "timer", "Закрепить у себя": "pushpin", "Закрепить у обоих": "pushpin", "Открепить": "x", "Открепить у себя": "x", "Открепить у обоих": "x", "Спойлер": "eyeoff", "Убрать спойлер": "eye", "Отправить голосом": "speak", "Удалить у себя": "trash", "Удалить у обоих": "trash"}
+
+
+def span(words):
+    """Значок «часы с числом»: 10с, 1м, 1ч, 1д — чтобы сроки не выглядели одинаково."""
+    def paint(p, box, colour):
+        box = QRectF(box)
+        p.save()
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor(colour), 1.4))
+        p.drawEllipse(box.adjusted(-1, -1, 1, 1))
+        font = p.font()
+        font.setPixelSize(max(7, round(box.height() * (.5 if len(words) < 3 else .42))))
+        font.setBold(True)
+        p.setFont(font)
+        p.drawText(box.adjusted(-2, -1, 2, 1), Qt.AlignCenter, words)
+        p.restore()
+    return paint
+
+
+SPANS = {10: "10с", 60: "1м", 3600: "1ч", 86400: "1д"}
 
 
 def sign(name):
