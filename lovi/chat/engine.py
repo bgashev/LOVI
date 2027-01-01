@@ -32,9 +32,9 @@ CHUNK = 256 * 1024
 KINDS = ("text", "file", "photo", "voice", "tool")
 REACTIONS = ("❤️", "👍", "😂", "🔥", "😮", "👌")
 # что умеет эта версия; новую функцию добавляем сюда и в LABELS, старым соседям придёт карточка «обнови»
-FEATURES = ("text", "file", "photo", "voice", "react", "burn", "resume", "tool")
+FEATURES = ("text", "file", "photo", "voice", "react", "burn", "resume", "tool", "delete")
 LABELS = {"text": "сообщения", "file": "файлы", "photo": "фото", "voice": "голосовые", "react": "реакции",
-          "burn": "исчезающие сообщения", "resume": "докачку", "tool": "инструмент LOVI"}
+          "burn": "исчезающие сообщения", "resume": "докачку", "tool": "инструмент LOVI", "delete": "удаление сообщений"}
 BURNS = {0: "выключены", 60: "через минуту", 3600: "через час", 86400: "через сутки"}
 PICTURES = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".heic", ".tif", ".tiff")
 
@@ -52,6 +52,8 @@ class Peer:
         self.nagged = set()      # о каких нехватках уже сказали
         self.sas = None          # {"promise"|"mine", "theirs"}: идущая сверка
         self.burn = 0            # через сколько секунд после прочтения сообщение пропадает
+        self.gone = set()        # удалённое здесь: из чужой истории обратно не берём
+        self.wipe = set()        # удалить у него, но ещё не дошло
 
     @property
     def online(self):
@@ -172,6 +174,8 @@ class Engine:
             self.post(peer, {"type": "sync", "items": self.pack(peer)})
         if fresh:
             self.emit("people", peer.id, None)
+            for mid in list(peer.wipe):                     # связь пропадала: досылаем удаление
+                self.post(peer, {"type": "delete", "id": mid})
             for message in [m for m in peer.log if m.get("stalled")]:   # вернулся: докачиваем сами
                 self.fetch(peer.id, message["id"])
 
@@ -258,6 +262,8 @@ class Engine:
                 ok = True
             except (OSError, ValueError):
                 ok = False
+            if ok and value.get("type") == "delete":
+                peer.wipe.discard(value["id"])
             if message is not None:
                 with self.lock:
                     if message["state"] != "read":
@@ -328,6 +334,43 @@ class Engine:
         for pid in gone:
             self.emit("changed", pid, None)
 
+    # --- удаление ---
+    def forget(self, peer, mid):
+        """Убрать сообщение из памяти этого компьютера."""
+        with self.lock:
+            message = peer.find(mid)
+            if not message:
+                return None
+            peer.log.remove(message)
+            peer.gone.add(mid)
+            if message.get("fid"):
+                self.offers.pop(message["fid"], None)
+            self.drop_part(message)
+            peer.unread = min(peer.unread, sum(not m["me"] for m in peer.log))
+        return message
+
+    def delete(self, pid, mid, both=False):
+        """both — и у него тоже (только своё и только когда он в сети). Уже принятые файлы остаются в папке."""
+        peer = self.peers.get(pid)
+        message = peer and peer.find(mid)
+        if not message:
+            return False
+        if both:
+            if not message["me"] or not peer.online:
+                return False
+            if "delete" not in peer.can:
+                self.too_old(peer, "delete", LABELS["delete"])
+                return False
+        notice = message["kind"] == "notice"
+        self.forget(peer, mid)
+        if both:
+            peer.wipe.add(mid)
+            self.post(peer, {"type": "delete", "id": mid})
+        elif peer.online and not notice:      # пусть не присылает это обратно вместе с историей
+            self.post(peer, {"type": "hide", "id": mid})
+        self.emit("changed", pid, None)
+        return True
+
     # --- у собеседника старая версия ---
     def notice(self, peer, side, label):
         """Служебная карточка в переписке: side «mine» — у него старая, «theirs» — обновиться нам."""
@@ -393,7 +436,7 @@ class Engine:
         items, weight = [], 0
         with self.lock:
             for message in reversed(peer.log):
-                if message["kind"] == "notice":
+                if message["kind"] == "notice" or message.get("hidden_there"):
                     continue
                 weight += len(message.get("data", b"")) * 4 // 3 + len(message.get("text", "")) * 6 + 400
                 if weight > MAX_BODY // 2:
@@ -498,6 +541,15 @@ class Engine:
         elif kind == "typing":
             peer.typing_at = time.monotonic()
             self.emit("typing", peer.id, None)
+        elif kind == "delete":
+            message = peer.find(str(value.get("id")))
+            if message and not message["me"] and self.forget(peer, message["id"]):   # удалить можно только своё
+                self.emit("removed", peer.id, message)
+        elif kind == "hide":
+            with self.lock:
+                message = peer.find(str(value.get("id")))
+                if message:
+                    message["hidden_there"] = True
         elif kind == "burn":
             if value.get("secs") in BURNS and value["secs"] != peer.burn:
                 self.burn_changed(peer, value["secs"], False)
@@ -542,7 +594,7 @@ class Engine:
                 if os.path.isfile(kept) and os.path.getsize(kept) == message["size"]:
                     message["path"] = kept
             with self.lock:
-                if not peer.find(message["id"]):
+                if not peer.find(message["id"]) and message["id"] not in peer.gone:
                     peer.log.append(message)
                     added = True
         if added:

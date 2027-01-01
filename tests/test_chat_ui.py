@@ -75,6 +75,13 @@ def test_page_shows_and_answers(tmp_path, monkeypatch):
     page.talk.grab()
     open_hit = [h for h in page.talk.hits if h[1] == "tool"]
     assert open_hit and open_hit[-1][3] == "scanner"
+    before = len(mine.peers[other.id].log)
+    victim = mine.peers[other.id].log[-2]["id"]
+    page.remove(victim, True)
+    assert page.talk.gaps and len(mine.peers[other.id].log) == before - 1
+    assert wait(lambda: not other.peers[mine.id].find(victim))
+    QTest.qWait(1200)
+    assert not page.talk.gaps
     shots = os.environ.get("SHOTS")
     if shots:
         window.resize(1040, 680)

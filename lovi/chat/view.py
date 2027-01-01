@@ -9,6 +9,7 @@ from PySide6.QtGui import (QColor, QFontMetricsF, QImageReader, QPainter, QPaint
                            QTextLayout, QTextOption)
 from PySide6.QtWidgets import QWidget
 
+from ..haze import puff
 from ..home import draw_thing
 from . import picker
 from ..studio import face, text
@@ -20,6 +21,9 @@ from .sound import bars
 
 ROW = 56
 GLYPHS = "▚▞◆◇0123456789ABCDEF#%&"
+
+
+CLOSE = .65     # секунд: пауза под дымок и съезжание
 
 
 def clock(ts):
@@ -188,6 +192,7 @@ class Talk(QWidget):
         self.player = player
         self.log, self.items, self.over, self.wide = [], [], None, 600
         self.born, self.seen, self.who = {}, set(), None
+        self.gaps = []          # (время убранного сообщения, его высота, когда убрали): остальные съезжаются плавно
         self.thumbs, self.waves = {}, {}
         self.typing = False
         self.clock = QTimer(self)
@@ -197,13 +202,16 @@ class Talk(QWidget):
     def tick(self):
         now = time.monotonic()
         self.born = {k: v for k, v in self.born.items() if now - v < .7}
-        if not self.born and not self.typing:
+        if self.gaps:
+            self.gaps = [g for g in self.gaps if now - g[2] < CLOSE]
+            self.arrange()
+        if not self.born and not self.typing and not self.gaps:
             self.clock.stop()
         self.update()
 
     def show_log(self, who, log, typing, wide):
         if who != self.who:
-            self.who, self.seen, self.born = who, {m["id"] for m in log}, {}
+            self.who, self.seen, self.born, self.gaps = who, {m["id"] for m in log}, {}, []
         for message in log:
             if message["id"] not in self.seen:
                 self.seen.add(message["id"])
@@ -214,6 +222,28 @@ class Talk(QWidget):
         if self.born or typing:
             self.clock.start()
         self.update()
+
+    def puff(self, mid):
+        """Сообщение уходит дымком, как виджет со стола; звать, пока оно ещё на экране."""
+        item = next((i for i in self.items if i["m"]["id"] == mid), None)
+        if not item:
+            return
+        self.over = None
+        box = item["box"].adjusted(-2, -2, 2, 16)
+        if puff(self, box.toAlignedRect(), clear=True) is None:
+            return
+        self.gaps.append((item["m"]["ts"], item["box"].height() + 3, time.monotonic()))
+        self.clock.start()
+
+    def room(self, ts, passed):
+        """Сколько ещё пустоты оставить над сообщением от удалённых, что были перед ним."""
+        extra, now = 0.0, time.monotonic()
+        for gap in self.gaps:
+            if gap[0] <= ts and gap not in passed:
+                passed.append(gap)
+                share = max(0.0, (now - gap[2] - .25) / (CLOSE - .25))
+                extra += gap[1] * (1 - share) ** 3
+        return extra
 
     def thumb(self, path):
         if path not in self.thumbs:
@@ -233,9 +263,11 @@ class Talk(QWidget):
         limit = max(240.0, self.wide * .66)
         font = face(13, 500)
         y, self.items, side = 44.0, [], None
+        passed = []
         for message in self.log:
             kind, me = message["kind"], message["me"]
             item = {"m": message}
+            y += self.room(message["ts"], passed)
             if kind == "notice":
                 words = (f"Исчезающие сообщения: {message['text']}" if message["side"] == "burn" else
                          f"У собеседника старая версия: «{message['text']}» не открылось. Отправили ему приглашение обновиться."
@@ -280,6 +312,7 @@ class Talk(QWidget):
             item["box"] = box
             y += height + 3 + (14 if message.get("mine") or message.get("theirs") else 0)
             self.items.append(item)
+        y += self.room(float("inf"), passed)
         if self.typing:
             y += 38
         self.setFixedSize(int(self.wide), int(y + 10))

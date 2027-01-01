@@ -159,3 +159,19 @@ def test_messages_burn_after_reading(tmp_path):
     mine.sweep(time.time() + 61), other.sweep(time.time() + 61)
     assert not any(m["kind"] == "text" for m in mine.peers[other.id].log + theirs.log)
     mine.stop(), other.stop()
+
+
+def test_delete_for_me_and_both(tmp_path):
+    mine, other = make(tmp_path, "А", []), make(tmp_path, "Б", [])
+    meet(mine, other)
+    mine.send_text(other.id, "раз"), mine.send_text(other.id, "два")
+    assert wait(lambda: other.peers.get(mine.id) and len(other.peers[mine.id].log) == 2)
+    ours, theirs = mine.peers[other.id], other.peers[mine.id]
+    first, second = ours.log[0]["id"], ours.log[1]["id"]
+    assert not other.delete(mine.id, first, True)            # чужое у обоих не удалить
+    assert mine.delete(other.id, first, True)
+    assert wait(lambda: [m["text"] for m in theirs.log] == ["два"] and not ours.wipe)
+    assert mine.delete(other.id, second)                     # только у себя
+    assert wait(lambda: theirs.log[0].get("hidden_there"))
+    assert not ours.log and len(theirs.log) == 1 and not other.pack(theirs)
+    mine.stop(), other.stop()

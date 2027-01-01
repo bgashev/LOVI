@@ -277,6 +277,8 @@ class ChatPage(FullPage):
         self.reload()
 
     def heard(self, what, pid, value):
+        if what == "removed" and pid == self.current and self.isVisible():   # он удалил: тает и у нас
+            self.talk.puff(value["id"])
         if what == "typing":
             QTimer.singleShot(4100, self.reload)
         if what != "keep":
@@ -481,8 +483,10 @@ class ChatPage(FullPage):
     def context(self, mid, point):
         peer = self.peer()
         message = peer and peer.find(mid)
-        if not message or message["kind"] == "notice":
+        if not message:
             return
+        if message["kind"] == "notice":
+            return menu(self.window(), [("Удалить у себя", lambda: self.remove(mid, False))]).popup(point)
         entries = []
         if message["kind"] == "text":
             entries.append(("Копировать", lambda: QGuiApplication.clipboard().setText(message["text"])))
@@ -491,7 +495,24 @@ class ChatPage(FullPage):
         if message.get("path"):
             entries.append(("Показать в папке", lambda: self.act("folder", mid, "")))
         entries += [(f"{emoji}  Реакция", lambda emoji=emoji: self.act("react", mid, emoji)) for emoji in REACTIONS]
+        entries.append(("Удалить у себя", lambda: self.remove(mid, False)))
+        if message["me"] and peer.online:
+            entries.append(("Удалить у обоих", lambda: self.remove(mid, True)))
         menu(self.window(), entries).popup(point)
+
+    def remove(self, mid, both):
+        peer = self.peer()
+        message = peer and peer.find(mid)
+        if not message:
+            return
+        if both and "delete" not in peer.can:
+            self.engine.delete(peer.id, mid, True)       # скажет, что у него старая версия
+            return self.reload()
+        if self.player.playing in (mid, "say" + mid):
+            self.player.stop()
+        self.talk.puff(mid)
+        self.engine.delete(peer.id, mid, both)
+        self.reload()
 
     # --- окна поверх ---
     def about(self):
