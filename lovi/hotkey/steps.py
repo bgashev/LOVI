@@ -512,6 +512,9 @@ def command(ctx, args):
     folder = os.path.expanduser(args.get("folder", "").strip()) or os.path.expanduser("~")
     if not os.path.isdir(folder):
         raise Trouble("папки для команды нет")
+    if args.get("admin"):                       # только то, что человек разрешил заранее
+        from . import admin
+        return admin.run(ctx.plan["id"], args, args.get("how") != "leave")
     extra = {"LOVI_TEXT": ctx.text or "", "LOVI_FILE": (ctx.files or [""])[0], "LOVI_FILES": "\n".join(map(str, ctx.files or []))}
     if args.get("how") == "leave":              # сценарий идёт дальше, команда живёт сама
         return system.console(line, args.get("shell", "powershell"), folder, extra)
@@ -683,7 +686,8 @@ STEPS = {s.key: s for s in (
     Step("command", "run", "code", "Команда", "консоль, без окна", command,
          (("line", "Команда", "lines", ""), ("shell", "Чем выполнить", "choice", "powershell", (("powershell", "PowerShell"), ("cmd", "CMD"))),
           ("how", "Сценарий", "choice", "wait", (("wait", "Ждёт её конца"), ("leave", "Идёт дальше"))),
-          ("limit", "Ждать не больше, минут", "number", 10), ("folder", "В какой папке", "folder", ""))),
+          ("limit", "Ждать не больше, минут", "number", 10), ("folder", "В какой папке", "folder", ""),
+          ("admin", "От имени администратора", "toggle", False))),
     Step("keys", "flow", "key", "Нажать клавиши", "за тебя", keys, (("combo", "Сочетания, по строке", "lines", "ctrl+s"),)),
     Step("wait", "flow", "clock", "Подождать", "пауза между делами", wait, (("seconds", "Секунд", "seconds", 1),)),
     Step("waitapp", "flow", "clock", "Дождаться запуска", "откроется, закроется", wait_app, (("what", "Когда", "choice", "open", (("open", "Откроется"), ("close", "Закроется"))), APP)),

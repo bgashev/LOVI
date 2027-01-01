@@ -1,5 +1,6 @@
 """Боковые части HotKey: список сценариев слева, настройки узла справа и витрина шагов."""
 import os
+import re
 
 from PySide6.QtCore import QEasingCurve, QPoint, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetricsF, QKeySequence, QLinearGradient, QPainter, QPainterPath, QPen
@@ -10,7 +11,7 @@ from ..smart import halt
 from ..studio import drop_menu, face, text
 from ..voiceparts import Marked, cool
 from ..widgets import Knobs, T, animate, reduced_motion
-from . import art, programs, ready, steps as nodes, system
+from . import admin, art, programs, ready, steps as nodes, system
 from .board import blend
 from .hud import tinted
 
@@ -449,6 +450,8 @@ class Panel(QWidget):
         for name, title, sort, usual, *rest in kind.fields:
             value = step.get(name, usual)
             if sort == "toggle":
+                if name == "admin" and not system.WINDOWS:
+                    continue
                 self.put(Flip(title, bool(value), lambda v, name=name: self.set(step, name, v)))
                 continue
             self.label(title)
@@ -486,6 +489,57 @@ class Panel(QWidget):
             sign = "%{}%" if step.get("shell") == "cmd" else "$env:{}" if os.name == "nt" else "${}"
             self.label(f"Окно не появляется. Вывод идёт в следующий шаг как текст. Текст сценария лежит в {sign.format('LOVI_TEXT')}, файл в {sign.format('LOVI_FILE')}.")
             self.label("Команда выполняется с твоими правами. Вставляй только то, что понимаешь.", tone=T["bad"])
+            if system.WINDOWS:
+                self.admin_box(step)
+
+    def admin_box(self, step):
+        """Разрешение администратора: что сейчас и кнопка выдать или забрать."""
+        note = self.label("")
+        grant = self.put(Flat("Разрешить", "ok", True, lambda: act(True)))
+        take = self.put(Flat("Забрать разрешение", "x", False, lambda: act(False)))
+        scenario = self.one["id"]
+
+        def live():
+            return self.one["steps"][self.what]
+
+        def show():
+            now = live()
+            on = bool(now.get("admin"))
+            ok = bool(now.get("line", "").strip()) and admin.allowed(admin.name(scenario, now))
+            note.setText("" if not on else
+                         "Разрешено: запустится без вопроса. Вывод команды дальше не передаётся, LOVI_TEXT и LOVI_FILE не работают." if ok else
+                         "Windows один раз спросит разрешение. Изменишь команду — спросит снова.")
+            if on and re.search(r"\.(bat|cmd|ps1|vbs|py|exe|msi)\b", now.get("line", ""), re.I):
+                note.setText(note.text() + " Внимание: кто подменит файл из команды, тот получит права админа.")
+            note.setVisible(on)
+            grant.setVisible(on and not ok and bool(now.get("line", "").strip()))
+            take.setVisible(ok)
+
+        def act(yes):
+            try:
+                if yes:
+                    keep = [admin.name(scenario, s) for s in self.one["steps"] if s["do"] == "command" and s.get("admin")]
+                    admin.grant(scenario, live(), keep)
+                else:
+                    admin.revoke(scenario)
+            except system.Trouble as problem:
+                note.setText(str(problem).capitalize())
+                note.setVisible(True)
+                return
+            show()
+
+        seen = [None]
+
+        def tick():                             # команду печатают, тумблер щёлкают: следим сами
+            now = live()
+            mark = tuple(now.get(k) for k in ("admin", "line", "shell", "folder", "limit"))
+            if mark != seen[0]:
+                seen[0] = mark
+                show()
+        clock = QTimer(note)
+        clock.timeout.connect(tick)
+        clock.start(700)
+        tick()
 
     def path_field(self, place, name, folder):
         def browse():
