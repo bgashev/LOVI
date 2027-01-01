@@ -16,7 +16,7 @@ import numpy as np
 from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QImage
 
-from . import custom, enroll, face, facemesh, gestures, mouse, owner, sound, watch, youtube, window
+from . import custom, enroll, face, facemesh, gestures, magnet, mouse, owner, sound, watch, window, youtube
 from .mover import Mover
 from .. import journal
 
@@ -26,8 +26,15 @@ DOZE = .1                  # спящий смотрит 10 раз в секун
 STRICT = .03                # насколько строже сравниваем с образцами, где голова повёрнута
 PAUSE = 1.5                # тронули настоящую мышь: столько молчим
 SILENT = 5.0               # камера не даёт кадров: ошибка
+SLOW = 22                  # кадров в секунду: меньше — курсор идёт рывками
 FISTS = 1.0                # два кулака держать столько
 QUIET = ("sleep", "lost", "rest")      # пока рука ничего не делает, чёлка может говорить о лице
+
+
+# «Подстроить под руку»: что по очереди показать и сколько держать
+STEPS = {"open": "Раскрытая ладонь", "fist": "Кулак", "point": "Один указательный палец", "two": "Два пальца",
+         "pinch": "Сомкни большой и указательный"}
+STEP_TIME, STEP_SKIP = 3.2, 1.0      # первую секунду не берём: руку ещё складывают
 
 
 def settings_of(host):
@@ -37,7 +44,7 @@ def settings_of(host):
     out = {**gestures.DEFAULTS, "yield": True, "ring": True, "sound": False, "background": False, "camera": "",
            "taught": False, "auto": True, "offered": bool(kept),   # урок уже предлагали: сам не выскакивает
            "owner": [], "views": [], "onlyme": True, "eyes": True, "lock": False, "blur": False, "pause": False, "screens": False,
-           "custom": []}
+           "custom": [], "mine": {}}
     for key, value in out.items():
         got = kept.get(key, value)
         if isinstance(value, bool):
@@ -47,6 +54,10 @@ def settings_of(host):
         elif key == "custom":
             out[key] = [dict(one) for one in got if custom.good(one)] if isinstance(got, list) else []
             out[key] = custom.trim(out[key])
+        elif key == "mine":            # образцы поз твоей руки
+            out[key] = {name: one for name, one in got.items() if name in STEPS
+                        and custom.good({**one, "id": name, "action": name} if isinstance(one, dict) else one)
+                        } if isinstance(got, dict) else {}
         elif key == "owner":
             good = isinstance(got, list) and len(got) == owner.SIZE and all(isinstance(v, (int, float)) for v in got)
             out[key] = list(got) if good else []
@@ -519,7 +530,10 @@ class Worker(threading.Thread):
                               "face": self.head(), "veil": False, "note": "", **extra})
             return
         if engine.measure_till:
-            self.sample(None if hand is None else found.world, now)
+            if engine.steps:
+                engine.collect(None if hand is None else found.world, None if hand is None else hand[0], now)
+            else:
+                self.sample(None if hand is None else found.world, now)
         self.light(picture, faces, now)
         paused = False
         # «Пульт» курсором не водит, значит и уступать нечего: мышь и клавиши ему не мешают
@@ -565,7 +579,7 @@ class Worker(threading.Thread):
         state = self.told[0] if now < self.told[1] else "pause" if paused and brain.state != "shush" else brain.state
         state, words = self.told_face(state, now)
         if not words and state in QUIET:
-            words = self.dim
+            words = self.dim or engine.slow_note()
         if state == "pause":
             words = self.why
         if stranger:
@@ -589,6 +603,8 @@ class Engine(QObject):
     scenario = Signal(str)       # свой жест зовёт сценарий HotKey: запускать из главного потока
     dictate = Signal()           # начать или кончить диктовку LOVI
     measured_pinch = Signal(float)   # замер щипка: новый порог или 0 — не вышло
+    hand_step = Signal(str)        # «Подстроить под руку»: какую позу показать
+    hand_done = Signal(int)        # сколько образцов запомнили
     moded = Signal(str)          # сам сменил «Тачпад» на «Пульт» или обратно
 
     def __init__(self, host=None, mouse_=None, tracker=None):
@@ -601,6 +617,8 @@ class Engine(QObject):
         self.capture.connect(self._capture)
         self.school = None
         self.measure_till, self.samples = 0.0, []
+        self.steps, self.shown, self.magnet = [], {}, None
+        self.slow_for, self.tried_small = 0, False      # камера отдаёт мало кадров
         self.video = None            # что было впереди в прошлую проверку
         self.dictate.connect(self._dictate)
         self.measured_pinch.connect(self._measured)
@@ -656,10 +674,50 @@ class Engine(QObject):
         """Замерить щипок под руку. False — Visor выключен, мерить нечем."""
         if not self.on or self.brain is None:
             return False
-        self.samples = []
+        self.samples, self.steps = [], []
         self.measure_till = time.monotonic() + seconds
         self.brain.hush = True           # пока меряем, мышь не трогаем
         return True
+
+    def measure_hand(self):
+        """Снять образцы поз и щипка. False — Visor выключен, мерить нечем."""
+        if not self.on or self.brain is None:
+            return False
+        self.samples, self.steps, self.shown = [], list(STEPS), {}
+        self.measure_till = time.monotonic() + STEP_TIME
+        self.brain.hush = True
+        self.hand_step.emit(self.steps[0])
+        return True
+
+    def collect(self, world, points, now):
+        """Кадр замера поз. Кончился шаг — следующий; кончились все — запоминаем."""
+        name = self.steps[0]
+        if world is not None and now >= self.measure_till - STEP_TIME + STEP_SKIP:
+            if name == "pinch":
+                self.samples.append(gestures.pinches(world)[0])
+            else:
+                self.shown.setdefault(name, []).append((custom.shape(world), points))
+        if now < self.measure_till:
+            return
+        self.steps = self.steps[1:]
+        if self.steps:
+            self.measure_till = now + STEP_TIME
+            return self.hand_step.emit(self.steps[0])
+        self.measure_till = 0.0
+        mine = {}
+        for name, seen in self.shown.items():
+            if len(seen) < 6:
+                continue
+            local = np.median([s[0][0] for s in seen], axis=0)
+            up = np.median([s[0][1] for s in seen], axis=0)
+            dots = np.asarray(seen[-1][1], np.float64)
+            mine[name] = {"shape": [round(float(v), 4) for v in local.reshape(-1)], "up": [round(float(v), 4) for v in up],
+                          "dots": [round(float(v), 4) for v in dots.reshape(-1)]}
+        level = gestures.pinch_level([v for v in self.samples if v < .6])
+        if mine:
+            self.set("mine", mine)
+        self.hand_done.emit(len(mine) + bool(level))
+        self.measured_pinch.emit(level or 0.0)
 
     def _measured(self, level):
         if self.brain is not None:
@@ -856,6 +914,8 @@ class Engine(QObject):
         self.brain = gestures.Brain(settings_of(self.host), self.mouse.screen())
         self.mover = Mover(self.mouse, stiffness(self.brain.settings["smooth"]))
         self.mover.start()
+        self.magnet = magnet.Magnet(self.brain, self.mover.target)
+        self.magnet.start()
         self.veil_off = False
         self.look_screens()
         self.worker = Worker(self)
@@ -890,8 +950,13 @@ class Engine(QObject):
             self.mover = None
         if self.mouse is not None:
             self.mouse.release()
+        if getattr(self, "magnet", None) is not None:
+            self.magnet.stop()
+            self.magnet = None
         self.brain, self.shot, self.school, self.preview = None, None, None, None
         self.full, self.rate, self.measured = (0, 0), (0.0, 0.0), 0.0
+        self.slow_for, self.tried_small = 0, False
+        self.steps, self.measure_till = [], 0.0
         if was:
             self.changed.emit(False)
 
@@ -949,6 +1014,33 @@ class Engine(QObject):
         if self.measured and span > .2:
             self.rate = (self.got / span, self.done / span)
         self.measured, self.got, self.done = now, 0, 0
+        if self.on and self.camera is not None:
+            self.speed_up()
+
+    def speed_up(self):
+        """Камера несколько секунд отдаёт мало кадров: один раз пробуем формат поменьше — многие камеры на нём
+        быстрее. Если дело в темноте, не поможет, и об этом надо сказать прямо."""
+        camera = self.rate[0]
+        self.slow_for = self.slow_for + 1 if 0 < camera < SLOW else 0
+        if self.slow_for < 4:
+            return
+        if not self.tried_small:
+            self.tried_small, self.slow_for = True, 0
+            small = [f for f in self.camera.cameraDevice().videoFormats()
+                     if f.resolution().width() >= 600 and f.maxFrameRate() >= 29]
+            if small:
+                pick = min(small, key=lambda f: (f.resolution().width() * f.resolution().height(),
+                                                 "jpeg" not in str(f.pixelFormat()).lower()))
+                if pick.resolution() != self.camera.cameraFormat().resolution():
+                    self.camera.stop()
+                    self.camera.setCameraFormat(pick)
+                    self.camera.start()
+
+    def slow_note(self):
+        """Что сказать, если камера так и осталась медленной."""
+        if self.tried_small and self.slow_for >= 4:
+            return f"Камера даёт {round(self.rate[0])} кадров: добавь света, иначе курсор идёт рывками"
+        return ""
 
     def _keep(self, shot):
         if not self.on:

@@ -774,7 +774,8 @@ class Settings(QWidget):
                  ("snipe", "Снайпер", "Отведи большой палец: курсор в 4 раза медленнее"),
                  ("ring", "Курсор-капля", "Вместо стрелки, пока ведёшь рукой"),
                  ("sound", "Звук щипка", "Тихий щелчок на клик"),
-                 ("calibrate", "Подстроить под руку", "Замер твоего щипка, 5 секунд"),
+                 ("calibrate", "Подстроить под руку", "Покажи 5 поз, 16 секунд"),
+                 ("magnet", "Притяжение к кнопкам", "Над кнопкой курсор медленнее (Windows)"),
                  ("auto", "Сам включать «Пульт»", "На YouTube и в плеерах (Windows)"))
     RIGHT_ROWS = (("shush", "Жест «тсс»", "Палец к губам выключает и возвращает звук"),
                   ("yield", "Уступать настоящей мыши", "Тачпад ждёт, пока ты её ведёшь"),
@@ -785,7 +786,7 @@ class Settings(QWidget):
     TITLES = ("Мышь", "Чтобы не срабатывало само")
     SIGNS = {"freeze": "flake", "snipe": "aim", "ring": "halo", "sound": "bell", "yield": "mouse",
              "nap": "moon", "": "power", "camera": "cam", "shush": "sound",
-             "calibrate": "aim", "auto": "halo"}
+             "calibrate": "hand", "auto": "halo", "magnet": "magnet"}
 
     def __init__(self, page):
         super().__init__(page)
@@ -806,18 +807,27 @@ class Settings(QWidget):
     def make_buttons(self):
         self.camera = self.pill(self.choose, "Выбрать камеру")
         self.buttons["camera"] = self.camera
-        measure = self.buttons["calibrate"] = self.pill(self.calibrate, "Замерить щипок")
-        measure.setText("Замерить")
+        measure = self.buttons["calibrate"] = self.pill(self.calibrate, "Подстроить под руку")
+        measure.setText("Начать")
         measure.adjustSize()
-        self.page.engine.measured_pinch.connect(self.measured)
+        self.page.engine.hand_step.connect(self.step)
+        self.page.engine.hand_done.connect(self.measured)
 
     def calibrate(self):
-        self.said = ("Сомкни большой и указательный и держи" if self.page.engine.measure_pinch()
-                     else "Сначала включи Visor")
+        if not self.page.engine.measure_hand():
+            self.said = "Сначала включи Visor"
         self.update()
 
-    def measured(self, level):
-        self.said = "Готово: щипок запомнил" if level else "Не увидел щипок, попробуй ещё раз"
+    def step(self, name):
+        from .engine import STEPS
+        self.said = f"{list(STEPS).index(name) + 1} из {len(STEPS)}: {STEPS[name].lower()}"
+        self.update()
+
+    def measured(self, count):
+        from .engine import STEPS
+        self.said = ("Готово: руку запомнил" if count >= len(STEPS) else
+                     f"Запомнил {count} из {len(STEPS)}, повтори при хорошем свете" if count else
+                     "Руку не увидел, попробуй ещё раз")
         self.update()
 
     def pill(self, action, name):
@@ -891,9 +901,11 @@ class Settings(QWidget):
                 if not note:
                     text(p, QRectF(left, box.top(), room, box.height()), name, 13, None, 800, align=LEFT)
                     continue
-                text(p, QRectF(left, box.center().y() - 18, room, 18), name, 13, None, 800, align=LEFT)
-                text(p, QRectF(left, box.center().y() + 1, room, 17), note, 11, T["mu"], 500, align=LEFT,
-                     elide=True)
+                lines = wrapped(note, QFontMetricsF(face(11, 500)), room)        # подсказку не обрезаем: переносим
+                top = box.center().y() - (18 if len(lines) == 1 else 24)
+                text(p, QRectF(left, top, room, 18), name, 13, None, 800, align=LEFT)
+                for n, line in enumerate(lines[:2]):
+                    text(p, QRectF(left, top + 19 + 14 * n, room, 15), line, 11, T["mu"], 500, align=LEFT, elide=True)
 
 
 class Face(Settings):

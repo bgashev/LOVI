@@ -71,6 +71,19 @@ def pose(world):
     return "other"
 
 
+MINE_NEAR, MINE_CLEAR = .24, .07      # твоя поза: ближе этого и заметно ближе остальных твоих
+
+
+def learned(world, mine):
+    """Поза по образцам твоей руки («Подстроить под руку») или "", если образцы не говорят ясно."""
+    from . import custom
+    now = custom.shape(world)
+    far = sorted((custom.apart(now, custom.stored(one)), name) for name, one in mine.items())
+    if not far or far[0][0] > MINE_NEAR or len(far) > 1 and far[1][0] - far[0][0] < MINE_CLEAR:
+        return ""
+    return far[0][1]
+
+
 POINTED, SIGN_WITHIN, SIGN_AFTER = .85, .035, .3     # нарочный жест у лица: прямые пальцы, рука замерла
 
 
@@ -143,7 +156,7 @@ def pace_gain(speed):
     return 1 + (FAR - 1) * ease((speed - CRUISE) / (FLICK - CRUISE))
 
 
-DEFAULTS = {"mode": "pad", "smooth": .55, "speed": .45, "freeze": True, "snipe": True, "nap": True, "shush": True, "pinch": PINCH_ON}
+DEFAULTS = {"mode": "pad", "smooth": .55, "speed": .45, "freeze": True, "snipe": True, "nap": True, "shush": True, "magnet": True, "pinch": PINCH_ON}
 
 
 def thumb(world):
@@ -267,6 +280,7 @@ class Brain:
         self.euro = Euro()
         self.awake = False
         self.hush = False          # калибровка: руку видим, мышь не трогаем
+        self.grip = 1.0            # притяжение к кнопке под курсором (magnet.py)
         self.reset()
 
     def reset(self):
@@ -322,6 +336,11 @@ class Brain:
         self.tapped = (now, aim)
         return [("snap", *aim)] if math.dist(aim, cursor) >= 1 else []
 
+    def pose_of(self, world):
+        """Сначала сверяем с твоими образцами, потом общие правила."""
+        mine = self.settings.get("mine")
+        return mine and learned(world, mine) or pose(world)
+
     def reads(self, points, world, aspect=16 / 9):
         """(что показывает рука, насколько это похоже на команду): чтобы из двух рук выбрать говорящую."""
         from . import custom
@@ -331,7 +350,7 @@ class Brain:
             return liked, 3
         if not upright(points, aspect):
             return "", 0
-        shape, near = pose(world), pinches(world)
+        shape, near = self.pose_of(world), pinches(world)
         if not self.awake:
             return (shape, 3) if shape == "open" else ("", 0)
         kept = self.mine_now()
@@ -401,7 +420,7 @@ class Brain:
         level = liked or upright(points, aspect)
         if self.sure:
             self.sure = bool(level and (self.held or self.right or mine or liked or min(near) < self.close
-                                        or pose(world) in ("point", "snipe", "two", "open")
+                                        or self.pose_of(world) in ("point", "snipe", "two", "open")
                                         or bend(world[5], world[6], world[8]) > .75))      # согнутый палец — это уже чешут
             if self.sure:
                 return True
@@ -508,7 +527,7 @@ class Brain:
         self.seen = now
         if self.hush:
             return self.let_go()
-        shape = pose(world)
+        shape = self.pose_of(world)
         near = pinches(world)
         media = self.settings["mode"] == "media"
         liked = thumb(world) if media else ""           # палец вверх держат кистью набок: это не «лежит»
@@ -753,5 +772,6 @@ class Brain:
         gain = (.6 + 1.4 * speed) * pace_gain(self.pace)
         if slow:
             gain *= .25
+        gain *= self.grip          # над кнопкой курсор идёт медленнее: в неё легче попасть
         dx, dy = dx * width * gain, dy * height * gain
         return [("by", dx, dy)] if dx or dy else []

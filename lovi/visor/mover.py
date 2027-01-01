@@ -12,6 +12,9 @@ RATE = 120              # шагов курсора в секунду
 LEAD = .7               # насколько забегать вперёд по скорости руки между кадрами
 STEP = 1 / 240          # шаг расчёта пружины
 TAKEN = 8               # на столько точек человек сам сдвинул мышь: уступаем
+TRUST = .6              # сколько брать из свежей скорости: по одному кадру она шумит и курсор дрожит
+CALM, RUSH = .68, 1.12    # жёсткость пружины: еле ведёшь — мягче (не дрожит), взмах — жёстче (не отстаёт)
+HASTE = 1400.0          # точек в секунду, с которых это уже взмах
 
 
 class Glide:
@@ -55,7 +58,11 @@ class Glide:
         gap = now - self.framed
         if self.framed and .005 < gap < .25:
             self.every += .3 * (gap - self.every)
-            self.speed = ((self.tx - self.px) / gap, (self.ty - self.py) / gap)
+            raw = ((self.tx - self.px) / gap, (self.ty - self.py) / gap)
+            if math.hypot(*raw) < math.hypot(*self.speed):
+                self.speed = raw                     # тормозит — верим сразу, иначе перелетит цель
+            else:
+                self.speed = tuple(old + TRUST * (new - old) for old, new in zip(self.speed, raw))
         else:
             self.speed = (0.0, 0.0)
         self.framed, self.px, self.py = now, self.tx, self.ty
@@ -83,7 +90,9 @@ class Glide:
         if abs(gx - self.x) < .3 and abs(gy - self.y) < .3 and abs(self.vx) < 4 and abs(self.vy) < 4:
             self.x, self.y, self.vx, self.vy = gx, gy, 0.0, 0.0
         else:
-            w, left = self.stiff, dt
+            # мягкость только когда и рука, и сам курсор еле движутся: на ходу мягкая пружина перелетает
+            hurry = min(max(math.hypot(*self.speed), math.hypot(self.vx, self.vy), 8 * math.hypot(gx - self.x, gy - self.y)) / HASTE, 1.0)
+            w, left = self.stiff * (CALM + (RUSH - CALM) * hurry), dt
             while left > 1e-6:
                 h = min(STEP, left)
                 left -= h
