@@ -5,7 +5,7 @@ import random
 import time
 
 from PySide6.QtCore import QPointF, QRectF, QSize, QTimer, Qt, Signal
-from PySide6.QtGui import (QColor, QFont, QFontMetricsF, QImageReader, QPainter, QPainterPath, QPen, QPixmap, QTextCharFormat, QTextLayout, QTextOption)
+from PySide6.QtGui import (QLinearGradient, QColor, QFont, QFontMetricsF, QImageReader, QPainter, QPainterPath, QPen, QPixmap, QTextCharFormat, QTextLayout, QTextOption)
 from PySide6.QtWidgets import QWidget
 
 from ..haze import puff
@@ -303,8 +303,47 @@ class Talk(QWidget):
             self.update()
         else:                                           # только стикеры живут: перерисовываем их одних
             for item in self.items:
-                if item["m"]["kind"] == "sticker" or self.hides(item["m"]):
+                if item["m"]["kind"] == "sticker" or item["m"].get("side") == "theirs" or self.hides(item["m"]):
                     self.update(item["box"].toAlignedRect().adjusted(-4, -4, 4, 4))
+
+    def versions(self, p, item):
+        """«У нас разные версии»: значок слева, две строки и снизу кнопка или отметка об отправке."""
+        message, box = item["m"], item["box"]
+        ours, now = message["side"] == "mine", time.monotonic()
+        p.setBrush(QColor(T["card"]))
+        p.setPen(QPen(QColor(T["line"]), 1))
+        p.drawRoundedRect(box, 20, 20)
+        badge = QRectF(box.x() + 14, box.y() + 14, 44, 44)
+        shade = QLinearGradient(badge.topLeft(), badge.bottomRight())
+        shade.setColorAt(0, mix(QColor(T["ac"]), "#FFFFFF", .22))
+        shade.setColorAt(1, QColor(T["ac"]))
+        p.setPen(Qt.NoPen)
+        p.setBrush(mix(T["card"], T["ac"], .14) if ours else shade)
+        p.drawRoundedRect(badge, 15, 15)
+        dip = 0.0 if ours else math.sin(now * 3) * 2          # стрелка зовёт вниз
+        icon(p, "timer" if ours else "down", square(badge.center().x(), badge.center().y() + dip, 24),
+             T["ac"] if ours else "#FFFFFF", 2.2)
+        left, y = box.x() + 70, box.y() + 14
+        for key, colour in (("title", "fg"), ("about", "mu")):
+            p.setPen(QColor(T[colour]))
+            for layout, top in item[key][0]:
+                layout.draw(p, QPointF(left, y + top))
+            y += item[key][2] + 3
+        words = "Приглашение отправлено" if ours else "Обновить LOVI"
+        font = face(11, 800) if ours else face(12, 800)
+        button = QRectF(left, box.bottom() - 40, QFontMetricsF(font).horizontalAdvance(words) + 42, 28)
+        ink = QColor("#22A06B") if ours else QColor("#FFFFFF" if QColor(T["fg"]).lightness() < 128 else T["bg"])
+        ground = QColor("#22A06B")
+        ground.setAlphaF(.13)
+        p.setPen(Qt.NoPen)
+        p.setBrush(ground if ours else QColor(T["fg"]))
+        p.drawRoundedRect(button, 14, 14)
+        icon(p, "checks" if ours else "down", square(button.x() + 18, button.center().y(), 15), ink.name(), 2.4)
+        p.setPen(ink)
+        p.setFont(font)
+        p.drawText(button.adjusted(31, 0, 0, 0), Qt.AlignVCenter | Qt.AlignLeft, words)
+        if not ours:
+            self.hits.append((button, "update", message["id"], ""))
 
     def hides(self, message):
         """Есть что прятать и это ещё не открыли."""
@@ -334,6 +373,8 @@ class Talk(QWidget):
             if message["id"] not in self.seen:
                 self.seen.add(message["id"])
                 just = message["kind"] != "notice" and time.time() - message["ts"] < 5
+                if message["kind"] == "notice" and time.time() - message["ts"] < 5:
+                    self.born[message["id"]] = time.monotonic()
                 if message["kind"] == "sticker" and self.peel:
                     self.stuck[message["id"]] = time.monotonic()
                 elif just and message["me"]:
@@ -342,7 +383,8 @@ class Talk(QWidget):
                 elif just:
                     self.rising[message["id"]] = time.monotonic()
         self.log, self.typing, self.wide = list(log), typing, wide
-        self.moving = any(m["kind"] == "sticker" or self.hides(m) for m in log)
+        self.moving = any(m["kind"] == "sticker" or m.get("side") == "theirs" and m["kind"] == "notice"
+                          or self.hides(m) for m in log)
         self.arrange()
         if self.born or self.rising or typing or self.moving:
             self.clock.setInterval(40)
@@ -418,15 +460,26 @@ class Talk(QWidget):
                 side = None
                 self.items.append(item)
                 continue
+            if kind == "notice" and message["side"] in ("mine", "theirs"):    # разные версии LOVI
+                ours = message["side"] == "mine"
+                title = f"«{message['text']}» " + ("не открылось" if ours else "пока не открыть")
+                about = (f"{self.peer_name or 'Собеседник'}: старая версия LOVI" if ours
+                         else "Нужна свежая версия LOVI")
+                wide = min(320.0, self.wide - 40)
+                item["title"] = lines(title, face(13, 800), wide - 86)
+                item["about"] = lines(about, face(11, 600), wide - 86)
+                high = max(76.0, 14 + item["title"][2] + 3 + item["about"][2] + 46)
+                item["box"] = QRectF((self.wide - wide) / 2, y + 6, wide, high)
+                y += high + 16
+                side = None
+                self.items.append(item)
+                continue
             if kind == "notice":
-                words = (f"Исчезающие сообщения: {message['text']}" if message["side"] == "burn" else
-                         f"У собеседника старая версия: «{message['text']}» не открылось. Отправили ему приглашение обновиться."
-                         if message["side"] == "mine" else f"Чтобы открыть «{message['text']}», обнови LOVI.")
+                words = f"Исчезающие сообщения: {message['text']}"
                 wide = min(360.0, self.wide - 60)
-                if message["side"] == "burn":       # короткая строка — короткая плашка
-                    wide = min(wide, QFontMetricsF(face(12, 600)).horizontalAdvance(words) + 30)
+                wide = min(wide, QFontMetricsF(face(12, 600)).horizontalAdvance(words) + 30)
                 item["text"] = lines(words, face(12, 600), wide - 28)
-                high = item["text"][2] + 22 + (40 if message["side"] == "theirs" else 0)
+                high = item["text"][2] + 22
                 item["box"] = QRectF((self.wide - wide) / 2, y + 6, wide, high)
                 y += high + 16
                 side = None
@@ -638,6 +691,8 @@ class Talk(QWidget):
         p.setPen(Qt.NoPen)
         if kind == "notice" and message["side"] == "key":
             return self.alarm(p, item)
+        if kind == "notice" and message["side"] in ("mine", "theirs"):
+            return self.versions(p, item)
         if kind == "notice":
             p.setBrush(mix(T["card"], T["ac"], .10))
             edge = QColor(T["ac"])
@@ -647,10 +702,6 @@ class Talk(QWidget):
             p.setPen(QColor(T["fg"]))
             for layout, top in item["text"][0]:
                 layout.draw(p, QPointF(box.x() + 14, box.y() + 11 + top))
-            if message["side"] == "theirs":
-                button = QRectF(box.center().x() - 70, box.bottom() - 42, 140, 30)
-                self.pill(p, button, "Обновить LOVI", "ac", "on")
-                self.hits.append((button, "update", mid, ""))
             return
         ground = mix(T["card"], T["ac"], .20) if me else QColor(T["soft"])
         stamp_y = box.bottom() - 20
