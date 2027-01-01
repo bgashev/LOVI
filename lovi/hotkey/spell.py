@@ -548,6 +548,19 @@ def rare_form(low):
     return found.pop() if len(found) == 1 else None
 
 
+def nudged(low):
+    """«жоработай» → «доработай»: задета соседняя клавиша в редкой форме, которой нет в частых словах. Только если вариант один."""
+    if len(low) < 7 or often(low, "ru") or real(low, "ru"):
+        return None
+    by, found = near("ru"), set()
+    for i, typed in enumerate(low):
+        for key in by.get(typed, ()):
+            made = low[:i] + key + low[i + 1:]
+            if key in LETTERS["ru"] and (real(made, "ru") or often(made, "ru") >= 1.0) and rooted(made[:max(5, len(made) - 3)]):
+                found.add(made.replace("ё", "е"))
+    return found.pop() if len(found) == 1 else None
+
+
 def price(typed, word, limit):
     """Во сколько обходится «напечатать это вместо того»: перестановка, не та буква, лишняя, пропущенная. Больше limit — дальше не считаем."""
     by = near("ru")
@@ -666,8 +679,8 @@ def typo(word, kazakh=False, calm=0.0, start=False, before=()):
             need = {4: 3.1, 5: 2.0, 6: 1.2}.get(len(low), .5) + extra
         if not ranked:
             made = twice(low, lang) if not doubt and not guess and core == low and not calm else None
-            if made is None and not (doubt or guess or extra) and lang == "ru":
-                made = rare_form(low) or two_slips(low)
+            if made is None and not (doubt or extra) and lang == "ru":
+                made = nudged(low) or (None if guess else rare_form(low) or two_slips(low))
             if made is None:
                 return None
         else:
@@ -677,7 +690,10 @@ def typo(word, kazakh=False, calm=0.0, start=False, before=()):
             if dropped(low, made) and len(ranked) > 1 and ranked[1][1] == low[:-1]:
                 gap = 0.0                                  # «работет»: это «работает», а не «работе» с лишней буквой
             if score < need or len(ranked) > 1 and score - ranked[1][0] < gap:
-                return None
+                made = nudged(low) if lang == "ru" and not (doubt or extra) else None
+                if made is None:
+                    return None
+                guess, price = False, .8      # «жо…» похоже на казахское только началом, а русское слово в одной клавише
             if guess and not (price <= .6 and often(made, lang) >= 4.0):      # тут верим только переставленным буквам
                 return None
             if doubt and often(made, lang) - often(low, lang) < 2.0:      # редкое имя не меняем на чуть более частое

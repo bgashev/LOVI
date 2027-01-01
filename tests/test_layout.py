@@ -493,3 +493,12 @@ class Sharper(unittest.TestCase):
             self.assertEqual(typo(was), now, was)
         for word in ("нейросетями", "инстаграмщик", "таргетологу", "раскадровками"):
             self.assertIsNone(typo(word), word)
+
+
+def test_neighbour_key_in_rare_form():
+    from lovi.hotkey import spell
+    assert spell.typo("жоработай") == "доработай"          # «ж» вместо соседней «д» в форме, которой нет в частых словах
+    assert spell.typo("жоделано") == "доделано"
+    assert spell.typo("жоработать") == "доработать" and spell.typo("жоделай") == "доделай"
+    for fine in ("жолаушы", "жумабаев", "Жанибеков", "доработай"):
+        assert spell.typo(fine) is None
