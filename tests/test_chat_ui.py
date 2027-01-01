@@ -141,3 +141,80 @@ def test_page_shows_and_answers(tmp_path, monkeypatch):
     assert app
 
 
+
+
+def test_stickers(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOVI_DATA", str(tmp_path / "data"))
+    app = QApplication.instance() or QApplication([])
+    from lovi.chat import stickers
+    assert len(stickers.every()) == 13 * 16
+    for sid in stickers.every():
+        assert not stickers.frame(sid, 3, 90).isNull() and stickers.name(sid)
+    for emoji in "😂😭😍❤😡😱🤔😎🥳😴👍🎉":
+        assert len(stickers.suggest(emoji)) >= 8, emoji
+    assert stickers.suggest("❤️") and stickers.suggest("👍🏽") and not stickers.suggest("привет 😂")
+    assert stickers.suggest("😂", ["ghost:3"])[0] == "ghost:1"
+    window = ui.Window()
+    window.show()
+    window.open_start()
+    window.skip_intro()
+    other = make(tmp_path, "Ноутбук Марата", [])
+    mine = net.Engine("Мой", str(tmp_path / "in"), tmp_path / "me.key", port=0)
+    window.chat_hub = service.Hub(window, mine)
+    mine.start()
+    meet(mine, other)
+    window.settings["chat_told"] = True
+    window.tools.open("chat")
+    page = window.tools.screen("chat")
+    page.pick(other.id)
+    assert page.smile.isVisible()
+    page.smile.click()
+    assert page.panel.isVisible()
+    if os.environ.get("SHOTS"):
+        QTest.qWait(200)
+        window.grab().save(f"{os.environ['SHOTS']}/panel.png")
+    QTest.mouseClick(page.panel, Qt.LeftButton, pos=page.panel.cell(2).center().toPoint())
+    assert not page.panel.isVisible() and mine.peers[other.id].log[-1]["sticker"] == "cat:2"
+    assert wait(lambda: other.peers.get(mine.id) and other.peers[mine.id].log)
+    assert other.peers[mine.id].log[-1]["sticker"] == "cat:2" and window.settings["chat_stickers"] == ["cat:2"]
+    other.send_sticker(mine.id, "bolt:9")
+    assert wait(lambda: (QApplication.processEvents(), len(mine.peers[other.id].log) == 2)[1])
+    page.reload()
+    assert page.talk.stuck
+    if os.environ.get("SHOTS"):
+        QTest.qWait(420)
+        window.grab().save(f"{os.environ['SHOTS']}/sticking.png")
+    QTest.qWait(1600)
+    assert not page.talk.stuck and page.talk.clock.isActive()
+    page.field.setText("😂")
+    page.typed("😂")
+    assert page.hints.isVisible() and page.hints.found[0] == "cat:1"
+    if os.environ.get("SHOTS"):
+        window.grab().save(f"{os.environ['SHOTS']}/hints.png")
+    QTest.mouseClick(page.hints, Qt.LeftButton, pos=page.hints.cell(0).center().toPoint())
+    assert not page.field.text() and not page.hints.isVisible() and mine.peers[other.id].log[-1]["sticker"] == "cat:1"
+    page.talk.grab()
+    assert [h for h in page.talk.hits if h[1] == "stick"]
+    first = mine.peers[other.id].log[0]["id"]
+    page.start_answer(first)
+    assert page.answer == first and page.answer_off.isVisible()
+    if os.environ.get("SHOTS"):
+        window.grab().save(f"{os.environ['SHOTS']}/answering.png")
+    page.field.setText("это лучший кот")
+    page.send()
+    assert not page.answer and not page.answer_off.isVisible() and mine.peers[other.id].log[-1]["reply"] == first
+    assert wait(lambda: other.peers[mine.id].log[-1].get("reply") == first)
+    QTest.qWait(900)
+    page.reload()
+    page.talk.grab()
+    jump = next(h for h in page.talk.hits if h[1] == "jump")
+    page.act("jump", jump[2], jump[3])
+    assert first in page.talk.lit
+    if os.environ.get("SHOTS"):
+        QTest.qWait(200)
+        window.grab().save(f"{os.environ['SHOTS']}/replied.png")
+    mine.peers[other.id].can = ("text",)
+    page.toggle_stickers()
+    assert not page.panel.isVisible() and mine.peers[other.id].log[-1]["kind"] == "notice"
+    mine.stop()
+    other.stop()

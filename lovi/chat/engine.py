@@ -31,13 +31,13 @@ KNOCK_EVERY = 4.0
 MAX_VOICE = 5 * 1024 * 1024
 MAX_LOG, MAX_PEERS = 2000, 64
 CHUNK = 256 * 1024
-KINDS = ("text", "file", "photo", "voice", "tool", "article")
+KINDS = ("text", "file", "photo", "voice", "tool", "article", "sticker")
 REACTIONS = ("❤️", "👍", "😂", "🔥", "😮", "👌")
 # что умеет эта версия; новую функцию добавляем сюда и в LABELS, старым соседям придёт карточка «обнови»
-FEATURES = ("text", "file", "photo", "voice", "react", "burn", "resume", "tool", "delete", "article", "nudge")
+FEATURES = ("text", "file", "photo", "voice", "react", "burn", "resume", "tool", "delete", "article", "nudge", "sticker", "reply")
 LABELS = {"text": "сообщения", "file": "файлы", "photo": "фото", "voice": "голосовые", "react": "реакции",
           "burn": "исчезающие сообщения", "resume": "докачку", "tool": "инструмент LOVI", "delete": "удаление сообщений",
-          "article": "статью", "nudge": "тук-тук"}
+          "article": "статью", "nudge": "тук-тук", "sticker": "стикер", "reply": "ответы на сообщения"}
 BURNS = {0: "выключены", 60: "через минуту", 3600: "через час", 86400: "через сутки"}
 PICTURES = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".heic", ".tif", ".tiff")
 
@@ -76,6 +76,7 @@ class Engine:
         self.id = crypto.ident(self.pub)
         self.verified, self.keep, self.emit = set(verified), keep, emit
         self.lock = threading.RLock()
+        self.replying = {}      # собеседник → на какое сообщение отвечаем следующим
         self.peers = {}
         self.offers = {}         # fid → {path, key, peer}: что мы предложили скачать
         self.server = self.radio = None
@@ -291,9 +292,14 @@ class Engine:
         if message["kind"] not in peer.can:
             self.too_old(peer, message["kind"], LABELS.get(message["kind"], "это"))
             return None
+        quoted = self.replying.pop(pid, None)
+        if quoted and peer.find(quoted):
+            message["reply"] = quoted                # только номер: удалённое или сгоревшее не воскреснет цитатой
         if peer.burn:
             message["burn"] = peer.burn
         self.add(peer, message)
+        if "reply" in message and "reply" not in peer.can:
+            self.too_old(peer, "reply", LABELS["reply"])
         self.post(peer, {"type": "msg", "item": self.wire(peer, message)}, message)
         self.emit("changed", pid, message)
         return message
@@ -434,6 +440,9 @@ class Engine:
     def send_tool(self, pid, key, title):
         return self.send(pid, self.compose("tool", tool=str(key)[:32], title=str(title)[:60]))
 
+    def send_sticker(self, pid, sid):
+        return self.send(pid, self.compose("sticker", sticker=str(sid)[:24]))
+
     def send_voice(self, pid, wav, seconds):
         if not wav or len(wav) > MAX_VOICE:
             return None
@@ -441,7 +450,7 @@ class Engine:
 
     def wire(self, peer, message):
         """Сообщение так, как его увидит сеть: без путей на этом компьютере."""
-        item = {k: message[k] for k in ("id", "kind", "ts", "me", "mine", "theirs", "text", "name",
+        item = {k: message[k] for k in ("id", "kind", "ts", "me", "mine", "theirs", "text", "sticker", "reply", "name",
                                          "size", "fid", "fkey", "secs", "burn", "tool", "title") if k in message}
         if message.get("dies"):
             item["left"] = max(0.0, message["dies"] - time.time())
@@ -518,12 +527,16 @@ class Engine:
             message["burn"] = item["burn"]
             if "left" in item:
                 message["dies"] = time.time() + min(float(item["left"]), item["burn"])
+        if item.get("reply"):
+            message["reply"] = str(item["reply"])[:32]
         if kind == "text":
             message["text"] = str(item["text"])[:MAX_TEXT]
         elif kind == "article":
             message["text"] = str(item["text"])[:MAX_ARTICLE]
         elif kind == "tool":
             message["tool"], message["title"] = str(item["tool"])[:32], str(item.get("title", ""))[:60]
+        elif kind == "sticker":
+            message["sticker"] = str(item["sticker"])[:24]
         elif kind == "voice":
             message["data"] = base64.b64decode(item["data"])[:MAX_VOICE]
             message["secs"] = max(1, min(600, int(item.get("secs", 1))))

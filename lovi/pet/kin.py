@@ -17,6 +17,7 @@ from PySide6.QtGui import QPainterPath
 
 from ..hotkey import art
 from . import faces, figure
+from . import moods
 
 GAITS = ("step", "waddle", "hop", "glide")
 ROLES = ("body", "head", "arm", "leg", "tail", "extra")
@@ -746,7 +747,7 @@ def pet(x, h, o, t, shade):
             ink(x, one["draw"])
             x.restore()
 
-    styled = styled_face(d, o, t, act)
+    styled = None if getattr(o, "mood", None) else styled_face(d, o, t, act)
     head = head_of(d) if styled else None
     under = next((q["id"] for q in d["parts"] if head and on_head(q, head["id"], by) and q["role"] == "extra" and not q["back"] and not q["clean"] and not covers(q, d["eyes"])), None)
 
@@ -937,6 +938,19 @@ def face(x, d, o, t, act, into, alpha, styled=None):
     if eyes["in"]:
         alpha *= into(eyes["in"])                       # голову спрятали — лица тоже нет
     x.alpha = alpha
+    feel = getattr(o, "mood", None)
+    if feel:                                             # лицо для стикера
+        xs, ey = eyes["x"], eyes["y"] + dy
+        mid = sum(xs) / len(xs)
+        ink_ = eyes.get("glow") or eyes["ink"]
+        for at in xs:
+            if eyes["white"]:
+                x.dot(at, ey, eyes["r"][0] * 1.9, eyes["white"])
+        moods.eyes(x, feel, mid + dx, ey, abs(xs[-1] - xs[0]) / 2, ink_, t)
+        m = d.get("mouth")
+        if m:
+            moods.mouth(x, feel, m["x"] + dx * .8, m["y"] - 2, t, m["ink"])
+        return x.restore()
     if styled:
         faces.face(x, styled)
         return x.restore()

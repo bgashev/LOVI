@@ -12,7 +12,7 @@ from ..studio import TOP, FullPage, face, menu, text
 from ..toolparts import painter
 from ..voiceparts import header, place_header
 from ..widgets import T
-from . import service
+from . import service, stickers
 from .article import LONG, Composer, Reader
 from .draw import Round, square
 from .effects import Stage, knock_sound
@@ -20,8 +20,9 @@ from .engine import BURNS, REACTIONS
 from .picker import Picker, about as about_tool
 from .sheets import Sheet
 from .sonar import Sonar
+from .stick import Hints, Panel
 from .sound import Player, Recorder
-from .view import People, Talk, avatar, brief, clock
+from .view import People, Talk, avatar, brief, clock, quoted
 
 SIDE, LEFT, GAP, HEAD_H, BAR = 22, 250, 10, 64, 60
 
@@ -115,6 +116,15 @@ class ChatPage(FullPage):
         self.sheet = Sheet(self)
         self.picker = Picker(self)
         self.picker.picked.connect(self.send_tool)
+        self.smile = Round(self, "sticker", "Стикеры", self.toggle_stickers, 32)
+        self.panel = Panel(self)
+        self.panel.pack = next(iter(r.partition(":")[0] for r in self.recent() if stickers.spec(r)), "cat")
+        self.panel.picked.connect(self.send_sticker)
+        self.answer = None                 # id сообщения, на которое отвечаем
+        self.answer_off = Round(self, "x", "Не отвечать", self.drop_answer, 28)
+        self.answer_off.hide()
+        self.hints = Hints(self)
+        self.hints.picked.connect(self.send_hint)
         self.stage = Stage(self)
         self.hub.codes = self.show_code
         self.verified_code.connect(self.got_code)
@@ -234,6 +244,9 @@ class ChatPage(FullPage):
         for item in (self.clip, self.photo, self.field):
             item.setVisible(bool(peer) and not recording)
             item.setEnabled(ready)
+        if not ready or recording:
+            self.panel.hide()
+            self.hints.offer([])
         self.field.setPlaceholderText("Сообщение" if ready else "Не в сети: напишешь, когда появится")
         self.send_btn.setVisible(ready)
         self.cancel.setVisible(recording)
@@ -262,6 +275,7 @@ class ChatPage(FullPage):
         bar = self.flow.verticalScrollBar()
         stuck = bar.value() >= bar.maximum() - 40 or self.talk.who != self.current
         typing = bool(peer) and time.monotonic() - peer.typing_at < 4
+        self.talk.peer_name = peer.name if peer else ""
         self.talk.show_log(self.current, peer.log if peer else [], typing, max(320, self.flow.width() - 8))
         if stuck:
             QTimer.singleShot(0, lambda: bar.setValue(bar.maximum()))
@@ -271,13 +285,43 @@ class ChatPage(FullPage):
 
     def fit_field(self):
         """Набран текст — рядом с полем появляется «отправить голосом»."""
-        on = bool(self.field.text().strip()) and not self.field.isHidden() and self.field.isEnabled()
         right = self.boxes()[1]
+        typed = self.field.text().strip()
+        live = not self.field.isHidden() and self.field.isEnabled()
+        on = bool(typed) and live
+        peer = self.peer()
+        if self.answer and self.engine.replying.get(self.current) != self.answer:   # ответ уже ушёл
+            self.answer = None
+        if self.answer and not (live and peer and peer.find(self.answer)):
+            self.drop_answer(False)
+        lift = 44 if self.answer else 0                 # над полем стоит плашка «Ответ»
+        area = self.flow.geometry()
+        floor = int(right.bottom()) - BAR - lift
+        if area.bottom() + 1 != floor:
+            bar = self.flow.verticalScrollBar()
+            stuck = bar.value() >= bar.maximum() - 40
+            self.flow.setGeometry(area.x(), area.y(), area.width(), floor - area.y())
+            if stuck:
+                QTimer.singleShot(0, lambda: bar.setValue(bar.maximum()))
+        self.answer_off.setVisible(bool(self.answer))
+        self.answer_off.move(int(right.right()) - 42, int(right.bottom()) - BAR - 36)
         x, w, row = int(right.x()), int(right.width()), int(right.bottom()) - 50
         self.voiced.setVisible(on)
         self.voiced.setEnabled(not self.speaking)
-        self.field.setGeometry(x + 104, row + 1, w - 104 - 60 - (40 if on else 0), 38)
+        self.field.setGeometry(x + 104, row + 1, w - 104 - 60 - (40 if on else 0) - 38, 38)
         self.voiced.move(x + w - 92, row + 4)
+        self.smile.setVisible(live)
+        self.smile.move(x + w - 92 - (40 if on else 0), row + 4)
+        found = stickers.suggest(typed, self.recent(), min(8, (w - 30) // 68)) if live and peer else []
+        if found != self.hints.found:
+            self.hints.offer(found)
+        if found:
+            self.panel.hide()
+            self.hints.move(max(x + 8, x + w - 12 - self.hints.width()), row - self.hints.height() - 8 - lift)
+            self.hints.raise_()
+        if self.panel.isVisible():
+            self.panel.move(x + w - 12 - self.panel.width(), row - self.panel.height() - 8 - lift)
+            self.panel.raise_()
 
     def seen_now(self):
         """Переписка перед глазами — значит прочитано и уведомлять незачем."""
@@ -292,6 +336,8 @@ class ChatPage(FullPage):
             self.drop_record()
             self.player.stop()
             self.field.clear()
+            self.panel.hide()
+            self.drop_answer(False)
         self.current = pid
         self.reload()
 
@@ -335,6 +381,52 @@ class ChatPage(FullPage):
         self.fit_field()
         if words.strip() and self.current:
             self.engine.typing(self.current)
+
+    # --- ответ ---
+    def start_answer(self, mid):
+        peer = self.peer()
+        if not peer or not peer.online or not peer.find(mid):
+            return
+        self.answer = mid
+        self.engine.replying[peer.id] = mid
+        self.field.setFocus()
+        self.reload()
+
+    def drop_answer(self, redraw=True):
+        self.engine.replying.clear()
+        self.answer = None
+        if redraw:
+            self.reload()
+
+    # --- стикеры ---
+    def recent(self):
+        return list(self.box.host.settings.get("chat_stickers") or [])
+
+    def toggle_stickers(self):
+        peer = self.peer()
+        if not peer or not peer.online:
+            return
+        if "sticker" not in peer.can:                  # у него не откроются: приглашаем обновиться
+            self.engine.too_old(peer, "sticker", "стикер")
+            return self.reload()
+        self.panel.setVisible(not self.panel.isVisible())
+        self.fit_field()
+
+    def send_sticker(self, sid):
+        self.panel.hide()
+        if not self.current or not stickers.spec(sid):
+            return False
+        sent = self.engine.send_sticker(self.current, sid)
+        if sent:
+            self.box.host.set_option("chat_stickers", ([sid] + [r for r in self.recent() if r != sid])[:12])
+        self.reload()
+        return bool(sent)
+
+    def send_hint(self, sid):
+        """Стикер из подсказки заменяет набранный эмодзи."""
+        if self.send_sticker(sid):
+            self.field.clear()
+            self.reload()
 
     def send(self):
         words = self.field.text()
@@ -441,6 +533,10 @@ class ChatPage(FullPage):
     # --- статья ---
     def eventFilter(self, item, event):
         """Вставили длинное или в несколько строк — это статья, одна строка ввода его бы склеила."""
+        if (item is getattr(self, "field", None) and event.type() == QEvent.KeyPress and event.key() == Qt.Key_Escape
+                and getattr(self, "answer", None)):
+            self.drop_answer()
+            return True
         if item is getattr(self, "field", None) and event.type() == QEvent.KeyPress and event.matches(QKeySequence.Paste):
             words = QGuiApplication.clipboard().text().strip()
             if "\n" in words or len(self.field.text()) + len(words) > LONG:
@@ -527,6 +623,16 @@ class ChatPage(FullPage):
     def act(self, what, mid, extra):
         if what == "info":
             return self.about()
+        if what == "reply":
+            return self.start_answer(mid)
+        if what == "jump":
+            item = next((i for i in self.talk.items if i["m"]["id"] == extra), None)
+            if item:
+                self.flow.ensureVisible(0, int(item["box"].center().y()), 0, self.flow.height() // 3)
+                self.talk.flash(extra)
+            return
+        if what == "stick":                          # нажал на наклейку — наклеивается заново
+            return self.talk.restick(mid)
         if what == "update":
             return self.update_app()
         if what == "tool":
@@ -581,6 +687,8 @@ class ChatPage(FullPage):
             entries.append(("Остановить" if playing else "Прослушать", lambda: self.read_out(mid)))
         if message.get("path"):
             entries.append(("Показать в папке", lambda: self.act("folder", mid, "")))
+        if peer.online:
+            entries.insert(0, ("Ответить", lambda: self.start_answer(mid)))
         entries += [(f"{emoji}  Реакция", lambda emoji=emoji: self.act("react", mid, emoji)) for emoji in REACTIONS]
         entries.append(("Удалить у себя", lambda: self.remove(mid, False)))
         if message["me"] and peer.online:
@@ -723,6 +831,19 @@ class ChatPage(FullPage):
         peer = self.peer()
         if not peer:
             return
+        origin = self.answer and peer.find(self.answer)
+        if origin:
+            plate = QRectF(right.x() + 12, right.bottom() - BAR - 42, right.width() - 24, 40)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(T["soft"]))
+            p.drawRoundedRect(plate, 14, 14)
+            p.setBrush(QColor(T["ac"]))
+            p.drawRoundedRect(QRectF(plate.x() + 12, plate.y() + 9, 3, 22), 1.5, 1.5)
+            text(p, QRectF(plate.x() + 24, plate.y() + 5, plate.width() - 70, 15),
+                 "Ответ · " + ("себе" if origin["me"] else peer.name), 11, T["ac"], 800,
+                 align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
+            text(p, QRectF(plate.x() + 24, plate.y() + 21, plate.width() - 70, 15), quoted(origin), 11, T["mu"], 500,
+                 align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
         avatar(p, QRectF(right.x() + 14, right.y() + 12, 40, 40), peer.name, peer.online, T["card"])
         wide = right.width() - 70 - self.lock.width() - self.burn.width() - 76
         text(p, QRectF(right.x() + 66, right.y() + 13, wide, 20), peer.name, 14, T["fg"], 700,

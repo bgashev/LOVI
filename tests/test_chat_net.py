@@ -111,9 +111,9 @@ def test_old_side_is_invited_to_update(pair):
     assert [(m["kind"], m["side"]) for m in a.peers[b.id].log] == [("notice", "mine")]
     assert wait(lambda: a.id in b.peers and b.peers[a.id].log)
     assert [(m["side"], m["text"]) for m in b.peers[a.id].log] == [("theirs", "голосовые")]
-    b.handle(b.peers[a.id], {"type": "msg", "item": {"kind": "sticker"}, "label": "стикеры"})
+    b.handle(b.peers[a.id], {"type": "msg", "item": {"kind": "hologram"}, "label": "голограммы"})
     b.handle(b.peers[a.id], {"type": "poll", "label": "опросы"})
-    assert [m["text"] for m in b.peers[a.id].log] == ["голосовые", "стикеры", "опросы"]
+    assert [m["text"] for m in b.peers[a.id].log] == ["голосовые", "голограммы", "опросы"]
 
 
 def test_download_resumes(tmp_path, monkeypatch):

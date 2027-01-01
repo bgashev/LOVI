@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QWidget
 
 from ..haze import puff
 from ..home import draw_thing
-from . import article, picker
+from . import article, picker, stick, stickers
 from ..studio import face, text
 from ..toolparts import painter
 from ..widgets import T
@@ -55,9 +55,19 @@ def brief(message):
         return f"Исчезают {message['text']}" if message["side"] == "burn" and message["text"] != "выключены" else (
             "Больше не исчезают" if message["side"] == "burn" else "Нужно обновление")
     words = {"text": message.get("text", "").replace("\n", " "), "voice": "Голосовое", "photo": "Фото",
+             "sticker": "Стикер",
              "article": "Статья: " + article.parts(message.get("text", ""))[0] if kind == "article" else "",
              "file": message.get("name", "Файл"), "tool": message.get("title", "Инструмент")}[kind]
     return ("Вы: " if message["me"] else "") + words
+
+
+def quoted(message):
+    """Что показать в цитате."""
+    if not message:
+        return "Сообщение удалено"
+    if message["kind"] == "sticker":
+        return "Стикер · " + stickers.name(message.get("sticker", ""))
+    return brief(dict(message, me=False))
 
 
 def device(name):
@@ -193,6 +203,10 @@ class Talk(QWidget):
         self.player = player
         self.log, self.items, self.over, self.wide = [], [], None, 600
         self.born, self.seen, self.who = {}, set(), None
+        self.stuck = {}         # id стикера → когда начали наклеивать
+        self.moving = False     # есть стикеры на экране: им нужны часы
+        self.lit = {}           # id → когда подсветили
+        self.peer_name = ""
         self.gaps = []          # (время убранного сообщения, его высота, когда убрали): остальные съезжаются плавно
         self.thumbs, self.waves = {}, {}
         self.typing = False
@@ -206,23 +220,47 @@ class Talk(QWidget):
         if self.gaps:
             self.gaps = [g for g in self.gaps if now - g[2] < CLOSE]
             self.arrange()
-        if not self.born and not self.typing and not self.gaps:
+        self.stuck = {k: v for k, v in self.stuck.items() if now - v < stick.PLAY}
+        self.lit = {k: v for k, v in self.lit.items() if now - v < 1.4}
+        busy = self.born or self.typing or self.gaps or self.stuck or self.lit
+        if not busy and not (self.moving and self.isVisible()):
             self.clock.stop()
-        self.update()
+        self.clock.setInterval(40 if busy else 80)
+        if busy:
+            self.update()
+        else:                                           # только стикеры живут: перерисовываем их одних
+            for item in self.items:
+                if item["m"]["kind"] == "sticker":
+                    self.update(item["box"].toAlignedRect().adjusted(-4, -4, 4, 4))
+
+    def restick(self, mid):
+        self.stuck[mid] = time.monotonic()
+        self.clock.setInterval(40)
+        self.clock.start()
 
     def show_log(self, who, log, typing, wide):
         if who != self.who:
-            self.who, self.seen, self.born, self.gaps = who, {m["id"] for m in log}, {}, []
+            self.who, self.seen, self.born, self.gaps, self.stuck = who, {m["id"] for m in log}, {}, [], {}
         for message in log:
             if message["id"] not in self.seen:
                 self.seen.add(message["id"])
                 if message["kind"] == "text":
                     self.born[message["id"]] = time.monotonic()
+                elif message["kind"] == "sticker":
+                    self.stuck[message["id"]] = time.monotonic()
         self.log, self.typing, self.wide = list(log), typing, wide
+        self.moving = any(m["kind"] == "sticker" for m in log)
         self.arrange()
-        if self.born or typing:
+        if self.born or typing or self.moving:
+            self.clock.setInterval(40)
             self.clock.start()
         self.update()
+
+    def flash(self, mid):
+        """Подсветить сообщение, к которому перешли из цитаты."""
+        self.lit[mid] = time.monotonic()
+        self.clock.setInterval(40)
+        self.clock.start()
 
     def puff(self, mid):
         """Сообщение уходит дымком, как виджет со стола; звать, пока оно ещё на экране."""
@@ -289,7 +327,9 @@ class Talk(QWidget):
             stamp = QFontMetricsF(face(10, 500)).horizontalAdvance(clock(message["ts"])) + (20 if me else 0)
             item["stamp"] = stamp
             picture = kind == "photo" and message.get("path") and self.thumb(message["path"])
-            if kind == "text":
+            if kind == "sticker":
+                width, height = stick.SIDE, stick.SIDE + 2
+            elif kind == "text":
                 layouts, wide, high, last = lines(message["text"], font, limit - 26)
                 item["text"] = (layouts, wide, high, last)
                 inline = last + stamp + 10 <= limit - 26
@@ -316,6 +356,17 @@ class Talk(QWidget):
                 height = 78.0
                 if not me and not message.get("path") and message.get("progress") is None:
                     height += 36
+            if message.get("reply"):
+                origin = next((m for m in self.log if m["id"] == message["reply"]), None)
+                words = quoted(origin)
+                who = "Вы" if origin and origin["me"] else self.peer_name if origin else ""
+                need = max(QFontMetricsF(face(11, 500)).horizontalAdvance(words[:60]),
+                           QFontMetricsF(face(11, 800)).horizontalAdvance(who)) + 40
+                if origin and origin["kind"] == "sticker":
+                    need += 30
+                width = max(width, min(need, 260.0))
+                height += 44
+                item["quote"] = (origin, who, words)
             box = QRectF(self.wide - width - 14 if me else 14, y, width, height)
             item["box"] = box
             y += height + 3 + (14 if message.get("mine") or message.get("theirs") else 0)
@@ -375,9 +426,21 @@ class Talk(QWidget):
                 self.hits.append((button, "update", mid, ""))
             return
         ground = mix(T["card"], T["ac"], .20) if me else QColor(T["soft"])
-        p.setBrush(ground)
-        p.drawRoundedRect(box, 18, 18)
         stamp_y = box.bottom() - 20
+        if mid in self.lit:
+            glow = QColor(T["ac"])
+            glow.setAlphaF(.18 * max(0.0, 1 - (time.monotonic() - self.lit[mid]) / 1.4))
+            p.setBrush(glow)
+            p.drawRoundedRect(QRectF(4, box.y() - 5, self.width() - 8, box.height() + 10), 14, 14)
+        if kind == "sticker":                            # без пузыря: наклейка прямо на переписке
+            ground = QColor(T["card"])
+        else:
+            p.setBrush(ground)
+            p.drawRoundedRect(box, 18, 18)
+        if "quote" in item:
+            self.quote(p, item)
+            box = box.adjusted(0, 44, 0, 0)               # остальное рисуется ниже цитаты
+            item = dict(item, box=box)
         if "picture" in item:
             inner = QRectF(box.x() + 4, box.y() + 4, 240, 148)
             clip = QPainterPath()
@@ -412,6 +475,15 @@ class Talk(QWidget):
             stamp_y = box.bottom() - 21
         elif kind == "voice":
             self.voice(p, message, box)
+        elif kind == "sticker":
+            art = QRectF(box.x(), box.y(), stick.SIDE, stick.SIDE)
+            stamp_y = box.bottom() - 18
+            if stickers.spec(message["sticker"]):
+                began = self.stuck.get(mid)
+                stick.paint(p, message["sticker"], art, None if began is None else time.monotonic() - began, time.monotonic())
+                self.hits.append((art, "stick", mid, ""))
+            else:
+                text(p, art, "Стикер из новой версии LOVI", 11, T["mu"], 600)
         elif kind == "tool":
             self.tool(p, message, box)
         elif kind == "article":
@@ -435,6 +507,28 @@ class Talk(QWidget):
             text(p, QRectF(box.x() + 13, stamp_y, box.width() - 90, 15), message["name"], 11, T["mu"], 500,
                  align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
         self.chips(p, message, box, ground)
+
+    def quote(self, p, item):
+        origin, who, words = item["quote"]
+        box = item["box"]
+        plate = QRectF(box.x() + 7, box.y() + 7, box.width() - 14, 36)
+        p.setPen(Qt.NoPen)
+        p.setBrush(mix(T["card"], T["ac"], .10))
+        p.drawRoundedRect(plate, 11, 11)
+        p.setBrush(QColor(T["ac"]))
+        p.drawRoundedRect(QRectF(plate.x() + 7, plate.y() + 7, 3, 22), 1.5, 1.5)
+        room = plate.width() - 24
+        if origin and origin["kind"] == "sticker" and stickers.spec(origin["sticker"]):
+            small = QRectF(plate.right() - 33, plate.y() + 2, 32, 32)
+            p.drawImage(small, stickers.frame(origin["sticker"], 0, int(32 * self.devicePixelRatioF())))
+            room -= 30
+        if who:
+            text(p, QRectF(plate.x() + 17, plate.y() + 4, room, 14), who, 11, T["ac"], 800,
+                 align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
+        text(p, QRectF(plate.x() + 17, plate.y() + (18 if who else 10), room, 14), words, 11, T["mu"], 500,
+             align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
+        if origin:
+            self.hits.append((plate, "jump", item["m"]["id"], origin["id"]))
 
     def pill(self, p, box, words, fill, ink):
         p.setPen(Qt.NoPen)
@@ -561,9 +655,9 @@ class Talk(QWidget):
             x += wide - 6
 
     def picker(self, p, item):
-        """Капсула реакций рядом с пузырём."""
+        """Капсула реакций и «Ответить» рядом с пузырём."""
         box, me = item["box"], item["m"]["me"]
-        wide = len(REACTIONS) * 30 + 8
+        wide = (len(REACTIONS) + 1) * 30 + 8
         x = box.left() - wide - 6 if me else box.right() + 6
         x = max(4.0, min(self.width() - wide - 4.0, x))
         capsule = QRectF(x, box.center().y() - 18, wide, 36)
@@ -575,6 +669,13 @@ class Talk(QWidget):
             hot = cell.contains(self.mouse)
             text(p, cell.translated(0, -2 if hot else 0), emoji, 19 if hot else 15, T["fg"], 500)
             self.hits.append((cell, "react", item["m"]["id"], emoji))
+        answer = QRectF(capsule.x() + 4 + len(REACTIONS) * 30, capsule.y() + 3, 30, 30)
+        p.setPen(Qt.NoPen)
+        if answer.contains(self.mouse):
+            p.setBrush(QColor(T["bg"]))
+            p.drawEllipse(answer)
+        icon(p, "reply", square(answer.center().x(), answer.center().y(), 16), T["fg"])
+        self.hits.append((answer, "reply", item["m"]["id"], ""))
         # зона от пузыря до капсулы, чтобы она не пропадала по дороге
         self.bridge_zone = capsule.united(box).adjusted(-4, -6, 4, 6)
 

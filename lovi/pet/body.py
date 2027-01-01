@@ -5,7 +5,7 @@
 from math import cos, floor, sin, sqrt
 from types import SimpleNamespace as Hero
 
-from . import faces
+from . import faces, moods
 
 AC = "#FF6B4A"
 HEROES = [
@@ -528,6 +528,8 @@ def pet(x, i, o, t, shade):
         x.cap = 'round'
         x.ink = ink
         x.stroke()
+    elif mood_ := getattr(o, 'mood', None):
+        moods.eyes(x, mood_, cx, ey, dx, ink, t, '#FFF6EA' if i == 3 else '#F2386B', '#1c1817' if h.eye else None)
     elif styled:
         faces.face(x, styled)
     elif i == 8:
@@ -589,7 +591,7 @@ def pet(x, i, o, t, shade):
     if i == 7:
         m = ey + 5.5
         k = cx * .8 + g[0] * .4
-        w2 = 3.2 if air or hd or wideF or pain else 1.5 + abs(sin(t * 9)) * 2.6 if act == 122 else .6 if sl else 1.3
+        w2 = 3.2 if air or hd or wideF or pain or getattr(o, 'mood', None) in ('joy', 'laugh', 'shock', 'cry', 'party', 'angry') else 1.5 + abs(sin(t * 9)) * 2.6 if act == 122 else .6 if sl else 1.3
         if w2 > 1.4:
             x.begin()
             x.oval(k, m + 1.2, 2.6, w2, 0, 0, 7)
@@ -623,7 +625,9 @@ def pet(x, i, o, t, shade):
         x.quad(k - 1, m + .5, k - 2, m - 1.8)
         x.paint = '#FF9FB0'
         x.fill()
-        if air or hd or wideF or pain:
+        if getattr(o, 'mood', None):
+            moods.mouth(x, o.mood, k, m, t)
+        elif air or hd or wideF or pain:
             x.begin()
             x.oval(k, m + 3.2, 1.8, 1.1 if pain else 2.3, 0, 0, 7)
             x.paint = '#FF9FB0'
@@ -636,7 +640,10 @@ def pet(x, i, o, t, shade):
                 x.cap = 'round'
                 x.ink = '#FFF1E2'
                 x.stroke()
-    if i != 7 and i != 1 and not sl and not (act == 11 and cap > 5) and act != 5 and not noMouth and act != 126:
+    mood_ = getattr(o, 'mood', None)
+    if mood_ and i not in (1, 7):
+        moods.mouth(x, mood_, cx * .8, ey + (14 if i == 8 else 8), t, ink)
+    if not mood_ and i != 7 and i != 1 and not sl and not (act == 11 and cap > 5) and act != 5 and not noMouth and act != 126:
         my = ey + (14 if i == 8 else 8)
         mx = cx * .8
         x.begin()
