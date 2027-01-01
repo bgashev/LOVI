@@ -5,6 +5,7 @@ import tempfile
 import time
 import sys
 import unittest
+from unittest import mock
 
 home = tempfile.mkdtemp()
 os.environ.update(HOME=home, XDG_DATA_HOME=home, APPDATA=home, QT_QPA_PLATFORM="offscreen")
@@ -1176,3 +1177,20 @@ def test_new_dim_room_is_noticed():
         lit, dim = 0.0, ""
     eng.Worker.light(Lamp, Image.new("RGB", (640, 360), (10, 10, 10)), [], 5.0)
     assert Lamp.dim.startswith("Темно")
+
+
+class Drop(unittest.TestCase):
+    """Капля вместо стрелки: прячем только пока рука ведёт курсор и всегда возвращаем."""
+
+    def test_arrow_hidden_only_while_driving(self):
+        from lovi.visor import overlay, pointer
+        app = QApplication.instance() or QApplication([])
+        calls = []
+        with mock.patch.object(pointer, "hide", lambda: calls.append("hide")), mock.patch.object(pointer, "restore", lambda force=False: calls.append("back")):
+            ring = overlay.Ring()
+            for state, want in (("move", "hide"), ("click", "hide"), ("wake", "back"), ("drag", "hide"), ("rest", "back")):
+                ring.follow(state, 0.0)
+                self.assertEqual(calls[-1], want, state)
+                ring.grab()
+            ring.close()
+            app.processEvents()
