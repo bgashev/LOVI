@@ -17,10 +17,11 @@ GROUPS = (
     ("Фото", ("viewphoto", "photo", "cutout", "upscale", "vector", "scanner")),
     ("Видео", ("editor", "video", "record", "webcam", "viewplayer", "visor")),
     ("Аудио", ("audio", "analysis", "voice", "metro", "tuner", "notes")),
-    ("Документы", ("llm", "viewpdf", "viewcdr", "dictate", "locker")),
-    ("Прочее", ("chat", "disk", "timer", "hotkey", "qwerty", "clicker", "widget", "dock")),
+    ("Документы", ("llm", "viewpdf", "viewcdr", "dictate", "qwerty", "locker")),
+    ("Прочее", ("chat", "disk", "timer", "hotkey", "clicker", "widget", "dock")),
 )
-WIDE, HIGH = 660, 336
+WIDE = 660
+HIGH = 136 + 64 * max((len(keys) + 1) // 2 for _, keys in GROUPS)     # по самой длинной вкладке
 GAP = 88          # от низа окна: капсула и воздух над ней
 FULL = "Все три места заняты: сначала убери одну"
 HINT = "Нажми, чтобы поставить или убрать · кнопки внизу можно перетаскивать местами"
