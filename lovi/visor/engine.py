@@ -200,6 +200,11 @@ class Worker(threading.Thread):
         out = self.face_loop.out
         return out[0] if watching and out is not None else None
 
+    def flip_sound(self, now):
+        quiet = self.engine.toggle_sound()
+        if quiet is not None:
+            self.told = ("muted" if quiet else "loud", now + 1.8)
+
     def look(self, found):
         """(палец у губ, рука у лица). Второе: False — нет; True — пальцы на самом лице; "beside" — рука
         рядом с лицом, но прямые пальцы его не трогают: тут может быть и нарочный жест."""
@@ -494,15 +499,16 @@ class Worker(threading.Thread):
             brain.euro.reset()
             brain.last = None
             mover.halt()
+            # «тсс» мышь не двигает, так что пауза из-за мыши или клавиш ему не помеха
+            if brain.shush(None if hand is None else hand[0], lips and hand is not None, now):
+                self.flip_sound(now)
         else:
             actions = brain.update(hand, now, dt, mover.target(), lips, at_face, width / height, pair)
             if self.over:
                 return
             if any(action[0] == "mute" for action in actions):
                 actions = [action for action in actions if action[0] != "mute"]
-                quiet = engine.toggle_sound()
-                if quiet is not None:
-                    self.told = ("muted" if quiet else "loud", now + 1.8)
+                self.flip_sound(now)
             actions = self.own(actions, now)
             for action in actions:
                 if action[0] in ("like", "dislike"):
@@ -517,7 +523,7 @@ class Worker(threading.Thread):
             actions = [action for action in actions if action[0] not in ("like", "dislike")]
             mover.apply(actions, now)
             click = any(action[0] in ("down", "click") for action in actions)
-        state = "pause" if paused else self.told[0] if now < self.told[1] else brain.state
+        state = self.told[0] if now < self.told[1] else "pause" if paused and brain.state != "shush" else brain.state
         state, words = self.told_face(state, now)
         if state == "pause":
             words = self.why

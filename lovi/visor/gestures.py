@@ -418,6 +418,23 @@ class Brain:
             return [("custom", found["action"])]
         return []
 
+    def shush(self, points, lips, now):
+        """Палец у губ. None — это не «тсс». Мышь жест не трогает, поэтому работает и на паузе."""
+        if not (lips and self.awake and self.settings["shush"] and not self.held and not self.right):
+            if self.state == "shush":
+                self.since, self.state = 0.0, "move"
+            self.shushed = False
+            return None
+        tip = points[8].astype(np.float64)
+        if self.state != "shush" or self.quiet_at is None or span(tip, self.quiet_at) > STIR:
+            self.since, self.quiet_at = 0.0, tip
+        self.pose, self.state, self.pinch_frames = "shush", "shush", [0, 0]
+        self.last, self.base = None, None
+        if self._hold(now, HUSH) and not self.shushed:
+            self.shushed = True
+            return [("mute",)]
+        return []
+
     def update(self, hand, now, dt, cursor=(0, 0), lips=False, face=False, aspect=16 / 9, other=None):
         """hand — (points 21×2 в долях кадра, world 21×3) или None. cursor — где мышь сейчас.
         lips — указательный лежит поперёк губ, face — рука у самого лица (и то и то видно вместе с лицом)."""
@@ -485,19 +502,9 @@ class Brain:
             return []
 
         out = []
-        if lips and self.settings["shush"] and not self.held and not self.right:
-            tip = points[8].astype(np.float64)
-            if self.state != "shush" or self.quiet_at is None or span(tip, self.quiet_at) > STIR:
-                self.since, self.quiet_at = 0.0, tip
-            self.pose, self.state, self.pinch_frames = "shush", "shush", [0, 0]
-            self.last, self.base = None, None
-            if self._hold(now, HUSH) and not self.shushed:
-                self.shushed = True
-                out.append(("mute",))
-            return out
-        if self.state == "shush":
-            self.since, self.state = 0.0, "move"
-        self.shushed = False
+        hushed = self.shush(points, lips, now)
+        if hushed is not None:
+            return hushed
         made = self._custom(world, near, now)
         if made is not None:
             return made

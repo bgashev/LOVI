@@ -84,7 +84,7 @@ def at_lips(points, face):
     along = tip - base
     if along[1] >= 0 or abs(along[0]) > .36 * abs(along[1]):        # не больше 20° от вертикали
         return False
-    if not y - .3 * height < tip[1] < y + .05 * height:             # кончик между губами и кончиком носа
+    if not y - .6 * height < tip[1] < y + .05 * height:             # кончик от губ до переносицы: пальцы разной длины
         return False
     if base[1] < y + .1 * height:                                   # костяшка под подбородком
         return False
