@@ -1,4 +1,4 @@
-"""«Рядом»: большое окно инструмента."""
+"""«Messenger»: большое окно инструмента."""
 import os
 import sys
 import threading
@@ -43,7 +43,7 @@ NARROW, BROAD, TALK = 210, 360, 440      # список уже и шире не 
 
 
 class ChatPage(FullPage):
-    key, title, empty = "chat", "Рядом", ""
+    key, title, empty = "chat", "Messenger", ""
     want, least = (1040, 680), (900, 580)
     verified_code = Signal(str, object)
     spoken = Signal(str, str, object)     # id собеседника, id сообщения («» — отправить), (wav, секунды) или причина

@@ -141,6 +141,7 @@ class Hub:
         self.changed = 0
         self.caps = clean_caps({})
         self.rate, self.rtt = 48000, 0
+        self.battery = None          # (проценты, заряжается); iPhone заряд веб-странице не отдаёт
         self.frames, self.bytes = 0, 0
         self.server = _Server((host, port), _Handler)
         self.server.hub = self
@@ -236,7 +237,7 @@ class Hub:
     def gone(self, client):
         with self.lock:
             if client is self.active:
-                self.active = None
+                self.active, self.battery = None, None
             if client is self.asking:
                 self.asking = None
 
@@ -267,6 +268,9 @@ class Hub:
             rtt = message.get("rtt")
             if isinstance(rtt, (int, float)) and 0 <= rtt < 10000:
                 self.rtt = int(rtt)
+            level = message.get("bat")
+            if client is self.active and type(level) is int and 0 <= level <= 100:
+                self.battery = (level, message.get("ch") is True)
             client.send({"t": "pong"})
         elif kind == "bye":          # телефон сам сказал, что уходит: не ждём тишины
             self.gone(client)

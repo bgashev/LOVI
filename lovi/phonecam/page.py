@@ -412,6 +412,7 @@ class PhoneCamPage(FullPage):
                 parts = [f"{image.width()}×{image.height()}", f"{rate:.0f} к/с"] if image else []
                 self.view.chip = "  ·  ".join(parts + [f"{hub.rtt} мс"])
             self.stat = (now, hub.frames, hub.bytes)
+        self.view.battery = hub.battery if hub.active else None
         self.view.level = self.speaker.level()
         self.sync()
 

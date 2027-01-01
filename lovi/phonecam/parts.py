@@ -256,6 +256,7 @@ class View(QWidget):
         super().__init__(parent)
         self.live, self.image, self.sound_only, self.level = False, None, False, 0.0
         self.chip, self.recording, self.grid, self.frame = "", "", False, 0
+        self.battery = None
         self.waiting = Waiting(self, answer, power, guide)
         self.zoom = ZoomBar(self)
         self.stale, self.veil, self.soft = False, 0.0, None     # картинка пропала: насколько размыта и чем
@@ -360,10 +361,13 @@ class View(QWidget):
         p.restore()
         if self.chip:
             self.badge(p, box.left() + 14, box.top() + 14, self.chip, "ok")
+        below_chip = 36 if self.chip else 0
+        if self.battery:
+            self.charge(p, box.left() + 14, box.top() + 14 + below_chip, *self.battery)
         if self.recording:
             words = f"Пишу на компьютер {self.recording}"
             wide = QFontMetrics(font(11)).horizontalAdvance(words) + 36
-            below = 36 if wide + 30 + QFontMetrics(font(11)).horizontalAdvance(self.chip) + 36 \
+            below = below_chip + (36 if self.battery else 0) if wide + 30 + QFontMetrics(font(11)).horizontalAdvance(self.chip) + 36 \
                 > box.width() else 0  # в узком окне метки не наезжают друг на друга
             self.badge(p, box.right() - wide - 14, box.top() + 14 + below, words, "ac")
 
@@ -388,6 +392,24 @@ class View(QWidget):
                 x, y = spot.left() + spot.width() * k, spot.top() + spot.height() * k
                 p.drawLine(QPointF(x, spot.top()), QPointF(x, spot.bottom()))
                 p.drawLine(QPointF(spot.left(), y), QPointF(spot.right(), y))
+
+    def charge(self, p, x, y, level, charging):
+        """Заряд телефона: батарейка и проценты; мало и не на зарядке — акцентом."""
+        words = f"{level}%" + (" · заряжается" if charging else " · поставь на зарядку" if level <= 20 else "")
+        p.setFont(font(11))
+        box = QRectF(x, y, p.fontMetrics().horizontalAdvance(words) + 48, 28)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(0, 0, 0, 150))
+        p.drawRoundedRect(box, 14, 14)
+        cell = QRectF(x + 11, y + 9, 19, 10)
+        low = level <= 20 and not charging
+        p.setBrush(QColor(T["ac"] if low else T["ok"]))
+        p.drawRoundedRect(QRectF(cell.x() + 2, cell.y() + 2, max(2.0, (cell.width() - 4) * level / 100), 6), 1.5, 1.5)
+        p.drawRoundedRect(QRectF(cell.right() + 1.5, cell.y() + 3, 2, 4), 1, 1)
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor("#FFFFFF"), 1.3))
+        p.drawRoundedRect(cell, 3, 3)
+        p.drawText(box.adjusted(39, 0, -6, 0), Qt.AlignVCenter, words)
 
     def badge(self, p, x, y, words, dot):
         p.setFont(font(11))

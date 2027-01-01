@@ -22,7 +22,7 @@ class Hub(QObject):
         settings = host.settings
         name = str(settings.get("user_name") or "").strip() or socket.gethostname()
         self.engine = engine or net.Engine(
-            name, os.path.join(settings["folder"], "Рядом"), store.data_dir() / "chat.key",
+            name, os.path.join(settings["folder"], "Messenger"), store.data_dir() / "chat.key",
             verified=settings.get("chat_verified") or (),
             keep=lambda ids: self.happened.emit("keep", "", ids),
             known=settings.get("chat_known"), ips=settings.get("chat_ips") or (),

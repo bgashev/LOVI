@@ -150,7 +150,7 @@ class Finder(QWidget):
         p.drawRoundedRect(card, 28, 28)
         self.bridge(p, card, now)
         title, hint, ink = {
-            "ask": ("Не видно компьютер?", "Открой на нём «Рядом» и впиши его адрес", T["mu"]),
+            "ask": ("Не видно компьютер?", "Открой на нём «Messenger» и впиши его адрес", T["mu"]),
             "knock": ("Стучусь…", f"Жду ответа от {self.asked}", T["mu"]),
             "found": ("Есть связь!", f"Нашёлся «{self.found.name}»" if self.found else "", GREEN),
             "silent": ("Тишина", "Проверь адрес и что у него открыта LOVI", T["ac"]),

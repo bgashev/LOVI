@@ -3669,7 +3669,7 @@ class Window(QWidget):
         QTimer.singleShot(1200, self.wake_devices)
 
     def wake_chat(self):
-        """«Рядом» слушает сеть, пока открыта программа: иначе сообщения и уведомления не придут."""
+        """«Messenger» слушает сеть, пока открыта программа: иначе сообщения и уведомления не придут."""
         from .chat import service as chat
         chat.wake(self)
 

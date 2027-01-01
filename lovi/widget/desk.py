@@ -663,6 +663,11 @@ class Desk(QObject):
         self.pulse = QTimer(self)
         self.pulse.setInterval(BEAT)
         self.pulse.timeout.connect(self.beat)
+        self.asleep = set()                 # виджеты, убранные на время игры или фильма на весь экран
+        self.gaming = QTimer(self)
+        self.gaming.setInterval(2000)
+        self.gaming.timeout.connect(self.give_way)
+        self.gaming.start()
         self.later = QTimer(self)
         self.later.setSingleShot(True)
         self.later.setInterval(500)
@@ -711,6 +716,32 @@ class Desk(QObject):
     def system_changed(self, *_):
         if self.state["tone"] == "system":
             self.restyle()
+
+    def give_way(self, busy=None):
+        """На экране игра или фильм на весь экран: виджеты там не рисуются и свои страницы не крутят. Кончилось — возвращаются.
+        busy — проверка экрана; по умолчанию спрашиваем систему."""
+        if busy is None:
+            from ..dock import win
+
+            def busy(screen):
+                area, k = screen.geometry(), screen.devicePixelRatio()
+                return win.covered((round(area.left()), round(area.top()), round(area.width() * k), round(area.height() * k)))
+        if not self.state["on"]:
+            return self.asleep.clear()
+        taken = {}
+        for ident, tile in self.tiles.items():
+            screen = tile.screen()
+            if screen.name() not in taken:
+                taken[screen.name()] = busy(screen)
+            if taken[screen.name()] and tile.isVisible():
+                self.asleep.add(ident)
+                tile.alive.stop()
+                tile.hide()
+            elif not taken[screen.name()] and ident in self.asleep:
+                self.asleep.discard(ident)
+                tile.show()
+                desktop_level(tile)
+        self.asleep &= set(self.tiles)
 
     def wants(self, part):
         return self.parts is None or part in self.parts
@@ -1160,6 +1191,7 @@ class Desk(QObject):
             shelf.save(self.state)
         self.pulse.stop()
         self.coming.stop()
+        self.gaming.stop()
         if self.effect is not None:
             self.effect.finish()
         if self.pet is not None:

@@ -907,7 +907,7 @@ PLACES = {
     "disk": "Память", "metro": "Метроном", "tuner": "Тюнер", "split": "Разделить PDF", "join": "Соединить PDF",
     "order": "Порядок страниц", "viewphoto": "Photo", "viewplayer": "Плеер",
     "viewpdf": "PDF", "viewcdr": "CDR", "viewarchive": "Архив",
-    "viewtorrent": "Торрент", "phone": "Drop", "timer": "Timer", "hotkey": "HotKey", "qwerty": "QWERTY", "clicker": "Clicker", "widget": "Widget", "dock": "Dock", "visor": "Visor", "locker": "Locker", "chat": "Рядом", "dictate": "Диктовка везде",
+    "viewtorrent": "Торрент", "phone": "Drop", "timer": "Timer", "hotkey": "HotKey", "qwerty": "QWERTY", "clicker": "Clicker", "widget": "Widget", "dock": "Dock", "visor": "Visor", "locker": "Locker", "chat": "Messenger", "dictate": "Диктовка везде",
     "scanner": "Сканер", "notes": "Нотный редактор",
 }
 

@@ -286,10 +286,13 @@ function bye() {
 addEventListener("pagehide", bye);
 function watch(media) { media.getVideoTracks().concat(media.getAudioTracks()).forEach(t => t.addEventListener("ended", bye)); }
 
+let battery = null;             // Android отдаёт заряд, iPhone — нет
+if (navigator.getBattery) navigator.getBattery().then(b => battery = b).catch(() => {});
+
 setInterval(() => {
   if (dead || !stream) return;
   pingAt = performance.now();
-  tell({t:"ping", rtt});
+  tell({t:"ping", rtt, ...(battery && {bat: Math.round(battery.level * 100), ch: battery.charging})});
 }, 700);
 
 function fail(e) {

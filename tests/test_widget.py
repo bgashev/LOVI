@@ -163,6 +163,20 @@ class Desktop(unittest.TestCase):
     def tearDown(self):
         self.desk.shutdown()
 
+    def test_widgets_give_way_to_fullscreen_game(self):
+        d = self.desk
+        d.add("clock", "S")
+        tile = next(iter(d.tiles.values()))
+        spin(.3)
+        d.give_way(lambda screen: True)
+        self.assertFalse(tile.isVisible())
+        d.give_way(lambda screen: False)
+        self.assertTrue(tile.isVisible())
+        d.give_way(lambda screen: True)
+        d.turn(False)                       # выключил виджеты во время игры: сами не вылезут
+        d.give_way(lambda screen: False)
+        self.assertFalse(tile.isVisible())
+
     def test_add_move_resize_remove(self):
         d = self.desk
         self.assertEqual(d.add("clock", "S"), "")

@@ -1,4 +1,4 @@
-"""Настройки «Рядом»: разделы слева, справа живой предпросмотр того, что делают переключатели."""
+"""Настройки «Messenger»: разделы слева, справа живой предпросмотр того, что делают переключатели."""
 import math
 import time
 
@@ -323,7 +323,7 @@ class Prefs(QWidget):
             saved = self.page.box.host.settings.get("chat_ips") or []
             hint = ", ".join(saved[-2:]) if saved else "Пока ни одного"
         elif key == "!folder":
-            hint = "Папка «Рядом» в загрузках"
+            hint = "Папка «Messenger» в загрузках"
         elif key == "!wipe":
             hint = "У собеседников останется"
         text(p, QRectF(box.x() + 54, box.y() + (9 if hint else 18), 250, 18), name, 13, T["fg"], 800,

@@ -1,4 +1,4 @@
-"""«Память»: сколько занимает «Рядом», чьи это файлы, что тяжёлое и что можно убрать."""
+"""«Память»: сколько занимает «Messenger», чьи это файлы, что тяжёлое и что можно убрать."""
 import hashlib
 import os
 import shutil
@@ -292,7 +292,7 @@ class Space(QWidget):
         icon(p, "disk", square(46, 40, 28), "#3B8BD4", 2)
         text(p, QRectF(84, 14, 300, 30), "Считаю…" if self.busy else weight(total), 24, T["fg"], 900,
              align=Qt.AlignLeft | Qt.AlignVCenter)
-        note = f"Память «Рядом» · файлов: {len(self.files)} · свободно на диске {weight(self.free)}" if not self.busy else "Смотрю папку переписки"
+        note = f"Память «Messenger» · файлов: {len(self.files)} · свободно на диске {weight(self.free)}" if not self.busy else "Смотрю папку переписки"
         text(p, QRectF(84, 44, self.width() - 140, 18), note, 12, T["mu"], 600, align=Qt.AlignLeft | Qt.AlignVCenter)
         self.paint_kinds(p, total)
         self.paint_people(p, total)
