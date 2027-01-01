@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (QFileDialog, QFrame, QGridLayout, QHBoxLayout, QL
 
 from .dropline import DropLine
 from .lightpass import LightPass, shots
+from . import engine
 from . import frost, pindock
 from .widgets import corner, reduced_motion
 from .rail import HomeBack, NoNav
@@ -270,6 +271,8 @@ class Work(QObject):
             except toolwork.Cancelled:
                 stopped = True
             except toolwork.Failed as problem:
+                error = str(problem)
+            except engine.Failure as problem:      # уже объяснена по-человечески
                 error = str(problem)
             except MemoryError:
                 error = "не хватило памяти"

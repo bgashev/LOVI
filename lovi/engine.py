@@ -884,7 +884,9 @@ def probe(url, settings) -> dict:
             return method(url, settings)
         except Exception as exc:
             errors.append(str(exc))
-    raise failure(" | ".join(errors))
+    # второй способ на ссылке с видео честно отвечает «не поддерживается» и заслонял настоящую причину
+    useful = [e for e in errors if "unsupported url" not in e.lower()] or errors
+    raise failure(" | ".join(useful))
 
 
 def open_url(settings):

@@ -1,6 +1,7 @@
 """Плашка выбора в разговоре по эталону «Линза», вариант «Плитки»: загрузка, стили QR-кода
 и настройки любого инструмента. У каждого варианта своя плитка с пояснением (вес, «для печати»),
 выбранная обведена тонким контуром вполсилы цвета программы."""
+import math
 import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
@@ -12,7 +13,7 @@ from .. import pace
 from .. import engine, voiceparts
 from ..parts import font
 from ..accent import shades
-from ..widgets import T
+from ..widgets import T, reduced_motion
 from . import glasscard, lens, qrstyle
 
 WIDE, SHADOW = glasscard.WIDE, 18
@@ -227,10 +228,39 @@ class Card(QWidget):
             self.setEnabled(False)
             self.chosen.emit(self.result())
             return
-        waiting = self.kind == "download" and not self.info and not self.problem
+        waiting = self.waiting()
         if not (moving or waiting or self.left_at is not None or now - self.born < 1.2):
             self.clock.stop()
         self.update()
+
+    def waiting(self):
+        """Ещё узнаём, что по ссылке."""
+        return self.kind in ("download", "list", "subs") and not self.info and not self.problem
+
+    def glint(self, p, shape, strength=26):
+        """Мягкий блик, который раз за разом проходит по всей плашке: один на все плитки, поэтому читается волной."""
+        if not self.waiting() or reduced_motion():
+            return
+        box = self.box()
+        run = (time.monotonic() - self.born) % 1.5 / 1.5
+        at = box.left() - 150 + (box.width() + 300) * run
+        sweep = QLinearGradient(at - 90, box.top(), at + 90, box.top() + 70)
+        clear, light = QColor(T["ac"]), QColor(T["ac"])
+        clear.setAlpha(0)
+        light.setAlpha(strength)
+        for stop, colour in ((0, clear), (.5, light), (1, clear)):
+            sweep.setColorAt(stop, colour)
+        p.fillPath(shape, sweep)
+
+    def skeleton(self, p, rect, order):
+        """Заготовка надписи вместо «…»: две полоски, дышат по очереди."""
+        breath = 0.0 if reduced_motion() else .5 + .5 * math.sin(time.monotonic() * 4 - order * .8)
+        colour = QColor(T["fg"])
+        p.setPen(Qt.NoPen)
+        for top, wide, high, alpha in ((12, .52, 9, 30), (28, .34, 7, 18)):
+            colour.setAlpha(int(alpha + alpha * breath))
+            p.setBrush(colour)
+            p.drawRoundedRect(QRectF(rect.left() + 11, rect.top() + top, rect.width() * wide, high), high / 2, high / 2)
 
     # --- геометрия -------------------------------------------------------------------
     def box(self):
@@ -446,6 +476,7 @@ class Card(QWidget):
         for order, (group, label, options, rects, dim, many) in enumerate(self.layout(box.top())[0]):
             if self.row(p, 2 + order):
                 self.paint_tiles(p, group, label, options, rects, dim, many)
+        self.glint(p, clip)
         if self.has_foot() and self.row(p, 3 + len(self.rows())):
             self.paint_foot(p, box)
         p.end()
@@ -490,8 +521,9 @@ class Card(QWidget):
             for at, name in ((0, soft), (.55, main), (1, deep)):
                 tone.setColorAt(at, QColor(name))
             p.setPen(Qt.NoPen)
+            beat = 0.0 if not self.waiting() or reduced_motion() else .5 + .5 * math.sin(time.monotonic() * 4)
             p.setBrush(tone)
-            p.drawRoundedRect(art, 12, 12)
+            p.drawRoundedRect(art.adjusted(-2 * beat, -2 * beat, 2 * beat, 2 * beat), 12 + beat, 12 + beat)
             p.setBrush(QColor("#ffffff"))
             c = art.center()
             p.drawPolygon(QPolygonF([c + QPointF(-4, -7), c + QPointF(8, 0), c + QPointF(-4, 7)]))
@@ -557,7 +589,14 @@ class Card(QWidget):
             hover = not dim and self.hover == (group, i)
             self.paint_tile(p, rect, on, hover)
             words = rect.adjusted(10, 0, -16 if on else -10, 0)
-            if rect.height() >= TILE:
+            if name == "…":
+                p.setOpacity(keep)
+                self.skeleton(p, rect, i)
+                shape = QPainterPath()
+                shape.addRoundedRect(rect, 14, 14)
+                self.glint(p, shape, 44)
+                p.setOpacity(keep * .4 if dim else keep)
+            elif rect.height() >= TILE:
                 self.write(p, QRectF(words.left(), rect.top() + 6, words.width(), 18), name, 13,
                            T["fg"])
                 self.write(p, QRectF(words.left(), rect.top() + 23, words.width(), 16), hint, 11,
