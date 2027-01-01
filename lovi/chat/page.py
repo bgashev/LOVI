@@ -4,7 +4,7 @@ import sys
 import threading
 import time
 
-from PySide6.QtCore import QEvent, QPoint, QRectF, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QRectF, Qt, QTimer, QUrl, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication, QKeySequence, QPen
 from PySide6.QtWidgets import QFileDialog, QFrame, QHBoxLayout, QLineEdit, QScrollArea, QToolButton, QWidget, QWidgetAction
 
@@ -99,8 +99,7 @@ class ChatPage(FullPage):
         self.flow = self.scroller(self.talk)
         self.player.moved.connect(self.talk.update)
         self.lock = Round(self, "lock", "Сквозное шифрование", self.check, 30, label="Сверить значки")
-        self.clip = Round(self, "clip", "Прикрепить", self.attach_menu, 40)
-        self.photo = Round(self, "photo", "Отправить фото", lambda: self.choose(True), 40)
+        self.clip = Round(self, "plus", "Прикрепить", self.attach_menu, 40)
         self.field = QLineEdit(self)
         self.field.setPlaceholderText("Сообщение")
         self.field.setAccessibleName("Сообщение")
@@ -111,8 +110,10 @@ class ChatPage(FullPage):
         self.cancel = Round(self, "x", "Отменить запись", self.drop_record, 40)
         self.wave = Wave(self)
         self.burn = Round(self, "timer", "Исчезающие сообщения", self.burn_menu, 30)
-        self.voiced = Round(self, "speak", "Озвучить и отправить голосом", self.speak_send, 32)
-        self.voiced.hide()
+        self.morph, self.morphing = 0.0, QVariantAnimation(self)    # 0: пусто, 1: набирают текст
+        self.morphing.setDuration(180)
+        self.morphing.setEasingCurve(QEasingCurve.OutCubic)
+        self.morphing.valueChanged.connect(self.place_tools)
         self.voices = {}          # id сообщения → начитанный wav
         self.speaking = False
         self.cheered = set()
@@ -175,6 +176,32 @@ class ChatPage(FullPage):
         widget.setAutoFillBackground(False)
         return area
 
+    def place_tools(self, share):
+        """Кнопки внутри поля: пусто — стикеры и диктовка, печатаешь — спойлер и диктовка."""
+        self.morph = share = float(share)
+        box = self.field.geometry()
+        live = not self.field.isHidden() and self.field.isEnabled()
+        x, y = box.x() + box.width() - 40, box.y() + 3
+        self.dictate.button.move(x, y)
+        self.dictate.button.setVisible(live)
+        slot = x - 34
+        for button, shown, slide in ((self.smile, 1 - share, share), (self.veil_btn, share, 1 - share)):
+            button.alpha = shown
+            button.move(slot + int(slide * 20), y)
+            button.setVisible(live and shown > .05)
+            button.update()
+        extra = 0
+        if self.veil and share < .5 and live:          # спойлер включён заранее: глаз не прячем
+            self.veil_btn.alpha = 1.0
+            self.veil_btn.move(slot - 34, y)
+            self.veil_btn.setVisible(True)
+            extra = 34
+        self.field.setTextMargins(0, 0, 66 + extra, 0)
+
+    def can_speak(self):
+        """Набранный текст можно озвучить и отправить голосом."""
+        return bool(self.field.text().strip()) and not self.speaking and bool(self.peer())
+
     def style_fields(self):
         field = (f"QLineEdit {{ background: {T['soft']}; border: 1px solid transparent; border-radius: 19px; "
                  f"color: {T['fg']}; padding: 0 16px; selection-background-color: {T['ac']}; }}"
@@ -234,8 +261,7 @@ class ChatPage(FullPage):
         self.burn.move(self.lock.x() - self.burn.width() - 8, y + 17)
         row = bottom - 50
         self.clip.move(x + 12, row)
-        self.photo.move(x + 56, row)
-        self.field.setGeometry(x + 104, row + 1, w - 104 - 60, 38)
+        self.field.setGeometry(x + 60, row + 1, w - 120, 38)
         self.cancel.move(x + 12, row)
         self.wave.setGeometry(x + 60, row, w - 60 - 60, 40)
         self.send_btn.move(x + w - 52, row)
@@ -296,7 +322,7 @@ class ChatPage(FullPage):
         if recording and not ready:
             self.drop_record()
             recording = False
-        for item in (self.clip, self.photo, self.field):
+        for item in (self.clip, self.field):
             item.setVisible(bool(peer) and not recording)
             item.setEnabled(ready)
         if not ready or recording:
@@ -361,16 +387,18 @@ class ChatPage(FullPage):
         self.answer_off.setVisible(bool(self.answer))
         self.answer_off.move(int(right.right()) - 42, int(right.bottom()) - BAR - 36)
         x, w, row = int(right.x()), int(right.width()), int(right.bottom()) - 50
-        self.voiced.setVisible(on)
-        self.voiced.setEnabled(not self.speaking)
-        self.field.setGeometry(x + 104, row + 1, w - 104 - 60 - (40 if on else 0) - 114, 38)
-        self.voiced.move(x + w - 92, row + 4)
-        self.smile.setVisible(live)
-        self.smile.move(x + w - 92 - (40 if on else 0), row + 4)
-        self.veil_btn.setVisible(live)
-        self.veil_btn.move(x + w - 130 - (40 if on else 0), row + 4)
-        self.dictate.button.setVisible(live)
-        self.dictate.button.move(x + w - 168 - (40 if on else 0), row + 4)
+        self.field.setGeometry(x + 60, row + 1, w - 120, 38)
+        goal = 1.0 if on else 0.0
+        if self.morphing.state() != QVariantAnimation.Running and self.morph != goal:
+            self.morphing.setStartValue(self.morph)
+            self.morphing.setEndValue(goal)
+            self.morphing.start() if self.isVisible() else self.place_tools(goal)
+        elif self.morphing.state() == QVariantAnimation.Running and self.morphing.endValue() != goal:
+            self.morphing.stop()
+            self.morphing.setStartValue(self.morph)
+            self.morphing.setEndValue(goal)
+            self.morphing.start()
+        self.place_tools(self.morph)
         tips = live and peer and prefs.on(self.box.host.settings, "suggest")
         found = stickers.suggest(typed, self.recent(), min(8, (w - 30) // 68)) if tips else []
         if found != self.hints.found:
@@ -541,6 +569,7 @@ class ChatPage(FullPage):
         self.engine.veiled = {peer.id} if self.veil else set()
         self.veil_btn.fill, self.veil_btn.ink = ("ac", "on") if self.veil else (None, None)
         self.veil_btn.update()
+        self.place_tools(self.morph)
 
     def spoiler(self):
         """Выделено — прячем кусок, иначе всё следующее сообщение."""
@@ -641,7 +670,6 @@ class ChatPage(FullPage):
             self.engine.too_old(peer, "voice", "голосовые")
             return self.reload()
         self.speaking = True
-        self.voiced.setEnabled(False)
         self.voice_of(peer.id, "", words)
 
     def got_voice(self, pid, mid, result):
@@ -768,7 +796,10 @@ class ChatPage(FullPage):
             QTimer.singleShot(0, self.reload)
 
     def attach_menu(self):
-        entries = [("Файл с компьютера", lambda: self.choose(False)), ("Статья", lambda: self.compose_article(self.field.text())), ("Инструмент LOVI", self.picker.present), ("Фото с правками", self.mark_new), ("Видео с правками", self.mark_video), ("Чек-лист", self.maker.present)]
+        entries = [("Фото", lambda: self.choose(True)), ("Файл с компьютера", lambda: self.choose(False)), ("Статья", lambda: self.compose_article(self.field.text())), ("Инструмент LOVI", self.picker.present), ("Фото с правками", self.mark_new), ("Видео с правками", self.mark_video), ("Чек-лист", self.maker.present)]
+        entries.append(("Убрать спойлер" if self.veil else "Спойлер", lambda: self.set_veil(not self.veil)))
+        if self.can_speak():
+            entries.append(("Отправить голосом", self.speak_send))
         box = menu(self.window(), signed(entries))
         box.popup(self.clip.mapToGlobal(self.clip.rect().topLeft()) - QPoint(0, box.sizeHint().height() + 6))
 

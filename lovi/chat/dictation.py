@@ -96,6 +96,7 @@ class Dictation(QObject):
         field = self.page.field
         field.setReadOnly(on)
         field.setPlaceholderText("Говори…" if on else "Сообщение")
+        self.page.fit_field()
 
     def put(self, words):
         field = self.page.field

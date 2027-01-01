@@ -93,7 +93,7 @@ def mix(first, second, share):
 # значки строк в меню «Рядом»: по названию
 MENU = {"Файл с компьютера": "clip", "Статья": "doc", "Инструмент LOVI": "grid", "Ответить": "reply",
         "Показать спойлер": "eye", "Читать": "doc", "Копировать": "copy", "Прослушать": "speak", "Остановить": "x",
-        "Показать в папке": "folder", "Пометить на фото": "pin", "Фото с правками": "pin", "Убрать фон": "wand", "Увеличить ×2": "grow", "Увеличить ×4": "grow", "В вектор": "vector", "В текст": "totext", "Чек-лист": "list", "Комментировать видео": "timer", "Видео с правками": "timer", "Удалить у себя": "trash", "Удалить у обоих": "trash"}
+        "Показать в папке": "folder", "Пометить на фото": "pin", "Фото с правками": "pin", "Убрать фон": "wand", "Увеличить ×2": "grow", "Увеличить ×4": "grow", "В вектор": "vector", "В текст": "totext", "Чек-лист": "list", "Комментировать видео": "timer", "Видео с правками": "timer", "Фото": "photo", "Спойлер": "eyeoff", "Убрать спойлер": "eye", "Отправить голосом": "speak", "Удалить у себя": "trash", "Удалить у обоих": "trash"}
 
 
 def sign(name):
@@ -112,6 +112,7 @@ class Round(QAbstractButton):
     def __init__(self, parent, glyph, name, slot, side=36, fill=None, ink=None, label=""):
         super().__init__(parent)
         self.glyph, self.fill, self.ink, self.label = glyph, fill, ink, label
+        self.alpha = 1.0
         self.setAccessibleName(name)
         self.setToolTip(name if not label else "")
         self.setCursor(Qt.PointingHandCursor)
@@ -128,6 +129,7 @@ class Round(QAbstractButton):
 
     def paintEvent(self, _):
         p = painter(self)
+        p.setOpacity(self.alpha)
         box = QRectF(self.rect()).adjusted(1, 1, -1, -1)
         fill = QColor(T[self.fill or "soft"])
         if self.underMouse():
