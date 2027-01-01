@@ -523,9 +523,9 @@ def run_selftest(report_path) -> int:
         score, _dark = alive.Alive().score(Image.new("RGB", (640, 480)), (220, 120, 200, 240))
         if not 0 <= score <= 1:
             raise RuntimeError("проверка живого лица не открылась")
-        for key, *_ in art.GESTURES:       # без окна QPixmap не открыть: проверяем сам файл
-            with Image.open(art.ICONS / f"{key}.png") as picture:
-                picture.verify()
+        for key, *_ in art.GESTURES:
+            if not art.bones(key)[0]:
+                raise RuntimeError(f"нет рисунка жеста {key}")
         return "сети и руки на месте"
 
     check("visor", visor)
