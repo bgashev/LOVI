@@ -347,22 +347,12 @@ class Prefs(QWidget):
     def show_notice(self, p, stage, colour, now):
         """Уведомление, каким оно всплывёт."""
         live, loud = self.value("notify"), self.value("sound")
-        toast = QRectF(stage.center().x() - 145, stage.center().y() - 34, 290, 68)
-        t = (now % 4) / 4
-        drop = (1 - min(1.0, t * 7)) ** 2 * -30 if live else 0
-        toast.translate(0, drop)
-        p.setOpacity(1 if live else .4)
-        self.bubble(p, toast, T["card"], 20)
-        p.setBrush(QColor(colour))
-        p.drawEllipse(QRectF(toast.x() + 14, toast.y() + 14, 40, 40))
-        text(p, QRectF(toast.x() + 14, toast.y() + 14, 40, 40), "М", 16, "#FFFFFF", 900)
-        text(p, QRectF(toast.x() + 66, toast.y() + 14, 160, 18), "Марат", 13, T["fg"], 800,
-             align=Qt.AlignLeft | Qt.AlignVCenter)
+        from .toast import paint_drop, wide_for          # тот же рисунок, что и на экране
         words = "Макет готов, глянь 👀" if self.value("preview") else "Новое сообщение"
-        text(p, QRectF(toast.x() + 66, toast.y() + 35, 210, 18), words, 12, T["mu"], 600,
-             align=Qt.AlignLeft | Qt.AlignVCenter)
-        text(p, QRectF(toast.right() - 66, toast.y() + 14, 52, 18), "сейчас", 10, T["mu"], 500,
-             align=Qt.AlignRight | Qt.AlignVCenter)
+        t = min(1.0, (now % 4) / .82) if live else 1.0
+        toast = QRectF(stage.center().x() - 145, stage.center().y() - 34, 290, 54)
+        p.setOpacity(1 if live else .4)
+        paint_drop(p, t, stage.center().x(), toast.y(), "Марат", words, wide_for("Марат", words))
         p.setOpacity(1)
         if not live:
             tag = QRectF(stage.center().x() - 46, toast.center().y() - 14, 92, 28)

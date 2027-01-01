@@ -1226,3 +1226,22 @@ def test_pins(tmp_path, monkeypatch):
     assert not page.pins.isVisible()
     mine.stop()
     other.stop()
+
+
+def test_drop_toast():
+    app = QApplication.instance() or QApplication([])
+    from lovi.chat.toast import Toast
+    opened = []
+    toast = Toast()
+    toast.tell("Марат", "Скинул новый макет, глянь до обеда", lambda: opened.append(1))
+    QTest.qWait(1100)
+    assert toast.isVisible() and toast.t == 1.0
+    if os.environ.get("SHOTS"):
+        toast.grab().save(f"{os.environ['SHOTS']}/drop.png")
+    QTest.mouseClick(toast, Qt.LeftButton, pos=QPoint(toast.width() // 2, 38))
+    assert opened == [1] and not toast.isVisible()
+    toast.tell("Марат", "Ещё раз", lambda: None)
+    QTest.qWait(900)
+    toast.leave()
+    QTest.qWait(700)
+    assert not toast.isVisible()
