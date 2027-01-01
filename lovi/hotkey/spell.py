@@ -612,7 +612,20 @@ def soft_end(low):
     return made if often(made, "ru") >= 2.0 else None
 
 
-def typo(word, kazakh=False, calm=0.0, start=False):
+IMPERSONAL = {"что", "всё", "все", "ничего", "уже", "ещё", "еще", "не", "было", "будет"}
+PERSON = {"я", "он", "ты", "кто", "сам"}
+
+
+def unfinished(low, before):
+    """«ещё не доделао» → «доделано»: выпала «н», а по словам перед этим видно, что речь не о человеке."""
+    words = {w.strip(EDGE).lower() for w in before[-4:]}
+    if len(low) < 5 or not low.endswith(("ао", "яо")) or not words & IMPERSONAL or words & PERSON:
+        return None
+    made = low[:-1] + "но"
+    return made if often(made, "ru") and not often(low, "ru") else None
+
+
+def typo(word, kazakh=False, calm=0.0, start=False, before=()):
     """Слово с одной опечаткой → верное. None — слово настоящее, незнакомое или вариантов несколько.
     start — слово стоит в начале предложения: там заглавная ничего не говорит об имени."""
     core = word.strip(EDGE)
@@ -622,7 +635,7 @@ def typo(word, kazakh=False, calm=0.0, start=False):
         return None
     made = HABIT.get(low)
     if made is None and lang == "ru":
-        made = reflexive(low) or soft_end(low)
+        made = reflexive(low) or soft_end(low) or unfinished(low, before)
     if made is None:
         doubt = core == low and low in shaky()            # есть в частотах, но ни в одном словаре: часто это сама опечатка
         known = often(low, lang) or lang == "ru" and (low in data()["kk"] or real(low, "kk"))

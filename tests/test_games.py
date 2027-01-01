@@ -29,3 +29,9 @@ def test_steam_and_epic(tmp_path):
 
 def test_name_from_folder():
     assert games.named(r"D:\Games\Stalker 2\Binaries\Win64\s2.exe") == "Stalker 2"
+
+
+def test_unfinished_word():
+    from lovi.hotkey import spell
+    assert spell.typo("доделао", before=["Что", "ещё", "не"]) == "доделано"
+    assert spell.typo("сделао", before=["он"]) == "сделал"

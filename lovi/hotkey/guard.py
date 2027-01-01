@@ -298,7 +298,8 @@ class Guard(QObject):
         made = correct(word, self.kazakh, trail[-1] if trail else "", (.5 if sign != " " else 0.0) + (1.6 if calm else 0))
         if not made and self.typos and not calm and sign != "\t":
             start = not loose and (not prev or prev.endswith((".", "!", "?", "…")))
-            fixed = typo(word, self.kazakh, .3 if sign == "\n" else 0.0, start=start)     # Enter отправит сразу: нужна уверенность чуть повыше
+            fixed = typo(word, self.kazakh, .3 if sign == "\n" else 0.0, start=start,
+                         before=() if loose else self.line[:-1] if sign == " " else self.line)     # Enter отправит сразу: нужна уверенность чуть повыше
             # после щелчка это может быть хвост чужого слова: берём только длинное слово с той же первой буквой
             if fixed and loose and (sum(c.isalpha() for c in word) < self.WHOLE or fixed[0].lower() != word[0].lower()):
                 fixed = None
