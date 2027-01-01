@@ -1,7 +1,7 @@
 """Кирпичики настроек: значки, строки с тонкой чертой, тумблер и плитки темы."""
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFontMetricsF, QLinearGradient, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import (QAbstractButton, QFrame, QHBoxLayout, QLabel, QSizePolicy,
+from PySide6.QtWidgets import (QBoxLayout, QAbstractButton, QFrame, QHBoxLayout, QLabel, QSizePolicy,
                                QVBoxLayout, QWidget)
 
 from .. import clip, voiceparts
@@ -166,6 +166,8 @@ ICONS = {
     "apps": _path((), (), ((4, 4, 6.5, 6.5, 1.8), (13.5, 4, 6.5, 6.5, 1.8), (4, 13.5, 6.5, 6.5, 1.8),
                            (13.5, 13.5, 6.5, 6.5, 1.8))),
     "next": _path((((9.5, 6), (15.5, 12), (9.5, 18)),)),
+    "cake": _path((((12, 3.5), (12, 7.5)), ((5, 20), (5, 12), (19, 12), (19, 20)), ((3.5, 20), (20.5, 20)),
+                   ((5, 15.5), (8.5, 17), (12, 15.5), (15.5, 17), (19, 15.5)), ((8, 12), (8, 9.5), (16, 9.5), (16, 12)))),
     "alert": _path((((12, 4), (21, 19.5), (3, 19.5), (12, 4)), ((12, 10), (12, 14)), ((12, 16.8), (12, 16.9)))),
 }
 
@@ -298,8 +300,29 @@ class Row(QWidget):
             words.addWidget(self.note)
         words.addStretch()
         row.addLayout(words, 1)
+        self.controls, self.side = controls, None
+        if len(controls) < 2:
+            for control in controls:
+                row.addWidget(control, 0, Qt.AlignVCenter)
+            return
+        holder = QWidget()          # не влезают рядом — встают друг под другом, а не режутся краем
+        self.side = QBoxLayout(QBoxLayout.LeftToRight, holder)
+        self.side.setContentsMargins(0, 0, 0, 0)
+        self.side.setSpacing(8)
         for control in controls:
-            row.addWidget(control, 0, Qt.AlignVCenter)
+            self.side.addWidget(control, 0, Qt.AlignRight | Qt.AlignVCenter)
+        holder.setMinimumWidth(max(control.sizeHint().width() for control in controls))
+        row.addWidget(holder, 0, Qt.AlignVCenter)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self.side is None:
+            return
+        shown = [c.sizeHint().width() for c in self.controls if not c.isHidden()]
+        tight = self.width() - (sum(shown) + 8 * max(len(shown) - 1, 0)) - 56 < 150      # словам меньше 150 точек
+        want = QBoxLayout.TopToBottom if tight else QBoxLayout.LeftToRight
+        if self.side.direction() != want:
+            self.side.setDirection(want)
 
     def paintEvent(self, _):
         if self.top:

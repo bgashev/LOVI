@@ -184,7 +184,7 @@ class PassGate(QWidget):
             self.go = Go("Прислать код", self.submit)
             box.addWidget(self.go)
             box.addSpacing(10)
-            box.addWidget(Soft("", "Назад ко входу", self._later(lambda: self.switch("login"))),
+            box.addWidget(Soft("back", "Назад ко входу", self._later(lambda: self.switch("login"))),
                           0, Qt.AlignLeft)
             return
         reg = self.mode == "reg"

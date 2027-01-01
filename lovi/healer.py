@@ -17,13 +17,14 @@ class Healer:
         self.fresh = ""        # что поставили последним, для строки в настройках
         self._one = threading.Lock()
 
-    def heal(self, force=False, report=lambda text: None) -> str:
-        """Версии, если поставили новое, иначе пусто. force — кнопка «Обновить»."""
+    def heal(self, force=False, report=lambda text: None, planned=False) -> str:
+        """Версии, если поставили новое, иначе пусто. force — кнопка «Обновить», planned — проверка по расписанию:
+        она идёт и при выключенном самолечении."""
         with self._one:
             if self.pending:
                 return self._apply()
             if not force:
-                if not self.enabled or time.monotonic() - self.checked < PAUSE:
+                if not (self.enabled or planned) or time.monotonic() - self.checked < PAUSE:
                     return ""
                 if not updater.outdated():
                     self.checked = time.monotonic()
@@ -46,10 +47,10 @@ class Healer:
         self.fresh, self.pending = self.pending, ""
         return self.fresh
 
-    def quiet(self) -> str:
+    def quiet(self, report=lambda text: None, planned=False) -> str:
         """То же, но без ошибок наружу: лечение не должно ничего ломать."""
         try:
-            return self.heal()
+            return self.heal(False, report, planned)
         except Exception:
             self.checked = time.monotonic()
             return ""

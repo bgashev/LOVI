@@ -398,10 +398,13 @@ class Worker(threading.Thread):
         now = time.monotonic()
         dt, self.levelled = min(now - self.levelled, .5), now
         if self.level is None:
-            self.level = [max(-.3, min(.3, yaw)), max(-.3, min(.3, pitch))]
+            self.level = [max(-.6, min(.6, yaw)), max(-.6, min(.6, pitch))]
         for i, value in enumerate((yaw, pitch)):
-            if abs(value - self.level[i]) < .15:                  # медленно привыкаем к тому, как стоит камера
-                self.level[i] += (value - self.level[i]) * dt / 8
+            # привыкаем к тому, как стоит камера: рядом с обычным быстро, к далёкому медленно, но тоже привыкаем.
+            # Раньше далёкое не учитывалось совсем: запомнил неудачный первый кадр — и «смотришь вниз» навсегда
+            away = abs(value - self.level[i])
+            if away < .7:
+                self.level[i] += (value - self.level[i]) * dt / (3 if away < .15 else 15)
         return (yaw - self.level[0], pitch - self.level[1], roll)
 
     def give(self, image):

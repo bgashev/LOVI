@@ -29,15 +29,15 @@ class Section(QObject):
         tone = prefs.kit.TONES["lock"]
 
         self.pin_card = prefs.Card("lock", "PIN-код", "Выключен", tone)
-        self.set_btn = Soft("", "Задать PIN-код", self.create)
-        self.change_btn = Soft("", "Сменить", self.change)
-        self.off_btn = Soft("", "Выключить", self.switch_off)
+        self.set_btn = Soft("lock", "Задать PIN-код", self.create)
+        self.change_btn = Soft("edit", "Сменить", self.change)
+        self.off_btn = Soft("power", "Выключить", self.switch_off)
         self.pin_card.add(prefs.Row("lock", "Замок на LOVI", "Спрашивать PIN при запуске",
                                     self.set_btn, self.change_btn, self.off_btn, top=False))
-        self.code_btn = Soft("", "Новый код", self.renew)
+        self.code_btn = Soft("again", "Новый код", self.renew)
         self.code_row = prefs.Row("key", "Код восстановления", "Если забудешь PIN", self.code_btn)
         self.pin_card.add(self.code_row)
-        self.now_btn = Soft("", "Заблокировать", self.lock_now)
+        self.now_btn = Soft("lock", "Заблокировать", self.lock_now)
         self.now_row = prefs.Row("shield", "Закрыть сейчас", f"Или {'⌘L' if sys.platform == 'darwin' else 'Ctrl+L'} из любого места в LOVI", self.now_btn)
         self.pin_card.add(self.now_row)
         self.message = label("", "muted")
@@ -47,8 +47,8 @@ class Section(QObject):
         page.addWidget(self.pin_card)
 
         self.face_card = prefs.Card("face", "Lovi Face ID", "Открывать по лицу", tone)
-        self.enroll_btn = Soft("", "Запомнить меня", self.enroll)
-        self.forget_btn = Soft("", "Забыть", self.forget)
+        self.enroll_btn = Soft("face", "Запомнить меня", self.enroll)
+        self.forget_btn = Soft("trash", "Забыть", self.forget)
         self.face_row = prefs.Row("face", "Твоё лицо", "Хранятся только числа, без снимков",
                                   self.enroll_btn, self.forget_btn, top=False)
         self.face_card.add(self.face_row)

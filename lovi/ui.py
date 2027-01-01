@@ -4248,8 +4248,9 @@ class Window(QWidget):
         page.addWidget(self.app_card, 0, Qt.AlignLeft)
         tone = prefs.kit.TONES["system"]
         work = prefs.Card("system", "Как работает", "Загрузчики, самолечение и видеокарта", tone)
-        self.update_btn = button("Обновить", "soft", self.start_update)
-        self.update_label = label(versions(), "muted")
+        from .account.parts import Soft
+        self.update_btn = Soft("again", "Обновить", self.start_update)
+        self.update_label = label(loaders_line(), "muted")
         self.update_label.setWordWrap(True)
         work.add(prefs.Row("load", "Загрузчики", self.update_label, self.update_btn, top=False))
         self.heal_switch = prefs.SwitchRow("heart", "Самолечение", "Чинит сама",
@@ -4608,25 +4609,16 @@ class Window(QWidget):
 
     def holiday_row(self):
         """День рождения (в этот день программа поздравит) и примерка любого оформления."""
+        from .account.parts import Soft
         from .widgets import round_menu
-        row = QWidget()
-        line = QHBoxLayout(row)
-        line.setContentsMargins(0, 0, 0, 0)
-        line.setSpacing(8)
         born = QLineEdit(str(self.settings.get("birthday") or ""))
+        born.setObjectName("born")          # цвета из общего стиля: меняются вместе с темой
         born.setPlaceholderText("ДД.ММ")
         born.setAlignment(Qt.AlignCenter)
         born.setAccessibleName("День рождения")
         born.setMaxLength(5)
-        born.setStyleSheet(f"QLineEdit {{ background: {T['soft']}; border: none; border-radius: 12px; "
-                           f"color: {T['fg']}; padding: 0 12px; }}")
-        born.setFixedSize(96, 34)
+        born.setFixedSize(76, 38)
         born.textChanged.connect(self.set_birthday)
-        look = QPushButton("✨  Примерить")
-        look.setCursor(Qt.PointingHandCursor)
-        look.setFixedHeight(34)
-        look.setStyleSheet(f"QPushButton {{ background: {T['soft']}; border: none; border-radius: 17px; "
-                           f"color: {T['fg']}; font-weight: 700; padding: 0 16px; }}")
 
         def offer():
             menu = QMenu(self)
@@ -4636,14 +4628,8 @@ class Window(QWidget):
                 menu.addAction("🎉  " + theme[0], lambda key=key: self.try_holiday(key))
             menu.popup(look.mapToGlobal(look.rect().bottomLeft()))
 
-        look.clicked.connect(offer)
-        told = QLabel("🎂  День рождения")        # подпись снаружи поля: сама берёт нужную ширину
-        told.setStyleSheet(f"color: {T['fg']}; font-weight: 700;")
-        line.addWidget(told)
-        line.addWidget(born)
-        line.addStretch()
-        line.addWidget(look)
-        return row
+        look = Soft("spark", "Примерить", offer)
+        return prefs.Row("cake", "День рождения", "В этот день поздравлю", born, look)
 
     def set_birthday(self, words):
         words = words.strip().replace(",", ".")
@@ -4732,7 +4718,7 @@ class Window(QWidget):
         self.warm_probe()
         self.install_btn.hide()
         self.error.setText("Готово. Давай ссылку.")
-        self.update_label.setText(versions())
+        self.update_label.setText(loaders_line())
 
     def updating(self):
         return not self.update_btn.isEnabled()
@@ -4770,7 +4756,7 @@ class Window(QWidget):
         if not appupdate.enabled():
             return
         self.healed_shown = ""
-        QTimer.singleShot(45000, self.heal_now)
+        QTimer.singleShot(20000, self.heal_now)
         self.heal_timer = QTimer(self)  # раз в минуту: поставить отложенное и показать итог
         self.heal_timer.timeout.connect(self.heal_tick)
         self.heal_timer.start(60 * 1000)
@@ -4778,14 +4764,14 @@ class Window(QWidget):
     def heal_tick(self):
         if healing.healer.fresh != self.healed_shown and not self.updating():
             self.healed_shown = healing.healer.fresh
-            self.update_label.setText(f"Подлечилась: {self.healed_shown}")
+            self.update_label.setText(f"Обновила сама: {self.healed_shown}")
         due = time.monotonic() - healing.healer.checked >= 6 * 3600
         if healing.healer.pending or due:
             self.heal_now()
 
     def heal_now(self):
-        if healing.healer.enabled and not self.missing and not self.updating():
-            threading.Thread(target=healing.healer.quiet, daemon=True).start()
+        if not self.missing and not self.updating():
+            threading.Thread(target=healing.healer.quiet, kwargs={"planned": True}, daemon=True).start()
 
     # --- обновление самой программы -----------------------------------
     def set_autoupdate(self, on):
@@ -5311,6 +5297,11 @@ def title_bar(window, dark):
             ctypes.c_void_p(int(window.winId())), 20, ctypes.byref(value), ctypes.sizeof(value))
     except Exception:
         journal.note()
+
+
+def loaders_line():
+    """Что за загрузчики стоят и что за ними следить не надо."""
+    return f"Обновляются сами · {versions()}" if appupdate.enabled() else versions()
 
 
 def versions():

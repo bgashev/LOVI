@@ -79,7 +79,7 @@ class LockScreen(QWidget):
         self.again = Soft("again", "Попробовать лицом", self.look_again)
         self.again.setParent(self)
         self.again.hide()
-        self.forgot = Soft("", "Забыл PIN-код", self.show_reset)
+        self.forgot = Soft("key", "Забыл PIN-код", self.show_reset)
         self.forgot.setParent(self)
         self.clock = QTimer(self)
         pace.tune(self.clock)
@@ -490,7 +490,7 @@ class Reset(QWidget):
             box.addWidget(field)
         self.go = Go("Сбросить PIN", self.submit)
         box.addWidget(self.go)
-        row = Soft("", "Назад к PIN-коду", lambda: self.back.emit())
+        row = Soft("back", "Назад к PIN-коду", lambda: self.back.emit())
         box.addWidget(row, 0, Qt.AlignHCenter)
 
     def first(self):

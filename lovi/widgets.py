@@ -154,6 +154,8 @@ QPushButton#round {{ background: {T['soft']}; color: {T['fg']}; font-weight: 800
 QLineEdit#search {{ background: {T['bg']}; border: 1px solid {T['line']}; border-radius: 19px; padding: 0 12px; min-height: 36px; font-size: 13px; }}
 QLineEdit#search:focus {{ border: 1px solid {T['ac']}; }}
 QLineEdit#time {{ background: {T['soft']}; border: 1px solid {T['line']}; border-radius: 12px; font-size: 13px; font-weight: 700; padding: 0; }}
+QLineEdit#born {{ background: {T['soft']}; border: 1px solid {T['line']}; border-radius: 12px; font-size: 13px; font-weight: 700; padding: 0; }}
+QLineEdit#born:focus {{ border: 1px solid {T['ac']}; }}
 QLineEdit#time:focus {{ border: 1px solid {T['ac']}; }}
 QMenu {{ background: {T['card']}; border: 1px solid {T['line']}; border-radius: 14px; padding: 6px; }}
 QMenu::item {{ padding: 7px 18px; border-radius: 8px; }}
