@@ -292,7 +292,9 @@ class Guard(QObject):
             return False
         if self.known is not None and not self.known[0]:
             return False
-        if loose and sum(c.isalpha() for c in word) < self.TAIL:         # «циф|фв»: это не слово, а его конец
+        # «циф|фв»: это не слово, а его конец. С заглавной хвост не начинается: «Nen» → «Тут» правим и сразу после щелчка
+        letters = sum(c.isalpha() for c in word)
+        if loose and letters < self.TAIL and not (letters == 3 and word[:1].isupper() and word[1:].islower()):
             return False
         calm = self.mode == "calm"                      # «осторожно»: правим только то, в чём уверены
         made = correct(word, self.kazakh, trail[-1] if trail else "", (.5 if sign != " " else 0.0) + (1.6 if calm else 0))

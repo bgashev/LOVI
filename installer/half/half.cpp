@@ -331,11 +331,22 @@ static void logo(Graphics& g, F x, F y) {       // как в самой прог
 static void side(Graphics& g, int on) {
     App& a = *A; const Theme& t = a.T(); logo(g, 22, 38);
     static const wchar_t* names[] = {L"Начало", L"Параметры", L"Установка", L"Готово"};
+    const bool subs = a.state == WORK && a.deed != DROP;                  // под «Установкой» раскрываются её этапы
+    F cy = 98;
     if (on >= 0) for (int i = 0; i < 4; i++) {
-        F cy = 92 + 38 * i; RectF r(22, cy - 11, 22, 22); bool done = i < on, now = i == on;
-        if (now) { fill(g, r, 11, tone(t.ac)); } else { ring(g, r, 11, tone(done ? t.ac : t.line), 1.2f); }
-        if (done) sign(g, S_ok, 33, cy, 12, tone(t.ac), 2.6f); else say(g, std::to_wstring(i + 1), 33, cy, SEMI, 11, now ? Color(255, 255, 255, 255) : tone(t.mu), 1);
-        say(g, names[i], 54, cy, now ? BOLD : MEDIUM, 13, tone(now ? t.fg : t.mu));
+        bool done = i < on, now = i == on; const F gap = i == 2 && subs ? 4 * 26 + 44.f : 44.f;
+        if (i < 3) fill(g, RectF(32, cy + 14, 2, gap - 28), 1, tone(i < on ? t.ac : t.line));
+        RectF r(22, cy - 11, 22, 22);
+        if (done) { fill(g, r, 11, tone(t.ac)); sign(g, S_ok, 33, cy, 12, Color(255, 255, 255, 255), 3.2f); }
+        else { ring(g, r, 11, tone(now ? t.ac : t.line), 2); if (now) { F q = 4 * (a.still ? 1.f : .775f + .225f * sinf(g_clock * PI)); fill(g, RectF(33 - q, cy - q, q * 2, q * 2), q, tone(t.ac)); } }
+        say(g, names[i], 56, cy, now ? BOLD : MEDIUM, 13, tone(done || now ? t.fg : t.mu));
+        if (i == 2 && subs) for (int k = 0; k < 4; k++) {
+            const F y = cy + 30 + 26 * k; const bool past = k < a.step, here = k == std::max(0, a.step);
+            if (past) sign(g, S_ok, 62, y, 10, tone(t.ac), 2.8f);
+            else { F q = here ? 3.5f : 2.5f; fill(g, RectF(62 - q, y - q, q * 2, q * 2), q, tone(here ? t.ac : t.line)); }
+            say(g, STEPS[k], 74, y, here ? SEMI : MEDIUM, 12, tone(here ? t.fg : t.mu));
+        }
+        cy += gap;
     }
     say(g, L"Версия " + a.version, 22, H - 28, MEDIUM, 12, tone(t.mu));
 }
