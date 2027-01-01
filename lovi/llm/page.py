@@ -41,7 +41,7 @@ from .edges import Edges
 from ..glidescroll import GlideScroll
 from .erasecard import EraseCard
 from . import notescard, notesjob
-from .. import convert, snow
+from .. import convert, holidays, snow
 from ..analysis import model as analysis_model, scoreview, words
 from ..analysis.score import engrave, musicxml
 from . import ctxring
@@ -1381,7 +1381,8 @@ class LlmPage(FullPage):
         said = ("Доброе утро" if 5 <= hour < 12 else "Добрый день" if 12 <= hour < 18
                 else "Добрый вечер" if 18 <= hour < 23 else "Доброй ночи")
         name = self.user_name()
-        title = greeting.Greeting(said, name)
+        title = greeting.Greeting(holidays.greeting(snow.festive()) or said, name)
+        title.plain = said                       # вернётся, когда праздник снят
         title.renamed.connect(self.keep_name)
         return title
 

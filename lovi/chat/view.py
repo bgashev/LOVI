@@ -548,15 +548,25 @@ class Talk(QWidget):
                 self.bubble(p, item)
         if self.typing:
             y = self.height() - 44
-            box = QRectF(14, y, 58, 34)
+            voice = self.typing == "voice"
+            box = QRectF(14, y, 132 if voice else 58, 34)
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(T["soft"]))
             p.drawRoundedRect(box, 17, 17)
-            for i in range(3):             # «Волна»: точки по очереди подпрыгивают и вспыхивают
-                turn = (time.monotonic() - i * .15) % 1.0
-                lift = math.sin(math.pi * turn / .6) if turn < .6 else 0.0
-                p.setBrush(mix(T["mu"], T["ac"], lift))
-                p.drawEllipse(square(box.x() + 17 + 12 * i, box.center().y() + 2 - 6 * lift, 7))
+            now = time.monotonic()
+            if voice:                      # записывает голосовое: микрофон и живые столбики
+                icon(p, "mic", square(box.x() + 19, box.center().y(), 16), T["ac"], 2.2)
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(T["ac"]))
+                for i in range(15):
+                    high = 4 + 14 * abs(math.sin(now * 5 + i * .7) * math.sin(now * 2.1 + i * .31))
+                    p.drawRoundedRect(QRectF(box.x() + 36 + 6 * i, box.center().y() - high / 2, 3, high), 1.5, 1.5)
+            else:
+                for i in range(3):             # «Волна»: точки по очереди подпрыгивают и вспыхивают
+                    turn = (now - i * .15) % 1.0
+                    lift = math.sin(math.pi * turn / .6) if turn < .6 else 0.0
+                    p.setBrush(mix(T["mu"], T["ac"], lift))
+                    p.drawEllipse(square(box.x() + 17 + 12 * i, box.center().y() + 2 - 6 * lift, 7))
         for item in self.items:
             if "who" in item:
                 text(p, QRectF(24, item["who"], self.width() - 48, 15), item["m"]["who"], 11, T["ac"], 800,

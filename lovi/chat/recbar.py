@@ -1,10 +1,11 @@
 """Запись голосового: полоса «идёт запись», обрезка краёв перед отправкой и подсказка «вверх — без рук»."""
 import io
+import math
 import time
 import wave
 
-from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
+from PySide6.QtGui import QColor, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
 from ..studio import text
@@ -40,6 +41,22 @@ class Wave(QWidget):
     def __init__(self, parent):
         super().__init__(parent)
         self.levels, self.began, self.stopped = [], 0.0, None
+        self.smooth = 0.0
+        self.clock = QTimer(self)
+        self.clock.setInterval(33)
+        self.clock.timeout.connect(self.flow)
+
+    def flow(self):
+        goal = self.levels[-1] if self.levels and self.stopped is None else 0.0
+        self.smooth += (goal - self.smooth) * .18
+        self.update()
+
+    def showEvent(self, _):
+        self.smooth = 0.0
+        self.clock.start()
+
+    def hideEvent(self, _):
+        self.clock.stop()
 
     def passed(self):
         return (self.stopped or time.monotonic()) - self.began
@@ -63,15 +80,27 @@ class Wave(QWidget):
         p.drawEllipse(square(18, self.height() / 2, pulse))
         text(p, QRectF(32, 0, 40, self.height()), clock(self.passed()), 13, T["fg"], 700,
              align=Qt.AlignLeft | Qt.AlignVCenter)
-        room = max(0, int((self.width() - 92) / 5))
-        shown = self.levels[-room:] if room else []
-        x = self.width() - 16 - len(shown) * 5
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["mu" if paused else "ac"]))
-        for level in shown:
-            high = 4 + level * 22
-            p.drawRoundedRect(QRectF(x, self.height() / 2 - high / 2, 3, high), 1.5, 1.5)
-            x += 5
+        self.ribbon(p, paused)
+
+    def ribbon(self, p, paused):
+        """«Лента»: три переливающиеся волны, чем громче голос, тем выше гребни."""
+        left, wide, mid = 74.0, self.width() - 90.0, self.height() / 2
+        if wide < 20:
+            return
+        turn = self.passed() * 5
+        p.setBrush(Qt.NoBrush)
+        base = QColor(T["mu" if paused else "ac"])
+        for alpha, waves, shift in ((.35, 2.3, 4.0), (.55, 4.2, 2.0), (.95, 3.0, 0.0)):
+            path = QPainterPath()
+            for n in range(int(wide // 3) + 1):
+                share = n * 3 / wide
+                high = math.sin(share * waves * math.tau + turn + shift) * math.sin(math.pi * share)
+                point = QPointF(left + share * wide, mid + high * (1.5 + self.smooth * 14))
+                path.lineTo(point) if n else path.moveTo(point)
+            colour = QColor(base)
+            colour.setAlphaF(alpha)
+            p.setPen(QPen(colour, 2.4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.drawPath(path)
 
 
 class Trim(QWidget):

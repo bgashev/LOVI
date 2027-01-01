@@ -15,14 +15,13 @@ from urllib.parse import urlparse
 from PySide6.QtCore import QCoreApplication, QEasingCurve, QObject, QPoint, QPointF, QRect, QRectF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (QColor, QDesktopServices, QFont, QIcon, QImage, QKeySequence, QPainter, QPalette,
                            QPainterPath, QPen, QPixmap, QRegion, QShortcut)
-from PySide6.QtWidgets import (QLabel, QApplication, QFileDialog, QGraphicsOpacityEffect, QStackedWidget,
-                               QHBoxLayout, QLineEdit, QScrollArea, QVBoxLayout,
-                               QWidget, QSystemTrayIcon)
+from PySide6.QtWidgets import (QLabel, QApplication, QFileDialog, QGraphicsOpacityEffect, QStackedWidget, QHBoxLayout, QLineEdit, QScrollArea, QVBoxLayout, QWidget, QSystemTrayIcon, QMenu, QPushButton)
 
 from . import fileicons
 from . import (__version__, accent, alone, appupdate, background, comeback, components, cookiejar, engine, prober, quiet, store,
                trayicon, tips, upkeep, viewers)
-from . import caught, movemodels, pace, snow, warmup
+from . import caught, holidays, movemodels, pace, snow, warmup
+from .llm import greeting
 from . import legal, scale, terms
 from .brand import NAME, Caption, icon_pixmap
 from .bridgepage import BridgePage, PhoneButton
@@ -418,6 +417,7 @@ class Window(QWidget):
         self.zoom = None
         self.settings = store.load_settings()
         store.share_settings(self.settings)
+        holidays.BIRTHDAY = str(self.settings.get("birthday") or "")
         snow.switch(self.settings.get("season", True))
         swarm.choose(self.settings.get("sphere_form", "sphere"))
         self.ai_keeper = llm_ready.Keeper(self)   # LOVI AI заранее в памяти, без ожидания
@@ -4118,6 +4118,8 @@ class Window(QWidget):
                                              bool(self.settings.get("season", True)))
         self.season_switch.toggled.connect(self.set_season)
         card.add(self.season_switch)
+        card.gap(10)
+        card.add(self.holiday_row())
         page.addWidget(card)
         hue = accent.clean(self.settings.get("hue"))
         card = prefs.Card("drop", "Цвет программы", accent.name(hue), tone)
@@ -4602,9 +4604,69 @@ class Window(QWidget):
     def theme_dropped(self):
         self.theme_drop = None
 
+    def holiday_row(self):
+        """День рождения (в этот день программа поздравит) и примерка любого оформления."""
+        from .widgets import round_menu
+        row = QWidget()
+        line = QHBoxLayout(row)
+        line.setContentsMargins(0, 0, 0, 0)
+        line.setSpacing(8)
+        born = QLineEdit(str(self.settings.get("birthday") or ""))
+        born.setPlaceholderText("ДД.ММ")
+        born.setAlignment(Qt.AlignCenter)
+        born.setAccessibleName("День рождения")
+        born.setMaxLength(5)
+        born.setStyleSheet(f"QLineEdit {{ background: {T['soft']}; border: none; border-radius: 12px; "
+                           f"color: {T['fg']}; padding: 0 12px; }}")
+        born.setFixedSize(96, 34)
+        born.textChanged.connect(self.set_birthday)
+        look = QPushButton("✨  Примерить")
+        look.setCursor(Qt.PointingHandCursor)
+        look.setFixedHeight(34)
+        look.setStyleSheet(f"QPushButton {{ background: {T['soft']}; border: none; border-radius: 17px; "
+                           f"color: {T['fg']}; font-weight: 700; padding: 0 16px; }}")
+
+        def offer():
+            menu = QMenu(self)
+            round_menu(menu)
+            menu.addAction("📅  Как по календарю", lambda: self.try_holiday(""))
+            for key, theme in holidays.THEMES.items():
+                menu.addAction("🎉  " + theme[0], lambda key=key: self.try_holiday(key))
+            menu.popup(look.mapToGlobal(look.rect().bottomLeft()))
+
+        look.clicked.connect(offer)
+        told = QLabel("🎂  День рождения")        # подпись снаружи поля: сама берёт нужную ширину
+        told.setStyleSheet(f"color: {T['fg']}; font-weight: 700;")
+        line.addWidget(told)
+        line.addWidget(born)
+        line.addStretch()
+        line.addWidget(look)
+        return row
+
+    def set_birthday(self, words):
+        words = words.strip().replace(",", ".")
+        if words and not (len(words) == 5 and words[2] == "." and (words[:2] + words[3:]).isdigit()):
+            return                                   # ещё печатают
+        holidays.BIRTHDAY = words
+        self.set_option("birthday", words)
+        snow.switch(snow.ON)
+
+    def try_holiday(self, key):
+        holidays.TRY = key
+        snow.switch(snow.ON)
+        self.greet_again()
+
+    def greet_again(self):
+        """Приветствие и витрина сразу под выбранное оформление."""
+        for title in self.findChildren(greeting.Greeting):
+            title.said = holidays.greeting(snow.festive()) or title.plain
+            title.fit()
+        self.tools.update()
+
     def set_season(self, on):
         self.set_option("season", bool(on))
         snow.switch(on)
+        self.greet_again()
 
     def set_theme(self, mode):
         self.set_option("theme", mode)

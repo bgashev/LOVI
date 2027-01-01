@@ -11,11 +11,11 @@ import weakref
 from datetime import date
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, QTimer
-from PySide6.QtGui import (QColor, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QPolygonF,
+from PySide6.QtGui import (QColor, QCursor, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QPolygonF,
                            QRadialGradient, QRegion)
 from PySide6.QtWidgets import QMenu, QWidget
 
-from . import pace, snowman
+from . import holidays, pace, snowman
 from .widgets import T, corner, reduced_motion, round_menu, window_shape
 
 ON = True                       # тумблер «Сезонное оформление» в настройках
@@ -37,7 +37,7 @@ def season(name="winter", today=None) -> bool:
 
 
 def active() -> bool:
-    return ON and season() and not reduced_motion()
+    return ON and season() and not reduced_motion() and not holidays.today()    # праздник вместо снега
 
 
 def switch(on):
@@ -108,6 +108,30 @@ def clip_window(p, widget):
     window = widget.window()
     p.setClipPath(window_shape(QRect(-widget.mapTo(window, QPoint(0, 0)), window.size()), corner(window)),
                   Qt.IntersectClip)
+
+
+def festive() -> str:
+    return holidays.today() if ON and not reduced_motion() else ""
+
+
+class Scenery(QWidget):
+    """Праздничная сценка у нижнего края: лежит под всеми виджетами страницы и им не мешает."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.show_ = None
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WA_NoSystemBackground)
+        self.setFocusPolicy(Qt.NoFocus)
+        self.lower()
+
+    def paintEvent(self, _):
+        if self.show_ is None:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        clip_window(p, self)
+        self.show_.back(p, self.width(), self.height())
 
 
 # --- хлопья ---------------------------------------------------------------------------------
@@ -223,6 +247,7 @@ class Snowfall(QWidget):
         self.setFocusPolicy(Qt.NoFocus)
         self.flakes, self.share, self.last = [], 0.0, time.monotonic()
         self.garland, self.lit = Garland(), False
+        self.holiday, self.scenery, self.player = None, None, None
         self.clock = QTimer(self)
         self.clock.setTimerType(Qt.PreciseTimer)
         self.clock.timeout.connect(self.tick)
@@ -231,6 +256,11 @@ class Snowfall(QWidget):
         _live.add(self)
 
     def eventFilter(self, _, event):
+        if event.type() == QEvent.MouseButtonPress and self.holiday and event.button() == Qt.LeftButton:
+            at = event.position()                # нажали по пустому месту страницы
+            note = self.holiday.press(at.x(), at.y())
+            if note:
+                self.sound(note)
         if event.type() == QEvent.Resize:
             was = self.width()
             self.setGeometry(self.parentWidget().rect())
@@ -261,10 +291,50 @@ class Snowfall(QWidget):
             self.flakes, self.share = [], 0.0
             self.update()
 
+    def sound(self, note):
+        """Клавиша пианино."""
+        from .chat.sound import Player, pack
+        from .lazynp import np
+        moment = np.arange(int(16000 * .9)) / 16000
+        tone = np.arcsin(np.sin(2 * np.pi * note * moment)) * np.exp(-moment * 4) * .35
+        if self.player is None:
+            self.player = Player(self)
+        self.player.stop()
+        self.player.toggle(note, pack((tone * 32767).astype(np.int16).tobytes(), 16000))
+
+    def celebrate(self, key, gap):
+        if self.holiday is None or self.holiday.key != key:
+            self.clear()
+            self.holiday = holidays.Show(key)
+            if self.scenery is None:
+                self.scenery = Scenery(self.parentWidget())
+            self.scenery.show_ = self.holiday
+            self.scenery.show()
+        if self.scenery.geometry() != self.parentWidget().rect():
+            self.scenery.setGeometry(self.parentWidget().rect())
+        at = self.mapFromGlobal(QCursor.pos())
+        self.holiday.step(gap, self.width(), self.height(), (at.x(), at.y()))
+        self.scenery.update()
+        self.update()
+
+    def calm(self):
+        if self.holiday:
+            self.holiday = None
+            self.scenery.show_ = None
+            self.scenery.hide()
+            self.update()
+
     def tick(self):
         now = time.monotonic()
         gap, self.last = min(.1, now - self.last), now
         covered = self.on is not None and not self.on()
+        key = festive()
+        if key and not covered:
+            if not self.window().isMinimized():
+                self.clock.setInterval(80 if self.busy is not None and self.busy() else 40)
+                self.celebrate(key, gap)
+            return
+        self.calm()
         if covered or not active():
             self.clear()
             self.clock.setInterval(400)
@@ -309,6 +379,12 @@ class Snowfall(QWidget):
         self.update(dirty)
 
     def paintEvent(self, _):
+        if self.holiday:
+            p = QPainter(self)
+            p.setRenderHint(QPainter.Antialiasing)
+            clip_window(p, self)
+            self.holiday.front(p, self.width(), self.height())
+            return
         if not self.flakes:
             return
         p = QPainter(self)

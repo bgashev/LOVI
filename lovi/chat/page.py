@@ -424,6 +424,8 @@ class ChatPage(FullPage):
             self.flow.setGeometry(area.x(), top, area.width(), area.bottom() + 1 - top)
         typing = bool(peer) and time.monotonic() - peer.typing_at < 4
         self.talk.peer_name = peer.name if peer else ""
+        if typing and getattr(peer, "voicing", False):
+            typing = "voice"
         self.talk.show_log(self.current, peer.log if peer else [], typing, max(320, self.flow.width() - 8))
         if stuck:
             QTimer.singleShot(0, lambda: bar.setValue(bar.maximum()))
@@ -1018,6 +1020,7 @@ class ChatPage(FullPage):
         self.stage.burst(emoji, self.flow.geometry().center(), home)
 
     def hear(self, level):
+        self.engine.typing(self.current, voice=True)      # сам троттлит: раз в две секунды
         self.lift.update()
         self.wave.levels = (self.wave.levels + [level])[-200:]
         self.wave.update()
@@ -1644,7 +1647,7 @@ class ChatPage(FullPage):
             if any(not m["me"] and m.get("progress") is not None for m in peer.log):
                 return "отправляет файл…"
             if time.monotonic() - peer.typing_at < 4:
-                return "печатает…"
+                return "записывает голосовое…" if peer.voicing else "печатает…"
         if peer.burn:
             state += f" · исчезают {BURNS[peer.burn]}"
         if peer.id in self.muted():

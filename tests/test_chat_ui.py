@@ -1694,3 +1694,44 @@ def test_voice_hold_pause_trim(tmp_path, monkeypatch):
     assert page.recorder.source is None and len([m for m in mine.peers[other.id].log if m["kind"] == "voice"]) == 2
     mine.stop()
     other.stop()
+
+
+def test_peer_sees_recording(tmp_path):
+    other, mine = make(tmp_path, "Марат", []), make(tmp_path / "me", "Влад", [])
+    meet(mine, other)
+    mine.typing(other.id, voice=True)
+    assert pump(lambda: other.peers[mine.id].voicing and other.peers[mine.id].typing_at)
+    mine.peers[other.id].typed = 0
+    mine.typing(other.id)
+    assert pump(lambda: not other.peers[mine.id].voicing)
+    mine.stop()
+    other.stop()
+
+
+def test_voice_indicator_picture(tmp_path):
+    app = QApplication.instance() or QApplication([])
+    assert app
+    window = ui.Window()
+    window.show()
+    window.open_start()
+    window.skip_intro()
+    other = make(tmp_path, "Марат", [])
+    mine = net.Engine("Мой", str(tmp_path / "in"), tmp_path / "me.key", port=0)
+    window.chat_hub = hub = service.Hub(window, mine)
+    mine.emit = lambda what, pid, value: hub.happened.emit(what, pid, value)
+    mine.start()
+    meet(mine, other)
+    window.settings["chat_told"] = True
+    window.tools.open("chat")
+    page = window.tools.screen("chat")
+    page.pick(other.id)
+    other.typing(mine.id, voice=True)
+    assert pump(lambda: page.talk.typing == "voice")
+    if os.environ.get("SHOTS"):
+        QTest.qWait(900)
+        other.peers[mine.id].typed = 0
+        other.typing(mine.id, voice=True)
+        QTest.qWait(300)
+        window.grab().save(f"{os.environ['SHOTS']}/voicing.png")
+    mine.stop()
+    other.stop()

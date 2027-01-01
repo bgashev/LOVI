@@ -18,7 +18,7 @@ from . import engine
 from . import frost, pindock
 from .widgets import corner, reduced_motion
 from .rail import HomeBack, NoNav
-from . import snow, warmup
+from . import holidays, snow, warmup
 from .curtain import SLOW, Curtain
 from . import store as appstore
 from . import brush, convert, pdfmaker, photo, photoframe, stats, toolwork, viewers, voice, voiceparts
@@ -4599,6 +4599,8 @@ class Toolbox(QWidget):
         top = self.root_top() + 6 if root else 72
         title = ("Что сделаем?" if root else "Что сделать с файлом?" if self.waiting
                  else "Нашлось" if self.found() else "Спросим LOVI AI")
+        feast = snow.festive() if root and not self.waiting else ""
+        title = holidays.greeting(feast) or title
         p.setFont(heading(26))
         p.setPen(QColor(T["fg"]))
         p.drawText(QRectF(0, top, self.width(), 38), Qt.AlignCenter, title)
@@ -4608,5 +4610,5 @@ class Toolbox(QWidget):
         if not hint and self.query():
             hint = "Enter открывает первое" if self.found() else "Нажми Enter, и он займётся"
         elif not hint and root:
-            hint = "Выбери раздел или найди инструмент по названию"
+            hint = holidays.subtitle(feast) or "Выбери раздел или найди инструмент по названию"
         p.drawText(QRectF(0, top + 40, self.width(), 22), Qt.AlignCenter, hint)

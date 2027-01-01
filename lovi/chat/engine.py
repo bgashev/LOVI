@@ -49,7 +49,7 @@ class Peer:
         self.name, self.os, self.ip, self.port = "", "", "", 0
         self.at = 0.0
         self.log, self.unread, self.seen = [], 0, set()
-        self.typing_at = 0.0
+        self.typing_at, self.voicing = 0.0, False      # voicing: пишет не текст, а голосовое
         self.told = b""          # разовый ключ, которому уже отдали историю
         self.outbox = None
         self.version, self.can = "", FEATURES
@@ -784,11 +784,11 @@ class Engine(Groups):
             self.post(peer, {"type": "react", "id": mid, "emoji": message["mine"]})
         self.emit("changed", pid, message)
 
-    def typing(self, pid):
+    def typing(self, pid, voice=False):
         peer = self.peers.get(pid)
         if self.shows_typing and peer and peer.online and time.monotonic() - getattr(peer, "typed", 0) > 2:
             peer.typed = time.monotonic()
-            self.post(peer, {"type": "typing"})
+            self.post(peer, {"type": "typing", "voice": True} if voice else {"type": "typing"})
 
     def mark_read(self, pid):
         with self.lock:
@@ -932,7 +932,7 @@ class Engine(Groups):
             if message:
                 self.emit("changed", peer.id, message)
         elif kind == "typing":
-            peer.typing_at = time.monotonic()
+            peer.typing_at, peer.voicing = time.monotonic(), value.get("voice") is True
             self.emit("typing", peer.id, None)
         elif kind == "nudge":
             if time.monotonic() - getattr(peer, "heard_knock", -KNOCK_EVERY) >= KNOCK_EVERY - 1:   # не дятел
