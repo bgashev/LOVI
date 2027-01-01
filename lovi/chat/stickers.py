@@ -40,6 +40,7 @@ SIGNS = {
 }
 COUNT = len(COMMON) + 4
 FPS = 12
+ROOM = 64 * 1024 * 1024          # больше кадры в памяти не занимают
 
 
 def hero(pack):
@@ -102,17 +103,20 @@ def frames(sid):
 
 
 _made = OrderedDict()
+_used = 0
 _tops = {}
 
 
 def frame(sid, index, side):
     """Кадр стикера: квадрат side×side точек с белой вырубкой."""
+    global _used
     key = sid, index % frames(sid), side
     image = _made.get(key)
     if image is None:
         image = _made[key] = _cut(_draw(sid, key[1], side), side)
-        while len(_made) > 900:
-            _made.popitem(last=False)
+        _used += image.sizeInBytes()
+        while _used > ROOM and len(_made) > 1:
+            _used -= _made.popitem(last=False)[1].sizeInBytes()
     else:
         _made.move_to_end(key)
     return image
