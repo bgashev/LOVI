@@ -18,6 +18,8 @@ PATHS = {
     "lock": '<path d="M8 11V8a4 4 0 018 0v3"/><rect x="5" y="11" width="14" height="9" rx="3"/>',
     "play": '<path d="M8 5l11 7-11 7z"/>', "pause": '<path d="M8 5v14M16 5v14"/>',
     "check": '<path d="M5 13l4 4 10-11"/>', "checks": '<path d="M3 13l4 4 7-9M12 17l9-10"/>',
+    "timer": '<circle cx="12" cy="13" r="7.5"/><path d="M12 9v4l2.5 2M9.500 2.500h5"/>',
+    "speak": '<path d="M4 9.5h3.500L12 5.500v13l-4.500-4H4z"/><path d="M15.500 9a4 4 0 010 6M18 6.500a8 8 0 010 11"/>',
     "x": '<path d="M6 6l12 12M18 6L6 18"/>',
     "folder": '<path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/>',
     "wifi": '<path d="M4 9a12 12 0 0116 0M7 13a7.5 7.5 0 0110 0M10 17a3 3 0 014 0"/>',

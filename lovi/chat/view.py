@@ -32,6 +32,14 @@ def weight(size):
     return f"{size:.1f} ГБ"
 
 
+def left(seconds):
+    """Сколько осталось качать."""
+    seconds = int(seconds) + 1
+    if seconds < 60:
+        return f"{seconds} с"
+    return f"{seconds // 60} мин" if seconds < 3600 else f"{seconds // 3600} ч {seconds % 3600 // 60} мин"
+
+
 def brief(message):
     """Строка под именем в списке."""
     if not message:
@@ -226,7 +234,8 @@ class Talk(QWidget):
             kind, me = message["kind"], message["me"]
             item = {"m": message}
             if kind == "notice":
-                words = (f"У собеседника старая версия: «{message['text']}» не открылось. Отправили ему приглашение обновиться."
+                words = (f"Исчезающие сообщения: {message['text']}" if message["side"] == "burn" else
+                         f"У собеседника старая версия: «{message['text']}» не открылось. Отправили ему приглашение обновиться."
                          if message["side"] == "mine" else f"Чтобы открыть «{message['text']}», обнови LOVI.")
                 wide = min(360.0, self.wide - 60)
                 item["text"] = lines(words, face(12, 600), wide - 28)
@@ -421,6 +430,11 @@ class Talk(QWidget):
         note = weight(message["size"])
         if share is not None:
             note += f" · {share * 100:.0f}%"
+            speed = message.get("speed")
+            if speed:
+                note += f" · {weight(speed)}/с · {left(message['size'] * (1 - share) / speed)}"
+        elif message.get("stalled"):
+            note += f" · оборвалось на {os.path.getsize(message['part']) * 100 // max(1, message['size'])}%" if os.path.exists(message.get("part", "")) else " · оборвалось"
         elif message.get("failed"):
             note += " · не пришёл"
         text(p, QRectF(box.x() + 66, box.y() + 33, wide, 16), note, 11, T["mu"], 500,
@@ -436,7 +450,7 @@ class Talk(QWidget):
             self.hits.append((QRectF(box.x(), box.y(), box.width() - 50, 58), "open", mid, ""))
         elif not me and share is None:
             button = QRectF(box.x() + 11, box.y() + 62, 96, 28)
-            self.pill(p, button, "Повторить" if message.get("failed") else "Принять", "ac", "on")
+            self.pill(p, button, "Докачать" if message.get("stalled") else "Повторить" if message.get("failed") else "Принять", "ac", "on")
             self.hits.append((button, "accept", mid, ""))
 
     def chips(self, p, message, box, ground):

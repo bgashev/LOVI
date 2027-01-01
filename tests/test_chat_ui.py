@@ -55,6 +55,17 @@ def test_page_shows_and_answers(tmp_path, monkeypatch):
     QTest.qWait(900)
     page.reload()
     QApplication.processEvents()
+    from lovi.chat import speak
+    monkeypatch.setattr(speak, "synth", lambda words: (__import__("lovi.chat.sound").chat.sound.pack(b"\x10\x20" * 16000, 16000), 2))
+    page.field.setText("читай вслух")
+    page.fit_field()
+    assert page.voiced.isVisible()
+    page.voiced.click() if hasattr(page.voiced, "click") else page.speak_send()
+    assert wait(lambda: (QApplication.processEvents(), mine.peers[other.id].log[-1]["kind"] == "voice" and not page.field.text())[1])
+    assert wait(lambda: len(other.peers[mine.id].log) >= 5)
+    mine.set_burn(other.id, 3600)
+    page.reload()
+    assert page.burn.label == "1 ч"
     shots = os.environ.get("SHOTS")
     if shots:
         window.resize(1040, 680)

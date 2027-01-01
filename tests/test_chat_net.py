@@ -1,9 +1,11 @@
 """«Рядом»: два узла на одной машине — шифрование, сообщения, файлы, сверка, возврат истории."""
+import os
 import json
 import time
 
 import pytest
 
+from lovi.chat import engine as net
 from lovi.chat import crypto, engine
 
 
@@ -112,3 +114,48 @@ def test_old_side_is_invited_to_update(pair):
     b.handle(b.peers[a.id], {"type": "msg", "item": {"kind": "sticker"}, "label": "стикеры"})
     b.handle(b.peers[a.id], {"type": "poll", "label": "опросы"})
     assert [m["text"] for m in b.peers[a.id].log] == ["голосовые", "стикеры", "опросы"]
+
+
+def test_download_resumes(tmp_path, monkeypatch):
+    mine, other = make(tmp_path, "А", []), make(tmp_path, "Б", [])
+    meet(mine, other)
+    source = tmp_path / "big.bin"
+    source.write_bytes(os.urandom(net.CHUNK * 5 + 123))
+    real = net.crypto.unchunk
+
+    def cut(key, number, *rest):
+        if number == 3:
+            raise OSError("обрыв")
+        return real(key, number, *rest)
+
+    monkeypatch.setattr(net.crypto, "unchunk", cut)
+    mine.send_file(other.id, str(source))
+    assert wait(lambda: other.peers.get(mine.id) and other.peers[mine.id].log)
+    message = other.peers[mine.id].log[0]
+    other.fetch(mine.id, message["id"])
+    assert wait(lambda: message.get("stalled") and message["progress"] is None)
+    assert other.got(message) == net.CHUNK * 3
+    asked = []
+    monkeypatch.setattr(net.crypto, "unchunk", lambda key, number, *rest: asked.append(number) or real(key, number, *rest))
+    other.fetch(mine.id, message["id"])
+    assert wait(lambda: message.get("path"))
+    assert asked[0] == 3 and open(message["path"], "rb").read() == source.read_bytes()
+    assert not [f for f in os.listdir(other.folder) if f.endswith(".part")]
+    mine.stop(), other.stop()
+
+
+def test_messages_burn_after_reading(tmp_path):
+    mine, other = make(tmp_path, "А", []), make(tmp_path, "Б", [])
+    meet(mine, other)
+    mine.set_burn(other.id, 60)
+    assert wait(lambda: other.peers.get(mine.id) and other.peers[mine.id].burn == 60)
+    mine.send_text(other.id, "секрет")
+    theirs = other.peers[mine.id]
+    assert wait(lambda: any(m["kind"] == "text" for m in theirs.log))
+    mine.sweep(time.time() + 3600)                       # пока не прочитано, не пропадает
+    assert any(m["kind"] == "text" for m in mine.peers[other.id].log)
+    other.mark_read(mine.id)
+    assert wait(lambda: any(m.get("dies") for m in mine.peers[other.id].log))
+    mine.sweep(time.time() + 61), other.sweep(time.time() + 61)
+    assert not any(m["kind"] == "text" for m in mine.peers[other.id].log + theirs.log)
+    mine.stop(), other.stop()

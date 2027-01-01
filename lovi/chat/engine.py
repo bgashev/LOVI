@@ -6,11 +6,13 @@
 Всё, что случилось, уходит в emit(что, id_собеседника, сообщение) из рабочих потоков.
 """
 import base64
+import hashlib
 import http.client
 import json
 import os
 import queue
 import secrets
+import shutil
 import socket
 import threading
 import time
@@ -29,8 +31,10 @@ MAX_LOG, MAX_PEERS = 2000, 64
 CHUNK = 256 * 1024
 REACTIONS = ("❤️", "👍", "😂", "🔥", "😮", "👌")
 # что умеет эта версия; новую функцию добавляем сюда и в LABELS, старым соседям придёт карточка «обнови»
-FEATURES = ("text", "file", "photo", "voice", "react")
-LABELS = {"text": "сообщения", "file": "файлы", "photo": "фото", "voice": "голосовые", "react": "реакции"}
+FEATURES = ("text", "file", "photo", "voice", "react", "burn", "resume")
+LABELS = {"text": "сообщения", "file": "файлы", "photo": "фото", "voice": "голосовые", "react": "реакции",
+          "burn": "исчезающие сообщения", "resume": "докачку"}
+BURNS = {0: "выключены", 60: "через минуту", 3600: "через час", 86400: "через сутки"}
 PICTURES = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".heic", ".tif", ".tiff")
 
 
@@ -46,6 +50,7 @@ class Peer:
         self.version, self.can = "", FEATURES
         self.nagged = set()      # о каких нехватках уже сказали
         self.sas = None          # {"promise"|"mine", "theirs"}: идущая сверка
+        self.burn = 0            # через сколько секунд после прочтения сообщение пропадает
 
     @property
     def online(self):
@@ -101,6 +106,10 @@ class Engine:
         server.shutdown()
         server.server_close()
         self.radio.close()
+        with self.lock:
+            for peer in self.peers.values():
+                for message in peer.log:
+                    self.drop_part(message)
 
     # --- поиск ---
     def hello(self):
@@ -118,6 +127,7 @@ class Engine:
                     radio.sendto(self.hello(), (target, self.port))
                 except (OSError, AttributeError):
                     pass
+            self.sweep()
             flag.wait(BEAT)
 
     def listen(self):
@@ -161,6 +171,8 @@ class Engine:
             self.post(peer, {"type": "sync", "items": self.pack(peer)})
         if fresh:
             self.emit("people", peer.id, None)
+            for message in [m for m in peer.log if m.get("stalled")]:   # вернулся: докачиваем сами
+                self.fetch(peer.id, message["id"])
 
     def peer(self, pub):
         pid = crypto.ident(pub)
@@ -269,10 +281,51 @@ class Engine:
         if message["kind"] not in peer.can:
             self.too_old(peer, message["kind"], LABELS.get(message["kind"], "это"))
             return None
+        if peer.burn:
+            message["burn"] = peer.burn
         self.add(peer, message)
         self.post(peer, {"type": "msg", "item": self.wire(peer, message)}, message)
         self.emit("changed", pid, message)
         return message
+
+    # --- исчезающие ---
+    def set_burn(self, pid, seconds):
+        peer = self.peers.get(pid)
+        if not peer or not peer.online or seconds not in BURNS or seconds == peer.burn:
+            return
+        if "burn" not in peer.can:
+            return self.too_old(peer, "burn", LABELS["burn"])
+        self.burn_changed(peer, seconds, True)
+        self.post(peer, {"type": "burn", "secs": seconds})
+
+    def burn_changed(self, peer, seconds, me):
+        with self.lock:
+            peer.burn = seconds
+            message = {"id": secrets.token_hex(8), "me": me, "kind": "notice", "side": "burn",
+                       "text": BURNS[seconds], "ts": time.time(), "state": "sent", "mine": None, "theirs": None}
+            self.add(peer, message)
+        self.emit("changed", peer.id, message)
+
+    def burn_from(self, message):
+        """Прочитано — пошёл отсчёт."""
+        if message.get("burn") and not message.get("dies"):
+            message["dies"] = time.time() + message["burn"]
+
+    def sweep(self, now=None):
+        now = now or time.time()
+        gone = []
+        with self.lock:
+            for peer in self.peers.values():
+                dead = [m for m in peer.log if m.get("dies") and m["dies"] <= now]
+                for message in dead:
+                    peer.log.remove(message)
+                    self.offers.pop(message.get("fid"), None)
+                    self.drop_part(message)
+                if dead:
+                    peer.unread = min(peer.unread, sum(not m["me"] for m in peer.log))
+                    gone.append(peer.id)
+        for pid in gone:
+            self.emit("changed", pid, None)
 
     # --- у собеседника старая версия ---
     def notice(self, peer, side, label):
@@ -321,11 +374,15 @@ class Engine:
     def wire(self, peer, message):
         """Сообщение так, как его увидит сеть: без путей на этом компьютере."""
         item = {k: message[k] for k in ("id", "kind", "ts", "me", "mine", "theirs", "text", "name",
-                                         "size", "fid", "fkey", "secs") if k in message}
+                                         "size", "fid", "fkey", "secs", "burn") if k in message}
+        if message.get("dies"):
+            item["left"] = max(0.0, message["dies"] - time.time())
         if "data" in message:
             item["data"] = base64.b64encode(message["data"]).decode()
         if message.get("fid") and message["me"] and message.get("path"):
-            self.offers[message["fid"]] = {"path": message["path"], "key": message["fkey"], "peer": peer.id}
+            stat = os.stat(message["path"]) if os.path.isfile(message["path"]) else None
+            self.offers.setdefault(message["fid"], {"path": message["path"], "key": message["fkey"], "peer": peer.id,
+                                                    "stamp": stat and (stat.st_size, stat.st_mtime_ns)})
         return item
 
     def pack(self, peer):
@@ -366,6 +423,9 @@ class Engine:
             if not peer or not peer.unread:
                 return
             peer.unread = 0
+            for message in peer.log:
+                if not message["me"]:
+                    self.burn_from(message)
         if peer.online:
             self.post(peer, {"type": "read"})
         self.emit("people", pid, None)
@@ -386,6 +446,10 @@ class Engine:
             raise ValueError("вид")
         message = {"id": str(item["id"])[:32], "me": me, "kind": kind, "ts": float(item.get("ts") or time.time()),
                    "state": "sent" if me else "new", "mine": None, "theirs": None}
+        if item.get("burn") in BURNS and item["burn"]:
+            message["burn"] = item["burn"]
+            if "left" in item:
+                message["dies"] = time.time() + min(float(item["left"]), item["burn"])
         if kind == "text":
             message["text"] = str(item["text"])[:MAX_TEXT]
         elif kind == "voice":
@@ -428,6 +492,9 @@ class Engine:
         elif kind == "typing":
             peer.typing_at = time.monotonic()
             self.emit("typing", peer.id, None)
+        elif kind == "burn":
+            if value.get("secs") in BURNS and value["secs"] != peer.burn:
+                self.burn_changed(peer, value["secs"], False)
         elif kind == "need":
             self.invite_update(peer, value.get("label"))
         elif kind == "read":
@@ -435,6 +502,7 @@ class Engine:
                 for message in peer.log:
                     if message["me"] and message["state"] == "sent":
                         message["state"] = "read"
+                        self.burn_from(message)
             self.emit("changed", peer.id, None)
         elif kind == "sas1":                       # обещание инициатора → наше число
             peer.sas = {"promise": str(value["promise"]), "mine": secrets.token_bytes(16)}
@@ -502,25 +570,50 @@ class Engine:
         message = peer and peer.find(mid)
         if not message or message["me"] or message.get("path") or message.get("progress") is not None:
             return
-        message["progress"] = 0.0
+        message["progress"] = self.got(message) / max(1, message["size"])
+        message.pop("failed", None)
+        message.pop("stalled", None)
         threading.Thread(target=self.download, args=(peer, message), daemon=True).start()
 
+    def got(self, message):
+        """Сколько уже лежит в черновике: только целые куски."""
+        try:
+            size = os.path.getsize(message["part"])
+        except (KeyError, OSError):
+            return 0
+        return min(size, message["size"]) // CHUNK * CHUNK
+
+    def drop_part(self, message):
+        draft = message.pop("part", None)
+        if draft and os.path.exists(draft):
+            try:
+                os.remove(draft)
+            except OSError:
+                pass
+
     def download(self, peer, message):
-        draft = os.path.join(self.folder, f".{secrets.token_hex(6)}.part")
+        """Принять файл. Оборвалась связь — черновик остаётся, в следующий раз продолжаем с того же места."""
         connection = http.client.HTTPConnection(peer.ip, peer.port, timeout=60)
-        fid, key = message["fid"], bytes.fromhex(message["fkey"])
+        fid = message["fid"]
         try:
             os.makedirs(self.folder, exist_ok=True)
-            import shutil
-            if shutil.disk_usage(self.folder).free < message["size"] + 50 * 1024 * 1024:
+            got = self.got(message)
+            if not got:
+                self.drop_part(message)
+                message["part"] = os.path.join(self.folder, f".{secrets.token_hex(6)}.part")
+            if shutil.disk_usage(self.folder).free < message["size"] - got + 50 * 1024 * 1024:
                 raise OSError("нет места")
-            connection.request("POST", "/file", json.dumps(self.envelope(peer, {"type": "get", "fid": fid})).encode(),
-                               {"X-LOVI": "1"})
+            salt = secrets.token_bytes(16)       # на каждую попытку свой ключ: номера кусков не повторяются
+            key = hashlib.sha256(bytes.fromhex(message["fkey"]) + salt).digest()
+            ask = {"type": "get", "fid": fid, "from": got // CHUNK, "salt": salt.hex()}
+            connection.request("POST", "/file", json.dumps(self.envelope(peer, ask)).encode(), {"X-LOVI": "1"})
             response = connection.getresponse()
             if response.status != 200:
-                raise OSError("файла больше нет")
-            got, number, shown = 0, 0, 0.0
-            with open(draft, "wb") as out:
+                raise ValueError("файла больше нет")
+            number, shown, mark, before = got // CHUNK, 0.0, time.monotonic(), got
+            with open(message["part"], "r+b" if got else "wb") as out:
+                out.seek(got)
+                out.truncate()
                 while True:
                     head = response.read(4)
                     if len(head) != 4:
@@ -529,31 +622,41 @@ class Engine:
                     if size > CHUNK + 64:
                         raise ValueError("кусок")
                     box = response.read(size)
+                    if len(box) != size:
+                        raise OSError("оборвалось")
                     if size == 16:                       # пустой кусок-печать: конец
                         crypto.unchunk(key, number, box, fid, True)
                         break
                     piece = crypto.unchunk(key, number, box, fid)
                     got += len(piece)
-                    if got > message["size"] or self.stop_flag.is_set():
-                        raise OSError("не тот размер")
+                    if got > message["size"]:
+                        raise ValueError("не тот размер")
+                    if self.stop_flag.is_set():
+                        raise OSError("выходим")
                     out.write(piece)
                     number += 1
-                    if time.monotonic() - shown > .15:
-                        shown = time.monotonic()
+                    now = time.monotonic()
+                    if now - shown > .15:
+                        shown = now
                         message["progress"] = got / max(1, message["size"])
+                        message["speed"] = (got - before) / max(.001, now - mark)
                         self.emit("changed", peer.id, message)
             if got != message["size"]:
-                raise OSError("не тот размер")
+                raise ValueError("не тот размер")
             target = bridge.free_path(self.folder, message["name"])
-            os.replace(draft, target)
+            os.replace(message.pop("part"), target)
             message["path"] = str(target)
-        except (OSError, ValueError, http.client.HTTPException):
+        except (OSError, http.client.HTTPException):
             message["failed"] = True
+            message["stalled"] = self.got(message) > 0
+        except ValueError:
+            message["failed"] = True
+            self.drop_part(message)
         finally:
             connection.close()
-            message["progress"] = None
-            if os.path.exists(draft):
-                os.remove(draft)
+            message["progress"] = message["speed"] = None
+            if self.stop_flag.is_set():
+                self.drop_part(message)
             self.emit("changed", peer.id, message)
 
 
@@ -587,22 +690,29 @@ class _Handler(BaseHTTPRequestHandler):
                 answer = engine.handle(peer, value)
                 return self.reply(200, engine.envelope(peer, answer) if answer else {})
             if self.path == "/file" and value.get("type") == "get":
-                return self.give(engine, peer, str(value.get("fid")))
+                return self.give(engine, peer, value)
             self.reply(404, {})
         except (ValueError, KeyError, TypeError, AttributeError):
             self.reply(400, {})
         except OSError:
             self.close_connection = True
 
-    def give(self, engine, peer, fid):
+    def give(self, engine, peer, ask):
+        fid = str(ask.get("fid"))
         offer = engine.offers.get(fid)
         if not offer or offer["peer"] != peer.id or not os.path.isfile(offer["path"]):
             return self.reply(404, {})
-        key = bytes.fromhex(offer["key"])
+        stat = os.stat(offer["path"])
+        if offer["stamp"] and offer["stamp"] != (stat.st_size, stat.st_mtime_ns):   # файл поменяли: куски не склеятся
+            return self.reply(404, {})
+        number, salt = int(ask["from"]), bytes.fromhex(ask["salt"])
+        if not 0 <= number <= stat.st_size // CHUNK or len(salt) != 16:
+            return self.reply(400, {})
+        key = hashlib.sha256(bytes.fromhex(offer["key"]) + salt).digest()
         self.send_response(200)
         self.end_headers()
-        number = 0
         with open(offer["path"], "rb") as source:
+            source.seek(number * CHUNK)
             while piece := source.read(CHUNK):
                 box = crypto.chunk(key, number, piece, fid)
                 self.wfile.write(len(box).to_bytes(4, "big") + box)

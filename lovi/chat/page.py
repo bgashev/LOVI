@@ -14,7 +14,7 @@ from ..voiceparts import header, place_header
 from ..widgets import T
 from . import service
 from .draw import Round, icon, square
-from .engine import REACTIONS
+from .engine import BURNS, REACTIONS
 from .sheets import Sheet
 from .sound import Player, Recorder
 from .view import People, Talk, avatar, brief, clock
@@ -55,6 +55,7 @@ class ChatPage(FullPage):
     key, title, empty = "chat", "Рядом", ""
     want, least = (1040, 680), (900, 580)
     verified_code = Signal(str, object)
+    spoken = Signal(str, str, object)     # id собеседника, id сообщения («» — отправить), (wav, секунды) или причина
 
     def __init__(self, box, hub=None):
         super().__init__(box)
@@ -90,6 +91,12 @@ class ChatPage(FullPage):
         self.send_btn = Round(self, "mic", "Записать голосовое или отправить", self.primary, 40, "ac", "on")
         self.cancel = Round(self, "x", "Отменить запись", self.drop_record, 40)
         self.wave = Wave(self)
+        self.burn = Round(self, "timer", "Исчезающие сообщения", self.burn_menu, 30)
+        self.voiced = Round(self, "speak", "Озвучить и отправить голосом", self.speak_send, 32)
+        self.voiced.hide()
+        self.voices = {}          # id сообщения → начитанный wav
+        self.speaking = False
+        self.spoken.connect(self.got_voice)
         self.recorder.level.connect(self.hear)
         self.recorder.full.connect(self.primary)
         self.sheet = Sheet(self)
@@ -151,6 +158,7 @@ class ChatPage(FullPage):
         bottom = int(right.bottom())
         self.flow.setGeometry(x + 2, y + HEAD_H, w - 4, bottom - y - HEAD_H - BAR)
         self.lock.move(x + w - self.lock.width() - 14, y + 17)
+        self.burn.move(self.lock.x() - self.burn.width() - 8, y + 17)
         row = bottom - 50
         self.clip.move(x + 12, row)
         self.photo.move(x + 56, row)
@@ -210,7 +218,10 @@ class ChatPage(FullPage):
         self.wave.setVisible(recording)
         self.send_btn.glyph = "up" if recording or self.field.text().strip() else "mic"
         self.send_btn.update()
+        self.fit_field()
         self.lock.setVisible(bool(peer))
+        self.burn.setVisible(bool(peer))
+        self.burn.setEnabled(ready)
         if peer:
             label = "Зашифровано" if peer.id in self.engine.verified else "Сверить значки"
             if self.lock.label != label:
@@ -219,6 +230,12 @@ class ChatPage(FullPage):
                 self.lock.setFixedWidth(QFontMetrics(face(12, 700)).horizontalAdvance(label) + 44)
                 right = self.boxes()[1]
                 self.lock.move(int(right.right()) - self.lock.width() - 14, int(right.y()) + 17)
+            short = {0: "", 60: "1 мин", 3600: "1 ч", 86400: "1 д"}[peer.burn]
+            if self.burn.label != short:
+                self.burn.label = short
+                from PySide6.QtGui import QFontMetrics
+                self.burn.setFixedWidth(QFontMetrics(face(12, 700)).horizontalAdvance(short) + 44 if short else 30)
+            self.burn.move(self.lock.x() - self.burn.width() - 8, self.lock.y())
         bar = self.flow.verticalScrollBar()
         stuck = bar.value() >= bar.maximum() - 40 or self.talk.who != self.current
         typing = bool(peer) and time.monotonic() - peer.typing_at < 4
@@ -228,6 +245,16 @@ class ChatPage(FullPage):
         self.flow.setVisible(bool(peer))
         self.seen_now()
         self.update()
+
+    def fit_field(self):
+        """Набран текст — рядом с полем появляется «отправить голосом»."""
+        on = bool(self.field.text().strip()) and not self.field.isHidden() and self.field.isEnabled()
+        right = self.boxes()[1]
+        x, w, row = int(right.x()), int(right.width()), int(right.bottom()) - 50
+        self.voiced.setVisible(on)
+        self.voiced.setEnabled(not self.speaking)
+        self.field.setGeometry(x + 104, row + 1, w - 104 - 60 - (40 if on else 0), 38)
+        self.voiced.move(x + w - 92, row + 4)
 
     def seen_now(self):
         """Переписка перед глазами — значит прочитано и уведомлять незачем."""
@@ -273,6 +300,7 @@ class ChatPage(FullPage):
     def typed(self, words):
         self.send_btn.glyph = "up" if words.strip() else "mic"
         self.send_btn.update()
+        self.fit_field()
         if words.strip() and self.current:
             self.engine.typing(self.current)
 
@@ -300,6 +328,80 @@ class ChatPage(FullPage):
         if problem:
             return self.say(problem)
         self.wave.levels, self.wave.began = [], time.monotonic()
+        self.reload()
+
+    # --- начитка ---
+    def voice_of(self, pid, mid, words):
+        """Озвучить в фоне; ответ придёт в got_voice."""
+        def work():
+            from . import speak
+            try:
+                result = speak.synth(words)
+            except OSError as problem:
+                result = str(problem)
+            self.spoken.emit(pid, mid, result)
+
+        self.say("Начитываю…")
+        threading.Thread(target=work, daemon=True).start()
+
+    def speak_send(self):
+        peer = self.peer()
+        words = self.field.text().strip()
+        if not peer or not words or self.speaking:
+            return
+        if "voice" not in peer.can:
+            self.engine.too_old(peer, "voice", "голосовые")
+            return self.reload()
+        self.speaking = True
+        self.voiced.setEnabled(False)
+        self.voice_of(peer.id, "", words)
+
+    def got_voice(self, pid, mid, result):
+        if not mid:
+            self.speaking = False
+        if isinstance(result, str):
+            self.say(result)
+            return self.reload()
+        self.message, self.said = "", 0.0
+        wav, seconds = result
+        if not mid:                                   # отправить голосом то, что набрано
+            if self.engine.send_voice(pid, wav, seconds):
+                if pid == self.current:
+                    self.field.clear()
+            else:
+                self.say("Не отправилось: слишком длинно или он не в сети")
+        else:
+            self.voices[mid] = wav
+            if pid == self.current and self.isVisible():
+                self.listen_to(mid)
+        self.reload()
+
+    def listen_to(self, mid):
+        problem = self.player.toggle("say" + mid, self.voices[mid])
+        if problem:
+            self.say(problem)
+
+    def read_out(self, mid):
+        message = self.peer() and self.peer().find(mid)
+        if not message:
+            return
+        if mid in self.voices:
+            return self.listen_to(mid)
+        self.voice_of(self.current, mid, message["text"])
+
+    # --- исчезающие ---
+    def burn_menu(self):
+        peer = self.peer()
+        if not peer or not peer.online:
+            return
+        names = {0: "Не исчезают", 60: "Через минуту после прочтения", 3600: "Через час после прочтения",
+                 86400: "Через сутки после прочтения"}
+        entries = [(("✓  " if peer.burn == secs else "     ") + names[secs],
+                    lambda secs=secs: self.choose_burn(secs)) for secs in BURNS]
+        menu(self.window(), entries).popup(self.burn.mapToGlobal(self.burn.rect().bottomLeft()))
+
+    def choose_burn(self, seconds):
+        self.engine.set_burn(self.current, seconds)
         self.reload()
 
     def hear(self, level):
@@ -339,7 +441,6 @@ class ChatPage(FullPage):
         if what == "react":
             self.engine.react(peer.id, mid, extra)
         elif what == "accept":
-            message.pop("failed", None)
             self.engine.fetch(peer.id, mid)
         elif what == "retry":
             self.engine.retry(peer.id, mid)
@@ -368,6 +469,8 @@ class ChatPage(FullPage):
         entries = []
         if message["kind"] == "text":
             entries.append(("Копировать", lambda: QGuiApplication.clipboard().setText(message["text"])))
+            playing = self.player.playing == "say" + mid
+            entries.append(("Остановить" if playing else "Прослушать", lambda: self.read_out(mid)))
         if message.get("path"):
             entries.append(("Показать в папке", lambda: self.act("folder", mid, "")))
         entries += [(f"{emoji}  Реакция", lambda emoji=emoji: self.act("react", mid, emoji)) for emoji in REACTIONS]
@@ -499,7 +602,7 @@ class ChatPage(FullPage):
             text(p, QRectF(right.x(), middle.y() + 18, right.width(), 18), "Он появится здесь сам, если сеть одна", 12, T["mu"], 500)
             return
         avatar(p, QRectF(right.x() + 14, right.y() + 12, 40, 40), peer.name, peer.online, T["card"])
-        wide = right.width() - 70 - self.lock.width() - 30
+        wide = right.width() - 70 - self.lock.width() - self.burn.width() - 38
         text(p, QRectF(right.x() + 66, right.y() + 13, wide, 20), peer.name, 14, T["fg"], 700,
              align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
         text(p, QRectF(right.x() + 66, right.y() + 34, wide, 16), "в сети" if peer.online else "не в сети", 11,
