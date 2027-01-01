@@ -22,16 +22,29 @@ from . import camera, core
 from ..visor.drop import Drop
 from .pad import PinPad
 
+CHIME = .35                 # столько глаза должны быть закрыты, чтобы прозвучал сигнал «открывай»
 RING = 200                  # диаметр круга с камерой
 TICKS = 48
 COLUMN = 320
 CAMERA_REST = 20.0          # секунд без лица — камеру гасим
-WORDS = {"blink": ("Моргни разок", "Или прикрой глаза на секунду")}
-HINTS = {"lost": "Покажи лицо камере", "far": "Сядь поближе", "straight": "Смотри прямо", "open": "Вижу! Теперь открывай"}
+WORDS = {"blink": ("Моргни разок", "Или прикрой глаза до сигнала")}
+HINTS = {"lost": "Покажи лицо камере", "far": "Сядь поближе", "straight": "Смотри прямо", "open": "Открывай по сигналу"}
 REASONS = {"stranger": "Не узнаю лицо", "nobody": "Не вижу лица", "lost": "Лицо пропало из кадра",
            "jump": "Картинка перескочила", "slow": "Не увидел моргания", "flat": "Похоже на фото, а не на живое лицо",
            "screen": "Похоже на экран или фото", "dark": "Темно для Face ID"}
 COUNTED = ("stranger", "flat", "jump", "screen")     # это похоже на подмену: считаем попытки
+
+
+def chime_sound():
+    """Две мягкие ноты вверх — WAV в памяти."""
+    from ..chat.effects import pack
+    from ..lazynp import np
+    rate = 16000
+    notes = []
+    for pitch in (660, 990):
+        t = np.arange(int(rate * .11)) / rate
+        notes.append(np.sin(2 * np.pi * pitch * t) * np.minimum(1, t * 120) * np.exp(-t * 22))
+    return pack((np.concatenate(notes) * 12000).astype(np.int16).tobytes(), rate)
 
 
 class LockScreen(QWidget):
@@ -54,6 +67,7 @@ class LockScreen(QWidget):
         self.seen_at = 0.0
         self.auto = True                # камеру включить самим, как только экран видно
         self.still, self.broken = None, ""
+        self.player = None
         self.message, self.bad = "", False
         self.panel = None
         self.with_face = bool(core.face()[0])
@@ -158,7 +172,10 @@ class LockScreen(QWidget):
         if got is None or self.leaving or not self.eye.on:      # кадр из очереди после выключения
             return
         begun = self.stage == "act"            # лицо уже узнал, ждал моргания
+        heard = self.hint
         self.stage, self.action, self.hint = got["stage"], got["action"], got["hint"]
+        if self.hint == "open" and heard != "open":
+            QTimer.singleShot(int(CHIME * 1000), self.chime)
         image, box = shot.get("image"), got["box"]
         if box is not None and image is not None:
             self.seen_at = time.monotonic()
@@ -185,6 +202,16 @@ class LockScreen(QWidget):
         self.broken = words
         self.again.setVisible(self._wanted(self.again))
         self.update()
+
+    def chime(self):
+        """Глаза закрыты — надпись не прочитать, поэтому «открывай» говорим звуком."""
+        if self.hint != "open" or not self.isVisible() or self.leaving:
+            return
+        from ..chat.sound import Player
+        if self.player is None:
+            self.player = Player(self)
+        self.player.stop()
+        self.player.toggle("open", chime_sound())
 
     def face_words(self):
         if self.stage == "off":

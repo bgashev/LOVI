@@ -1423,6 +1423,7 @@ def test_wheel_glides():
     area.setWidget(body)
     area.resize(120, 200)
     area.show()
+    QTest.qWait(80)
     glide = extras.Glide(area)
     wheel = QWheelEvent(QPointF(10, 10), QPointF(10, 10), QPoint(0, 0), QPoint(0, -120), Qt.NoButton, Qt.NoModifier,
                         Qt.NoScrollPhase, False)
