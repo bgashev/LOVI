@@ -2,6 +2,8 @@
 import numpy as np
 from PySide6.QtGui import QImage
 
+from . import grade
+
 # готовые настроения: ключ, название, (яркость, контраст, насыщенность, теплота)
 MOODS = (("", "Как снято", (1.0, 1.0, 1.0, 0.0)), ("clean", "Чистый", (1.08, 1.06, 1.05, 0.0)), ("warm", "Тёплый", (1.04, 1.0, 1.15, .45)), ("cold", "Холодный", (1.0, 1.05, .95, -.45)),
          ("film", "Кино", (.94, 1.18, .82, .14)), ("juicy", "Сочный", (1.03, 1.12, 1.42, .06)), ("faded", "Выцветший", (1.1, .82, .72, .12)), ("mono", "Чёрно-белый", (1.02, 1.12, 0.0, 0.0)))
@@ -20,9 +22,16 @@ def table(clip):
     return np.clip((((np.arange(256) - 128) * clip.contrast) + 128) * clip.bright, 0, 255)
 
 
+def plain(clip):
+    return (clip.bright, clip.contrast, clip.sat, clip.warm) == (1.0, 1.0, 1.0, 0.0)
+
+
 def apply(image, clip):
     """Готовый QImage в красках клипа. Прозрачность не трогаем."""
     if not clip.tinted or image.isNull():
+        return image
+    image = grade.apply(image, getattr(clip, "grade", None))
+    if plain(clip):
         return image
     image = image.convertToFormat(QImage.Format_ARGB32)
     wide, high = image.width(), image.height()
@@ -36,7 +45,7 @@ def apply(image, clip):
 
 def filters(clip):
     """То же самое для FFmpeg, с запятой на конце."""
-    if not clip.tinted:
+    if plain(clip):
         return ""
     m = matrix(clip)
     names = [f"{a}{b}" for a in "rgb" for b in "rgb"]

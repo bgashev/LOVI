@@ -1,7 +1,7 @@
 """Боковые панели Cut: слева материалы, титры, переходы, цвет, музыка и слова; справа свойства клипа."""
 from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetricsF, QImage, QPainterPath, QPen
-from PySide6.QtWidgets import QPlainTextEdit, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QPlainTextEdit, QHBoxLayout, QVBoxLayout, QWidget
 
 from ..hotkey import art
 from ..hotkey.board import blend
@@ -332,6 +332,17 @@ def wide(item):
     item.setMinimumWidth(60)
     item.setMaximumWidth(4000)
     return item
+
+
+def pair(*buttons):
+    """Две короткие кнопки в один ряд."""
+    row = QWidget()
+    line = QHBoxLayout(row)
+    line.setContentsMargins(0, 0, 0, 0)
+    line.setSpacing(8)
+    for button in buttons:
+        line.addWidget(wide(button))
+    return row
 
 
 class Shelf(QWidget):
@@ -730,7 +741,8 @@ class Props(QWidget):
             out.append(self.fold("crop", "cut:split", "Обрезка краёв", "есть" if clip.cropped else "нет", *sides, wide(Flat("Вернуть целиком", "cut:undo", False, lambda: page.uncrop(ident), 36))))
             out.append(self.fold("tone", "sun", "Цвет", "свой" if clip.tinted else "как снято", self.slide("Яркость", 40, 160, clip.bright * 100, pc, "bright", lambda v: v / 100), self.slide("Контраст", 40, 160, clip.contrast * 100, pc, "contrast", lambda v: v / 100),
                                  self.slide("Насыщенность", 0, 200, clip.sat * 100, pc, "sat", lambda v: v / 100), self.slide("Теплота", -100, 100, clip.warm * 100, lambda v: f"{v:+d}" if v else "0", "warm", lambda v: v / 100),
-                                 wide(Flat("Как снято", "cut:undo", False, lambda: page.set_mood("", ident), 36))))
+                                 pair(Flat("Студия", "sun", False, lambda: page.open_studio(ident), 36),
+                                      Flat("Как снято", "cut:undo", False, lambda: page.set_mood("", ident), 36))))
         if clip.kind != "audio":
             here = clip.key_near(page.engine.t, page.project.fps) is not None
             moves = [wide(Flat("Убрать ключ здесь, D" if here else "Поставить ключ здесь, D", "cut:key", False, page.do_key, 36))]

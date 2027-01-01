@@ -8,7 +8,7 @@ from PySide6.QtCore import QElapsedTimer, QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QImage, QTransform
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QVideoSink
 
-from . import colour
+from . import colour, grade
 from .model import CROP
 
 AHEAD = 1.5     # за сколько секунд до стыка открывать следующий клип
@@ -301,7 +301,7 @@ class Engine(QObject):
         image = self.picture(clip)
         if image.isNull():
             return image
-        key = image.cacheKey(), clip.rotate, clip.mirror, clip.bright, clip.contrast, clip.sat, clip.warm, side, *(getattr(clip, n) for n in CROP)
+        key = image.cacheKey(), clip.rotate, clip.mirror, clip.bright, clip.contrast, clip.sat, clip.warm, grade.key(clip.grade), side, *(getattr(clip, n) for n in CROP)
         kept = self.tinted.get(clip.id)
         if kept and kept[0] == key:
             return kept[1]

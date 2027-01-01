@@ -6,6 +6,7 @@
 import json
 import os
 from dataclasses import asdict, dataclass, field, fields, replace
+from . import grade
 
 FPS = 30                       # частота нового проекта, если не выбрана другая
 RATES = (24, 25, 30, 50, 60)   # кадров в секунду; у всех кадр — целое число долей по 1/600 с
@@ -109,6 +110,7 @@ class Clip:
     contrast: float = 1.0
     sat: float = 1.0
     warm: float = 0.0
+    grade: dict = field(default_factory=dict)  # цветовая студия (grade.py): Log, колёса, кривые, LUT
     join: str = ""          # переход с прошлого клипа главной дорожки (anim.KEYS) и сколько секунд
     join_dur: float = .5
     opacity: float = 1.0
@@ -207,7 +209,7 @@ class Clip:
     @property
     def tinted(self):
         """Меняли ли цвет."""
-        return (self.bright, self.contrast, self.sat, self.warm) != (1.0, 1.0, 1.0, 0.0)
+        return bool(self.grade) or (self.bright, self.contrast, self.sat, self.warm) != (1.0, 1.0, 1.0, 0.0)
 
     @property
     def still(self):
@@ -657,7 +659,7 @@ class Project:
                 other.start = self.q(other.start + seconds)
         frozen = self.add(still, "main", at=t, dur=seconds)
         frozen.scale, frozen.x, frozen.y, frozen.fill, frozen.opacity = look.scale, look.x, look.y, clip.fill, look.opacity
-        for name in ("rotate", "mirror", "bright", "contrast", "sat", "warm", *CROP):  # кадр выглядит так же, как в клипе
+        for name in ("rotate", "mirror", "bright", "contrast", "sat", "warm", "grade", *CROP):  # кадр выглядит так же, как в клипе
             setattr(frozen, name, getattr(clip, name))
         return frozen
 
@@ -952,6 +954,7 @@ class Project:
                         or c.crop_l + c.crop_r > CROP_MOST + 1e-6 or c.crop_t + c.crop_b > CROP_MOST + 1e-6:
                     raise ValueError
                 c.lead = float(c.lead)
+                c.grade = grade.clean(c.grade)
             if project.fps not in RATES or project.rate not in SOUNDS or project.back not in BACKS:
                 raise ValueError
             if project.fmt not in FORMATS or any(

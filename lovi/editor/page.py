@@ -16,7 +16,7 @@ from ..studio import TOP, FullPage, face, menu, text
 from ..toolparts import painter
 from ..voiceparts import cool, header, place_header
 from ..widgets import T, animate, reduced_motion
-from . import captions, colour, export, glyphs, media, newproject, shelfstore, titles
+from . import captions, colour, export, glyphs, media, newproject, shelfstore, studio, titles
 from .bin import Bin
 from .keys import letter
 from .model import FORMATS, LAYERS, POSE, History, Project, own_size, sort
@@ -399,6 +399,8 @@ class CutPage(FullPage):
         self.modes.changed.connect(self.turn_mode)
         self.sight = None                                 # где пишем «Вид»; None — тесно, уступаем место названию
         self.back_bar = Bar(self, lambda: [("undo", "cut:undo", "", "Отменить, Ctrl+Z", False, bool(self.history.past)), ("redo", "cut:redo", "", "Вернуть, Ctrl+Y", False, bool(self.history.future))])
+        self.paint_button = Bar(self, lambda: [("grade", "sun", "Цвет", "Цвет: Log, LUT, колёса и кривые", False, True)])
+        self.paint_button.pressed.connect(lambda _: self.open_studio())
         self.save = Flat("Сохранить", "cut:export", True, self.export_clicked, 38)
         self.save.setParent(self)
         self.play_bar = Bar(self, lambda: [("home", "cut:home", "", "В начало", False, True), ("prev", "cut:prev", "", "Кадр назад, ←", False, True), ("play", "cut:pause" if self.engine.playing else "cut:play", "", "Играть, пробел", False, bool(self.project.clips)),
@@ -434,6 +436,7 @@ class CutPage(FullPage):
         self.engine.moved.connect(self.head_moved)
         self.engine.state.connect(lambda _: self.play_bar.update())
         self.engine.broken.connect(lambda path: self.say(f"Не открывается: {os.path.basename(path)}"))
+        self.studio = studio.Studio(self)
         self.saver = QTimer(self)
         self.saver.setSingleShot(True)
         self.saver.setInterval(700)
@@ -476,7 +479,10 @@ class CutPage(FullPage):
         # вид стоит у отмены и «Сохранить». Тесно — сначала уходит слово «Вид», потом сокращается подсказка под названием
         self.modes.move(self.back_bar.x() - (0 if start else 8) - self.modes.width(), TOP + 1)
         word = QRectF(self.modes.x() - 38, TOP + 1, 30, self.modes.height())
-        self.sight = word if not start and word.left() >= SIDE + 250 else None
+        self.sight = word if not start and word.left() >= SIDE + 330 else None
+        self.paint_button.fit()
+        self.paint_button.move(int((self.sight.left() if self.sight else self.modes.x()) - 8 - self.paint_button.width()), TOP + 1)
+        self.studio.setGeometry(0, TOP + 48, w, h - TOP - 48)
         self.update()
         if start:
             return
@@ -542,6 +548,8 @@ class CutPage(FullPage):
         for key, grip in self.grips.items():
             grip.setVisible(key == "h" or mode == "table" or key == "l" and mode == "reel")
             grip.raise_()
+        if getattr(self, "studio", None) and self.studio.isVisible():
+            self.studio.raise_()
         self.props.setVisible(not floating or self.project.get(self.ribbon.selected) is not None)
         if floating:
             self.shelf.raise_()
@@ -556,7 +564,7 @@ class CutPage(FullPage):
 
     def paintEvent(self, _):
         p = painter(self)
-        header(p, self.title, self.status(), TOP, SIDE, (self.sight.left() if self.sight else self.modes.x()) - SIDE - 66)
+        header(p, self.title, self.status(), TOP, SIDE, (self.paint_button.x() if not self.starting else self.modes.x()) - SIDE - 66)
         if self.sight and not self.starting:
             text(p, self.sight, "Вид", 12.5, T["mu"], 600)
         if self.starting or not hasattr(self, "clock_at"):
@@ -607,8 +615,10 @@ class CutPage(FullPage):
 
     def show_start(self, on):
         self.starting = on
-        for item in (self.view, self.ribbon, self.shelf, self.props, self.play_bar, self.edit_bar, self.smart_bar, self.look_bar, *self.grips.values(), self.back_bar, self.save):
+        for item in (self.view, self.ribbon, self.shelf, self.props, self.play_bar, self.edit_bar, self.smart_bar, self.look_bar, *self.grips.values(), self.back_bar, self.save, self.paint_button):
             item.setVisible(not on)
+        if on:
+            self.studio.hide()
         self.modes.setVisible(not on)                       # как разложить окна, решают в самом монтаже
         self.start.setVisible(on)
         if on:
@@ -1267,6 +1277,15 @@ class CutPage(FullPage):
         self.ribbon.selected = made.id
         self.commit()
 
+    def open_studio(self, ident=None):
+        clip = self.project.get(ident) if ident else self.tint_target()
+        if clip is None or clip.kind not in ("video", "image"):
+            return self.say("Сначала положи клип на ленту")
+        if self.studio.isVisible():
+            return self.studio.close_studio()
+        voiceparts.melt(self, TOP + 48)
+        self.studio.open(clip.id)
+
     def tint_target(self):
         clip = self.project.get(self.ribbon.selected)
         return clip if clip and clip.kind in ("video", "image") else self.project.at("main", self.engine.t)
@@ -1282,6 +1301,8 @@ class CutPage(FullPage):
         if self.project.locked(clip):
             return self.say("Дорожка заперта")
         clip.bright, clip.contrast, clip.sat, clip.warm = next(m[2] for m in colour.MOODS if m[0] == key)
+        if not key:
+            clip.grade = {}                     # «Как снято» снимает и работу из студии
         self.commit(False)
 
     def mood_all(self):

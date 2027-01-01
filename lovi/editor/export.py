@@ -12,7 +12,7 @@ import tempfile
 
 from .. import convert, journal
 from ..convert import Failed
-from . import captions, colour, frames, gpu
+from . import captions, colour, grade, frames, gpu
 from .media import tonemap
 from .model import BACKS, LAYERS, place, q
 
@@ -81,7 +81,8 @@ def _sound(clip, length, rate):
 def _picture(clip, fps):
     """Начало видеоцепочки клипа: скорость, ровные кадры, HDR, дрожание, поворот и зеркало."""
     chain = f"setpts=(PTS-STARTPTS)/{clip.speed:.4f}," if clip.speed != 1 else ""
-    chain += f"fps={fps},{tonemap(clip.hdr)}"
+    chain += f"fps={fps},{'' if clip.grade.get('cam') else tonemap(clip.hdr)}"
+    chain += grade.filters(clip.grade)
     if clip.steady and not clip.still:
         chain += "deshake=rx=32:ry=32:edge=mirror,"       # убрать дрожание рук
     chain += {90: "transpose=1,", 180: "hflip,vflip,", 270: "transpose=2,"}.get(clip.rotate, "")
