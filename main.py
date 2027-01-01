@@ -122,6 +122,12 @@ if __name__ == "__main__":
         from lovi import background
         background.spawn(True)
         sys.exit(0)
+    if len(sys.argv) > 1 and sys.argv[1] == "--face-signin":     # камера для входа в Windows по лицу
+        from lovi.signin import helper
+        sys.exit(helper.main())
+    if len(sys.argv) > 2 and sys.argv[1] == "--signin-setup":    # включить или выключить вход (с правами)
+        from lovi.signin import setup
+        sys.exit(setup.main(sys.argv[2]))
     if len(sys.argv) > 1 and sys.argv[1] == "--locker-keeper":   # сторож Locker: запирает открытое обратно
         from lovi.locker import keeper
         sys.exit(keeper.main())

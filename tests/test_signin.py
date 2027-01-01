@@ -1,0 +1,92 @@
+"""Вход в Windows по лицу: жесты при записи, картинка плитки и строки помощника (без камеры и Windows)."""
+import base64
+import os
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+import unittest
+from unittest import mock
+
+import numpy as np
+from PySide6.QtCore import QObject, Signal
+from PySide6.QtWidgets import QApplication
+
+from lovi.lock.liveness import LEFT_EYE, RIGHT_EYE
+from lovi.signin import gestures, helper, setup
+
+app = QApplication.instance() or QApplication([])
+
+
+def face(right=.3, left=.3, mouth=.05):
+    points = np.zeros((468, 2), np.float32)
+    for (a, b, top, low), openness, x in ((RIGHT_EYE, right, 100), (LEFT_EYE, left, 200)):
+        points[a], points[b] = (x, 100), (x + 40, 100)
+        points[top], points[low] = (x + 20, 100 - 20 * openness), (x + 20, 100 + 20 * openness)
+    top, low, a, b = gestures.MOUTH
+    points[a], points[b] = (140, 200), (200, 200)
+    points[top], points[low] = (170, 200 - 30 * mouth), (170, 200 + 30 * mouth)
+    return points
+
+
+class Steps(unittest.TestCase):
+    def play(self, steps, points, times=1):
+        for _ in range(times):
+            stage = steps.update(points)
+        return stage
+
+    def test_blink_then_mouth(self):
+        for closed in (face(.05, .05), face(.05, .3)):          # двумя глазами и одним
+            steps = gestures.Steps()
+            self.play(steps, face(), 10)
+            self.assertEqual(self.play(steps, closed), "blink")
+            self.assertEqual(self.play(steps, face()), "mouth")
+            self.assertEqual(self.play(steps, face(mouth=.6)), "mouth")     # рот сразу открыт — не считается
+            self.play(steps, face())
+            self.assertEqual(self.play(steps, face(mouth=.6)), "done")
+
+
+class Eye(QObject):
+    seen, broke = Signal(object), Signal(str)
+    preview = shot = None
+
+    def verify(self, known, views):
+        pass
+
+    def stop(self):
+        pass
+
+
+class Helper(unittest.TestCase):
+    def watch(self):
+        rows = []
+        record = {"user": "PC\\Влад", "password": "пар оль", "owner": [0.0], "views": []}
+        return helper.Watch(record, Eye(), rows.append, lambda: None), rows
+
+    def test_tile_size(self):
+        image = helper.tile(None, "find", 0)
+        self.assertEqual(len(bytes(image.constBits())), helper.SIDE * helper.SIDE * 4)
+
+    def test_password_leaves_only_on_success(self):
+        with mock.patch.object(helper.store, "count") as count:
+            watch, rows = self.watch()
+            watch.seen({"check": {"stage": "act", "hint": "", "reason": ""}})
+            self.assertFalse([r for r in rows if r.startswith("OK")])
+            watch.seen({"check": {"stage": "done", "hint": "", "reason": ""}})
+            ok = [r for r in rows if r.startswith("OK ")][0].split()
+            self.assertEqual([base64.b64decode(v).decode() for v in ok[1:]], ["Влад", "PC", "пар оль"])
+            count.assert_called_with(False)
+
+    def test_stranger_counts_and_says_no(self):
+        with mock.patch.object(helper.store, "count") as count:
+            watch, rows = self.watch()
+            watch.seen({"check": {"stage": "failed", "hint": "", "reason": "stranger"}})
+            self.assertTrue(rows[-1].startswith("NO "))
+            self.assertFalse([r for r in rows if r.startswith("OK")])
+            count.assert_called_with(True)
+
+    def test_off_file_removes_only_our_keys(self):
+        text = setup.off_text()
+        self.assertEqual(text.count("[-HKEY_LOCAL_MACHINE"), 2)
+        self.assertEqual(text.count(setup.CLSID), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

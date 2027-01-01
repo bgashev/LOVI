@@ -74,6 +74,10 @@ class Section(QObject):
         self.idle.changed.connect(lambda value: core.set_option("idle", int(value)))
         self.when_card.add(prefs.Row("clock", "Без мыши и клавиш", None, self.idle))
         page.addWidget(self.when_card)
+        self.signin = None
+        if sys.platform == "win32":
+            from ..signin import prefs as signin_prefs
+            self.signin = signin_prefs.Section(host, page, tone, self)
         self.refresh()
 
     # --- что показать ---
@@ -190,6 +194,8 @@ class Section(QObject):
 
     def cancel(self):
         """Настройки закрылись или программа заперлась: камеру и окошки убираем."""
+        if self.signin is not None:
+            self.signin.cancel()
         if self.faceid is not None:
             self.faceid.quit()
         if self.ritual is not None:

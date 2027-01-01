@@ -18,7 +18,7 @@ from ..studio import text
 from ..toolparts import painter
 from ..typeface import DISPLAY
 from ..widgets import T, animate, reduced_motion, window_shape
-from . import camera, core
+from . import camera, core, glow
 from ..visor.drop import Drop
 from .pad import PinPad
 
@@ -64,6 +64,8 @@ class LockScreen(QWidget):
         self.reason = ""
         self.ring_done, self.ticked, self.born = 0.0, time.monotonic(), time.monotonic()
         self.crop = None
+        self.light = glow.Light()        # подсветка экраном в темноте
+        self.veil = glow.Veil(self.light)    # рисуется по краям всего монитора
         self.seen_at = 0.0
         self.auto = True                # камеру включить самим, как только экран видно
         self.still, self.broken = None, ""
@@ -144,6 +146,11 @@ class LockScreen(QWidget):
         ease = 1 - math.exp(-dt * 10)
         goal = {"done": 1.0, "act": .6}.get(self.stage, 0.0)
         self.ring_done += (goal - self.ring_done) * ease
+        looking = self.eye.on and self.panel is None and not self.leaving
+        self.light.step(dt, looking)
+        if not looking:
+            self.light.seen = None
+        self.veil.follow(self.window_.screen())
         if self.with_face and not self.leaving:
             if not self.watching():
                 if self.eye.on:
@@ -177,6 +184,8 @@ class LockScreen(QWidget):
         if self.hint == "open" and heard != "open":
             QTimer.singleShot(int(CHIME * 1000), self.chime)
         image, box = shot.get("image"), got["box"]
+        if image is not None:
+            self.light.see(glow.brightness(image, box))
         if box is not None and image is not None:
             self.seen_at = time.monotonic()
             left, top, width, height = box
@@ -268,6 +277,8 @@ class LockScreen(QWidget):
 
     def shutdown(self):
         self.clock.stop()
+        self.veil.hide()
+        self.veil.deleteLater()
         self.eye.stop()
         self.window_.removeEventFilter(self)
         self.hide()
