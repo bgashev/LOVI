@@ -104,6 +104,57 @@ class Bar(QWidget):
             p.setOpacity(1)
 
 
+class Views(Bar):
+    """Стол, Лента, Рилс: три значка. Выбранный отмечен мягким кружком, который переезжает на новое место."""
+    changed = Signal(str)
+
+    def __init__(self, page, current):
+        self.current = current
+        super().__init__(page, lambda: [(key, icon, "", f"{word}: {ABOUT[key].lower()}", False, True) for key, word, icon in MODES])
+        self.setAccessibleName("Вид")
+        self.at = float(self.place_of(current))
+        self.pressed.connect(self.press)
+        self.fit()
+
+    def place_of(self, key):
+        return [m[0] for m in MODES].index(key)
+
+    def press(self, key):
+        if key != self.current:
+            self.select(key)
+            self.changed.emit(key)
+
+    def select(self, key):
+        if key == self.current:
+            return
+        self.current = key
+        end = float(self.place_of(key))
+        if reduced_motion() or not self.isVisible():
+            self.move_mark(end)
+        else:
+            animate(self, self.at, end, 220, self.move_mark)
+
+    def move_mark(self, value):
+        self.at = float(value)
+        self.update()
+
+    def paintEvent(self, _):
+        p = painter(self)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["card"]))
+        p.drawRoundedRect(QRectF(self.rect()), self.height() / 2, self.height() / 2)
+        cells = self.cells()
+        first = cells[0][0]
+        p.setBrush(blend(T["card"], T["fg"], .10))
+        p.drawRoundedRect(first.translated(self.at * (first.width() + 2), 0), first.height() / 2, first.height() / 2)
+        for box, key, icon, *_ in cells:
+            if key == self.hot and key != self.current:
+                p.setPen(Qt.NoPen)
+                p.setBrush(blend(T["card"], T["fg"], .06))
+                p.drawRoundedRect(box, box.height() / 2, box.height() / 2)
+            art.sign(p, icon, QRectF(box.center().x() - 8, box.center().y() - 8, 16, 16), T["fg" if key == self.current else "mu"], 2)
+
+
 class Grip(QWidget):
     """Граница между панелями: потяни, и размер запомнится. Двойной щелчок возвращает обычный."""
 
@@ -344,13 +395,9 @@ class CutPage(FullPage):
         self.history = History(self.project)
         self.view, self.ribbon = View(self), Ribbon(self)
         self.shelf, self.props = Shelf(self), Props(self)
-        self.modes = voiceparts.Marked([(key, "", icon) for key, _, icon in MODES], self.mode, 40)          # «Вид»: одни значки, слова в подсказке
-        self.modes.setParent(self)
-        self.sight = None                                 # где пишем «Вид»; None — тесно, уступаем место названию
-        for button, (key, word, _) in zip(self.modes.buttons, MODES):
-            button.setToolTip(f"{word}: {ABOUT[key].lower()}")
-            button.setAccessibleName(word)
+        self.modes = Views(self, self.mode)               # «Вид»: такая же плашка, что у стрелок; слова в подсказке
         self.modes.changed.connect(self.turn_mode)
+        self.sight = None                                 # где пишем «Вид»; None — тесно, уступаем место названию
         self.back_bar = Bar(self, lambda: [("undo", "cut:undo", "", "Отменить, Ctrl+Z", False, bool(self.history.past)), ("redo", "cut:redo", "", "Вернуть, Ctrl+Y", False, bool(self.history.future))])
         self.save = Flat("Сохранить", "cut:export", True, self.export_clicked, 38)
         self.save.setParent(self)
