@@ -385,3 +385,21 @@ class Export(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_gpu_failure_falls_back_to_cpu(tmp_path, monkeypatch):
+    """Видеокарта отказала посреди ролика: он всё равно собирается, а клип со стабилизацией не ломает сборку."""
+    import subprocess
+
+    from lovi import convert
+    from lovi.editor import export, gpu, model
+
+    source = str(tmp_path / "a.mp4")
+    subprocess.run([convert.tool(), "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=s=320x240:d=1", "-pix_fmt", "yuv420p", source], check=True)
+    clip = model.Clip(1, "main", source, "video", 0.0, 1.0, length=1.0, width=320, height=240, steady=True)
+    project = model.Project(next(iter(model.FORMATS)), [clip])
+    monkeypatch.setattr(gpu, "_broken", set())
+    monkeypatch.setattr(gpu, "pick", lambda: None if gpu._broken else "h264_videotoolbox")
+    target = str(tmp_path / "out.mp4")
+    export.render(project, target)
+    assert os.path.getsize(target) > 1000 and "h264_videotoolbox" in gpu._broken

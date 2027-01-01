@@ -723,6 +723,9 @@ class Props(QWidget):
             flip = wide(Flat("Отразить", "cut:flip", False, lambda: page.toggle(ident, "mirror"), 36))
             out.append(self.fold("frame", "cut:crop", "Кадр", pc(round(now["scale"] * 100)), self.slide("Масштаб", 10, 300, now["scale"] * 100, pc, "scale", lambda v: v / 100),
                                  self.slide("Влево и вправо", -100, 100, now["x"] * 100, pc, "x", lambda v: v / 100), self.slide("Вверх и вниз", -100, 100, now["y"] * 100, pc, "y", lambda v: v / 100), see, fill, turn, flip))
+            if clip.kind == "video":
+                steady = wide(Flat("Дрожание убрано" if clip.steady else "Убрать дрожание", "cut:steady", clip.steady, lambda: page.steady(ident), 36))
+                out.append(self.fold("steady", "cut:steady", "Стабилизация", "есть" if clip.steady else "нет", Heading("Рука дрогнула", "Выровняю в готовом ролике"), steady))
             sides = [self.slide(name, 0, 90, getattr(clip, key) * 100, pc, key, lambda v: v / 100) for name, key in (("Слева", "crop_l"), ("Сверху", "crop_t"), ("Справа", "crop_r"), ("Снизу", "crop_b"))]
             out.append(self.fold("crop", "cut:split", "Обрезка краёв", "есть" if clip.cropped else "нет", *sides, wide(Flat("Вернуть целиком", "cut:undo", False, lambda: page.uncrop(ident), 36))))
             out.append(self.fold("tone", "sun", "Цвет", "свой" if clip.tinted else "как снято", self.slide("Яркость", 40, 160, clip.bright * 100, pc, "bright", lambda v: v / 100), self.slide("Контраст", 40, 160, clip.contrast * 100, pc, "contrast", lambda v: v / 100),

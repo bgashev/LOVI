@@ -1,12 +1,43 @@
-"""Сторож замка: запирает окно при запуске, при уходе в трей и после простоя; открывает по экрану."""
-from PySide6.QtCore import QEvent, QObject, QTimer
+"""Сторож замка: запирает окно при запуске, при уходе в трей, после простоя, сна и Win+L; открывает по экрану."""
+import sys
+import time
+
+from PySide6.QtCore import QAbstractNativeEventFilter, QEvent, QObject, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QApplication, QWidget
 
-from .. import quiet
+from .. import journal, quiet
 from . import core
 
 LOOK = 5000         # как часто проверяем простой, мс
+ASLEEP = 45         # с: проверка опоздала настолько, значит компьютер спал
+WTS_CHANGE, WTS_LOCKED = 0x02B1, 7
+
+
+class SessionWatch(QAbstractNativeEventFilter):
+    """Windows говорит окну, что человек нажал Win+L или сменил пользователя."""
+
+    def __init__(self, locked):
+        super().__init__()
+        self.locked, self.hwnd = locked, 0
+
+    def watch(self, hwnd):
+        if hwnd == self.hwnd:       # Qt мог пересоздать окно: подписываемся на новое
+            return
+        import ctypes
+        from ctypes import wintypes
+        register = ctypes.WinDLL("wtsapi32").WTSRegisterSessionNotification
+        register.argtypes = (wintypes.HWND, wintypes.DWORD)
+        if register(hwnd, 0):
+            self.hwnd = hwnd
+
+    def nativeEventFilter(self, kind, message):
+        if bytes(kind) in (b"windows_generic_MSG", b"windows_dispatcher_MSG"):
+            from ctypes import wintypes
+            one = wintypes.MSG.from_address(int(message))
+            if one.message == WTS_CHANGE and one.wParam == WTS_LOCKED:
+                QTimer.singleShot(0, self.locked)
+        return False, 0
 
 
 class Guard(QObject):
@@ -15,6 +46,12 @@ class Guard(QObject):
         self.window_ = window
         self.screen = None
         self.hidden = []                 # отдельные окна, спрятанные на время замка
+        self.seen = time.time()          # часы идут и во сне: по разрыву видно, что компьютер спал
+        self.session = None
+        if sys.platform == "win32":
+            self.session = SessionWatch(self.away)
+            QApplication.instance().installNativeEventFilter(self.session)
+            QTimer.singleShot(0, self, self._watch)
         self.idle = QTimer(self)
         self.idle.setInterval(LOOK)
         self.idle.timeout.connect(self._rested)
@@ -95,7 +132,24 @@ class Guard(QObject):
         if core.option("tray") and core.enabled():
             self.lock()
 
+    def _watch(self):
+        if self.session is not None and core.enabled():
+            try:
+                self.session.watch(int(self.window_.winId()))
+            except OSError:
+                journal.note()
+
+    def away(self):
+        """Заблокировали компьютер или он поспал."""
+        if core.enabled() and core.option("system"):
+            self.lock()
+
     def _rested(self):
+        now = time.time()
+        slept, self.seen = now - self.seen > ASLEEP, now
+        self._watch()
+        if slept:
+            self.away()
         minutes = core.option("idle") if self.screen is None and core.enabled() else 0
         if minutes and quiet.idle_seconds() >= minutes * 60 and not self._busy():
             self.lock()

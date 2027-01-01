@@ -98,6 +98,7 @@ class Clip:
     speed: float = 1.0
     rotate: int = 0         # 0, 90, 180, 270 по часовой
     mirror: bool = False
+    steady: bool = False    # убирать дрожание камеры (в готовом ролике)
     anim_in: str = ""       # как появляется (anim.KEYS) и за сколько секунд
     anim_in_dur: float = .6
     anim_out: str = ""

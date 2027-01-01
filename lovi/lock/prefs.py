@@ -65,6 +65,10 @@ class Section(QObject):
                                            core.option("tray"), top=False)
         self.tray_switch.toggled.connect(lambda on: core.set_option("tray", on))
         self.when_card.add(self.tray_switch)
+        self.system_switch = prefs.SwitchRow("power", "Вместе с компьютером",
+                                             "После Win+L и сна" if sys.platform == "win32" else "После сна", core.option("system"))
+        self.system_switch.toggled.connect(lambda on: core.set_option("system", on))
+        self.when_card.add(self.system_switch)
         self.idle = voiceparts.Segments([("0", "Нет"), ("1", "1 мин"), ("5", "5 мин"), ("15", "15 мин")],
                                         str(core.option("idle")), 62, 34)
         self.idle.changed.connect(lambda value: core.set_option("idle", int(value)))
@@ -95,6 +99,11 @@ class Section(QObject):
             self.tray_switch.t = float(core.option("tray"))
             self.tray_switch.blockSignals(False)
             self.tray_switch.update()
+            self.system_switch.blockSignals(True)
+            self.system_switch.setChecked(core.option("system"))
+            self.system_switch.t = float(core.option("system"))
+            self.system_switch.blockSignals(False)
+            self.system_switch.update()
             self.idle.index = self.idle.keys.index(str(core.option("idle")))      # без сигнала: уже сохранено
             self.idle.pos_ = float(self.idle.index)
             self.idle._mark()

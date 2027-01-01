@@ -1169,6 +1169,11 @@ class CutPage(FullPage):
             clip.crop_l, clip.crop_r = clip.crop_r, clip.crop_l
         self.commit(False)
 
+    def steady(self, ident):
+        self.toggle(ident, "steady")
+        if self.project.get(ident).steady:
+            self.say("Дрожание уберу при сохранении ролика")
+
     def rotate(self, ident):
         clip = self.project.get(ident)
         clip.rotate = (clip.rotate + 90) % 360

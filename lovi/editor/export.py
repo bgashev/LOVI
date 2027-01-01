@@ -10,9 +10,9 @@ import shutil
 import subprocess
 import tempfile
 
-from .. import convert
+from .. import convert, journal
 from ..convert import Failed
-from . import captions, colour, frames
+from . import captions, colour, frames, gpu
 from .media import tonemap
 from .model import BACKS, LAYERS, place, q
 
@@ -79,9 +79,11 @@ def _sound(clip, length, rate):
 
 
 def _picture(clip, fps):
-    """Начало видеоцепочки клипа: скорость, ровные кадры, HDR, поворот и зеркало."""
+    """Начало видеоцепочки клипа: скорость, ровные кадры, HDR, дрожание, поворот и зеркало."""
     chain = f"setpts=(PTS-STARTPTS)/{clip.speed:.4f}," if clip.speed != 1 else ""
     chain += f"fps={fps},{tonemap(clip.hdr)}"
+    if clip.steady and not clip.still:
+        chain += "deshake=rx=32:ry=32:edge=mirror,"       # убрать дрожание рук
     chain += {90: "transpose=1,", 180: "hflip,vflip,", 270: "transpose=2,"}.get(clip.rotate, "")
     chain += "hflip," if clip.mirror else ""
     if clip.cropped:  # после поворота и отражения: режем то, что видно на экране
@@ -153,7 +155,7 @@ def last_frame(video, target):
     return target if os.path.exists(target) else None
 
 
-def final_command(project, base, out, quality="normal", layers=None, subtitles=None):
+def final_command(project, base, out, quality="normal", layers=None, subtitles=None, encoder=None):
     """Поверх склеенной главной дорожки: наложения и дорожка звука."""
     wide, high = project.size
     total = project.duration()
@@ -206,7 +208,7 @@ def final_command(project, base, out, quality="normal", layers=None, subtitles=N
     return [convert.tool(), "-hide_banner", "-nostdin", "-y", "-v", "error", *inputs,
             "-filter_complex", ";".join(graph), "-map", "[vout]", "-map", "[aout]",
             "-frames:v", str(round(total * fps)),
-            "-c:v", "libx264", "-preset", "medium", "-crf", str(QUALITY[quality]),
+            *gpu.video(encoder, QUALITY[quality]),
             "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-t", f"{total:.6f}",
             "-progress", "pipe:1", "-nostats", out]
 
@@ -263,8 +265,17 @@ def render(project, target, quality="normal", progress=lambda *_: None,
                 frames.render(project, clip, clip.dur, source, writer, cancelled=cancelled,
                               background=False)
         out = os.path.join(work, "out.mp4")
-        convert.run_ffmpeg(shorten(final_command(project, base, out, quality, layers, captions.sheet(project, work)), work), total,
-                           report(total), cancelled)
+        sheet, encoder = captions.sheet(project, work), gpu.pick()
+        try:
+            convert.run_ffmpeg(shorten(final_command(project, base, out, quality, layers, sheet, encoder), work), total,
+                               report(total), cancelled)
+        except Failed:
+            if encoder is None:
+                raise
+            journal.note()
+            gpu.drop(encoder)           # видеокарта отказала: тот же ролик собираем процессором
+            convert.run_ffmpeg(shorten(final_command(project, base, out, quality, layers, sheet), work), total,
+                               report(total), cancelled)
         os.replace(out, target)
         progress(1.0)
         return target

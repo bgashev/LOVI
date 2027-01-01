@@ -298,3 +298,30 @@ class Screen(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_guard_locks_after_sleep(tmp_path, monkeypatch):
+    """Компьютер спал: замок встаёт сам, а с выключенной настройкой нет."""
+    from PySide6.QtWidgets import QApplication, QWidget
+
+    from lovi.lock import core, guard
+
+    monkeypatch.setenv("LOVI_DATA", str(tmp_path))
+    app = QApplication.instance() or QApplication([])
+    window = QWidget()
+    window.recording = lambda: False
+    watcher = guard.Guard(window)
+    locked = []
+    monkeypatch.setattr(watcher, "lock", lambda: locked.append(1))
+    monkeypatch.setattr(core, "enabled", lambda: True)
+    options = {"system": True, "idle": 0, "tray": True}
+    monkeypatch.setattr(core, "option", options.get)
+    watcher._rested()
+    assert not locked
+    watcher.seen -= guard.ASLEEP + 5
+    watcher._rested()
+    assert locked == [1]
+    options["system"] = False
+    watcher.seen -= guard.ASLEEP + 5
+    watcher._rested()
+    assert locked == [1] and app is not None

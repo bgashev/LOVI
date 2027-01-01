@@ -18,7 +18,7 @@ FREE = 4                       # столько ошибок подряд без
 FIRST, MOST = 30, 900          # пауза после пятой ошибки и самая длинная
 FACE_TRIES = 3                 # неудач по лицу подряд, потом только PIN
 ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"      # без похожих 0/O и 1/I
-DEFAULTS = {"tray": True, "idle": 5}
+DEFAULTS = {"tray": True, "idle": 5, "system": True}
 IDLE = (0, 1, 5, 15)           # минуты без мыши и клавиш; 0 — не запираться
 
 
