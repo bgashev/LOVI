@@ -9,21 +9,23 @@ from PySide6.QtGui import (QColor, QFont, QLinearGradient, QPainter, QPainterPat
 from ..widgets import T
 
 _cache = {}
+FIRST = 1                    # «Точки»: с них начинаем
+SEEN, LOW, HIGH = 50, 20, 100        # видимость узора в процентах: 50 — как нарисован
 
 
 class Ink:
-    def __init__(self, p, w, h):
-        self.p, self.w, self.h = p, w, h
+    def __init__(self, p, w, h, k=1.0):
+        self.p, self.w, self.h, self.k = p, w, h, k
         self.dark = QColor(T["card"]).lightness() < 128
 
     def a(self, share):                      # акцент
         c = QColor(T["ac"])
-        c.setAlphaF(min(1.0, share * (.85 if self.dark else 1)))
+        c.setAlphaF(min(1.0, share * self.k * (.85 if self.dark else 1)))
         return c
 
     def g(self, share):                      # серый
         c = QColor(T["mu"])
-        c.setAlphaF(min(1.0, share * (.8 if self.dark else 1.15)))
+        c.setAlphaF(min(1.0, share * self.k * (.8 if self.dark else 1.15)))
         return c
 
     def line(self, x0, y0, x1, y1, colour, width=1.0):
@@ -283,12 +285,16 @@ def mix_own():
 
 
 def clean(value):
-    return value if type(value) is int and 0 <= value < len(WALLS) else 0
+    return value if type(value) is int and 0 <= value < len(WALLS) else FIRST
 
 
-def picture(index, wide, high, ratio=1.0):
+def strength(value):
+    return max(LOW, min(HIGH, value)) if type(value) is int else SEEN
+
+
+def picture(index, wide, high, ratio=1.0, seen=SEEN):
     """Готовая картинка обоев: рисуется один раз на размер и цвета."""
-    key = (index, wide, high, ratio, T["ac"], T["mu"], T["card"])
+    key = (index, wide, high, ratio, seen, T["ac"], T["mu"], T["card"])
     found = _cache.get(key)
     if found is None:
         if len(_cache) > 80:
@@ -298,7 +304,7 @@ def picture(index, wide, high, ratio=1.0):
         found.fill(Qt.transparent)
         p = QPainter(found)
         p.setRenderHint(QPainter.Antialiasing)
-        WALLS[index][1](Ink(p, wide, high))
+        WALLS[index][1](Ink(p, wide, high, seen / SEEN))
         p.end()
         _cache[key] = found
     return found

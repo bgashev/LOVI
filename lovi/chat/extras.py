@@ -209,9 +209,10 @@ class Wallpapers(QWidget):
     """Окно выбора обоев: щёлкнул — сразу за окном видно, что получилось."""
     COLS, ROWS = 6, 5
 
-    def __init__(self, parent, current, choose):
+    def __init__(self, parent, current, choose, seen, set_seen):
         super().__init__(parent)
         self.current, self.choose, self.over = current, choose, None
+        self.seen, self.set_seen, self.dragging = seen, set_seen, False
         self.setMouseTracking(True)
         self.shut = Round(self, "x", "Закрыть", self.hide, 30)
         self.hide()
@@ -225,17 +226,27 @@ class Wallpapers(QWidget):
         appear(self)
 
     def tile(self):
-        wide = max(36, int(min((self.width() - 80) / self.COLS - 10, ((self.height() - 130) / self.ROWS - 10) * .75, 72)))
+        wide = max(36, int(min((self.width() - 80) / self.COLS - 10, ((self.height() - 174) / self.ROWS - 10) * .75, 72)))
         return wide, int(wide / .75)
 
     def card(self):
         wide, high = self.tile()
-        w, h = self.COLS * (wide + 10) + 30, 60 + self.ROWS * (high + 10) + 10
+        w, h = self.COLS * (wide + 10) + 30, 60 + self.ROWS * (high + 10) + 54
         return QRectF((self.width() - w) / 2, (self.height() - h) / 2, w, h)
 
     def spot(self, n):
         card, (wide, high) = self.card(), self.tile()
         return QRectF(card.x() + 20 + (n % self.COLS) * (wide + 10), card.y() + 60 + (n // self.COLS) * (high + 10), wide, high)
+
+    def track(self):
+        card = self.card()
+        return QRectF(card.x() + 130, card.bottom() - 30, card.width() - 130 - 72, 6)
+
+    def pull(self, x):
+        line = self.track()
+        share = max(0.0, min(1.0, (x - line.x()) / line.width()))
+        self.set_seen(round(walls.LOW + share * (walls.HIGH - walls.LOW)))
+        self.update()
 
     def arrange(self):
         card = self.card()
@@ -251,13 +262,22 @@ class Wallpapers(QWidget):
         return next((n for n in range(len(walls.WALLS)) if self.spot(n).contains(point)), None)
 
     def mouseMoveEvent(self, event):
+        if self.dragging:
+            return self.pull(event.position().x())
         self.over = self.at(event.position())
-        self.setCursor(Qt.PointingHandCursor if self.over is not None else Qt.ArrowCursor)
+        grip = self.track().adjusted(-8, -12, 8, 12).contains(event.position())
+        self.setCursor(Qt.PointingHandCursor if self.over is not None or grip else Qt.ArrowCursor)
         self.update()
+
+    def mouseReleaseEvent(self, _):
+        self.dragging = False
 
     def mousePressEvent(self, event):
         n = self.at(event.position())
-        if n is not None:
+        if self.track().adjusted(-8, -12, 8, 12).contains(event.position()):
+            self.dragging = True
+            self.pull(event.position().x())
+        elif n is not None:
             self.choose(n)
             self.update()
         elif not self.card().contains(event.position()):
@@ -291,12 +311,27 @@ class Wallpapers(QWidget):
             scale = box.width() / 180
             p.translate(box.topLeft())
             p.scale(scale, scale)
-            p.drawPixmap(0, 0, walls.picture(n, 180, 240, ratio))
+            p.drawPixmap(0, 0, walls.picture(n, 180, 240, ratio, self.seen()))
             p.restore()
             edge = T["ac"] if n == chosen else T["mu"] if n == self.over else T["line"]
             p.setPen(QPen(QColor(edge), 2.2 if n == chosen else 1))
             p.setBrush(Qt.NoBrush)
             p.drawRoundedRect(box, 12, 12)
+        line, seen = self.track(), self.seen()
+        share = (seen - walls.LOW) / (walls.HIGH - walls.LOW)
+        icon(p, "eye", square(card.x() + 30, line.center().y(), 16), T["mu"])
+        text(p, QRectF(card.x() + 46, line.center().y() - 10, 84, 20), "Видимость", 12, T["fg"], 700,
+             align=Qt.AlignLeft | Qt.AlignVCenter)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["soft"]))
+        p.drawRoundedRect(line, 3, 3)
+        p.setBrush(QColor(T["ac"]))
+        p.drawRoundedRect(QRectF(line.x(), line.y(), line.width() * share, line.height()), 3, 3)
+        p.setPen(QPen(QColor(T["ac"]), 2))
+        p.setBrush(QColor(T["card"]))
+        p.drawEllipse(square(line.x() + line.width() * share, line.center().y(), 16))
+        text(p, QRectF(card.right() - 62, line.center().y() - 10, 44, 20), f"{seen}%", 12, T["mu"], 700,
+             align=Qt.AlignRight | Qt.AlignVCenter)
 
 
 class Flyer(QWidget):

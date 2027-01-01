@@ -158,7 +158,7 @@ class ChatPage(FullPage):
         self.chosen_bar = extras.Chosen(self, lambda: self.forward(set(self.talk.picking or ())), self.remove_chosen,
                                         self.end_choose)
         self.tray = extras.Tray(self, self.add)
-        self.papers = extras.Wallpapers(self, self.wall, self.set_wall)
+        self.papers = extras.Wallpapers(self, self.wall, self.set_wall, self.wall_seen, self.set_wall_seen)
         self.flyer = extras.Flyer(self)
         self.talk.fresh.connect(lambda mid: QTimer.singleShot(0, lambda: self.fly(mid)))
         self.picker = Picker(self)
@@ -394,7 +394,11 @@ class ChatPage(FullPage):
             right = self.boxes()[1]
             room = int(right.width()) - 66 - 96 - self.lock.width()
             name = min(QFontMetrics(face(14, 700)).horizontalAdvance(peer.name), room)
-            self.lock.move(int(right.x()) + 66 + name + 6, int(right.y()) + 12)
+            if label:                                   # «Сверить» — по центру плашки, правее имени и статуса
+                wide = max(name, min(QFontMetrics(face(11, 500)).horizontalAdvance(self.head_state(peer)), room))
+                self.lock.move(int(right.x()) + 66 + wide + 12, int(right.y()) + (HEAD_H - 22) // 2)
+            else:
+                self.lock.move(int(right.x()) + 66 + name + 6, int(right.y()) + 12)
             self.lock.update()
             short = {0: "", 10: "10 с", 60: "1 мин", 3600: "1 ч", 86400: "1 д"}[peer.burn]
             self.burn.label = short
@@ -1213,6 +1217,14 @@ class ChatPage(FullPage):
     def wall(self):
         return walls.clean(self.box.host.settings.get("chat_wall"))
 
+    def wall_seen(self):
+        return walls.strength(self.box.host.settings.get("chat_wall_seen"))
+
+    def set_wall_seen(self, value):
+        if value != self.wall_seen():
+            self.box.host.set_option("chat_wall_seen", walls.strength(value))
+            self.update()
+
     def set_wall(self, index):
         self.box.host.set_option("chat_wall", walls.clean(index))
         self.update()
@@ -1229,8 +1241,11 @@ class ChatPage(FullPage):
         shot.setDevicePixelRatio(ratio)
         shot.fill(Qt.transparent)
         self.talk.flying.discard(mid)
+        hits = self.talk.hits                       # снимок одного пузыря не должен стереть места нажатий
         self.talk.render(shot, QPoint(), QRegion(box), QWidget.RenderFlags())
+        self.talk.hits = hits
         self.talk.flying.add(mid)
+        self.talk.update()
         goal = QRect(self.talk.mapTo(self, box.topLeft()), box.size())
         ground = walls.mix_own()
         self.flyer.fly(shot, self.field.geometry(), goal, ground, lambda: self.talk.landed(mid))
@@ -1486,6 +1501,15 @@ class ChatPage(FullPage):
             self.update()
         super().leaveEvent(event)
 
+    def head_state(self, peer):
+        odd = self.engine.suspect(peer)
+        state = ("в сети" if peer.online else "не в сети") + (" · новый ключ!" if odd else "")
+        if peer.burn:
+            state += f" · исчезают {BURNS[peer.burn]}"
+        if peer.id in self.muted():
+            state += " · без звука"
+        return state
+
     def paintEvent(self, _):
         p = painter(self)
         header(p, self.title, self.status(), TOP, SIDE, self.side() - 52)
@@ -1498,7 +1522,8 @@ class ChatPage(FullPage):
         p.drawRoundedRect(right, 20, 20)
         if self.peer() and self.wall():                    # обои только под перепиской
             area = self.flow.geometry()
-            p.drawPixmap(area.topLeft(), walls.picture(self.wall(), area.width(), area.height(), self.devicePixelRatioF()))
+            p.drawPixmap(area.topLeft(), walls.picture(self.wall(), area.width(), area.height(), self.devicePixelRatioF(),
+                                                       self.wall_seen()))
         busy = self.grip_hot or self.drag is not None       # ручка: видна всегда чуть-чуть, под мышью — ярче
         p.setBrush(QColor(T["ac" if busy else "line"]))
         p.drawRoundedRect(QRectF(left.right() + GAP / 2 - 2, left.center().y() - 22, 4, 44), 2, 2)
@@ -1530,11 +1555,7 @@ class ChatPage(FullPage):
         text(p, QRectF(right.x() + 66, right.y() + 13, wide - self.lock.width() - 6, 20), peer.name, 14, T["fg"], 700,
              align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
         odd = self.engine.suspect(peer)
-        state = ("в сети" if peer.online else "не в сети") + (" · новый ключ!" if odd else "")
-        if peer.burn:
-            state += f" · исчезают {BURNS[peer.burn]}"
-        if peer.id in self.muted():
-            state += " · без звука"
+        state = self.head_state(peer)
         text(p, QRectF(right.x() + 66, right.y() + 34, wide, 16), state, 11, T["ac" if odd else "mu"], 700 if odd else 500,
              align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
         p.setPen(QPen(QColor(T["line"]), 1))

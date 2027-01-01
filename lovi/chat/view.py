@@ -517,9 +517,14 @@ class Talk(QWidget):
         seen = QRectF(event.rect())
         for item in self.items:
             mid = item["m"]["id"]
-            if mid in self.flying or not item["box"].adjusted(-220, -20, 220, 40).intersects(seen):
+            if not item["box"].adjusted(-220, -20, 220, 40).intersects(seen):
                 continue
-            if mid in self.rising:
+            if mid in self.flying:               # ещё летит: не рисуем, но места для нажатий уже есть
+                p.save()
+                p.setClipRect(QRectF())
+                self.bubble(p, item)
+                p.restore()
+            elif mid in self.rising:
                 self.unfold(p, item)
             else:
                 self.bubble(p, item)
@@ -560,6 +565,10 @@ class Talk(QWidget):
         p.setClipPath(clip)
         p.fillRect(grow, QColor(T["soft"]))
         if age < .25:
+            p.save()                         # пузырь ещё не виден, но его кнопки уже нажимаются
+            p.setClipRect(QRectF())
+            self.bubble(p, item)
+            p.restore()
             for i in range(3):
                 hop = max(0.0, math.sin(age * 22 - i * .8)) * 3
                 p.setPen(Qt.NoPen)
