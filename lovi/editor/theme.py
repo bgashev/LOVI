@@ -6,11 +6,15 @@ from contextlib import contextmanager
 
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPen
+from PySide6.QtWidgets import QLineEdit, QPushButton, QWidget
 
+from .. import studio
 from ..hotkey import art, panel
 from ..hotkey.board import blend
+from ..llm import sure
 from ..studio import face, text
-from ..widgets import T
+from ..viewers import sheet
+from ..widgets import T, style
 
 DARK = dict(bg="#101011", fg="#E8E8EA", mu="#85858C", card="#18181A", soft="#242427", line="#2A2A2E",
             ac="#E8E8EA", ac2="#FFFFFF", on="#101011", ok="#6AC48A", bad="#E06A6A")
@@ -90,3 +94,65 @@ def scroller(*args, **kwargs):
             f"QScrollBar::handle:vertical:hover {{ background: {T['mu']}; }}"
             "QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page { height: 0; background: none; }")
         return area
+
+
+def _mine(widget):
+    """Окошко, всплывшее из Cut, и всё внутри рисуется тёмным; общие классы программы не трогаем."""
+    for item in (widget, *widget.findChildren(QWidget)):
+        item.paintEvent = darkened(item.paintEvent)
+    return widget
+
+
+def menu(parent, entries):
+    """Выпадающий список Cut: тёмный, углы чуть скруглены."""
+    with dark():
+        box = studio.menu(parent, entries)
+        box.setStyleSheet(box.styleSheet().replace("border-radius: 16px", f"border-radius: {CORNER}px").replace("border-radius: 11px", "border-radius: 6px"))
+    for row in box.findChildren(studio.SignRow):
+        _mine(row)
+    return box
+
+
+def ask_sure(*args, **kwargs):
+    with dark():
+        box = sure.Ask(*args, **kwargs)
+        box.setStyleSheet(style() + box.styleSheet())
+        box.corner = CORNER + 2
+    return _mine(box)
+
+
+@contextmanager
+def modal():
+    """Плашка-вопрос из Cut (название, параметры ролика): пока открыта, тёмная и строгая."""
+    show, paint, group = sheet.Sheet.showEvent, sheet.Sheet.paintEvent, sheet.Group.paintEvent
+
+    def shown(box, event):
+        box.setStyleSheet(style())
+        for field in box.findChildren(QLineEdit):
+            if not field.styleSheet():
+                field.setStyleSheet(f"QLineEdit {{ background: {T['bg']}; color: {T['fg']}; border: 1px solid {T['line']}; border-radius: {CORNER}px; padding: 6px 12px; font-size: 14px; }}")
+        for button in box.findChildren(QPushButton):
+            button.setStyleSheet(button.styleSheet().replace("border-radius: 19px", f"border-radius: {CORNER}px"))
+        show(box, event)
+
+    def panel_(box, _):
+        p = QPainter(box)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(box.rect(), QColor(0, 0, 0, 150))
+        p.setPen(QPen(QColor(T["line"]), 1))
+        p.setBrush(QColor(T["card"]))
+        p.drawRoundedRect(QRectF(box.card.geometry()), CORNER + 4, CORNER + 4)
+
+    def bar(box, _):
+        p = QPainter(box)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(QPen(QColor(T["line"]), 1))
+        p.setBrush(QColor(T["bg"]))
+        p.drawRoundedRect(QRectF(box.rect()).adjusted(6.5, 6.5, -6.5, -6.5), CORNER + 2, CORNER + 2)
+
+    sheet.Sheet.showEvent, sheet.Sheet.paintEvent, sheet.Group.paintEvent = shown, panel_, bar
+    try:
+        with dark():
+            yield
+    finally:
+        sheet.Sheet.showEvent, sheet.Sheet.paintEvent, sheet.Group.paintEvent = show, paint, group

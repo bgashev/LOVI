@@ -24,6 +24,7 @@ class Ask(QWidget):
     text — строка или список последствий: у каждого свой значок."""
 
     W, PAD, FACE = 420, 26, 72
+    corner = 99                          # строгий вид (Cut) урезает скругления
 
     def __init__(self, host, title, text, yes="Удалить", no="Оставить", on_yes=None, danger=True, high=0, on_no=None):
         super().__init__(host)
@@ -85,10 +86,10 @@ class Ask(QWidget):
         p.setPen(Qt.NoPen)
         for grow in range(16, 0, -1):
             p.setBrush(QColor(0, 0, 0, 1 + (16 - grow) // 5))
-            p.drawRoundedRect(c.adjusted(-grow, -grow + 6, grow, grow + 6), 28 + grow, 28 + grow)
+            p.drawRoundedRect(c.adjusted(-grow, -grow + 6, grow, grow + 6), min(28, self.corner) + grow, min(28, self.corner) + grow)
         p.setBrush(QColor(T["card"]))
         p.setPen(QPen(QColor(T["line"]), 1.3))
-        p.drawRoundedRect(c, 28, 28)
+        p.drawRoundedRect(c, min(28, self.corner), min(28, self.corner))
         tone = T["bad"] if self.danger else T["ac"]
         left, y = c.left() + self.PAD, c.top() + self.PAD
         p.drawImage(QRectF(left - 4, y + (self.top - self.FACE) / 2, self.FACE, self.FACE), badge(self.glyph, tone))
@@ -100,7 +101,7 @@ class Ask(QWidget):
             row = QRectF(left, y, self.W - 2 * self.PAD, high)
             p.setPen(Qt.NoPen)
             p.setBrush(cool())
-            p.drawRoundedRect(row, 15, 15)
+            p.drawRoundedRect(row, min(15, self.corner), min(15, self.corner))
             art.sign(p, picture(line), QRectF(row.left() + 14, row.center().y() - 9, 18, 18), T["mu"], 2)
             self.words(p, row.adjusted(44, 0, -14, 0), line, face(13, 500), T["fg"], Qt.AlignVCenter)
             y += high + 6
@@ -110,7 +111,7 @@ class Ask(QWidget):
             ink = QColor("#FFFFFF" if n else T["fg"])
             p.setPen(Qt.NoPen)
             p.setBrush(fill)
-            p.drawRoundedRect(box, 23, 23)
+            p.drawRoundedRect(box, min(23, self.corner), min(23, self.corner))
             p.setFont(face(14, 700))
             wide = p.fontMetrics().horizontalAdvance(self.labels[n])
             x = box.center().x() - (wide + 25) / 2

@@ -1,10 +1,11 @@
 """Окно проекта Cut: название, формат, разрешение, частота кадров, звук и фон.
 
 Всё, что здесь выбирается, действительно доходит до предпросмотра и готового файла."""
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QIntValidator
+from PySide6.QtCore import QRectF, Qt, QTimer
+from PySide6.QtGui import QColor, QIntValidator, QPen
 from PySide6.QtWidgets import QGraphicsOpacityEffect, QHBoxLayout, QLabel, QLineEdit, QVBoxLayout, QWidget
 
+from ..toolparts import painter
 from ..viewers import sheet
 from ..voiceparts import Segments
 from ..widgets import T
@@ -49,6 +50,19 @@ def remembered(settings, fmt):
             "fps": kept.get("fps") if kept.get("fps") in RATES else FPS,
             "rate": kept.get("rate") if kept.get("rate") in SOUNDS else 48000,
             "back": kept.get("back") if kept.get("back") in BACKS else "black"}
+
+
+class Squared(Segments):
+    """Переключатель с почти прямыми углами, как весь Cut."""
+
+    def paintEvent(self, _):
+        p = painter(self)
+        p.setPen(QPen(QColor(T["line"]), 1))
+        p.setBrush(QColor(T["bg"]))
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 8, 8)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["soft"]))
+        p.drawRoundedRect(self.lens(), 6, 6)
 
 
 class Form(QWidget):
@@ -120,11 +134,12 @@ class Form(QWidget):
     def field(self, value, words):
         one = QLineEdit(value)
         one.setAccessibleName(words)
-        one.setStyleSheet("font-size: 14px; font-weight: 600; min-height: 24px; padding: 6px 12px;")
+        one.setStyleSheet(f"QLineEdit {{ font-size: 14px; font-weight: 600; min-height: 24px; padding: 6px 12px; background: {T['bg']}; color: {T['fg']}; "
+                          f"border: 1px solid {T['line']}; border-radius: 8px; }} QLineEdit:focus {{ border-color: {T['mu']}; }}")
         return one
 
     def pick(self, options, current, cell, turn, words):
-        one = Segments(list(options), current, cell, 36, True)
+        one = Squared(list(options), current, cell, 36, True)
         one.setAccessibleName(words)
         one.changed.connect(lambda key: turn(key))
         return one

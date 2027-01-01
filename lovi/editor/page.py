@@ -14,7 +14,7 @@ from ..hotkey.board import blend
 from ..hotkey.panel import LEFT
 from ..smart import halt
 from ..soundlab import rec
-from ..studio import TOP, FullPage, face, menu, text
+from ..studio import TOP, FullPage, face, text
 from ..toolbox import Work
 from ..toolparts import painter
 from ..voiceparts import cool, header, place_header
@@ -28,7 +28,7 @@ from .ribbon import Ribbon, ghost, tall_time
 from .side import Grid, Props, Shelf, scenery
 from .view import View
 from .. import journal
-from .theme import Flat, darkened, radius, strict
+from .theme import Flat, ask_sure, darkened, menu, modal, radius, strict
 
 SIDE, GAP = 22, 10
 MODES = (("table", "Стол", "cut:grid"), ("film", "Лента", "cut:film"), ("reel", "Рилс", "cut:phone"))
@@ -673,7 +673,8 @@ class CutPage(FullPage):
         """Щелчок по формату на старте: то же окно проекта, формат уже выбран."""
         if not own_size(fmt) and fmt not in FORMATS:
             fmt = "16:9"
-        made = newproject.ask(self, newproject.remembered(self.box.host.settings, fmt))
+        with modal():
+            made = newproject.ask(self, newproject.remembered(self.box.host.settings, fmt))
         if made:
             self.keep_setup(made)
             self.new(made["fmt"], made)
@@ -701,9 +702,8 @@ class CutPage(FullPage):
             self.say("Этот проект не открывается")
 
     def forget(self, ident):
-        from ..llm.sure import Ask
         name = next((r[1] for r in self.start.rows if r[0] == ident), "проект")
-        Ask(self.window(), f"Удалить «{name}»?", ["Сами видео и фото останутся на месте"], on_yes=lambda: self.melt_project(ident))
+        ask_sure(self.window(), f"Удалить «{name}»?", ["Сами видео и фото останутся на месте"], on_yes=lambda: self.melt_project(ident))
 
     def melt_project(self, ident):
         box, act = self.start.cards().get("p:" + ident), lambda: (shelfstore.drop(ident), self.start.refresh())
@@ -2024,7 +2024,8 @@ class CutPage(FullPage):
 
     def rename(self):
         from ..viewers import sheet
-        words, ok = sheet.text(self, "Как назвать ролик", "Имя", self.one["name"] or shelfstore.title(self.one))
+        with modal():
+            words, ok = sheet.text(self, "Как назвать ролик", "Имя", self.one["name"] or shelfstore.title(self.one))
         if ok:
             self.one["name"] = words.strip()[:60]
             self.saver.start()
@@ -2033,7 +2034,8 @@ class CutPage(FullPage):
     def settings_window(self):
         """Параметры открытого ролика: то же окно, что и при создании."""
         now = self.project
-        made = newproject.ask(self, {"name": self.one["name"], "fmt": now.fmt, "fps": now.fps, "rate": now.rate, "back": now.back}, False)
+        with modal():
+            made = newproject.ask(self, {"name": self.one["name"], "fmt": now.fmt, "fps": now.fps, "rate": now.rate, "back": now.back}, False)
         if made:
             self.apply_setup(made)
 
