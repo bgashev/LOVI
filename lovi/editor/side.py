@@ -5,17 +5,18 @@ from PySide6.QtWidgets import QPlainTextEdit, QHBoxLayout, QVBoxLayout, QWidget
 
 from ..hotkey import art
 from ..hotkey.board import blend
-from ..hotkey.panel import LEFT, Flat, Flip, scroller
+from ..hotkey.panel import LEFT
 from ..llm.edges import Edges
 from ..pace import tune
 from ..studio import face, text
 from ..toolparts import painter
-from ..viewers.stage import Fader
 from ..voiceparts import cool
 from ..widgets import T, reduced_motion
 from . import anim, captions, colour, matte, extra, glyphs, titles, tunes  # noqa: F401
 from .model import SPEEDS, sort
 from .ribbon import tall_time
+from .fader import Fader
+from .theme import Flat, Flip, radius, scroller, strict
 
 TABS = (("film", "Материалы", "cut:film"), ("text", "Титры и субтитры", "cut:text"), ("trans", "Переходы", "cut:trans"), ("fx", "Цвет", "cut:fx"), ("music", "Музыка и ритм", "cut:music"), ("say", "Слова", "cut:word"))
 
@@ -61,13 +62,13 @@ class Tabs(QWidget):
         p.setPen(Qt.NoPen)
         if not self.tall:
             p.setBrush(cool())
-            p.drawRoundedRect(QRectF(self.rect()), 18, 18)
+            p.drawRoundedRect(QRectF(self.rect()), radius(18), radius(18))
         for n, (key, _, icon) in enumerate(TABS):
             box, on = self.cell(n), key == self.key
             if on or self.hot == n:
                 p.setPen(Qt.NoPen)
                 p.setBrush(QColor(T["card"]) if on and not self.tall else blend(cool(), T["fg"], .06 if not on else 0))
-                p.drawRoundedRect(box, 14, 14)
+                p.drawRoundedRect(box, radius(14), radius(14))
             c = box.center()
             art.sign(p, icon, QRectF(c.x() - 8.5, c.y() - 8.5, 17, 17), T["ac"] if on else T["mu"], 2)
 
@@ -76,11 +77,11 @@ def tile(p, box, row, hot, on, draw):
     """Плитка: картинка, длительность и имя. on — выбрана или стоит сейчас."""
     p.setPen(QPen(QColor(T["ac"]), 1.8) if on else Qt.NoPen)
     p.setBrush(blend(blend(cool(), T["fg"], .07 if hot else 0), T["ac"], .16 if on else 0))
-    p.drawRoundedRect(box.adjusted(1, 1, -1, -1), 14, 14)
+    p.drawRoundedRect(box.adjusted(1, 1, -1, -1), radius(14), radius(14))
     pane = QRectF(box.left() + 5, box.top() + 5, box.width() - 10, box.height() - 27)
     p.save()
     path = QPainterPath()
-    path.addRoundedRect(pane, 10, 10)
+    path.addRoundedRect(pane, radius(10), radius(10))
     p.setClipPath(path)
     draw(p, pane)
     p.restore()
@@ -89,7 +90,7 @@ def tile(p, box, row, hot, on, draw):
         tag = QRectF(pane.right() - size - 4, pane.bottom() - 19, size, 15)
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(0, 0, 0, 150))
-        p.drawRoundedRect(tag, 5, 5)
+        p.drawRoundedRect(tag, radius(5), radius(5))
         text(p, tag, row["time"], 10, "#FFFFFF", 700)
     text(p, QRectF(box.left() + 7, box.bottom() - 21, box.width() - 14, 16), row["name"], 11, T["fg"], 600, elide=True)
 
@@ -288,7 +289,7 @@ class Script(QWidget):
                 tone = QColor(T["ac"])
                 tone.setAlphaF(1.0 if now and not chosen else .34)
                 p.setBrush(tone)
-                p.drawRoundedRect(box, 7, 7)
+                p.drawRoundedRect(box, radius(7), radius(7))
             text(p, box, word, 14.5, T["on"] if now and not chosen else T["mu"] if n < 0 else T["fg"], 500)
 
 
@@ -305,16 +306,29 @@ def stay(area, at):
 
 
 class Heading(QWidget):
+    """Заголовок с пояснением. В узкой панели слова переносятся, а не обрезаются."""
+
     def __init__(self, words, under=""):
         super().__init__()
         self.words, self.under = words, under
         self.setFixedHeight(42 if under else 26)
 
+    def tall(self, words, px, weight):
+        room = QRectF(0, 0, max(40, self.width() - 4), 400)
+        return QFontMetricsF(face(px, weight)).boundingRect(room, Qt.TextWordWrap, words).height() if words else 0
+
+    def resizeEvent(self, _):
+        need = round(max(20, self.tall(self.words, 13.5, 700)) + (max(17, self.tall(self.under, 11.5, 500)) + 5 if self.under else 6))
+        if need != self.height():
+            self.setFixedHeight(need)
+
     def paintEvent(self, _):
         p = painter(self)
-        text(p, QRectF(2, 2, self.width() - 4, 20), self.words, 13.5, T["fg"], 700, align=LEFT, elide=True)
+        how = Qt.AlignLeft | Qt.AlignTop | Qt.TextWordWrap
+        head = max(20, self.tall(self.words, 13.5, 700))
+        text(p, QRectF(2, 2, self.width() - 4, head), self.words, 13.5, T["fg"], 700, align=how)
         if self.under:
-            text(p, QRectF(2, 21, self.width() - 4, 17), self.under, 11.5, T["mu"], 500, align=LEFT, elide=True)
+            text(p, QRectF(2, head + 2, self.width() - 4, self.height() - head - 2), self.under, 11.5, T["mu"], 500, align=how)
 
 
 def stack(*items, gap=8):
@@ -374,7 +388,7 @@ class Shelf(QWidget):
         p = painter(self)
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["card"]))
-        p.drawRoundedRect(QRectF(self.rect()), 24, 24)
+        p.drawRoundedRect(QRectF(self.rect()), radius(24), radius(24))
 
     def turn(self, key):
         self.page.shelf_asked(key)
@@ -604,7 +618,7 @@ class Words(QPlainTextEdit):
         self.setFixedHeight(78)
         self.setPlaceholderText("Что написать")
         base = cool().name()
-        self.setStyleSheet(f"QPlainTextEdit {{ background: {base}; color: {T['fg']}; border: 1.5px solid {base}; border-radius: 14px; padding: 6px; font-size: 14px; }} QPlainTextEdit:focus {{ border-color: {T['ac']}; }}")
+        self.setStyleSheet(f"QPlainTextEdit {{ background: {base}; color: {T['fg']}; border: 1.5px solid {base}; border-radius: 8px; padding: 6px; font-size: 14px; }} QPlainTextEdit:focus {{ border-color: {T['ac']}; }}")
         self.textChanged.connect(lambda: slot(self.toPlainText()))
 
 
@@ -661,7 +675,7 @@ class Props(QWidget):
         p = painter(self)
         p.setPen(QPen(QColor(T["line"]), 1) if self.floating else Qt.NoPen)
         p.setBrush(QColor(T["card"]))
-        p.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 24, 24)
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), radius(24), radius(24))
         clip = self.page.project.get(self.clip)
         many = len(self.page.ribbon.group) if clip else 0
         text(p, QRectF(18, 14, self.width() - 60, 26), f"Выбрано клипов: {many}" if many > 1 else self.page.title_of(clip) or "Клип" if clip else "Ролик", 15, T["fg"], 800, True, LEFT, True)
@@ -854,5 +868,9 @@ class Speeds(QWidget):
             on, box = speed == self.now, self.cell(n)
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(T["ac"]) if on else blend(cool(), T["fg"], .07 if self.hot == n else 0))
-            p.drawRoundedRect(box, 14, 14)
+            p.drawRoundedRect(box, radius(14), radius(14))
             text(p, box, f"×{speed:g}".replace(".", ","), 12, T["on"] if on else T["fg"], 700)
+
+
+strict(Tabs, Grid, Script, Heading, Shelf, Fold, Tones, Props, Speeds)
+strict(Words)

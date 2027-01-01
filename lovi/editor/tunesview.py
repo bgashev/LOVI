@@ -15,6 +15,7 @@ from ..voiceparts import cool
 from ..widgets import T
 from . import tunes
 from .ribbon import tall_time
+from .theme import radius, strict
 
 
 class Ask(QLineEdit):
@@ -111,7 +112,7 @@ class Moods(QWidget):
             on = name == self.now
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(T["ac"]) if on else blend(cool(), T["fg"], .08 if name == self.hot else 0))
-            p.drawRoundedRect(box, 15, 15)
+            p.drawRoundedRect(box, radius(15), radius(15))
             text(p, box, name, 12, T["on"] if on else T["fg"], 600)
 
 
@@ -185,7 +186,7 @@ class Rows(QWidget):
             if hot or on:
                 p.setPen(Qt.NoPen)
                 p.setBrush(blend(cool(), T["fg"], .05 if hot else 0))
-                p.drawRoundedRect(box, 14, 14)
+                p.drawRoundedRect(box, radius(14), radius(14))
             spot = QRectF(8, box.center().y() - 16, 32, 32)
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(T["ac"]) if on else blend(cool(), T["fg"], .10))
@@ -201,7 +202,7 @@ class Rows(QWidget):
             p.setBrush(ink)
             if on and finder.playing():
                 for x in (-5, 1.5):
-                    p.drawRoundedRect(QRectF(c.x() + x, c.y() - 5.5, 3.5, 11), 1.2, 1.2)
+                    p.drawRoundedRect(QRectF(c.x() + x, c.y() - 5.5, 3.5, 11), radius(1.2), radius(1.2))
             else:
                 way = QPainterPath()
                 way.moveTo(c.x() - 3.6, c.y() - 5.6)
@@ -217,9 +218,9 @@ class Rows(QWidget):
                 line = QRectF(50, box.bottom() - 4, room, 2)
                 p.setPen(Qt.NoPen)
                 p.setBrush(QColor(T["line"]))
-                p.drawRoundedRect(line, 1, 1)
+                p.drawRoundedRect(line, radius(1), radius(1))
                 p.setBrush(QColor(T["ac"]))
-                p.drawRoundedRect(QRectF(line.x(), line.y(), line.width() * min(1.0, finder.at() / finder.length()), 2), 1, 1)
+                p.drawRoundedRect(QRectF(line.x(), line.y(), line.width() * min(1.0, finder.at() / finder.length()), 2), radius(1), radius(1))
             add = QRectF(box.right() - 37, box.center().y() - 14, 28, 28)
             if hot and self.plus:
                 p.setPen(Qt.NoPen)
@@ -230,7 +231,7 @@ class Rows(QWidget):
             box = QRectF(0, len(finder.found) * self.TALL + 4, self.width(), 36)
             p.setPen(Qt.NoPen)
             p.setBrush(blend(cool(), T["fg"], .08 if self.hot == len(finder.found) else 0))
-            p.drawRoundedRect(box, 18, 18)
+            p.drawRoundedRect(box, radius(18), radius(18))
             text(p, box, "Ищу" if finder.busy else "Показать ещё", 12.5, T["fg"], 700)
 
 
@@ -428,3 +429,6 @@ class Finder(QWidget):
     def leave(self):
         self.gone.set()
         self.stop()
+
+
+strict(Ask, Moods, Rows, Note)

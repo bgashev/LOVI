@@ -13,6 +13,7 @@ from ..voiceparts import cool
 from ..widgets import T
 from . import glyphs  # noqa: F401 — значки Cut
 from .model import TRACKS, Project, sort
+from .theme import radius, strict
 
 LEFT = Qt.AlignLeft | Qt.AlignVCenter
 SIGNS = {"text": "cut:text", "over": "cut:image", "main": "cut:film", "sound": "cut:music"}
@@ -426,9 +427,9 @@ class Ribbon(QWidget):
         p, project, wide = painter(self), self.project, self.width()
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["card"]))
-        p.drawRoundedRect(QRectF(self.rect()), 22, 22)
+        p.drawRoundedRect(QRectF(self.rect()), radius(22), radius(22))
         shape = QPainterPath()
-        shape.addRoundedRect(QRectF(self.rect()), 22, 22)
+        shape.addRoundedRect(QRectF(self.rect()), radius(22), radius(22))
         p.setClipPath(shape)
         lanes, total = self.lanes(), project.duration()
         if self.over_bar:
@@ -437,7 +438,7 @@ class Ribbon(QWidget):
         for track, (top, high) in lanes.items():
             p.setPen(Qt.NoPen)
             p.setBrush(blend(cool(), T["card"], .55))
-            p.drawRoundedRect(QRectF(self.side, top, wide - self.side - 10, high), 7, 7)
+            p.drawRoundedRect(QRectF(self.side, top, wide - self.side - 10, high), radius(7), radius(7))
         p.save()
         p.setClipRect(QRectF(self.side - 3, 0, wide - self.side - 5, self.height()), Qt.IntersectClip)
         if project.captions.get("beat", True):
@@ -464,7 +465,7 @@ class Ribbon(QWidget):
             p.setPen(QPen(tone, 1.2, Qt.DashLine))
             tone.setAlpha(40)
             p.setBrush(tone)
-            p.drawRoundedRect(QRectF(self.hold["at"], self.hold["to"]).normalized(), 4, 4)
+            p.drawRoundedRect(QRectF(self.hold["at"], self.hold["to"]).normalized(), radius(4), radius(4))
         if held:
             clip = project.get(held["id"])
             at = min((j for j in project.joints() if not clip.start + 1e-6 < j < clip.end - 1e-6), key=lambda j: abs(j - held["goal"]))
@@ -488,7 +489,7 @@ class Ribbon(QWidget):
         p.drawLine(QPointF(x, top + 8), QPointF(x, self.height() - 6))
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["ac"]))
-        p.drawRoundedRect(QRectF(x - 5.5, top, 11, 14), 4.5, 4.5)
+        p.drawRoundedRect(QRectF(x - 5.5, top, 11, 14), radius(4.5), radius(4.5))
         p.restore()
         if self.side > 30:
             for track, (top, high) in lanes.items():
@@ -533,38 +534,38 @@ class Ribbon(QWidget):
         p.setPen(Qt.NoPen)
         tone = QColor(T["ac"])
         p.setBrush(tone)
-        p.drawRoundedRect(QRectF(x - 2, lane[0] - 3, 4, lane[1] + 6), 2, 2)
+        p.drawRoundedRect(QRectF(x - 2, lane[0] - 3, 4, lane[1] + 6), radius(2), radius(2))
         tone.setAlpha(60)
         p.setBrush(tone)
-        p.drawRoundedRect(QRectF(x - 8, lane[0] - 3, 16, lane[1] + 6), 7, 7)
+        p.drawRoundedRect(QRectF(x - 8, lane[0] - 3, 16, lane[1] + 6), radius(7), radius(7))
 
     def paint_bar(self, p, total):
         """Весь ролик одной полосой: видно, какой участок перед глазами."""
         bar = self.bar()
         p.setPen(Qt.NoPen)
         p.setBrush(cool())
-        p.drawRoundedRect(bar, 6, 6)
+        p.drawRoundedRect(bar, radius(6), radius(6))
         if not total:
             return
         k = bar.width() / total
         for clip in self.project.on("main"):
             p.setBrush(QColor(T["ac"]) if clip.id == self.selected else blend(cool(), T["fg"], .16))
-            p.drawRoundedRect(QRectF(bar.left() + clip.start * k + .7, bar.top() + 2.5, max(1.5, clip.dur * k - 1.4), 7), 2.5, 2.5)
+            p.drawRoundedRect(QRectF(bar.left() + clip.start * k + .7, bar.top() + 2.5, max(1.5, clip.dur * k - 1.4), 7), radius(2.5), radius(2.5))
         pane, held = self.pane(), self.hold["grip"] if self.hold and self.hold["mode"] == "bar" else ""
         lit = held or (self.hot[1] if self.hot and self.hot[0] == "bar" else "")
         tone = QColor(T["fg"])
         tone.setAlpha(46 if lit in ("pan", "jump") else 26)
         p.setBrush(tone)
         p.setPen(QPen(QColor(T["fg"]), 1.5))
-        p.drawRoundedRect(pane, 7, 7)
+        p.drawRoundedRect(pane, radius(7), radius(7))
         p.setPen(Qt.NoPen)
         for side, x in (("a", pane.left()), ("b", pane.right())):      # ручки на краях: видно, что за них тянут
             p.setBrush(QColor(T["ac"] if lit == side else T["fg"]))
-            p.drawRoundedRect(QRectF(x - 2.5, pane.top() - 1, 5, pane.height() + 2), 2.5, 2.5)
+            p.drawRoundedRect(QRectF(x - 2.5, pane.top() - 1, 5, pane.height() + 2), radius(2.5), radius(2.5))
         x = bar.left() + min(total, self.page.engine.t) * k
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["ac"]))
-        p.drawRoundedRect(QRectF(x - 1.2, bar.top() - 2, 2.4, bar.height() + 4), 1.2, 1.2)
+        p.drawRoundedRect(QRectF(x - 1.2, bar.top() - 2, 2.4, bar.height() + 4), radius(1.2), radius(1.2))
 
     def paint_ruler(self, p, total, lanes):
         step = next((s for s in (5 / self.page.project.fps, .5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600) if s * self.scale >= 62), 1200)
@@ -589,7 +590,7 @@ class Ribbon(QWidget):
                 p.setPen(Qt.NoPen)
                 tone = QColor(255, 255, 255, 70)
                 p.setBrush(tone)
-                p.drawRoundedRect(QRectF(c.x(), top, clip.join_dur * self.scale, high), 5, 5)
+                p.drawRoundedRect(QRectF(c.x(), top, clip.join_dur * self.scale, high), radius(5), radius(5))
             r = 9 if clip.join or hot else 5.5
             p.setPen(QPen(QColor(T["card"]), 2))
             p.setBrush(QColor(T["ac"]) if clip.join else QColor("#FFFFFF"))
@@ -602,7 +603,7 @@ class Ribbon(QWidget):
         body = box.adjusted(.6, 0, -.6, 0)
         r = min(8.0, body.width() / 3)
         path = QPainterPath()
-        path.addRoundedRect(body, r, r)
+        path.addRoundedRect(body, radius(r), radius(r))
         p.save()
         p.setClipPath(path, Qt.IntersectClip)
         thumbs, wave = self.page.art_of(clip)
@@ -633,7 +634,7 @@ class Ribbon(QWidget):
             if kind != "text":
                 p.setPen(Qt.NoPen)
                 p.setBrush(QColor(0, 0, 0, 130))
-                p.drawRoundedRect(tag, 6, 6)
+                p.drawRoundedRect(tag, radius(6), radius(6))
             text(p, tag.adjusted(6, 0, 0, 0), words, 11, "#FFFFFF" if kind != "text" or QColor(T["bg"]).lightness() < 128 else "#5A1E10", 700, align=LEFT)
         if clip.path in self.page.gone and clip.kind != "text":
             p.fillRect(body, QColor(190, 40, 30, 150))
@@ -651,12 +652,12 @@ class Ribbon(QWidget):
         if on:
             p.setPen(QPen(QColor(T["ac"]), 2.4))
             p.setBrush(Qt.NoBrush)
-            p.drawRoundedRect(body, r, r)
+            p.drawRoundedRect(body, radius(r), radius(r))
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(T["ac"]))
             if body.width() > 26:
                 for x in (body.left() + 3.5, body.right() - 6.5):
-                    p.drawRoundedRect(QRectF(x, body.center().y() - 8, 3, min(16, body.height() - 6)), 1.5, 1.5)
+                    p.drawRoundedRect(QRectF(x, body.center().y() - 8, 3, min(16, body.height() - 6)), radius(1.5), radius(1.5))
 
     def paint_volume(self, p, clip, body):
         """Линия громкости по ключам: низ — тишина, верх — 200 %."""
@@ -709,3 +710,6 @@ def ghost(kind):
     art.sign(p, {"audio": "cut:music", "image": "cut:image"}.get(kind, "cut:play"), QRectF(50, 22, 28, 28), "#FFFFFF", 1.8)
     p.end()
     return image
+
+
+strict(Ribbon)

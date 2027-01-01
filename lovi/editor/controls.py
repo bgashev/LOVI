@@ -8,6 +8,7 @@ from ..parts import font
 from ..toolparts import painter
 from ..typeface import DISPLAY
 from ..widgets import T
+from .theme import radius, strict
 
 ICONS = {
     "split": '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M8.5 8L20 19M8.5 16L20 5"/>',
@@ -89,7 +90,7 @@ class IconButton(QAbstractButton):
         elif not (on or self.round):
             back.setAlphaF(self.grow)
         p.setBrush(back)
-        p.drawRoundedRect(QRectF(self.rect()), self.H / 2, self.H / 2)
+        p.drawRoundedRect(QRectF(self.rect()), radius(self.H / 2), radius(self.H / 2))
         if self.round:
             colour = T["bg"]
         if not self.isEnabled():
@@ -186,4 +187,7 @@ class Ticks(QWidget):
             high = {0: 22, 1: 13, 2: 10}.get(gap, 7)
             wide = 3 if not gap else 2
             p.setBrush(QColor(T["fg"] if not gap else T["ac"] if i < at else T["line"]))
-            p.drawRoundedRect(QRectF(i * step + (3 - wide) / 2, 44 - high, wide, high), 1, 1)
+            p.drawRoundedRect(QRectF(i * step + (3 - wide) / 2, 44 - high, wide, high), radius(1), radius(1))
+
+
+strict(IconButton, Ticks)

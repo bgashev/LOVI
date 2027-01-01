@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QWidget
 from .. import convert, haze, pdfmaker, stats, toolwork, voiceparts
 from ..hotkey import art
 from ..hotkey.board import blend
-from ..hotkey.panel import LEFT, Flat
+from ..hotkey.panel import LEFT
 from ..smart import halt
 from ..soundlab import rec
 from ..studio import TOP, FullPage, face, menu, text
@@ -28,6 +28,7 @@ from .ribbon import Ribbon, ghost, tall_time
 from .side import Grid, Props, Shelf, scenery
 from .view import View
 from .. import journal
+from .theme import Flat, darkened, radius, strict
 
 SIDE, GAP = 22, 10
 MODES = (("table", "Стол", "cut:grid"), ("film", "Лента", "cut:film"), ("reel", "Рилс", "cut:phone"))
@@ -54,6 +55,7 @@ class Bar(QWidget):
         self.items, self.hot = items, None
         self.setFixedHeight(high)
         self.slim = False               # тесная строка: кнопки-значки чуть уже
+        self.bare = False               # без подложки: только сами кнопки
         self.setMouseTracking(True)
 
     def cells(self):
@@ -92,13 +94,14 @@ class Bar(QWidget):
         p = painter(self)
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["card"]))
-        p.drawRoundedRect(QRectF(self.rect()), self.height() / 2, self.height() / 2)
+        if not self.bare:
+            p.drawRoundedRect(QRectF(self.rect()), radius(self.height() / 2), radius(self.height() / 2))
         for box, key, icon, words, _, on, live in self.cells():
             main = key == "play"
             if on or main or self.hot == key:
                 p.setPen(Qt.NoPen)
                 p.setBrush(QColor(T["ac"]) if on or main else blend(T["card"], T["fg"], .08))
-                p.drawRoundedRect(box, box.height() / 2, box.height() / 2)
+                p.drawRoundedRect(box, radius(box.height() / 2), radius(box.height() / 2))
             p.setOpacity(1.0 if live else .4)
             ink = T["on"] if on or main else T["fg"]
             art.sign(p, icon, QRectF(box.left() + 9, box.center().y() - 8, 16, 16), ink, 2)
@@ -145,16 +148,16 @@ class Views(Bar):
         p = painter(self)
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["card"]))
-        p.drawRoundedRect(QRectF(self.rect()), self.height() / 2, self.height() / 2)
+        p.drawRoundedRect(QRectF(self.rect()), radius(self.height() / 2), radius(self.height() / 2))
         cells = self.cells()
         first = cells[0][0]
         p.setBrush(blend(T["card"], T["fg"], .10))
-        p.drawRoundedRect(first.translated(self.at * (first.width() + 2), 0), first.height() / 2, first.height() / 2)
+        p.drawRoundedRect(first.translated(self.at * (first.width() + 2), 0), radius(first.height() / 2), radius(first.height() / 2))
         for box, key, icon, *_ in cells:
             if key == self.hot and key != self.current:
                 p.setPen(Qt.NoPen)
                 p.setBrush(blend(T["card"], T["fg"], .06))
-                p.drawRoundedRect(box, box.height() / 2, box.height() / 2)
+                p.drawRoundedRect(box, radius(box.height() / 2), radius(box.height() / 2))
             art.sign(p, icon, QRectF(box.center().x() - 8, box.center().y() - 8, 16, 16), T["fg" if key == self.current else "mu"], 2)
 
 
@@ -204,7 +207,7 @@ class Grip(QWidget):
         p.setPen(Qt.NoPen)
         p.setBrush(tone)
         w, h = (long, 3) if self.key == "h" else (3, long)
-        p.drawRoundedRect(QRectF(c.x() - w / 2, c.y() - h / 2, w, h), 1.5, 1.5)
+        p.drawRoundedRect(QRectF(c.x() - w / 2, c.y() - h / 2, w, h), radius(1.5), radius(1.5))
 
 
 class Start(QWidget):
@@ -293,7 +296,7 @@ class Start(QWidget):
         if hot:
             p.setPen(Qt.NoPen)
             p.setBrush(cool())
-            p.drawRoundedRect(box, 16, 16)
+            p.drawRoundedRect(box, radius(16), radius(16))
         spot, ink = QPointF(box.left() + 32, box.center().y()), T["ac"] if hot else T["fg"]
         if icon:
             art.sign(p, icon, QRectF(spot.x() - 10, spot.y() - 10, 20, 20), ink, 1.9)
@@ -304,7 +307,7 @@ class Start(QWidget):
             shape.moveCenter(spot)
             p.setPen(QPen(QColor(ink), 1.8))
             p.setBrush(Qt.NoBrush)
-            p.drawRoundedRect(shape, 3.5, 3.5)
+            p.drawRoundedRect(shape, radius(3.5), radius(3.5))
             if key == "f:led":                                 # экран на опоре
                 p.drawLine(QPointF(spot.x(), shape.bottom()), QPointF(spot.x(), shape.bottom() + 5))
         x, room = box.left() + 64, box.width() - 64 - (110 if tail else 34)
@@ -320,7 +323,7 @@ class Start(QWidget):
         box, rows = self.panel(), self.frames()
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["card"]))
-        p.drawRoundedRect(box, 26, 26)
+        p.drawRoundedRect(box, radius(26), radius(26))
         text(p, QRectF(box.left() + 24, box.top() + 14, box.width() - 48, 34), "Новый ролик", 18, T["fg"], 800, True, LEFT)
         for n, (key, name, hint) in enumerate(FRAMES):
             w, h = FORMATS[key]
@@ -342,12 +345,12 @@ class Start(QWidget):
             box, hot = cards["p:" + ident], self.hot if self.hot and self.hot[0] == "p:" + ident else None
             p.setPen(Qt.NoPen)
             p.setBrush(blend(T["card"], T["fg"], .05 if hot else 0))
-            p.drawRoundedRect(box, 20, 20)
+            p.drawRoundedRect(box, radius(20), radius(20))
             pane = QRectF(box.left() + 6, box.top() + 6, box.width() - 12, 88)
             if ident not in self.shots:
                 self.shots[ident] = QImage(shot)
             path = QPainterPath()
-            path.addRoundedRect(pane, 15, 15)
+            path.addRoundedRect(pane, radius(15), radius(15))
             p.save()
             p.setClipPath(path)
             Grid.cover(p, pane, self.shots[ident]) if not self.shots[ident].isNull() else scenery(p, pane, True)
@@ -420,6 +423,7 @@ class CutPage(FullPage):
                                             ("caps", "cut:caps", "Субтитры" if self.mode == "table" else "", "Субтитры по словам", captions.state(self.project)["on"], True)])
         self.look_bar = Bar(self, lambda: [("zones", "cut:zones", "", "Что закроет приложение, G", self.view.guides, True), ("magnet", "cut:magnet", "", "Магнит, N", self.magnet, True),
                                            ("zout", "cut:zout", "", "Мельче", False, True), ("fit", "cut:fit", "", "Весь ролик", False, True), ("zin", "cut:plus", "", "Крупнее", False, True)])
+        self.play_bar.bare = True
         for bar in (self.back_bar, self.play_bar, self.edit_bar, self.smart_bar, self.look_bar):
             bar.pressed.connect(self.act)
         self.grips = {k: Grip(self, k) for k in "lrh"}
@@ -459,6 +463,7 @@ class CutPage(FullPage):
         self.setAcceptDrops(True)
         self.setFocusPolicy(Qt.StrongFocus)
         self.shelf.show_tab("film")
+        self.back_btn.paintEvent = darkened(self.back_btn.paintEvent)   # «←» общая для всех инструментов, здесь тёмная
         self.back_btn.clicked.disconnect()
         self.back_btn.clicked.connect(lambda _=False: self.escape() or box.back())
         self.show_start(True)
@@ -572,6 +577,7 @@ class CutPage(FullPage):
 
     def paintEvent(self, _):
         p = painter(self)
+        p.fillRect(self.rect(), QColor(T["bg"]))
         header(p, self.title, self.status(), TOP, SIDE, (self.paint_button.x() if not self.starting else self.modes.x()) - SIDE - 66)
         if self.sight and not self.starting:
             text(p, self.sight, "Вид", 12.5, T["mu"], 600)
@@ -2178,3 +2184,7 @@ class CutPage(FullPage):
         if not self.starting:
             self.store()
         self.engine.close()
+
+
+strict(Bar, Views, Grip, Start)
+strict(CutPage, also=("lay",))

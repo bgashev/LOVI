@@ -12,6 +12,7 @@ from ..toolparts import painter
 from ..voiceparts import cool
 from ..widgets import T, animate, reduced_motion
 from .ribbon import Ribbon
+from .theme import radius, strict
 
 
 class Bar(QWidget):
@@ -74,7 +75,7 @@ class Bar(QWidget):
             p.setPen(Qt.NoPen)
             for key, box in cells.items():
                 p.setBrush(blend(cool(), T["fg"], .09 if self.hot == key else 0))
-                p.drawRoundedRect(box, 17, 17)
+                p.drawRoundedRect(box, radius(17), radius(17))
             box = cells["put"]
             art.sign(p, "plus", QRectF(box.left() + 11, box.center().y() - 7, 14, 14), T["ac"], 2.4)
             text(p, box.adjusted(30, 0, -8, 0), "На ленту", 12, T["fg"], 700, align=LEFT)
@@ -276,4 +277,7 @@ class Bin(QWidget):
             p.setPen(QPen(tone, 1.4))
             tone.setAlpha(36)
             p.setBrush(tone)
-            p.drawRoundedRect(QRectF(*self.frame).normalized(), 6, 6)
+            p.drawRoundedRect(QRectF(*self.frame).normalized(), radius(6), radius(6))
+
+
+strict(Bar, Bin)

@@ -12,6 +12,7 @@ from ..widgets import T
 from . import anim, captions, colour, matte
 from .playback import cropped
 from .model import BACKS, LAYERS, place
+from .theme import radius, strict
 
 SAFE = {"top": .11, "bottom": .20, "right": .145, "left": .05}       # что закрывают Reels, TikTok и Shorts, в долях кадра
 HEART, SAY, SEND = "M12 20C5 15.500 3 12 3 8.800A4.600 4.600 0 0 1 12 7a4.600 4.600 0 0 1 9 1.800C21 12 19 15.500 12 20z", "M20 11.500a8 7.500 0 0 1-11.500 6.700L4 20l1.300-4.300A8 7.500 0 1 1 20 11.500z", "M20 4L10 14M20 4l-6 16-4-6-6-4z"
@@ -145,11 +146,11 @@ class View(QWidget):
         p, project, engine = painter(self), self.page.project, self.page.engine
         canvas, _k = self.canvas()
         whole = QPainterPath()
-        whole.addRoundedRect(QRectF(self.rect()), self.radius, self.radius)
+        whole.addRoundedRect(QRectF(self.rect()), radius(self.radius), radius(self.radius))
         p.fillPath(whole, QColor("#0B0A0A"))
         shape = QPainterPath()
         r = self.radius if canvas.width() > self.width() - 4 or canvas.height() > self.height() - 4 else 14
-        shape.addRoundedRect(canvas, r, r)
+        shape.addRoundedRect(canvas, radius(r), radius(r))
         p.setClipPath(shape)
         p.fillRect(canvas, QColor(BACKS[self.page.project.back]))
         t, total = engine.t, project.duration()
@@ -195,7 +196,7 @@ class View(QWidget):
             box = self.box(own)
             p.setBrush(Qt.NoBrush)
             p.setPen(QPen(QColor(T["ac"]), 2))
-            p.drawRoundedRect(box, 6, 6)
+            p.drawRoundedRect(box, radius(6), radius(6))
             p.setPen(QPen(QColor("#FFFFFF"), 2))
             p.setBrush(QColor(T["ac"]))
             p.drawEllipse(self.corner(own).center(), 7, 7)
@@ -268,7 +269,10 @@ class View(QWidget):
         p.drawEllipse(QPointF(c.x() + 30 * u, c.bottom() - 82 * u), 15 * u, 15 * u)
         for x, y, long in ((54, 87, 110), (16, 54, 250), (16, 36, 180)):
             p.setBrush(QColor(255, 255, 255, 190 if y == 87 else 120))
-            p.drawRoundedRect(QRectF(c.x() + x * u, c.bottom() - y * u, long * u, 9 * u), 4 * u, 4 * u)
+            p.drawRoundedRect(QRectF(c.x() + x * u, c.bottom() - y * u, long * u, 9 * u), radius(4 * u), radius(4 * u))
         p.setBrush(Qt.NoBrush)
         p.setPen(QPen(QColor(255, 255, 255, 150), 1.2, Qt.DashLine))
-        p.drawRoundedRect(c.adjusted(w * SAFE["left"], h * SAFE["top"], -w * SAFE["right"], -h * SAFE["bottom"]), 10, 10)
+        p.drawRoundedRect(c.adjusted(w * SAFE["left"], h * SAFE["top"], -w * SAFE["right"], -h * SAFE["bottom"]), radius(10), radius(10))
+
+
+strict(View)
