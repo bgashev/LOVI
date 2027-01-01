@@ -2,7 +2,7 @@
 import os
 import time
 
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QPointF, QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -713,5 +713,109 @@ def test_checklist_and_zip(tmp_path, monkeypatch):
     assert packed["name"].endswith(".zip")
     with zipfile.ZipFile(packed["path"]) as box:
         assert len(box.namelist()) == 12
+    mine.stop()
+    other.stop()
+
+
+def test_video_review(tmp_path, monkeypatch):
+    from PySide6.QtGui import QImage
+
+    from lovi.chat import reel
+    monkeypatch.setenv("LOVI_DATA", str(tmp_path / "data"))
+    app = QApplication.instance() or QApplication([])
+
+    class Fake(reel.Screen):                    # без декодера: кадр и время задаём сами
+        t, on = 0.0, False
+
+        def load(self, path):
+            from PIL import Image, ImageDraw
+            art = Image.new("RGB", (960, 540), "#27324A")
+            draw = ImageDraw.Draw(art)
+            draw.ellipse((360, 150, 600, 390), "#FF6B4A")
+            draw.rectangle((80, 430, 880, 480), "#F4E9DC")
+            art.save(tmp_path / "frame.png")
+            self.image = QImage(str(tmp_path / "frame.png"))
+
+        length = property(lambda self: 42.0)
+        now = property(lambda self: self.t)
+        playing = property(lambda self: self.on)
+
+        def play(self, on):
+            self.on = on
+            self.changed.emit()
+
+        def seek(self, seconds):
+            self.t = max(0.0, min(42.0, seconds))
+            self.changed.emit()
+
+        def unload(self):
+            self.image = None
+
+    monkeypatch.setattr(reel, "Screen", Fake)
+    window = ui.Window()
+    window.show()
+    window.open_start()
+    window.skip_intro()
+    other = make(tmp_path, "Марат", [])
+    mine = net.Engine("Мой", str(tmp_path / "in"), tmp_path / "me.key", port=0)
+    window.chat_hub = service.Hub(window, mine)
+    mine.start()
+    meet(mine, other)
+    mine.trust(other.id, True)
+    window.settings["chat_told"] = True
+    window.tools.open("chat")
+    page = window.tools.screen("chat")
+    page.pick(other.id)
+    shot = lambda name: window.grab().save(f"{os.environ['SHOTS']}/{name}.png") if os.environ.get("SHOTS") else None
+
+    (tmp_path / "ролик.mp4").write_bytes(b"0" * 5000)
+    other.send_file(mine.id, str(tmp_path / "ролик.mp4"))
+    assert pump(lambda: mine.peers[other.id].log)
+    video = mine.peers[other.id].log[0]
+    if not video.get("path"):
+        mine.fetch(other.id, video["id"])
+    assert pump(lambda: video.get("path"))
+    page.reload()
+    page.talk.grab()
+    assert any(h[1] == "reel" for h in page.talk.hits)
+    page.act("reel", video["id"], "")
+    board = page.reel
+    assert board.isVisible() and not board.notes
+    board.screen.seek(6.4)
+    at = board.picture()
+    QTest.mouseClick(board, Qt.LeftButton, pos=QPoint(int(at.x() + at.width() * .5), int(at.y() + at.height() * .45)))
+    board.field.setText("Круг появляется слишком резко, сделай плавнее")
+    board.add()
+    track = board.track()
+    y = int(track.center().y())
+    QTest.mousePress(board, Qt.LeftButton, pos=QPoint(int(track.x() + track.width() * .45), y))
+    board.mouseMoveEvent(type("E", (), {"position": lambda self: QPointF(track.x() + track.width() * .65, y)})())
+    QTest.mouseRelease(board, Qt.LeftButton, pos=QPoint(int(track.x() + track.width() * .65), y))
+    assert board.span
+    board.field.setText("Тут музыка глушит голос")
+    board.add()
+    board.screen.seek(36)
+    board.field.setText("Телефон держать на экране дольше")
+    board.add()
+    assert [round(n["s"]) for n in board.notes] == [6, 19, 36] and "x" in board.notes[0] and board.notes[1]["e"] > 27
+    board.jump(1)
+    assert board.screen.now == board.notes[1]["s"]
+    QTest.qWait(200)
+    shot("reel")
+    board.send()
+    assert not board.isVisible()
+    review = mine.peers[other.id].log[-1]
+    assert review["kind"] == "review" and review["ref"] == video["id"] and len(review["items"]) == 3
+    assert pump(lambda: other.peers[mine.id].log[-1]["kind"] == "review" and review["state"] != "sending")
+    assert other.tick(mine.id, review["id"], 0)
+    assert pump(lambda: review["items"][0]["done"])
+    page.reload()
+    page.talk.grab()
+    assert len([h for h in page.talk.hits if h[1] == "tick"]) == 3
+    page.flow.verticalScrollBar().setValue(page.flow.verticalScrollBar().maximum())
+    QTest.qWait(300)
+    shot("reel_chat")
+    page.act("reel", review["id"], "2")
+    assert board.isVisible() and board.pick == 2
     mine.stop()
     other.stop()

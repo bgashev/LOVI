@@ -31,13 +31,13 @@ KNOCK_EVERY = 4.0
 MAX_VOICE = 5 * 1024 * 1024
 MAX_LOG, MAX_PEERS = 2000, 64
 CHUNK = 256 * 1024
-KINDS = ("text", "file", "photo", "voice", "tool", "article", "sticker", "list")
+KINDS = ("text", "file", "photo", "voice", "tool", "article", "sticker", "list", "review")
 REACTIONS = ("❤️", "👍", "😂", "🔥", "😮", "👌")
 # что умеет эта версия; новую функцию добавляем сюда и в LABELS, старым соседям придёт карточка «обнови»
-FEATURES = ("text", "file", "photo", "voice", "react", "burn", "resume", "tool", "delete", "article", "nudge", "sticker", "reply", "spoiler", "marks", "list")
+FEATURES = ("text", "file", "photo", "voice", "react", "burn", "resume", "tool", "delete", "article", "nudge", "sticker", "reply", "spoiler", "marks", "list", "review")
 LABELS = {"text": "сообщения", "file": "файлы", "photo": "фото", "voice": "голосовые", "react": "реакции",
           "burn": "исчезающие сообщения", "resume": "докачку", "tool": "инструмент LOVI", "delete": "удаление сообщений",
-          "article": "статью", "nudge": "тук-тук", "sticker": "стикер", "reply": "ответы на сообщения", "spoiler": "спойлер", "marks": "правки на фото", "list": "чек-листы"}
+          "article": "статью", "nudge": "тук-тук", "sticker": "стикер", "reply": "ответы на сообщения", "spoiler": "спойлер", "marks": "правки на фото", "list": "чек-листы", "review": "правки по видео"}
 BURNS = {0: "выключены", 60: "через минуту", 3600: "через час", 86400: "через сутки"}
 PICTURES = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".heic", ".tif", ".tiff")
 
@@ -540,12 +540,35 @@ class Engine:
                 found.append({"t": words, "done": bool(row.get("done"))})
         return found
 
+    def send_review(self, pid, ref, name, notes):
+        """Замечания к видео, которое у него уже есть: само видео повторно не гоняем."""
+        notes = self.tidy_notes(notes)
+        return self.send(pid, self.compose("review", ref=ref, name=name[:200], items=notes)) if notes else None
+
+    @staticmethod
+    def tidy_notes(notes):
+        found = []
+        for note in list(notes)[:30]:
+            try:
+                start, words = float(note["s"]), str(note["t"]).strip()[:200]
+                if not words or not 0 <= start <= 360000:
+                    continue
+                clean = {"s": start, "t": words, "mine": bool(note.get("mine")), "done": bool(note.get("done"))}
+                if note.get("e") is not None and start < float(note["e"]) <= 360000:
+                    clean["e"] = float(note["e"])
+                if note.get("x") is not None and 0 <= float(note["x"]) <= 1 and 0 <= float(note["y"]) <= 1:
+                    clean.update(x=float(note["x"]), y=float(note["y"]))
+            except (KeyError, TypeError, ValueError):
+                continue
+            found.append(clean)
+        return found
+
     def tick(self, pid, mid, n):
         """Отметить пункт: видно обоим."""
         with self.lock:
             peer = self.peers.get(pid)
             message = peer and peer.find(mid)
-            if not message or message["kind"] != "list" or not 0 <= n < len(message["items"]) or not peer.online:
+            if not message or message["kind"] not in ("list", "review") or not 0 <= n < len(message["items"]) or not peer.online:
                 return False
             row = message["items"][n]
             row["done"] = not row["done"]
@@ -585,7 +608,7 @@ class Engine:
 
     def wire(self, peer, message):
         """Сообщение так, как его увидит сеть: без путей на этом компьютере."""
-        item = {k: message[k] for k in ("id", "kind", "ts", "me", "mine", "theirs", "text", "sticker", "reply", "spoiler", "marks", "title", "items", "name",
+        item = {k: message[k] for k in ("id", "kind", "ts", "me", "mine", "theirs", "text", "sticker", "reply", "spoiler", "marks", "title", "items", "ref", "name",
                                          "size", "fid", "fkey", "secs", "burn", "tool", "title") if k in message}
         if message.get("dies"):
             item["left"] = max(0.0, message["dies"] - time.time())
@@ -681,6 +704,11 @@ class Engine:
             message.update(title=str(item["title"])[:80], items=self.tidy_rows(item["items"]))
             if not message["items"]:
                 raise ValueError("пустой список")
+        elif kind == "review":
+            message.update(ref=str(item["ref"])[:32], name=bridge.safe_name(item["name"]),
+                           items=self.tidy_notes(item["items"]))
+            if not message["items"]:
+                raise ValueError("пустой разбор")
         elif kind == "voice":
             message["data"] = base64.b64decode(item["data"])[:MAX_VOICE]
             message["secs"] = max(1, min(600, int(item.get("secs", 1))))
@@ -726,7 +754,7 @@ class Engine:
             with self.lock:
                 message = peer.find(str(value.get("id")))
                 n = value.get("row")
-                ok = bool(message and message["kind"] == "list" and type(n) is int and 0 <= n < len(message["items"]))
+                ok = bool(message and message["kind"] in ("list", "review") and type(n) is int and 0 <= n < len(message["items"]))
                 if ok:
                     message["items"][n]["done"] = bool(value.get("done"))
             if ok:

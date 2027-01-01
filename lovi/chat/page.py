@@ -14,8 +14,10 @@ from ..toolparts import painter
 from ..voiceparts import header, place_header
 from ..widgets import T
 from . import marks, prefs, service, spoil, stickers
+from ..convert import VIDEO_TYPES as VIDEO
 from .bench import Bench, heavy
 from .board import Board
+from .reel import Reel
 from .todo import Maker
 from .heard import Transcriber
 from .article import LONG, Composer, Reader
@@ -130,6 +132,7 @@ class ChatPage(FullPage):
         self.board = Board(self)
         self.bench = Bench(self)
         self.maker = Maker(self)
+        self.reel = Reel(self)
         self.scribe = Transcriber(self)
         self.talk.peel = prefs.on(box.host.settings, "peel")
         self.composer.send.connect(self.send_article)
@@ -220,6 +223,7 @@ class ChatPage(FullPage):
         self.board.fill()
         self.bench.fill()
         self.maker.fill()
+        self.reel.fill()
         self.list.setGeometry(int(left.x()) + 6, int(left.y()) + 54, wide - 12, int(left.height()) - 54 - 72)
         self.people.setFixedWidth(wide - 12)
         self.lock.move(int(right.right()) - self.lock.width() - 14, int(right.y()) + 17)
@@ -280,7 +284,7 @@ class ChatPage(FullPage):
         self.sonar.setVisible(peer is None)
         self.lost.setVisible(peer is None)
         self.lost.raise_()
-        for cover in (self.composer, self.reader, self.sheet, self.picker, self.options, self.finder, self.board, self.bench, self.maker, self.stage):
+        for cover in (self.composer, self.reader, self.sheet, self.picker, self.options, self.finder, self.board, self.bench, self.maker, self.reel, self.stage):
             if cover.isVisible():
                 cover.raise_()
         self.knock_btn.setVisible(bool(peer))
@@ -390,6 +394,8 @@ class ChatPage(FullPage):
 
     def pick(self, pid):
         if self.current != pid:
+            if self.reel.isVisible():
+                self.reel.close_()
             if self.board.isVisible():
                 self.board.close_()
             self.dictate.cancel()
@@ -762,7 +768,7 @@ class ChatPage(FullPage):
             QTimer.singleShot(0, self.reload)
 
     def attach_menu(self):
-        entries = [("Файл с компьютера", lambda: self.choose(False)), ("Статья", lambda: self.compose_article(self.field.text())), ("Инструмент LOVI", self.picker.present), ("Фото с правками", self.mark_new), ("Чек-лист", self.maker.present)]
+        entries = [("Файл с компьютера", lambda: self.choose(False)), ("Статья", lambda: self.compose_article(self.field.text())), ("Инструмент LOVI", self.picker.present), ("Фото с правками", self.mark_new), ("Видео с правками", self.mark_video), ("Чек-лист", self.maker.present)]
         box = menu(self.window(), signed(entries))
         box.popup(self.clip.mapToGlobal(self.clip.rect().topLeft()) - QPoint(0, box.sizeHint().height() + 6))
 
@@ -772,6 +778,30 @@ class ChatPage(FullPage):
         path, _ = QFileDialog.getOpenFileName(self.window(), "Фото для правок", self.box.host.settings.get("folder", ""), masks)
         if path:
             self.board.present(path)
+
+    def mark_video(self):
+        """Своё видео: отправляем и сразу открываем разбор."""
+        masks = "Видео (" + " ".join(f"*{ext}" for ext in VIDEO) + ")"
+        path, _ = QFileDialog.getOpenFileName(self.window(), "Видео для правок", self.box.host.settings.get("folder", ""), masks)
+        peer = self.peer()
+        if not path:
+            return
+        if not peer or not peer.online:
+            return self.say("Сначала выбери компьютер, который сейчас в сети")
+        sent = self.engine.send_file(peer.id, path)
+        self.reload()
+        if sent:
+            self.reel.present(peer.id, sent["id"], path)
+
+    def review(self, peer, message, n):
+        """Открыть разбор: по самому видео или по присланным замечаниям."""
+        source = peer.find(message["ref"]) if message["kind"] == "review" else message
+        if not source or not source.get("path") or not os.path.exists(source["path"]):
+            waiting = source and not source.get("path") and not source["me"]
+            return self.say("Сначала прими видео" if waiting else "Самого видео в переписке уже нет")
+        notes = message.get("items", ()) if message["kind"] == "review" else ()
+        self.reel.present(peer.id, source["id"], source["path"], notes, message["me"],
+                          int(n) if n else None)
 
     def send_tool(self, key):
         known = about_tool(key)
@@ -837,6 +867,8 @@ class ChatPage(FullPage):
                 return self.say("Файл переместили или удалили")
             if self.board.present(message["path"], message.get("marks") or (), message["me"]):
                 return
+        if what == "reel":
+            return self.review(peer, message, extra)
         if what == "read":
             return self.reader.present(spoil.strip(message["text"]))
         if what == "react":
@@ -898,6 +930,9 @@ class ChatPage(FullPage):
                 entries.append((label, lambda action=action: self.act("do:" + action, mid, "")))
         if message["kind"] == "voice" and not message.get("heard") and not self.talk.hides(message):
             entries.append(("В текст", lambda: self.act("totext", mid, "")))
+        video = message.get("path", "").lower().endswith(VIDEO) and not self.talk.hides(message)
+        if video or message["kind"] == "review":
+            entries.append(("Комментировать видео", lambda: self.act("reel", mid, "")))
         if message.get("path") and not self.talk.hides(message):
             entries.append(("Показать в папке", lambda: self.act("folder", mid, "")))
         if peer.online:

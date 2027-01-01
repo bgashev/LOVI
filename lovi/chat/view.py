@@ -12,6 +12,8 @@ from PySide6.QtWidgets import QWidget
 from ..haze import puff
 from ..home import draw_thing
 from . import article, marks, picker, spoil, stick, stickers, todo
+from . import reel
+from ..convert import VIDEO_TYPES as VIDEO
 from ..studio import face, text
 from ..toolparts import painter
 from ..widgets import T
@@ -64,6 +66,7 @@ def brief(message):
     words = {"text": said.replace("\n", " "), "voice": "Голосовое", "photo": "Фото",
              "sticker": "Стикер",
              "list": "Чек-лист: " + message.get("title", ""),
+             "review": f"Правки по видео · {len(message.get('items', ()))}",
              "article": "Статья: " + article.parts(said)[0] if kind == "article" else "",
              "file": message.get("name", "Файл"), "tool": message.get("title", "Инструмент")}[kind]
     return ("Вы: " if message["me"] else "") + words
@@ -379,6 +382,8 @@ class Talk(QWidget):
             elif picture:
                 width, height = 248.0, 148 + 8 + 20
                 item["picture"] = picture
+            elif kind == "review":
+                width, height = reel.measure(self, item, message)
             elif kind == "list":
                 width, height = todo.measure(item, message)
             elif kind == "voice":
@@ -403,6 +408,8 @@ class Talk(QWidget):
                 width = min(max(240.0, need), max(240.0, limit))
                 height = 78.0
                 if not me and not message.get("path") and message.get("progress") is None:
+                    height += 36
+                elif message.get("path") and name.lower().endswith(VIDEO):
                     height += 36
             if message.get("reply"):
                 origin = next((m for m in self.log if m["id"] == message["reply"]), None)
@@ -495,6 +502,8 @@ class Talk(QWidget):
             item = dict(item, box=box)
         if veiled:
             self.veil(p, item)
+        elif kind == "review":
+            reel.paint(self, p, item, box)
         elif kind == "list":
             todo.paint(self, p, item, box)
         elif "marked" in item:
@@ -829,6 +838,10 @@ class Talk(QWidget):
         text(p, QRectF(box.x() + 66, box.y() + 33, wide, 16), note, 11, T["mu"], 500,
              align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
         path = message.get("path")
+        if path and message["name"].lower().endswith(VIDEO):
+            button = QRectF(box.x() + 11, box.y() + 62, 150, 28)
+            self.pill(p, button, "Оставить правки", "ac", "on")
+            self.hits.append((button, "reel", mid, ""))
         if path:
             folder = QRectF(box.right() - 44, box.y() + 15, 34, 34)
             p.setPen(Qt.NoPen)
