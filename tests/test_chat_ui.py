@@ -1410,3 +1410,24 @@ def test_second_set(tmp_path, monkeypatch):
     mine.stop()
     other.stop()
     third.stop()
+
+
+def test_wheel_glides():
+    from PySide6.QtCore import QPoint, QPointF
+    from PySide6.QtGui import QWheelEvent
+    from PySide6.QtWidgets import QScrollArea, QWidget
+    from lovi.chat import extras
+    app = QApplication.instance() or QApplication([])
+    area, body = QScrollArea(), QWidget()
+    body.setFixedSize(100, 2000)
+    area.setWidget(body)
+    area.resize(120, 200)
+    area.show()
+    glide = extras.Glide(area)
+    wheel = QWheelEvent(QPointF(10, 10), QPointF(10, 10), QPoint(0, 0), QPoint(0, -120), Qt.NoButton, Qt.NoModifier,
+                        Qt.NoScrollPhase, False)
+    app.sendEvent(area.viewport(), wheel)
+    QTest.qWait(60)
+    middle = area.verticalScrollBar().value()
+    QTest.qWait(400)
+    assert 0 < middle < area.verticalScrollBar().value() == 120 == glide.goal

@@ -101,6 +101,7 @@ class ChatPage(FullPage):
         self.talk.act.connect(self.act)
         self.talk.menu.connect(self.context)
         self.flow = self.scroller(self.talk)
+        self.glides = [extras.Glide(self.flow), extras.Glide(self.list)]
         self.player.moved.connect(self.talk.update)
         self.lock = Round(self, "lock", "Сквозное шифрование", self.check, 30, label="Сверить значки")
         self.clip = Round(self, "plus", "Прикрепить", self.attach_menu, 40)

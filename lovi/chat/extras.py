@@ -1,7 +1,7 @@
 """Превью перед отправкой, панель выбранных сообщений и починка раскладки в поле ввода."""
 import os
 
-from PySide6.QtCore import QRectF, Qt
+from PySide6.QtCore import QEasingCurve, QEvent, QObject, QRectF, Qt, QVariantAnimation
 from PySide6.QtGui import QColor, QPen, QPixmap
 from PySide6.QtWidgets import QWidget
 
@@ -171,3 +171,35 @@ def unswitched(words, kazakh=False):
     if not found or not swapped(found[0], word):
         return None
     return start, word, found[0]
+
+
+class Glide(QObject):
+    """Колесо мыши не прыгает по три строки, а плавно докатывает. Тачпад и так плавный — его не трогаем."""
+
+    def __init__(self, area):
+        super().__init__(area)
+        self.bar, self.goal = area.verticalScrollBar(), 0
+        self.move = QVariantAnimation(self)
+        self.move.setDuration(260)
+        self.move.setEasingCurve(QEasingCurve.OutCubic)
+        self.move.valueChanged.connect(lambda value: self.bar.setValue(int(value)))
+        area.viewport().installEventFilter(self)
+        area.widget().installEventFilter(self)
+
+    def eventFilter(self, _, event):
+        if event.type() == QEvent.MouseButtonPress:
+            self.move.stop()
+        if event.type() != QEvent.Wheel or not event.pixelDelta().isNull() or event.modifiers():
+            return False
+        step = event.angleDelta().y()
+        if not step:
+            return False
+        running = self.move.state() == QVariantAnimation.Running
+        from_ = self.goal if running else self.bar.value()
+        self.goal = max(self.bar.minimum(), min(self.bar.maximum(), int(from_ - step)))
+        self.move.stop()
+        self.move.setStartValue(self.bar.value())
+        self.move.setEndValue(self.goal)
+        self.move.start()
+        event.accept()
+        return True
