@@ -19,7 +19,8 @@ FIGURES = [("down", "M12 4v11M6.5 10l5.5 5.5 5.5-5.5M5 20h14"),
            ("done", "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18M7.5 12.3l3.2 3.2 6-6.5"),
            ("find", art.PATHS["find"]), ("broom", art.PATHS["broom"]), ("text", art.PATHS["text"]), ("wavy", art.PATHS["wavy"])]
 SIGNS = {"dir": art.PATHS["dir"], "pc": art.PATHS["pc"], "ai": art.PATHS["ai"], "ok": art.PATHS["ok"], "x": art.PATHS["x"], "min": "M6 12h12", "play": art.PATHS["play"],
-         "plus": art.PATHS["plus"], "get": art.PATHS["down"], "back": "M14.5 5.5L8 12l6.5 6.5", "again": art.PATHS["again"]}
+         "plus": art.PATHS["plus"], "get": art.PATHS["down"], "back": "M14.5 5.5L8 12l6.5 6.5", "again": art.PATHS["again"],
+         "tune": "M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5", "bars": "M4 10v4M8 6v12M12 3v18M16 8v8M20 10.5v3"}
 MANY = 900
 
 
