@@ -101,11 +101,31 @@ def device(name):
     return "lap" if any(w in name.lower() for w in ("book", "laptop", "ноут")) else "desk"
 
 
-def avatar(p, box, name, online, ground, group=False):
+def my_photo():
+    """Своё фото из LOVI ID или None: тогда на плитке значок компьютера."""
+    try:
+        from ..account import face as photos, session
+        return photos.picture() if session.signed_in() else None
+    except Exception:                                        # профиль не прочитался: просто значок
+        return None
+
+
+def avatar(p, box, name, online, ground, group=False, photo=None):
     p.setPen(Qt.NoPen)
     p.setBrush(QColor(T["soft"]))
     p.drawRoundedRect(box, 14, 14)
-    icon(p, "users" if group else device(name), square(box.center().x(), box.center().y(), 21), T["fg" if online else "mu"])
+    if photo is not None and not photo.isNull():
+        shape = QPainterPath()
+        shape.addRoundedRect(box, 14, 14)
+        p.save()
+        p.setClipPath(shape)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        draw = p.drawPixmap if isinstance(photo, QPixmap) else p.drawImage
+        side = min(photo.width(), photo.height())            # квадрат из середины, чтобы лицо не растянуть
+        draw(box, photo, QRectF((photo.width() - side) / 2, (photo.height() - side) / 2, side, side))
+        p.restore()
+    else:
+        icon(p, "users" if group else device(name), square(box.center().x(), box.center().y(), 21), T["fg" if online else "mu"])
     if online:
         p.setPen(QPen(QColor(ground), 2.5))
         p.setBrush(QColor(T["ok"]))

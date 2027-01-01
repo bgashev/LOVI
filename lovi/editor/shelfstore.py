@@ -7,13 +7,21 @@ import uuid
 from ..store import data_dir
 from .model import Project, write
 
-EXT = ".lovivideo"
+EXT = ".lcut"
+OLD = ".lovivideo"                          # так назывались проекты до .lcut; открываются по-прежнему
+BOTH = (EXT, OLD)
 KEEP = 40
 
 
 def folder():
     box = data_dir() / "cut"
     box.mkdir(parents=True, exist_ok=True)
+    for path in box.glob("*" + OLD):                        # свои недавние переименовываем, чтобы не пропали из списка
+        if not path.with_suffix(EXT).exists():
+            try:
+                path.rename(path.with_suffix(EXT))
+            except OSError:
+                pass                                        # занят: переименуем в другой раз
     return box
 
 

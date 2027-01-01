@@ -99,6 +99,8 @@ class Prefs(QWidget):
         self.clock = QTimer(self)
         self.clock.setInterval(33)
         self.clock.timeout.connect(self.tick)
+        self.hot = None                          # пункт или строка под мышью: ("item", n) либо ("row", n)
+        self.setMouseTracking(True)
         self.hide()
 
     def present(self):
@@ -223,8 +225,17 @@ class Prefs(QWidget):
                 return switch.flip()
 
     def mouseMoveEvent(self, event):
-        hot = any(self.item(n).contains(event.position()) for n in range(len(TABS) + 1))
-        self.setCursor(Qt.PointingHandCursor if hot else Qt.ArrowCursor)
+        at, rows = event.position(), TABS[self.tab][3]
+        hot = next((("item", n) for n in range(len(TABS) + 1) if self.item(n).contains(at)), None) or \
+            next((("row", n) for n, (key, *_) in enumerate(rows) if not key.startswith("!") and self.row(n).contains(at)), None)
+        if hot != self.hot:
+            self.hot = hot
+            self.setCursor(Qt.PointingHandCursor if hot else Qt.ArrowCursor)
+            self.update()
+
+    def leaveEvent(self, _):
+        self.hot = None
+        self.update()
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key_Escape:
@@ -263,6 +274,10 @@ class Prefs(QWidget):
         (self.show_notice, self.show_privacy, self.show_stickers, self.show_me)[self.tab](p, stage, colour, now)
         p.restore()
         for n, (key, mark, name, extra) in enumerate(rows):
+            if self.hot == ("row", n):
+                p.setPen(Qt.NoPen)
+                p.setBrush(mix(T["card"], T["fg"], .06))
+                p.drawRoundedRect(self.row(n).adjusted(2, 2, -2, -2), 16, 16)
             self.line(p, self.row(n), key, mark, name, extra, colour, n == len(rows) - 1)
 
     def rail(self, p, card):
@@ -290,19 +305,27 @@ class Prefs(QWidget):
             box = self.item(n)
             chosen = n == self.tab
             p.setPen(Qt.NoPen)
+            hot = self.hot == ("item", n) and not chosen
+            if hot:                                              # отзывается под мышью, как кнопка
+                p.setBrush(mix(T["card"], own, .18))
+                p.drawRoundedRect(box, 16, 16)
             p.setBrush(QColor(own) if chosen else QColor(T["card"]))
             p.drawRoundedRect(QRectF(box.x() + 8, box.y() + 6, 32, 32), 11, 11)
             icon(p, glyph, square(box.x() + 24, box.y() + 22, 18), "#FFFFFF" if chosen else own, 2.1)
             text(p, QRectF(box.x() + 50, box.y(), box.width() - 56, box.height()), title, 13,
-                 T["fg" if chosen else "mu"], 800 if chosen else 700, align=Qt.AlignLeft | Qt.AlignVCenter)
+                 T["fg" if chosen or hot else "mu"], 800 if chosen else 700, align=Qt.AlignLeft | Qt.AlignVCenter)
         box = self.item(len(TABS))                       # «Память» открывается отдельным экраном
+        hot = self.hot == ("item", len(TABS))
         p.setPen(Qt.NoPen)
+        if hot:
+            p.setBrush(mix(T["card"], "#3B8BD4", .18))
+            p.drawRoundedRect(box, 16, 16)
         p.setBrush(QColor(T["card"]))
         p.drawRoundedRect(QRectF(box.x() + 8, box.y() + 6, 32, 32), 11, 11)
         icon(p, "disk", square(box.x() + 24, box.y() + 22, 18), "#3B8BD4", 2.1)
-        text(p, QRectF(box.x() + 50, box.y(), box.width() - 56, box.height()), "Память", 13, T["mu"], 700,
+        text(p, QRectF(box.x() + 50, box.y(), box.width() - 56, box.height()), "Память", 13, T["fg" if hot else "mu"], 700,
              align=Qt.AlignLeft | Qt.AlignVCenter)
-        icon(p, "reply", square(box.right() - 12, box.center().y(), 13), T["mu"], 2)
+        icon(p, "reply", square(box.right() - 12, box.center().y(), 13), T["fg" if hot else "mu"], 2)
         # персонаж раздела: выпрыгивает при переходе и тихонько дышит
         pop = min(1.0, (now - max(self.turned, self.born)) / .35)
         size = 82 * (1 + math.sin(pop * math.pi) * .14) * (.6 + .4 * pop)

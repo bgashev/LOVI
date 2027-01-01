@@ -36,7 +36,7 @@ from .stick import Hints, Panel
 from .styler import KEYS, Styler
 from .recbar import Lift, Trim, Wave
 from .sound import Player, Recorder
-from .view import People, Talk, avatar, brief, clock, quoted
+from .view import People, Talk, avatar, brief, clock, my_photo, quoted
 
 SIDE, LEFT, GAP, HEAD_H, BAR = 22, 250, 10, 64, 60
 NARROW, BROAD, TALK = 210, 360, 440      # список уже и шире не бывает; переписке не меньше TALK
@@ -1676,7 +1676,7 @@ class ChatPage(FullPage):
         busy = self.grip_hot or self.drag is not None       # ручка: видна всегда чуть-чуть, под мышью — ярче
         p.setBrush(QColor(T["ac" if busy else "line"]))
         p.drawRoundedRect(QRectF(left.right() + GAP / 2 - 2, left.center().y() - 22, 4, 44), 2, 2)
-        avatar(p, QRectF(me.x() + 12, me.y() + 9, 40, 40), self.engine.name, True, T["card"])
+        avatar(p, QRectF(me.x() + 12, me.y() + 9, 40, 40), self.engine.name, True, T["card"], photo=my_photo())
         text(p, QRectF(me.x() + 62, me.y() + 12, left.width() - 72, 18), "Этот компьютер", 13, T["fg"], 700,
              align=Qt.AlignLeft | Qt.AlignVCenter)
         text(p, QRectF(me.x() + 62, me.y() + 31, left.width() - 72, 16),

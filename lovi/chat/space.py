@@ -104,6 +104,7 @@ class Space(QWidget):
         self.grow.setEasingCurve(QEasingCurve.OutCubic)
         self.grow.valueChanged.connect(lambda _: self.update())
         self.shut = Round(self, "x", "Закрыть", self.close_, 32)
+        self.back = Round(self, "back", "Назад в настройки", self.back_, 36, "soft", "fg", "Настройки")
         self.bin = Round(self, "trash", "Убрать выбранное в корзину", self.remove, 36, "ac", "on", "В корзину")
         self.really = Round(self, "trash", "Подтвердить удаление", self.remove, 36, "ac", "on", "Точно убрать?")
         self.show_btn = Round(self, "folder", "Показать в папке", self.reveal, 36, "soft", "fg", "В папке")
@@ -144,6 +145,12 @@ class Space(QWidget):
     def close_(self):
         self.work.cancel()
         self.hide()
+
+    def back_(self):
+        """Шаг назад: туда, откуда сюда пришли, в настройки."""
+        self.close_()
+        self.page.options.present()
+        self.page.options.raise_()
 
     # --- выбор и уборка ---
     def shown(self):
@@ -222,6 +229,7 @@ class Space(QWidget):
 
     def arrange(self):
         self.shut.move(self.width() - 44, 14)
+        self.back.move(20, 22)
         x = 220
         for button in self.quick:
             button.move(x, 150)
@@ -275,8 +283,8 @@ class Space(QWidget):
         self.arrange()
 
     def keyPressEvent(self, event):
-        if event.key() == Qt.Key_Escape:
-            self.close_()
+        if event.key() in (Qt.Key_Escape, Qt.Key_Backspace):
+            self.back_()
         elif event.key() == Qt.Key_Delete:
             self.remove()
 
@@ -288,12 +296,13 @@ class Space(QWidget):
         p.drawRoundedRect(QRectF(self.rect()), 24, 24)
         total = sum(f["size"] for f in self.files)
         p.setBrush(mix(T["card"], "#3B8BD4", .18))
-        p.drawRoundedRect(QRectF(20, 14, 52, 52), 18, 18)
-        icon(p, "disk", square(46, 40, 28), "#3B8BD4", 2)
-        text(p, QRectF(84, 14, 300, 30), "Считаю…" if self.busy else weight(total), 24, T["fg"], 900,
+        left = self.back.x() + self.back.width() + 14              # «назад», за ней значок и вес
+        p.drawRoundedRect(QRectF(left, 14, 52, 52), 18, 18)
+        icon(p, "disk", square(left + 26, 40, 28), "#3B8BD4", 2)
+        text(p, QRectF(left + 64, 14, 300, 30), "Считаю…" if self.busy else weight(total), 24, T["fg"], 900,
              align=Qt.AlignLeft | Qt.AlignVCenter)
         note = f"Память «Messenger» · файлов: {len(self.files)} · свободно на диске {weight(self.free)}" if not self.busy else "Смотрю папку переписки"
-        text(p, QRectF(84, 44, self.width() - 140, 18), note, 12, T["mu"], 600, align=Qt.AlignLeft | Qt.AlignVCenter)
+        text(p, QRectF(left + 64, 44, self.width() - left - 120, 18), note, 12, T["mu"], 600, align=Qt.AlignLeft | Qt.AlignVCenter)
         self.paint_kinds(p, total)
         self.paint_people(p, total)
         self.paint_files(p)

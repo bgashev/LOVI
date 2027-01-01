@@ -736,10 +736,10 @@ class CutPage(FullPage):
 
     def take(self, paths, where=None):
         """Разобрать файлы в стороне. where — (дорожка, секунда), если их бросили на ленту."""
-        paths = [p for p in paths if p.lower().endswith(FILES) or p.lower().endswith(shelfstore.EXT)]
+        paths = [p for p in paths if p.lower().endswith(FILES) or p.lower().endswith(shelfstore.BOTH)]
         if not paths:
             return self.say("Нужны видео, фото или музыка")
-        if paths[0].lower().endswith(shelfstore.EXT):
+        if paths[0].lower().endswith(shelfstore.BOTH):
             try:
                 with open(paths[0], encoding="utf-8") as file:
                     return self.use(shelfstore.unpack(file.read()))
