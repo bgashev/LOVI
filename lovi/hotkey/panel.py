@@ -528,7 +528,7 @@ class Panel(QWidget):
         row.clicked.connect(lambda: programs.Picker(self.parentWidget(), took, links=not starts))
         row.cleared.connect(lambda: (self.set(self.now(place), name, ""), self.again()))
         if starts:
-            self.label("Игра из Steam или другого магазина? Запусти её один раз, и она появится сверху, в «Сейчас открыты».")
+            self.label("Здесь и программы, и игры. Нет нужной? Запусти её один раз или укажи файл.")
         self.elsewhere(place, name)
 
     def apps_field(self, step, name):

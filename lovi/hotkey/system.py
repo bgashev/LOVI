@@ -791,8 +791,38 @@ def reveal(path):
         quiet(["xdg-open", os.path.dirname(path)])
 
 
+def _extra(found):
+    """К «Пуску» — ярлыки программ с рабочего стола и игры: один общий список."""
+    from PySide6.QtCore import QFileInfo, QStandardPaths
+    from . import games
+
+    def target(path):
+        return (QFileInfo(path).symLinkTarget() or path).replace("/", "\\").lower() if path.lower().endswith(".lnk") else path.lower()
+
+    have = {target(path) for path in found.values()}
+
+    def add(title, path, over=False):
+        if target(path) in have:
+            return
+        if title not in found or over and found[title].lower().endswith(".url"):   # ярлык Steam меняем на сам exe
+            found[title] = path
+            have.add(target(path))
+
+    desks = {QStandardPaths.writableLocation(QStandardPaths.DesktopLocation), os.path.join(os.environ.get("PUBLIC", ""), "Desktop")}
+    for desk in filter(os.path.isdir, desks):
+        for name in os.listdir(desk):
+            path = os.path.join(desk, name)
+            if name.lower().endswith(".lnk") and target(path).endswith(".exe"):
+                add(os.path.splitext(name)[0], path)
+    try:
+        for title, exe in games.installed():
+            add(title, exe, True)
+    except Exception:      # noqa: BLE001 — из-за странной библиотеки список программ пропасть не должен
+        pass
+
+
 def installed():
-    """[(имя, ярлык)] из меню «Пуск» — чтобы программу выбирали из списка, а не искали exe."""
+    """[(имя, ярлык или exe)]: меню «Пуск», рабочий стол и игры — чтобы программу выбирали из списка, а не искали exe."""
     found = {}
     if WINDOWS:
         for root in (os.environ.get("PROGRAMDATA", ""), os.environ.get("APPDATA", "")):
@@ -801,6 +831,7 @@ def installed():
                     stem, ext = os.path.splitext(name)
                     if ext.lower() in (".lnk", ".url") and not any(w in stem.lower() for w in ("uninstall", "удал", "readme", "help", "справк")):
                         found.setdefault(stem, os.path.join(at, name))
+        _extra(found)
     elif MAC:
         for root in ("/Applications", "/System/Applications", os.path.expanduser("~/Applications")):
             if os.path.isdir(root):
