@@ -6,8 +6,6 @@ from PySide6.QtWidgets import QApplication, QLineEdit, QWidget
 from ..studio import face, text
 from ..toolparts import painter
 from ..widgets import T
-from . import marks
-from .marks import NIGHT as N
 from .draw import Round, appear, icon, mix, square
 
 WIDE, MOST, LETTERS = 286.0, 30, 200
@@ -32,7 +30,7 @@ def paint(talk, p, item, box):
     badge = QRectF(box.x() + 12, box.y() + 12, 32, 32)
     p.setPen(Qt.NoPen)
     p.setBrush(mix(T["card"], tone.name(), .18))
-    p.drawRoundedRect(badge, 6, 6)
+    p.drawRoundedRect(badge, 11, 11)
     icon(p, "check" if full else "list", square(badge.center().x(), badge.center().y(), 17), tone.name(), 2.2)
     p.setPen(QColor(T["fg"]))
     for layout, top in title[0]:
@@ -54,19 +52,19 @@ def paint(talk, p, item, box):
         if line.contains(talk.mouse):
             p.setPen(Qt.NoPen)
             p.setBrush(mix(T["card"], T["ac"], .10))
-            p.drawRoundedRect(line, 4, 4)
+            p.drawRoundedRect(line, 10, 10)
         tick = QRectF(box.x() + 13, y + high / 2 - 9, 18, 18)
         size = talk.pop((mid, n), row["done"])
         tick = square(tick.center().x(), tick.center().y(), 18 * size)
         if row["done"]:
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(T["ok"]))
-            p.drawRoundedRect(tick, 4, 4)
+            p.drawRoundedRect(tick, 6, 6)
             icon(p, "check", square(tick.center().x(), tick.center().y(), 13), "#FFFFFF", 3)
         else:
             p.setPen(QPen(mix(T["card"], T["mu"], .75), 1.6))
             p.setBrush(QColor(T["card"]))
-            p.drawRoundedRect(tick, 4, 4)
+            p.drawRoundedRect(tick, 6, 6)
         top = y + (high - body[2]) / 2
         p.setPen(QColor(T["mu"] if row["done"] else T["fg"]))
         for layout, at in body[0]:
@@ -96,12 +94,10 @@ class Maker(QWidget):
         super().__init__(page)
         self.page, self.rows, self.scroll = page, [], 0
         self.title = self.edit("Название: «Правки по баннеру»", 80)
-        self.shut = Round(self, "x", "Закрыть", self.close_, 32, marks.RAISE, marks.INK)
-        self.more = Round(self, "plus", "Добавить пункт", lambda: self.add(""), 30, marks.RAISE, marks.INK, "Пункт")
+        self.shut = Round(self, "x", "Закрыть", self.close_, 32)
+        self.more = Round(self, "plus", "Добавить пункт", lambda: self.add(""), 30, "soft", "fg", "Пункт")
         self.send_btn = Round(self, "up", "Отправить чек-лист", self.send, 38, "ac", "on", "Отправить")
         self.crosses = []
-        for button in (self.shut, self.more, self.send_btn):
-            button.corner = 6
         self.hide()
 
     def edit(self, hint, most):
@@ -110,7 +106,6 @@ class Maker(QWidget):
         field.setAccessibleName(hint)
         field.setMaxLength(most)
         field.installEventFilter(self)
-        field.setStyleSheet(marks.FIELD)
         field.textChanged.connect(lambda _: self.refresh())
         return field
 
@@ -133,8 +128,7 @@ class Maker(QWidget):
         field = self.edit("Что сделать?", LETTERS)
         field.setText(words)
         field.setCursorPosition(0)                  # длинный пункт видно с начала
-        cross = Round(self, "x", "Убрать пункт", lambda: self.drop(field), 24, marks.PANEL, marks.DIM)
-        cross.corner = 4
+        cross = Round(self, "x", "Убрать пункт", lambda: self.drop(field), 24)
         at = len(self.rows) if after is None else after + 1
         self.rows.insert(at, field)
         self.crosses.insert(at, cross)
@@ -265,24 +259,24 @@ class Maker(QWidget):
     def paintEvent(self, _):
         p = painter(self)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(8, 6, 5, 185))
-        p.drawRoundedRect(QRectF(self.rect()), 16, 16)
+        p.setBrush(QColor(18, 14, 11, 150))
+        p.drawRoundedRect(QRectF(self.rect()), 24, 24)
         card, area = self.card(), self.area()
         p.setBrush(QColor(0, 0, 0, 70))
-        p.drawRoundedRect(card.translated(0, 10), 10, 10)
-        p.setBrush(QColor(N["card"]))
-        p.drawRoundedRect(card, 10, 10)
+        p.drawRoundedRect(card.translated(0, 10), 26, 26)
+        p.setBrush(QColor(T["card"]))
+        p.drawRoundedRect(card, 26, 26)
         badge = QRectF(card.x() + 20, card.y() + 14, 34, 34)
-        p.setBrush(mix(N["card"], N["ac"], .16))
-        p.drawRoundedRect(badge, 6, 6)
-        icon(p, "list", square(badge.center().x(), badge.center().y(), 19), N["ac"], 2.2)
-        text(p, QRectF(card.x() + 64, card.y() + 20, 300, 22), "Чек-лист", 16, N["fg"], 900,
+        p.setBrush(mix(T["card"], T["ac"], .16))
+        p.drawRoundedRect(badge, 12, 12)
+        icon(p, "list", square(badge.center().x(), badge.center().y(), 19), T["ac"], 2.2)
+        text(p, QRectF(card.x() + 64, card.y() + 20, 300, 22), "Чек-лист", 16, T["fg"], 900,
              align=Qt.AlignLeft | Qt.AlignVCenter)
         for n in range(len(self.rows)):
             y = area.y() + n * 42 - self.scroll
             if self.rows[n].isVisibleTo(self):
-                p.setPen(QPen(mix(N["card"], N["mu"], .6), 1.6))
+                p.setPen(QPen(mix(T["card"], T["mu"], .6), 1.6))
                 p.setBrush(Qt.NoBrush)
-                p.drawRoundedRect(QRectF(card.x() + 24, y + 9, 18, 18), 4, 4)
+                p.drawRoundedRect(QRectF(card.x() + 24, y + 9, 18, 18), 6, 6)
         text(p, QRectF(card.x(), card.bottom() - 86, card.width(), 16),
-             "Enter — новый пункт · Ctrl+Enter — отправить · можно вставить список целиком", 10, N["mu"], 600)
+             "Enter — новый пункт · Ctrl+Enter — отправить · можно вставить список целиком", 10, T["mu"], 600)

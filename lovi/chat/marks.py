@@ -12,19 +12,6 @@ WIDE, SHOWN, CROP = 264.0, 3, 66
 MINE, THEIRS = "#FF6B4A", "#8B6CF0"
 # тёмные «рабочие» окна: разбор видео и правки на фото
 PANEL, RAISE, HAIR, INK, DIM = "#141210", "#1F1C19", "#2C2824", "#EDE8E3", "#8C847D"
-
-
-class _Night:
-    """Те же ключи, что у темы, но в строгих тёмных цветах; акцент и сигналы — от темы."""
-    keys = {"bg": PANEL, "card": PANEL, "soft": RAISE, "line": HAIR, "fg": INK, "mu": DIM}
-
-    def __getitem__(self, key):
-        return self.keys.get(key) or T[key]
-
-
-NIGHT = _Night()
-FIELD = (f"QLineEdit {{ background: {RAISE}; color: {INK}; border: 1px solid {HAIR}; border-radius: 6px; "
-         f"padding: 0 10px; font-size: 13px; }} QLineEdit:focus {{ border-color: {MINE}; }}")
 _cache = {}
 
 

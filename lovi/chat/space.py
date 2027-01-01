@@ -12,8 +12,7 @@ from ..convert import AUDIO_TYPES, VIDEO_TYPES
 from ..studio import text
 from ..toolbox import Work
 from ..toolparts import painter
-from . import marks
-from .marks import NIGHT as N
+from ..widgets import T
 from .draw import Round, appear, icon, mix, square
 
 OLD = 30 * 86400
@@ -104,16 +103,14 @@ class Space(QWidget):
         self.grow.setEndValue(1.0)
         self.grow.setEasingCurve(QEasingCurve.OutCubic)
         self.grow.valueChanged.connect(lambda _: self.update())
-        self.shut = Round(self, "x", "Закрыть", self.close_, 32, marks.RAISE, marks.INK)
+        self.shut = Round(self, "x", "Закрыть", self.close_, 32)
         self.bin = Round(self, "trash", "Убрать выбранное в корзину", self.remove, 36, "ac", "on", "В корзину")
         self.really = Round(self, "trash", "Подтвердить удаление", self.remove, 36, "ac", "on", "Точно убрать?")
-        self.show_btn = Round(self, "folder", "Показать в папке", self.reveal, 36, marks.RAISE, marks.INK, "В папке")
-        self.quick = [Round(self, glyph, words, slot, 28, marks.RAISE, marks.INK, words) for glyph, words, slot in
+        self.show_btn = Round(self, "folder", "Показать в папке", self.reveal, 36, "soft", "fg", "В папке")
+        self.quick = [Round(self, glyph, words, slot, 28, "soft", "fg", words) for glyph, words, slot in
                       (("check", "Все", lambda: self.select(lambda f: True)),
                        ("timer", "Старше месяца", lambda: self.select(lambda f: time.time() - f["time"] > OLD)),
                        ("copy", "Копии", lambda: self.select(lambda f: f["copy"])))]
-        for button in (self.shut, self.bin, self.really, self.show_btn, *self.quick):
-            button.corner = 6
         self.setMouseTracking(True)
         self.hide()
 
@@ -287,16 +284,16 @@ class Space(QWidget):
     def paintEvent(self, _):
         p = painter(self)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(N["bg"]))
-        p.drawRoundedRect(QRectF(self.rect()), 16, 16)
+        p.setBrush(QColor(T["bg"]))
+        p.drawRoundedRect(QRectF(self.rect()), 24, 24)
         total = sum(f["size"] for f in self.files)
-        p.setBrush(mix(N["card"], "#3B8BD4", .18))
-        p.drawRoundedRect(QRectF(20, 14, 52, 52), 8, 8)
+        p.setBrush(mix(T["card"], "#3B8BD4", .18))
+        p.drawRoundedRect(QRectF(20, 14, 52, 52), 18, 18)
         icon(p, "disk", square(46, 40, 28), "#3B8BD4", 2)
-        text(p, QRectF(84, 14, 300, 30), "Считаю…" if self.busy else weight(total), 24, N["fg"], 900,
+        text(p, QRectF(84, 14, 300, 30), "Считаю…" if self.busy else weight(total), 24, T["fg"], 900,
              align=Qt.AlignLeft | Qt.AlignVCenter)
         note = f"Память «Рядом» · файлов: {len(self.files)} · свободно на диске {weight(self.free)}" if not self.busy else "Смотрю папку переписки"
-        text(p, QRectF(84, 44, self.width() - 140, 18), note, 12, N["mu"], 600, align=Qt.AlignLeft | Qt.AlignVCenter)
+        text(p, QRectF(84, 44, self.width() - 140, 18), note, 12, T["mu"], 600, align=Qt.AlignLeft | Qt.AlignVCenter)
         self.paint_kinds(p, total)
         self.paint_people(p, total)
         self.paint_files(p)
@@ -304,7 +301,7 @@ class Space(QWidget):
         words = f"Выбрано {len(chosen)} · {weight(sum(f['size'] for f in chosen))}" if chosen else \
             "Свои отправленные оригиналы не считаются и не трогаются"
         text(p, QRectF(220, self.height() - 50, self.width() - 470, 36), words, 12 if chosen else 10,
-             N["fg" if chosen else "mu"], 800 if chosen else 600, align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
+             T["fg" if chosen else "mu"], 800 if chosen else 600, align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
 
     def grown(self):
         return 1.0 if self.grow.state() != QVariantAnimation.Running else float(self.grow.currentValue())
@@ -313,8 +310,8 @@ class Space(QWidget):
         """Цветная полоса по видам и подписи-фильтры."""
         track = self.track()
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(N["soft"]))
-        p.drawRoundedRect(track, 4, 4)
+        p.setBrush(QColor(T["soft"]))
+        p.drawRoundedRect(track, 6, 6)
         sums = [sum(f["size"] for f in self.files if f["kind"] == n) for n in range(len(KINDS))]
         x = track.x()
         for n, size in enumerate(sums):
@@ -323,56 +320,56 @@ class Space(QWidget):
                 tone = QColor(KINDS[n][2])
                 tone.setAlphaF(1.0 if self.kind in (None, n) else .25)
                 p.setBrush(tone)
-                p.drawRoundedRect(QRectF(x, track.y(), min(wide, track.right() - x) - 2, track.height()), 4, 4)
+                p.drawRoundedRect(QRectF(x, track.y(), min(wide, track.right() - x) - 2, track.height()), 5, 5)
                 x += wide
         for n, ((label, _, colour, _), box) in enumerate(zip(KINDS, self.legend())):
             if self.kind == n:
                 p.setPen(Qt.NoPen)
-                p.setBrush(mix(N["card"], colour, .2))
-                p.drawRoundedRect(box, 6, 6)
+                p.setBrush(mix(T["card"], colour, .2))
+                p.drawRoundedRect(box, 11, 11)
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(colour))
             p.drawEllipse(square(box.x() + 11, box.y() + 11, 8))
-            text(p, QRectF(box.x() + 20, box.y() + 3, box.width() - 22, 16), label, 11, N["fg"], 800,
+            text(p, QRectF(box.x() + 20, box.y() + 3, box.width() - 22, 16), label, 11, T["fg"], 800,
                  align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
-            text(p, QRectF(box.x() + 20, box.y() + 18, box.width() - 22, 14), weight(sums[n]), 10, N["mu"], 600,
+            text(p, QRectF(box.x() + 20, box.y() + 18, box.width() - 22, 14), weight(sums[n]), 10, T["mu"], 600,
                  align=Qt.AlignLeft | Qt.AlignVCenter)
 
     def paint_people(self, p, total):
         side = self.side()
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(N["card"]))
-        p.drawRoundedRect(side, 6, 6)
-        text(p, QRectF(side.x() + 16, side.y() + 8, 150, 18), "Чьи файлы", 12, N["mu"], 800,
+        p.setBrush(QColor(T["card"]))
+        p.drawRoundedRect(side, 20, 20)
+        text(p, QRectF(side.x() + 16, side.y() + 8, 150, 18), "Чьи файлы", 12, T["mu"], 800,
              align=Qt.AlignLeft | Qt.AlignVCenter)
         for (who, size), box in zip(self.people(), self.people_rows()):
             on = who == self.who
-            p.setPen(QPen(QColor(N["ac"]), 1.4) if on else Qt.NoPen)
-            p.setBrush(mix(N["card"], N["ac"], .1) if on else Qt.NoBrush)
-            p.drawRoundedRect(box, 6, 6)
+            p.setPen(QPen(QColor(T["ac"]), 1.4) if on else Qt.NoPen)
+            p.setBrush(mix(T["card"], T["ac"], .1) if on else Qt.NoBrush)
+            p.drawRoundedRect(box, 12, 12)
             name = who or "Все чаты"
-            text(p, QRectF(box.x() + 10, box.y() + 4, box.width() - 80, 18), name, 12, N["fg"], 800,
+            text(p, QRectF(box.x() + 10, box.y() + 4, box.width() - 80, 18), name, 12, T["fg"], 800,
                  align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
-            text(p, QRectF(box.right() - 76, box.y() + 4, 66, 18), weight(size), 11, N["mu"], 700,
+            text(p, QRectF(box.right() - 76, box.y() + 4, 66, 18), weight(size), 11, T["mu"], 700,
                  align=Qt.AlignRight | Qt.AlignVCenter)
             bar = QRectF(box.x() + 10, box.bottom() - 12, box.width() - 20, 4)
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor(N["soft"]))
+            p.setBrush(QColor(T["soft"]))
             p.drawRoundedRect(bar, 2, 2)
             if size and total:
-                p.setBrush(QColor(N["ac"]))
+                p.setBrush(QColor(T["ac"]))
                 p.drawRoundedRect(QRectF(bar.x(), bar.y(), max(4.0, bar.width() * size / total * self.grown()), 4), 2, 2)
 
     def paint_files(self, p):
         box, files = self.list_box(), self.shown()
         if not files and not self.busy:
             p.setPen(Qt.NoPen)
-            p.setBrush(mix(N["card"], "#2FA372", .16))
-            p.drawRoundedRect(square(box.center().x(), box.y() + 80, 64), 6, 6)
+            p.setBrush(mix(T["card"], "#2FA372", .16))
+            p.drawRoundedRect(square(box.center().x(), box.y() + 80, 64), 22, 22)
             icon(p, "check", square(box.center().x(), box.y() + 80, 30), "#2FA372", 2.4)
-            text(p, QRectF(box.x(), box.y() + 124, box.width(), 18), "Здесь чисто", 14, N["fg"], 900)
+            text(p, QRectF(box.x(), box.y() + 124, box.width(), 18), "Здесь чисто", 14, T["fg"], 900)
             text(p, QRectF(box.x(), box.y() + 146, box.width(), 16), "Принятые и собранные файлы появятся тут", 11,
-                 N["mu"], 600)
+                 T["mu"], 600)
             return
         p.save()
         p.setClipRect(box)
@@ -384,29 +381,29 @@ class Space(QWidget):
             row = row.translated((1 - self.grown()) * (30 + (row.y() - box.y()) * .25), 0)
             on = item["path"] in self.picked
             label, glyph, colour, _ = KINDS[item["kind"]]
-            p.setPen(QPen(QColor(N["ac"]), 1.4) if on else Qt.NoPen)
-            p.setBrush(mix(N["card"], N["ac"], .1) if on else mix(N["card"], N["ac"], .04) if row.contains(mouse)
-                       else QColor(N["card"]))
-            p.drawRoundedRect(row, 6, 6)
+            p.setPen(QPen(QColor(T["ac"]), 1.4) if on else Qt.NoPen)
+            p.setBrush(mix(T["card"], T["ac"], .1) if on else mix(T["card"], T["ac"], .04) if row.contains(mouse)
+                       else QColor(T["card"]))
+            p.drawRoundedRect(row, 13, 13)
             tick = QRectF(row.x() + 10, row.center().y() - 9, 18, 18)
-            p.setPen(Qt.NoPen if on else QPen(mix(N["card"], N["mu"], .7), 1.5))
-            p.setBrush(QColor(N["ac"]) if on else Qt.NoBrush)
-            p.drawRoundedRect(tick, 4, 4)
+            p.setPen(Qt.NoPen if on else QPen(mix(T["card"], T["mu"], .7), 1.5))
+            p.setBrush(QColor(T["ac"]) if on else Qt.NoBrush)
+            p.drawRoundedRect(tick, 6, 6)
             if on:
                 icon(p, "check", square(tick.center().x(), tick.center().y(), 13), "#FFFFFF", 3)
             tile = QRectF(row.x() + 36, row.center().y() - 15, 30, 30)
             p.setPen(Qt.NoPen)
-            p.setBrush(mix(N["card"], colour, .16))
-            p.drawRoundedRect(tile, 6, 6)
+            p.setBrush(mix(T["card"], colour, .16))
+            p.drawRoundedRect(tile, 10, 10)
             icon(p, glyph, square(tile.center().x(), tile.center().y(), 16), colour, 2.1)
             room = row.width() - 166
-            text(p, QRectF(row.x() + 76, row.y() + 4, room, 18), item["name"], 12, N["fg"], 700,
+            text(p, QRectF(row.x() + 76, row.y() + 4, room, 18), item["name"], 12, T["fg"], 700,
                  align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
             when = time.strftime("%d.%m.%Y", time.localtime(item["time"]))
             text(p, QRectF(row.x() + 76, row.y() + 22, room, 16),
-                 f"{item['who']} · {when}" + (" · копия" if item["copy"] else ""), 10, N["mu"], 600,
+                 f"{item['who']} · {when}" + (" · копия" if item["copy"] else ""), 10, T["mu"], 600,
                  align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
-            text(p, QRectF(row.right() - 90, row.y() + 4, 80, 18), weight(item["size"]), 12, N["fg"], 900,
+            text(p, QRectF(row.right() - 90, row.y() + 4, 80, 18), weight(item["size"]), 12, T["fg"], 900,
                  align=Qt.AlignRight | Qt.AlignVCenter)
             bar = max(3.0, 70 * item["size"] / biggest * self.grown())            # насколько тяжёлый рядом с самым тяжёлым
             p.setPen(Qt.NoPen)
