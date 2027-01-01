@@ -1,0 +1,3 @@
+person.onnx: MediaPipe Selfie Segmentation (selfie_segmentation_landscape) by Google, converted to ONNX
+(Transposed convolution rewritten as a standard ONNX operator). Apache License 2.0,
+https://www.apache.org/licenses/LICENSE-2.0

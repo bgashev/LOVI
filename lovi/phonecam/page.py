@@ -4,7 +4,7 @@ import os
 import threading
 import time
 
-from PySide6.QtCore import QRectF, Qt, QTimer
+from PySide6.QtCore import QBuffer, QIODevice, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QShortcut, QTransform
 from PySide6.QtWidgets import QWidget
 
@@ -14,7 +14,7 @@ from ..studio import FullPage, drop_menu
 from ..viewers.pdfview import Cap
 from ..viewers.stage import Pill
 from ..widgets import T
-from . import audio, cert, guide, record, pipe, server, vcam
+from . import effects, audio, cert, guide, record, pipe, server, vcam
 from .drawer import WIDE, Drawer
 from .parts import EDGE, RecordButton, View, clock, fit
 
@@ -87,6 +87,8 @@ class PhoneCamPage(FullPage):
         # зум и фонарик каждый раз с чистого листа: свет сам загораться не должен
         self.settings = {**server.clean_settings(stored), "zoom": 1.0, "torch": False}
         self.local = local_settings(stored)
+        self.fx = effects.clean(stored.get("fx") if isinstance(stored, dict) else None)
+        self.fx_work, self.fx_hidden = effects.Worker(self.got_effect), False
         self.hub = self.road = None
         self.problem, self.ips, self.ip, self.asked = "", [], "", None
         self.find = own_addresses
@@ -132,11 +134,12 @@ class PhoneCamPage(FullPage):
         self.grid_key = Key("grid", "Сетка третей", self.grid)
         self.frame_key = Key("frame", "Рамка для обрезки: 9:16, 1:1", self.next_frame)
         self.window_key = Key("window", "Окно камеры: для OBS и демонстрации", self.open_window)
+        self.fx_key = Key("spark", "Эффекты: кожа, фон, маски", self.open_effects)
         self.record_btn = RecordButton(self.toggle_record)
         self.left_cap, self.rec_cap, self.right_cap = Cap(self), Cap(self), Cap(self)
         self.left_cap.add(self.mic_key, self.flip_key, self.mirror_key, self.turn_key)
         self.rec_cap.add(self.record_btn)
-        self.right_cap.add(self.shot_key, self.grid_key, self.frame_key)
+        self.right_cap.add(self.fx_key, self.shot_key, self.grid_key, self.frame_key)
         self.right_cap.divider()
         self.right_cap.add(self.window_key)
         self.caps = (self.left_cap, self.rec_cap, self.right_cap)
@@ -298,13 +301,52 @@ class PhoneCamPage(FullPage):
     def got_video(self, data):
         """Из потока сети: разбираем сразу, окну отдаём только самый свежий кадр."""
         image = QImage.fromData(data, "JPG")
-        if not image.isNull():
-            self.latest = turned(image, self.local["mirror"], self.local["turn"])
-            self.latest_jpeg = data
-            self.framed = time.monotonic()
-            recorder = self.recorder
-            if recorder is not None:
-                recorder.feed_video(data)
+        if image.isNull():
+            return
+        shown = turned(image, self.local["mirror"], self.local["turn"])
+        self.framed = time.monotonic()
+        fx = self.fx
+        if effects.active(fx) and not self.fx_hidden:   # эффекты считает своя нить, сеть не ждёт
+            return self.fx_work.put(shown, dict(fx))
+        self.show_frame(shown, data)
+
+    def show_frame(self, image, data):
+        self.latest, self.latest_jpeg = image, data
+        recorder = self.recorder
+        if recorder is not None:
+            recorder.feed_video(data)
+
+    def got_effect(self, _source, result):
+        """Из нити эффектов. Запись сама отражает и поворачивает, поэтому кадр ей возвращаем «как с телефона»."""
+        back = result
+        turn, mirror = self.local["turn"], self.local["mirror"]
+        if turn:
+            back = back.transformed(QTransform().rotate(-turn))
+        if mirror:
+            back = back.mirrored(True, False)
+        buffer = QBuffer()
+        buffer.open(QIODevice.WriteOnly)
+        back.save(buffer, "JPG", 90)
+        self.show_frame(result, bytes(buffer.data()))
+
+    # --- эффекты ----------------------------------------------------------------------
+    def set_fx(self, name, value):
+        self.fx = effects.clean({**self.fx, name: value})
+        self.save()
+        self.sync()
+
+    def reset_fx(self):
+        self.fx = dict(effects.DEFAULT)
+        self.save()
+        self.sync()
+
+    def before_fx(self, on):
+        self.fx_hidden = bool(on)
+
+    def open_effects(self):
+        if self.drawer.isHidden():
+            self.toggle_drawer()
+        self.drawer.open_tab("fx")
 
     def got_audio(self, pcm, rate):
         if self.muted:
@@ -369,6 +411,7 @@ class PhoneCamPage(FullPage):
         for cap in self.caps:
             cap.setVisible(bool(active))
         self.gear.set_on(not self.drawer.isHidden())
+        self.fx_key.set_on(effects.active(self.fx))
         self.mic_key.setEnabled(self.settings["mode"] != "video")
         self.mic_key.set_on(not self.muted and self.settings["mode"] != "video")
         picture = self.settings["mode"] != "audio"
@@ -506,7 +549,7 @@ class PhoneCamPage(FullPage):
 
     # --- настройки --------------------------------------------------------------------
     def save(self):
-        self.box.host.settings["phonecam"] = {**self.settings, **self.local}
+        self.box.host.settings["phonecam"] = {**self.settings, **self.local, "fx": self.fx}
         store.save_settings(self.box.host.settings)
 
     def set(self, name, value):

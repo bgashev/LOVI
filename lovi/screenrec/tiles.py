@@ -82,6 +82,37 @@ def icon(p, name, c, colour, size=22.0):
         path.cubicTo(5, 13.5, 6, 19, 3, 20.5)
         path.cubicTo(8, 22, 13, 20, 12, 16)
         path.lineTo(9.5, 14.5)
+    elif name == "skin":                                # капля
+        path.moveTo(12, 3)
+        path.cubicTo(8.5, 8, 5.5, 11, 5.5, 14.5)
+        path.cubicTo(5.5, 23, 18.5, 23, 18.5, 14.5)
+        path.cubicTo(18.5, 11, 15.5, 8, 12, 3)
+    elif name == "backdrop":                            # человек в рамке
+        box(3, 3.5, 18, 17, 4, 4)
+        path.addEllipse(QPointF(12, 10), 3, 3)
+        path.moveTo(6.5, 20)
+        path.cubicTo(7, 13.5, 17, 13.5, 17.5, 20)
+    elif name == "palette":
+        for x, y in ((12, 8.5), (8.5, 14.5), (15.5, 14.5)):
+            path.addEllipse(QPointF(x, y), 5, 5)
+    elif name == "follow":                              # уголки и голова
+        for x, y, dx, dy in ((3, 3, 1, 1), (21, 3, -1, 1), (3, 21, 1, -1), (21, 21, -1, -1)):
+            line((x, y + 4.5 * dy), (x, y), (x + 4.5 * dx, y))
+        path.addEllipse(QPointF(12, 10), 3, 3)
+        path.moveTo(7.5, 18)
+        path.cubicTo(8, 13.5, 16, 13.5, 16.5, 18)
+    elif name == "mask":
+        path.moveTo(3, 8)
+        path.cubicTo(9, 5.5, 15, 5.5, 21, 8)
+        path.cubicTo(22, 16, 16, 18.5, 12, 14.5)
+        path.cubicTo(8, 18.5, 2, 16, 3, 8)
+        line((7, 11), (9.5, 11))
+        line((14.5, 11), (17, 11))
+    elif name == "eye":
+        path.moveTo(3, 12)
+        path.cubicTo(7, 5, 17, 5, 21, 12)
+        path.cubicTo(17, 19, 7, 19, 3, 12)
+        path.addEllipse(QPointF(12, 12), 2.8, 2.8)
     elif name == "spark":
         for cx, cy, r in ((10, 13, 7.5), (18, 6, 3.5)):
             path.moveTo(cx, cy - r)

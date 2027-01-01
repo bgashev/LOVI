@@ -12,7 +12,7 @@ from ..toolparts import painter
 from ..touchpad.page import Switch
 from ..viewers.sheet import PILL, pill, scrollbar
 from ..viewers.stage import Fader
-from . import vcam
+from . import fxpanel, vcam
 from ..widgets import T, label
 
 WIDE = 312  # вместе с полем под тень
@@ -34,8 +34,8 @@ class Drawer(QWidget):
         column.setContentsMargins(16, 16, 10, 16)
         column.setSpacing(8)
         head = QHBoxLayout()
-        self.tab = ModeSwitch((("camera", "Камера"), ("sound", "Звук"), ("link", "Связь")),
-                              marks=False, name="Раздел настроек").fit(34, 24)
+        self.tab = ModeSwitch((("camera", "Камера"), ("sound", "Звук"), ("link", "Связь"),
+                               ("fx", "Эффекты")), marks=False, name="Раздел настроек").fit(34, 14)
         self.tab.changed.connect(self.open_tab)
         head.addWidget(self.tab)
         head.addStretch()
@@ -48,6 +48,8 @@ class Drawer(QWidget):
         self.build_camera(self.sheet())
         self.build_sound(self.sheet())
         self.build_link(self.sheet())
+        self.fx = fxpanel.Panel(page)
+        self.sheet().addWidget(self.fx)
         self.hide()
 
     def sheet(self):
@@ -139,6 +141,7 @@ class Drawer(QWidget):
 
     def sync(self, device_name):
         page = self.page
+        self.fx.sync()
         for name, item in self.segments.items():
             item.select((page.local if name in page.local else page.settings)[name])
         if self.vcam is not None and self.vcam.isChecked() != bool(page.feed):
