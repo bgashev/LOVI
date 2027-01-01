@@ -1,5 +1,5 @@
-"""Меню по правой кнопке в Проводнике: «Конвертировать в LOVI», «Сжать в LOVI»
-и «LOVI Drop» (отдать на соседний компьютер или телефон).
+"""Меню по правой кнопке в Проводнике: одна строка «LOVI ▸»,
+а в ней «Конвертировать», «Сжать», архивы и «LOVI Drop» (отдать на соседний компьютер или телефон).
 
 Проводник запускает программу отдельно на каждый выделенный файл, поэтому просьбы
 собираются в одну пачку: первая копия становится хозяйкой, остальные отдают ей путь
@@ -18,9 +18,12 @@ FLAGS = {"--convert": 1, "--compress": 2, "--phone": PHONE, "--view": VIEW,  # �
 # Поэтому у каждого просмотрщика свой крошечный запускатель (их собирает installer/launchers.py)
 LAUNCHERS = {"photo": "LOVI-Photo.exe", "player": "LOVI-Player.exe", "pdf": "LOVI-PDF.exe",
              "cdr": "LOVI-CDR.exe", "archive": "LOVI-Archive.exe", "torrent": "LOVI-Torrent.exe"}
-VERBS = (("LOVI.Convert", "--convert", "Конвертировать в LOVI"),
-         ("LOVI.Compress", "--compress", "Сжать в LOVI"))
-
+# все действия лежат в одной строке «LOVI ▸». Имя подключа задаёт порядок в подменю
+ITEMS = (("1convert", "--convert", "Конвертировать"), ("2compress", "--compress", "Сжать"),
+         ("3extract", "--extract", "Распаковать здесь"), ("4pack", "--pack", "В архив"),
+         ("5phone", "--phone", "LOVI Drop"))
+EVERY = ("--pack", "--phone")  # есть на любом файле и на папке
+RETIRED = ("LOVI.Convert", "LOVI.Compress", "LOVI.Extract", "LOVI.Pack", "LOVI.Phone")  # прежние отдельные строки
 
 def extensions(flag):
     both = (*pdfmaker.TYPES, ".gif", *convert.VIDEO_TYPES, *convert.AUDIO_TYPES)
@@ -152,25 +155,41 @@ def name_lines():
     return lines
 
 
-def archive_lines():
-    """«Распаковать здесь» на архивах, «В архив» на любых файлах и папках."""
-    lines = []
-    for ext in viewers.KINDS["archive"]:
-        key = f"Software\\Classes\\SystemFileAssociations\\{ext}\\shell\\LOVI.Extract"
-        lines += entry(key, "--extract", "Распаковать здесь (LOVI)")
+def menu_places():
+    """Где в реестре висит меню → какие действия в нём доступны."""
+    takes_ = {"--convert": set(extensions("--convert")), "--compress": set(extensions("--compress")),
+              "--extract": set(viewers.KINDS["archive"])}
+    places = {f"Software\\Classes\\SystemFileAssociations\\{ext}\\shell":
+              [flag for flag, known in takes_.items() if ext in known] + list(EVERY)
+              for ext in sorted(set().union(*takes_.values()))}
+    # у своих расширений полный список: их запись Проводник берёт вместо общей
     for where in ("*", "Directory"):
-        key = f"Software\\Classes\\{where}\\shell\\LOVI.Pack"
-        lines += entry(key, "--pack", "В архив (LOVI)")
+        places[f"Software\\Classes\\{where}\\shell"] = list(EVERY)
+    return places
+
+
+def group(key, flags):
+    """Строка «LOVI ▸» с подменю."""
+    lines = [value(key, "MUIVerb", "LOVI", "uninsdeletekey"),
+             value(key, "Icon", "{app}\\LOVI.exe,0"),
+             value(key, "SubCommands", ""),
+             value(key, "MultiSelectModel", "Player")]
+    for name, flag, title in ITEMS:
+        if flag in flags:
+            lines += entry(f"{key}\\shell\\{name}", flag, title)
+    return lines
+
+
+def context_lines():
+    lines = []
+    for shell, flags in menu_places().items():
+        # при обновлении прежние отдельные строки убираем, иначе они останутся рядом с группой
+        lines += [f'Root: HKCU; Subkey: "{shell}\\{verb}"; ValueType: none; Flags: deletekey'
+                  for verb in RETIRED]
+        lines += group(shell + "\\LOVI", flags)
     return lines
 
 
 def registry_lines():
     """Строки раздела [Registry] установщика."""
-    lines = []
-    for verb, flag, title in VERBS:
-        for ext in extensions(flag):
-            key = f"Software\\Classes\\SystemFileAssociations\\{ext}\\shell\\{verb}"
-            lines += entry(key, flag, title)
-    for where in ("*", "Directory"):  # передать можно любой файл и целую папку
-        lines += entry(f"Software\\Classes\\{where}\\shell\\LOVI.Phone", "--phone", "LOVI Drop")
-    return lines + archive_lines() + viewer_lines()
+    return context_lines() + viewer_lines()

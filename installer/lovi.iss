@@ -69,378 +69,1280 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 ; автозапуск включают в самой программе: при удалении убираем и его
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "LOVI"; Flags: dontcreatekey uninsdeletevalue
 ; меню по правой кнопке и «Открыть с помощью»; строки собирает lovi/shellmenu.py (registry_lines)
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.3gp\shell\LOVI.Convert"; ValueType: string; ValueData: "Конвертировать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.3gp\shell\LOVI.Convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.3gp\shell\LOVI.Convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.3gp\shell\LOVI.Convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aac\shell\LOVI.Convert"; ValueType: string; ValueData: "Конвертировать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aac\shell\LOVI.Convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aac\shell\LOVI.Convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aac\shell\LOVI.Convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aif\shell\LOVI.Convert"; ValueType: string; ValueData: "Конвертировать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aif\shell\LOVI.Convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aif\shell\LOVI.Convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aif\shell\LOVI.Convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aiff\shell\LOVI.Convert"; ValueType: string; ValueData: "Конвертировать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aiff\shell\LOVI.Convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aiff\shell\LOVI.Convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aiff\shell\LOVI.Convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avi\shell\LOVI.Convert"; ValueType: string; ValueData: "Конвертировать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avi\shell\LOVI.Convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avi\shell\LOVI.Convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avi\shell\LOVI.Convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avif\shell\LOVI.Convert"; ValueType: string; ValueData: "Конвертировать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avif\shell\LOVI.Convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avif\shell\LOVI.Convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avif\shell\LOVI.Convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bmp\shell\LOVI.Convert"; ValueType: string; ValueData: "Конвертировать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bmp\shell\LOVI.Convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bmp\shell\LOVI.Convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bmp\shell\LOVI.Convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flac\shell\LOVI.Convert"; ValueType: string; ValueData: "Конвертировать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flac\shell\LOVI.Convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flac\shell\LOVI.Convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flac\shell\LOVI.Convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flv\shell\LOVI.Convert"; ValueType: string; ValueData: "Конвертировать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flv\shell\LOVI.Convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flv\shell\LOVI.Convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flv\shell\LOVI.Convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gif\shell\LOVI.Convert"; ValueType: string; ValueData: "Конвертировать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gif\shell\LOVI.Convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gif\shell\LOVI.Convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gif\shell\LOVI.Convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heic\shell\LOVI.Convert"; ValueType: string; ValueData: "Конвертировать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heic\shell\LOVI.Convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heic\shell\LOVI.Convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heic\shell\LOVI.Convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heif\shell\LOVI.Convert"; ValueType: string; ValueData: "Конвертировать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heif\shell\LOVI.Convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heif\shell\LOVI.Convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heif\shell\LOVI.Convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ico\shell\LOVI.Convert"; ValueType: string; ValueData: "Конвертировать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ico\shell\LOVI.Convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ico\shell\LOVI.Convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ico\shell\LOVI.Convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jfif\shell\LOVI.Convert"; ValueType: string; ValueData: "Конвертировать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jfif\shell\LOVI.Convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jfif\shell\LOVI.Convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jfif\shell\LOVI.Convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpeg\shell\LOVI.Convert"; ValueType: string; ValueData: "Конвертировать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpeg\shell\LOVI.Convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpeg\shell\LOVI.Convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpeg\shell\LOVI.Convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpg\shell\LOVI.Convert"; ValueType: string; ValueData: "Конвертировать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpg\shell\LOVI.Convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpg\shell\LOVI.Convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpg\shell\LOVI.Convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m2ts\shell\LOVI.Convert"; ValueType: string; ValueData: "Конвертировать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m2ts\shell\LOVI.Convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m2ts\shell\LOVI.Convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m2ts\shell\LOVI.Convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4a\shell\LOVI.Convert"; ValueType: string; ValueData: "Конвертировать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4a\shell\LOVI.Convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4a\shell\LOVI.Convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4a\shell\LOVI.Convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4v\shell\LOVI.Convert"; ValueType: string; ValueData: "Конвертировать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4v\shell\LOVI.Convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4v\shell\LOVI.Convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4v\shell\LOVI.Convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mkv\shell\LOVI.Convert"; ValueType: string; ValueData: "Конвертировать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mkv\shell\LOVI.Convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mkv\shell\LOVI.Convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mkv\shell\LOVI.Convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mov\shell\LOVI.Convert"; ValueType: string; ValueData: "Конвертировать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mov\shell\LOVI.Convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mov\shell\LOVI.Convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mov\shell\LOVI.Convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp3\shell\LOVI.Convert"; ValueType: string; ValueData: "Конвертировать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp3\shell\LOVI.Convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp3\shell\LOVI.Convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp3\shell\LOVI.Convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp4\shell\LOVI.Convert"; ValueType: string; ValueData: "Конвертировать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp4\shell\LOVI.Convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp4\shell\LOVI.Convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp4\shell\LOVI.Convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpeg\shell\LOVI.Convert"; ValueType: string; ValueData: "Конвертировать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpeg\shell\LOVI.Convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpeg\shell\LOVI.Convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpeg\shell\LOVI.Convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpg\shell\LOVI.Convert"; ValueType: string; ValueData: "Конвертировать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpg\shell\LOVI.Convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpg\shell\LOVI.Convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpg\shell\LOVI.Convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mts\shell\LOVI.Convert"; ValueType: string; ValueData: "Конвертировать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mts\shell\LOVI.Convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mts\shell\LOVI.Convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mts\shell\LOVI.Convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ogg\shell\LOVI.Convert"; ValueType: string; ValueData: "Конвертировать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ogg\shell\LOVI.Convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ogg\shell\LOVI.Convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ogg\shell\LOVI.Convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.opus\shell\LOVI.Convert"; ValueType: string; ValueData: "Конвертировать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.opus\shell\LOVI.Convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.opus\shell\LOVI.Convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.opus\shell\LOVI.Convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.png\shell\LOVI.Convert"; ValueType: string; ValueData: "Конвертировать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.png\shell\LOVI.Convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.png\shell\LOVI.Convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.png\shell\LOVI.Convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tif\shell\LOVI.Convert"; ValueType: string; ValueData: "Конвертировать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tif\shell\LOVI.Convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tif\shell\LOVI.Convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tif\shell\LOVI.Convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tiff\shell\LOVI.Convert"; ValueType: string; ValueData: "Конвертировать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tiff\shell\LOVI.Convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tiff\shell\LOVI.Convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tiff\shell\LOVI.Convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ts\shell\LOVI.Convert"; ValueType: string; ValueData: "Конвертировать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ts\shell\LOVI.Convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ts\shell\LOVI.Convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ts\shell\LOVI.Convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wav\shell\LOVI.Convert"; ValueType: string; ValueData: "Конвертировать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wav\shell\LOVI.Convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wav\shell\LOVI.Convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wav\shell\LOVI.Convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webm\shell\LOVI.Convert"; ValueType: string; ValueData: "Конвертировать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webm\shell\LOVI.Convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webm\shell\LOVI.Convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webm\shell\LOVI.Convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webp\shell\LOVI.Convert"; ValueType: string; ValueData: "Конвертировать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webp\shell\LOVI.Convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webp\shell\LOVI.Convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webp\shell\LOVI.Convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wma\shell\LOVI.Convert"; ValueType: string; ValueData: "Конвертировать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wma\shell\LOVI.Convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wma\shell\LOVI.Convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wma\shell\LOVI.Convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wmv\shell\LOVI.Convert"; ValueType: string; ValueData: "Конвертировать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wmv\shell\LOVI.Convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wmv\shell\LOVI.Convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wmv\shell\LOVI.Convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.3gp\shell\LOVI.Compress"; ValueType: string; ValueData: "Сжать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.3gp\shell\LOVI.Compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.3gp\shell\LOVI.Compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.3gp\shell\LOVI.Compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aac\shell\LOVI.Compress"; ValueType: string; ValueData: "Сжать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aac\shell\LOVI.Compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aac\shell\LOVI.Compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aac\shell\LOVI.Compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aif\shell\LOVI.Compress"; ValueType: string; ValueData: "Сжать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aif\shell\LOVI.Compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aif\shell\LOVI.Compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aif\shell\LOVI.Compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aiff\shell\LOVI.Compress"; ValueType: string; ValueData: "Сжать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aiff\shell\LOVI.Compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aiff\shell\LOVI.Compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aiff\shell\LOVI.Compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avi\shell\LOVI.Compress"; ValueType: string; ValueData: "Сжать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avi\shell\LOVI.Compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avi\shell\LOVI.Compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avi\shell\LOVI.Compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avif\shell\LOVI.Compress"; ValueType: string; ValueData: "Сжать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avif\shell\LOVI.Compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avif\shell\LOVI.Compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avif\shell\LOVI.Compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bmp\shell\LOVI.Compress"; ValueType: string; ValueData: "Сжать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bmp\shell\LOVI.Compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bmp\shell\LOVI.Compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bmp\shell\LOVI.Compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flac\shell\LOVI.Compress"; ValueType: string; ValueData: "Сжать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flac\shell\LOVI.Compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flac\shell\LOVI.Compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flac\shell\LOVI.Compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flv\shell\LOVI.Compress"; ValueType: string; ValueData: "Сжать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flv\shell\LOVI.Compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flv\shell\LOVI.Compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flv\shell\LOVI.Compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gif\shell\LOVI.Compress"; ValueType: string; ValueData: "Сжать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gif\shell\LOVI.Compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gif\shell\LOVI.Compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gif\shell\LOVI.Compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heic\shell\LOVI.Compress"; ValueType: string; ValueData: "Сжать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heic\shell\LOVI.Compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heic\shell\LOVI.Compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heic\shell\LOVI.Compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heif\shell\LOVI.Compress"; ValueType: string; ValueData: "Сжать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heif\shell\LOVI.Compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heif\shell\LOVI.Compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heif\shell\LOVI.Compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ico\shell\LOVI.Compress"; ValueType: string; ValueData: "Сжать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ico\shell\LOVI.Compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ico\shell\LOVI.Compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ico\shell\LOVI.Compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jfif\shell\LOVI.Compress"; ValueType: string; ValueData: "Сжать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jfif\shell\LOVI.Compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jfif\shell\LOVI.Compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jfif\shell\LOVI.Compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpeg\shell\LOVI.Compress"; ValueType: string; ValueData: "Сжать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpeg\shell\LOVI.Compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpeg\shell\LOVI.Compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpeg\shell\LOVI.Compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpg\shell\LOVI.Compress"; ValueType: string; ValueData: "Сжать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpg\shell\LOVI.Compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpg\shell\LOVI.Compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpg\shell\LOVI.Compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m2ts\shell\LOVI.Compress"; ValueType: string; ValueData: "Сжать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m2ts\shell\LOVI.Compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m2ts\shell\LOVI.Compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m2ts\shell\LOVI.Compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4a\shell\LOVI.Compress"; ValueType: string; ValueData: "Сжать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4a\shell\LOVI.Compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4a\shell\LOVI.Compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4a\shell\LOVI.Compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4v\shell\LOVI.Compress"; ValueType: string; ValueData: "Сжать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4v\shell\LOVI.Compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4v\shell\LOVI.Compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4v\shell\LOVI.Compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mkv\shell\LOVI.Compress"; ValueType: string; ValueData: "Сжать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mkv\shell\LOVI.Compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mkv\shell\LOVI.Compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mkv\shell\LOVI.Compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mov\shell\LOVI.Compress"; ValueType: string; ValueData: "Сжать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mov\shell\LOVI.Compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mov\shell\LOVI.Compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mov\shell\LOVI.Compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp3\shell\LOVI.Compress"; ValueType: string; ValueData: "Сжать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp3\shell\LOVI.Compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp3\shell\LOVI.Compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp3\shell\LOVI.Compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp4\shell\LOVI.Compress"; ValueType: string; ValueData: "Сжать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp4\shell\LOVI.Compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp4\shell\LOVI.Compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp4\shell\LOVI.Compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpeg\shell\LOVI.Compress"; ValueType: string; ValueData: "Сжать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpeg\shell\LOVI.Compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpeg\shell\LOVI.Compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpeg\shell\LOVI.Compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpg\shell\LOVI.Compress"; ValueType: string; ValueData: "Сжать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpg\shell\LOVI.Compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpg\shell\LOVI.Compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpg\shell\LOVI.Compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mts\shell\LOVI.Compress"; ValueType: string; ValueData: "Сжать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mts\shell\LOVI.Compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mts\shell\LOVI.Compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mts\shell\LOVI.Compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ogg\shell\LOVI.Compress"; ValueType: string; ValueData: "Сжать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ogg\shell\LOVI.Compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ogg\shell\LOVI.Compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ogg\shell\LOVI.Compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.opus\shell\LOVI.Compress"; ValueType: string; ValueData: "Сжать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.opus\shell\LOVI.Compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.opus\shell\LOVI.Compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.opus\shell\LOVI.Compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\LOVI.Compress"; ValueType: string; ValueData: "Сжать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\LOVI.Compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\LOVI.Compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\LOVI.Compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.png\shell\LOVI.Compress"; ValueType: string; ValueData: "Сжать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.png\shell\LOVI.Compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.png\shell\LOVI.Compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.png\shell\LOVI.Compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tif\shell\LOVI.Compress"; ValueType: string; ValueData: "Сжать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tif\shell\LOVI.Compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tif\shell\LOVI.Compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tif\shell\LOVI.Compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tiff\shell\LOVI.Compress"; ValueType: string; ValueData: "Сжать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tiff\shell\LOVI.Compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tiff\shell\LOVI.Compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tiff\shell\LOVI.Compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ts\shell\LOVI.Compress"; ValueType: string; ValueData: "Сжать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ts\shell\LOVI.Compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ts\shell\LOVI.Compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ts\shell\LOVI.Compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wav\shell\LOVI.Compress"; ValueType: string; ValueData: "Сжать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wav\shell\LOVI.Compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wav\shell\LOVI.Compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wav\shell\LOVI.Compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webm\shell\LOVI.Compress"; ValueType: string; ValueData: "Сжать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webm\shell\LOVI.Compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webm\shell\LOVI.Compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webm\shell\LOVI.Compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webp\shell\LOVI.Compress"; ValueType: string; ValueData: "Сжать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webp\shell\LOVI.Compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webp\shell\LOVI.Compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webp\shell\LOVI.Compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wma\shell\LOVI.Compress"; ValueType: string; ValueData: "Сжать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wma\shell\LOVI.Compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wma\shell\LOVI.Compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wma\shell\LOVI.Compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wmv\shell\LOVI.Compress"; ValueType: string; ValueData: "Сжать в LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wmv\shell\LOVI.Compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wmv\shell\LOVI.Compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wmv\shell\LOVI.Compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
-Root: HKCU; Subkey: "Software\Classes\*\shell\LOVI.Phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\*\shell\LOVI.Phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\*\shell\LOVI.Phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\*\shell\LOVI.Phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
-Root: HKCU; Subkey: "Software\Classes\Directory\shell\LOVI.Phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\Directory\shell\LOVI.Phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\Directory\shell\LOVI.Phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\Directory\shell\LOVI.Phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.zip\shell\LOVI.Extract"; ValueType: string; ValueData: "Распаковать здесь (LOVI)"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.zip\shell\LOVI.Extract"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.zip\shell\LOVI.Extract"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.zip\shell\LOVI.Extract\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --extract ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.rar\shell\LOVI.Extract"; ValueType: string; ValueData: "Распаковать здесь (LOVI)"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.rar\shell\LOVI.Extract"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.rar\shell\LOVI.Extract"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.rar\shell\LOVI.Extract\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --extract ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.7z\shell\LOVI.Extract"; ValueType: string; ValueData: "Распаковать здесь (LOVI)"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.7z\shell\LOVI.Extract"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.7z\shell\LOVI.Extract"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.7z\shell\LOVI.Extract\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --extract ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tar\shell\LOVI.Extract"; ValueType: string; ValueData: "Распаковать здесь (LOVI)"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tar\shell\LOVI.Extract"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tar\shell\LOVI.Extract"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tar\shell\LOVI.Extract\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --extract ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gz\shell\LOVI.Extract"; ValueType: string; ValueData: "Распаковать здесь (LOVI)"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gz\shell\LOVI.Extract"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gz\shell\LOVI.Extract"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gz\shell\LOVI.Extract\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --extract ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tgz\shell\LOVI.Extract"; ValueType: string; ValueData: "Распаковать здесь (LOVI)"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tgz\shell\LOVI.Extract"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tgz\shell\LOVI.Extract"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tgz\shell\LOVI.Extract\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --extract ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bz2\shell\LOVI.Extract"; ValueType: string; ValueData: "Распаковать здесь (LOVI)"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bz2\shell\LOVI.Extract"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bz2\shell\LOVI.Extract"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bz2\shell\LOVI.Extract\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --extract ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tbz2\shell\LOVI.Extract"; ValueType: string; ValueData: "Распаковать здесь (LOVI)"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tbz2\shell\LOVI.Extract"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tbz2\shell\LOVI.Extract"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tbz2\shell\LOVI.Extract\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --extract ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.xz\shell\LOVI.Extract"; ValueType: string; ValueData: "Распаковать здесь (LOVI)"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.xz\shell\LOVI.Extract"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.xz\shell\LOVI.Extract"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.xz\shell\LOVI.Extract\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --extract ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.txz\shell\LOVI.Extract"; ValueType: string; ValueData: "Распаковать здесь (LOVI)"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.txz\shell\LOVI.Extract"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.txz\shell\LOVI.Extract"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.txz\shell\LOVI.Extract\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --extract ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbz\shell\LOVI.Extract"; ValueType: string; ValueData: "Распаковать здесь (LOVI)"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbz\shell\LOVI.Extract"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbz\shell\LOVI.Extract"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbz\shell\LOVI.Extract\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --extract ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbr\shell\LOVI.Extract"; ValueType: string; ValueData: "Распаковать здесь (LOVI)"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbr\shell\LOVI.Extract"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbr\shell\LOVI.Extract"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbr\shell\LOVI.Extract\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --extract ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.iso\shell\LOVI.Extract"; ValueType: string; ValueData: "Распаковать здесь (LOVI)"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.iso\shell\LOVI.Extract"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.iso\shell\LOVI.Extract"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.iso\shell\LOVI.Extract\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --extract ""%1"""
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cab\shell\LOVI.Extract"; ValueType: string; ValueData: "Распаковать здесь (LOVI)"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cab\shell\LOVI.Extract"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cab\shell\LOVI.Extract"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cab\shell\LOVI.Extract\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --extract ""%1"""
-Root: HKCU; Subkey: "Software\Classes\*\shell\LOVI.Pack"; ValueType: string; ValueData: "В архив (LOVI)"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\*\shell\LOVI.Pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\*\shell\LOVI.Pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\*\shell\LOVI.Pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
-Root: HKCU; Subkey: "Software\Classes\Directory\shell\LOVI.Pack"; ValueType: string; ValueData: "В архив (LOVI)"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\Directory\shell\LOVI.Pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\Directory\shell\LOVI.Pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
-Root: HKCU; Subkey: "Software\Classes\Directory\shell\LOVI.Pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.3gp\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.3gp\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.3gp\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.3gp\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.3gp\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.3gp\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.3gp\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.3gp\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.3gp\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.3gp\shell\LOVI\shell\1convert"; ValueType: string; ValueData: "Конвертировать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.3gp\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.3gp\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.3gp\shell\LOVI\shell\1convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.3gp\shell\LOVI\shell\2compress"; ValueType: string; ValueData: "Сжать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.3gp\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.3gp\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.3gp\shell\LOVI\shell\2compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.3gp\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.3gp\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.3gp\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.3gp\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.3gp\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.3gp\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.3gp\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.3gp\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.7z\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.7z\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.7z\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.7z\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.7z\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.7z\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.7z\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.7z\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.7z\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.7z\shell\LOVI\shell\3extract"; ValueType: string; ValueData: "Распаковать здесь"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.7z\shell\LOVI\shell\3extract"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.7z\shell\LOVI\shell\3extract"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.7z\shell\LOVI\shell\3extract\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --extract ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.7z\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.7z\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.7z\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.7z\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.7z\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.7z\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.7z\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.7z\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aac\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aac\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aac\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aac\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aac\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aac\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aac\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aac\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aac\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aac\shell\LOVI\shell\1convert"; ValueType: string; ValueData: "Конвертировать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aac\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aac\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aac\shell\LOVI\shell\1convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aac\shell\LOVI\shell\2compress"; ValueType: string; ValueData: "Сжать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aac\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aac\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aac\shell\LOVI\shell\2compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aac\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aac\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aac\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aac\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aac\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aac\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aac\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aac\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aif\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aif\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aif\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aif\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aif\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aif\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aif\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aif\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aif\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aif\shell\LOVI\shell\1convert"; ValueType: string; ValueData: "Конвертировать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aif\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aif\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aif\shell\LOVI\shell\1convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aif\shell\LOVI\shell\2compress"; ValueType: string; ValueData: "Сжать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aif\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aif\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aif\shell\LOVI\shell\2compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aif\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aif\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aif\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aif\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aif\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aif\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aif\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aif\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aiff\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aiff\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aiff\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aiff\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aiff\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aiff\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aiff\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aiff\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aiff\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aiff\shell\LOVI\shell\1convert"; ValueType: string; ValueData: "Конвертировать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aiff\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aiff\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aiff\shell\LOVI\shell\1convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aiff\shell\LOVI\shell\2compress"; ValueType: string; ValueData: "Сжать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aiff\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aiff\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aiff\shell\LOVI\shell\2compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aiff\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aiff\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aiff\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aiff\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aiff\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aiff\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aiff\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.aiff\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avi\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avi\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avi\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avi\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avi\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avi\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avi\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avi\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avi\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avi\shell\LOVI\shell\1convert"; ValueType: string; ValueData: "Конвертировать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avi\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avi\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avi\shell\LOVI\shell\1convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avi\shell\LOVI\shell\2compress"; ValueType: string; ValueData: "Сжать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avi\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avi\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avi\shell\LOVI\shell\2compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avi\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avi\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avi\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avi\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avi\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avi\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avi\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avi\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avif\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avif\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avif\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avif\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avif\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avif\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avif\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avif\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avif\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avif\shell\LOVI\shell\1convert"; ValueType: string; ValueData: "Конвертировать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avif\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avif\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avif\shell\LOVI\shell\1convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avif\shell\LOVI\shell\2compress"; ValueType: string; ValueData: "Сжать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avif\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avif\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avif\shell\LOVI\shell\2compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avif\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avif\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avif\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avif\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avif\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avif\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avif\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.avif\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bmp\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bmp\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bmp\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bmp\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bmp\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bmp\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bmp\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bmp\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bmp\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bmp\shell\LOVI\shell\1convert"; ValueType: string; ValueData: "Конвертировать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bmp\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bmp\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bmp\shell\LOVI\shell\1convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bmp\shell\LOVI\shell\2compress"; ValueType: string; ValueData: "Сжать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bmp\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bmp\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bmp\shell\LOVI\shell\2compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bmp\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bmp\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bmp\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bmp\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bmp\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bmp\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bmp\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bmp\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bz2\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bz2\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bz2\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bz2\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bz2\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bz2\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bz2\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bz2\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bz2\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bz2\shell\LOVI\shell\3extract"; ValueType: string; ValueData: "Распаковать здесь"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bz2\shell\LOVI\shell\3extract"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bz2\shell\LOVI\shell\3extract"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bz2\shell\LOVI\shell\3extract\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --extract ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bz2\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bz2\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bz2\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bz2\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bz2\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bz2\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bz2\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bz2\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cab\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cab\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cab\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cab\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cab\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cab\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cab\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cab\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cab\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cab\shell\LOVI\shell\3extract"; ValueType: string; ValueData: "Распаковать здесь"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cab\shell\LOVI\shell\3extract"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cab\shell\LOVI\shell\3extract"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cab\shell\LOVI\shell\3extract\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --extract ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cab\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cab\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cab\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cab\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cab\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cab\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cab\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cab\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbr\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbr\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbr\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbr\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbr\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbr\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbr\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbr\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbr\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbr\shell\LOVI\shell\3extract"; ValueType: string; ValueData: "Распаковать здесь"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbr\shell\LOVI\shell\3extract"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbr\shell\LOVI\shell\3extract"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbr\shell\LOVI\shell\3extract\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --extract ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbr\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbr\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbr\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbr\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbr\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbr\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbr\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbr\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbz\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbz\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbz\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbz\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbz\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbz\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbz\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbz\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbz\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbz\shell\LOVI\shell\3extract"; ValueType: string; ValueData: "Распаковать здесь"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbz\shell\LOVI\shell\3extract"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbz\shell\LOVI\shell\3extract"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbz\shell\LOVI\shell\3extract\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --extract ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbz\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbz\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbz\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbz\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbz\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbz\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbz\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbz\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flac\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flac\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flac\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flac\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flac\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flac\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flac\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flac\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flac\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flac\shell\LOVI\shell\1convert"; ValueType: string; ValueData: "Конвертировать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flac\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flac\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flac\shell\LOVI\shell\1convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flac\shell\LOVI\shell\2compress"; ValueType: string; ValueData: "Сжать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flac\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flac\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flac\shell\LOVI\shell\2compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flac\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flac\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flac\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flac\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flac\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flac\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flac\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flac\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flv\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flv\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flv\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flv\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flv\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flv\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flv\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flv\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flv\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flv\shell\LOVI\shell\1convert"; ValueType: string; ValueData: "Конвертировать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flv\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flv\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flv\shell\LOVI\shell\1convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flv\shell\LOVI\shell\2compress"; ValueType: string; ValueData: "Сжать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flv\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flv\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flv\shell\LOVI\shell\2compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flv\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flv\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flv\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flv\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flv\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flv\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flv\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.flv\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gif\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gif\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gif\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gif\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gif\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gif\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gif\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gif\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gif\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gif\shell\LOVI\shell\1convert"; ValueType: string; ValueData: "Конвертировать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gif\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gif\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gif\shell\LOVI\shell\1convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gif\shell\LOVI\shell\2compress"; ValueType: string; ValueData: "Сжать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gif\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gif\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gif\shell\LOVI\shell\2compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gif\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gif\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gif\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gif\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gif\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gif\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gif\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gif\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gz\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gz\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gz\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gz\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gz\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gz\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gz\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gz\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gz\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gz\shell\LOVI\shell\3extract"; ValueType: string; ValueData: "Распаковать здесь"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gz\shell\LOVI\shell\3extract"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gz\shell\LOVI\shell\3extract"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gz\shell\LOVI\shell\3extract\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --extract ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gz\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gz\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gz\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gz\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gz\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gz\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gz\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gz\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heic\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heic\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heic\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heic\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heic\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heic\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heic\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heic\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heic\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heic\shell\LOVI\shell\1convert"; ValueType: string; ValueData: "Конвертировать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heic\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heic\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heic\shell\LOVI\shell\1convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heic\shell\LOVI\shell\2compress"; ValueType: string; ValueData: "Сжать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heic\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heic\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heic\shell\LOVI\shell\2compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heic\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heic\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heic\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heic\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heic\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heic\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heic\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heic\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heif\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heif\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heif\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heif\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heif\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heif\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heif\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heif\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heif\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heif\shell\LOVI\shell\1convert"; ValueType: string; ValueData: "Конвертировать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heif\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heif\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heif\shell\LOVI\shell\1convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heif\shell\LOVI\shell\2compress"; ValueType: string; ValueData: "Сжать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heif\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heif\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heif\shell\LOVI\shell\2compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heif\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heif\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heif\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heif\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heif\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heif\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heif\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.heif\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ico\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ico\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ico\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ico\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ico\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ico\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ico\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ico\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ico\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ico\shell\LOVI\shell\1convert"; ValueType: string; ValueData: "Конвертировать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ico\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ico\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ico\shell\LOVI\shell\1convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ico\shell\LOVI\shell\2compress"; ValueType: string; ValueData: "Сжать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ico\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ico\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ico\shell\LOVI\shell\2compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ico\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ico\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ico\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ico\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ico\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ico\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ico\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ico\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.iso\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.iso\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.iso\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.iso\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.iso\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.iso\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.iso\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.iso\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.iso\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.iso\shell\LOVI\shell\3extract"; ValueType: string; ValueData: "Распаковать здесь"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.iso\shell\LOVI\shell\3extract"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.iso\shell\LOVI\shell\3extract"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.iso\shell\LOVI\shell\3extract\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --extract ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.iso\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.iso\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.iso\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.iso\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.iso\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.iso\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.iso\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.iso\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jfif\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jfif\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jfif\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jfif\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jfif\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jfif\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jfif\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jfif\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jfif\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jfif\shell\LOVI\shell\1convert"; ValueType: string; ValueData: "Конвертировать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jfif\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jfif\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jfif\shell\LOVI\shell\1convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jfif\shell\LOVI\shell\2compress"; ValueType: string; ValueData: "Сжать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jfif\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jfif\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jfif\shell\LOVI\shell\2compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jfif\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jfif\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jfif\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jfif\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jfif\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jfif\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jfif\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jfif\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpeg\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpeg\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpeg\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpeg\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpeg\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpeg\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpeg\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpeg\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpeg\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpeg\shell\LOVI\shell\1convert"; ValueType: string; ValueData: "Конвертировать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpeg\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpeg\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpeg\shell\LOVI\shell\1convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpeg\shell\LOVI\shell\2compress"; ValueType: string; ValueData: "Сжать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpeg\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpeg\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpeg\shell\LOVI\shell\2compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpeg\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpeg\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpeg\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpeg\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpeg\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpeg\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpeg\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpeg\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpg\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpg\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpg\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpg\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpg\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpg\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpg\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpg\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpg\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpg\shell\LOVI\shell\1convert"; ValueType: string; ValueData: "Конвертировать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpg\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpg\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpg\shell\LOVI\shell\1convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpg\shell\LOVI\shell\2compress"; ValueType: string; ValueData: "Сжать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpg\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpg\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpg\shell\LOVI\shell\2compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpg\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpg\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpg\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpg\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpg\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpg\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpg\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpg\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m2ts\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m2ts\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m2ts\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m2ts\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m2ts\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m2ts\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m2ts\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m2ts\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m2ts\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m2ts\shell\LOVI\shell\1convert"; ValueType: string; ValueData: "Конвертировать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m2ts\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m2ts\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m2ts\shell\LOVI\shell\1convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m2ts\shell\LOVI\shell\2compress"; ValueType: string; ValueData: "Сжать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m2ts\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m2ts\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m2ts\shell\LOVI\shell\2compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m2ts\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m2ts\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m2ts\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m2ts\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m2ts\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m2ts\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m2ts\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m2ts\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4a\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4a\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4a\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4a\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4a\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4a\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4a\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4a\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4a\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4a\shell\LOVI\shell\1convert"; ValueType: string; ValueData: "Конвертировать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4a\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4a\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4a\shell\LOVI\shell\1convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4a\shell\LOVI\shell\2compress"; ValueType: string; ValueData: "Сжать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4a\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4a\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4a\shell\LOVI\shell\2compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4a\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4a\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4a\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4a\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4a\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4a\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4a\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4a\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4v\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4v\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4v\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4v\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4v\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4v\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4v\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4v\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4v\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4v\shell\LOVI\shell\1convert"; ValueType: string; ValueData: "Конвертировать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4v\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4v\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4v\shell\LOVI\shell\1convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4v\shell\LOVI\shell\2compress"; ValueType: string; ValueData: "Сжать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4v\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4v\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4v\shell\LOVI\shell\2compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4v\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4v\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4v\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4v\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4v\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4v\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4v\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.m4v\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mkv\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mkv\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mkv\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mkv\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mkv\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mkv\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mkv\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mkv\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mkv\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mkv\shell\LOVI\shell\1convert"; ValueType: string; ValueData: "Конвертировать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mkv\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mkv\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mkv\shell\LOVI\shell\1convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mkv\shell\LOVI\shell\2compress"; ValueType: string; ValueData: "Сжать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mkv\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mkv\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mkv\shell\LOVI\shell\2compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mkv\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mkv\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mkv\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mkv\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mkv\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mkv\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mkv\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mkv\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mov\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mov\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mov\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mov\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mov\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mov\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mov\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mov\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mov\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mov\shell\LOVI\shell\1convert"; ValueType: string; ValueData: "Конвертировать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mov\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mov\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mov\shell\LOVI\shell\1convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mov\shell\LOVI\shell\2compress"; ValueType: string; ValueData: "Сжать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mov\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mov\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mov\shell\LOVI\shell\2compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mov\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mov\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mov\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mov\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mov\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mov\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mov\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mov\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp3\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp3\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp3\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp3\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp3\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp3\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp3\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp3\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp3\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp3\shell\LOVI\shell\1convert"; ValueType: string; ValueData: "Конвертировать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp3\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp3\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp3\shell\LOVI\shell\1convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp3\shell\LOVI\shell\2compress"; ValueType: string; ValueData: "Сжать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp3\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp3\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp3\shell\LOVI\shell\2compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp3\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp3\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp3\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp3\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp3\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp3\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp3\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp3\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp4\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp4\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp4\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp4\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp4\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp4\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp4\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp4\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp4\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp4\shell\LOVI\shell\1convert"; ValueType: string; ValueData: "Конвертировать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp4\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp4\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp4\shell\LOVI\shell\1convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp4\shell\LOVI\shell\2compress"; ValueType: string; ValueData: "Сжать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp4\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp4\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp4\shell\LOVI\shell\2compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp4\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp4\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp4\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp4\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp4\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp4\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp4\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp4\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpeg\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpeg\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpeg\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpeg\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpeg\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpeg\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpeg\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpeg\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpeg\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpeg\shell\LOVI\shell\1convert"; ValueType: string; ValueData: "Конвертировать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpeg\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpeg\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpeg\shell\LOVI\shell\1convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpeg\shell\LOVI\shell\2compress"; ValueType: string; ValueData: "Сжать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpeg\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpeg\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpeg\shell\LOVI\shell\2compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpeg\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpeg\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpeg\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpeg\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpeg\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpeg\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpeg\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpeg\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpg\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpg\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpg\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpg\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpg\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpg\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpg\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpg\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpg\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpg\shell\LOVI\shell\1convert"; ValueType: string; ValueData: "Конвертировать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpg\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpg\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpg\shell\LOVI\shell\1convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpg\shell\LOVI\shell\2compress"; ValueType: string; ValueData: "Сжать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpg\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpg\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpg\shell\LOVI\shell\2compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpg\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpg\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpg\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpg\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpg\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpg\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpg\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mpg\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mts\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mts\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mts\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mts\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mts\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mts\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mts\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mts\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mts\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mts\shell\LOVI\shell\1convert"; ValueType: string; ValueData: "Конвертировать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mts\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mts\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mts\shell\LOVI\shell\1convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mts\shell\LOVI\shell\2compress"; ValueType: string; ValueData: "Сжать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mts\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mts\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mts\shell\LOVI\shell\2compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mts\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mts\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mts\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mts\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mts\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mts\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mts\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mts\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ogg\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ogg\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ogg\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ogg\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ogg\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ogg\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ogg\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ogg\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ogg\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ogg\shell\LOVI\shell\1convert"; ValueType: string; ValueData: "Конвертировать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ogg\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ogg\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ogg\shell\LOVI\shell\1convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ogg\shell\LOVI\shell\2compress"; ValueType: string; ValueData: "Сжать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ogg\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ogg\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ogg\shell\LOVI\shell\2compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ogg\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ogg\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ogg\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ogg\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ogg\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ogg\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ogg\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ogg\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.opus\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.opus\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.opus\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.opus\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.opus\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.opus\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.opus\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.opus\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.opus\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.opus\shell\LOVI\shell\1convert"; ValueType: string; ValueData: "Конвертировать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.opus\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.opus\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.opus\shell\LOVI\shell\1convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.opus\shell\LOVI\shell\2compress"; ValueType: string; ValueData: "Сжать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.opus\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.opus\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.opus\shell\LOVI\shell\2compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.opus\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.opus\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.opus\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.opus\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.opus\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.opus\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.opus\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.opus\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\LOVI\shell\2compress"; ValueType: string; ValueData: "Сжать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\LOVI\shell\2compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.png\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.png\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.png\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.png\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.png\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.png\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.png\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.png\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.png\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.png\shell\LOVI\shell\1convert"; ValueType: string; ValueData: "Конвертировать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.png\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.png\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.png\shell\LOVI\shell\1convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.png\shell\LOVI\shell\2compress"; ValueType: string; ValueData: "Сжать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.png\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.png\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.png\shell\LOVI\shell\2compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.png\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.png\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.png\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.png\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.png\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.png\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.png\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.png\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.rar\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.rar\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.rar\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.rar\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.rar\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.rar\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.rar\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.rar\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.rar\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.rar\shell\LOVI\shell\3extract"; ValueType: string; ValueData: "Распаковать здесь"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.rar\shell\LOVI\shell\3extract"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.rar\shell\LOVI\shell\3extract"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.rar\shell\LOVI\shell\3extract\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --extract ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.rar\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.rar\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.rar\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.rar\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.rar\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.rar\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.rar\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.rar\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tar\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tar\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tar\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tar\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tar\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tar\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tar\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tar\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tar\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tar\shell\LOVI\shell\3extract"; ValueType: string; ValueData: "Распаковать здесь"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tar\shell\LOVI\shell\3extract"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tar\shell\LOVI\shell\3extract"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tar\shell\LOVI\shell\3extract\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --extract ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tar\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tar\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tar\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tar\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tar\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tar\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tar\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tar\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tbz2\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tbz2\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tbz2\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tbz2\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tbz2\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tbz2\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tbz2\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tbz2\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tbz2\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tbz2\shell\LOVI\shell\3extract"; ValueType: string; ValueData: "Распаковать здесь"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tbz2\shell\LOVI\shell\3extract"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tbz2\shell\LOVI\shell\3extract"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tbz2\shell\LOVI\shell\3extract\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --extract ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tbz2\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tbz2\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tbz2\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tbz2\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tbz2\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tbz2\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tbz2\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tbz2\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tgz\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tgz\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tgz\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tgz\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tgz\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tgz\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tgz\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tgz\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tgz\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tgz\shell\LOVI\shell\3extract"; ValueType: string; ValueData: "Распаковать здесь"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tgz\shell\LOVI\shell\3extract"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tgz\shell\LOVI\shell\3extract"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tgz\shell\LOVI\shell\3extract\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --extract ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tgz\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tgz\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tgz\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tgz\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tgz\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tgz\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tgz\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tgz\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tif\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tif\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tif\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tif\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tif\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tif\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tif\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tif\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tif\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tif\shell\LOVI\shell\1convert"; ValueType: string; ValueData: "Конвертировать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tif\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tif\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tif\shell\LOVI\shell\1convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tif\shell\LOVI\shell\2compress"; ValueType: string; ValueData: "Сжать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tif\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tif\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tif\shell\LOVI\shell\2compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tif\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tif\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tif\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tif\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tif\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tif\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tif\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tif\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tiff\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tiff\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tiff\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tiff\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tiff\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tiff\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tiff\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tiff\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tiff\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tiff\shell\LOVI\shell\1convert"; ValueType: string; ValueData: "Конвертировать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tiff\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tiff\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tiff\shell\LOVI\shell\1convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tiff\shell\LOVI\shell\2compress"; ValueType: string; ValueData: "Сжать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tiff\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tiff\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tiff\shell\LOVI\shell\2compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tiff\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tiff\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tiff\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tiff\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tiff\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tiff\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tiff\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tiff\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ts\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ts\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ts\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ts\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ts\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ts\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ts\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ts\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ts\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ts\shell\LOVI\shell\1convert"; ValueType: string; ValueData: "Конвертировать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ts\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ts\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ts\shell\LOVI\shell\1convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ts\shell\LOVI\shell\2compress"; ValueType: string; ValueData: "Сжать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ts\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ts\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ts\shell\LOVI\shell\2compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ts\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ts\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ts\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ts\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ts\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ts\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ts\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.ts\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.txz\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.txz\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.txz\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.txz\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.txz\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.txz\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.txz\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.txz\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.txz\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.txz\shell\LOVI\shell\3extract"; ValueType: string; ValueData: "Распаковать здесь"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.txz\shell\LOVI\shell\3extract"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.txz\shell\LOVI\shell\3extract"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.txz\shell\LOVI\shell\3extract\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --extract ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.txz\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.txz\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.txz\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.txz\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.txz\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.txz\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.txz\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.txz\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wav\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wav\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wav\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wav\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wav\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wav\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wav\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wav\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wav\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wav\shell\LOVI\shell\1convert"; ValueType: string; ValueData: "Конвертировать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wav\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wav\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wav\shell\LOVI\shell\1convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wav\shell\LOVI\shell\2compress"; ValueType: string; ValueData: "Сжать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wav\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wav\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wav\shell\LOVI\shell\2compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wav\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wav\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wav\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wav\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wav\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wav\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wav\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wav\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webm\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webm\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webm\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webm\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webm\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webm\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webm\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webm\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webm\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webm\shell\LOVI\shell\1convert"; ValueType: string; ValueData: "Конвертировать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webm\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webm\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webm\shell\LOVI\shell\1convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webm\shell\LOVI\shell\2compress"; ValueType: string; ValueData: "Сжать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webm\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webm\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webm\shell\LOVI\shell\2compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webm\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webm\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webm\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webm\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webm\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webm\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webm\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webm\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webp\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webp\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webp\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webp\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webp\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webp\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webp\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webp\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webp\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webp\shell\LOVI\shell\1convert"; ValueType: string; ValueData: "Конвертировать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webp\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webp\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webp\shell\LOVI\shell\1convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webp\shell\LOVI\shell\2compress"; ValueType: string; ValueData: "Сжать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webp\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webp\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webp\shell\LOVI\shell\2compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webp\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webp\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webp\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webp\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webp\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webp\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webp\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webp\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wma\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wma\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wma\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wma\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wma\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wma\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wma\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wma\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wma\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wma\shell\LOVI\shell\1convert"; ValueType: string; ValueData: "Конвертировать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wma\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wma\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wma\shell\LOVI\shell\1convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wma\shell\LOVI\shell\2compress"; ValueType: string; ValueData: "Сжать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wma\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wma\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wma\shell\LOVI\shell\2compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wma\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wma\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wma\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wma\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wma\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wma\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wma\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wma\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wmv\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wmv\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wmv\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wmv\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wmv\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wmv\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wmv\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wmv\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wmv\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wmv\shell\LOVI\shell\1convert"; ValueType: string; ValueData: "Конвертировать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wmv\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wmv\shell\LOVI\shell\1convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wmv\shell\LOVI\shell\1convert\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --convert ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wmv\shell\LOVI\shell\2compress"; ValueType: string; ValueData: "Сжать"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wmv\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wmv\shell\LOVI\shell\2compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wmv\shell\LOVI\shell\2compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wmv\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wmv\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wmv\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wmv\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wmv\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wmv\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wmv\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wmv\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.xz\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.xz\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.xz\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.xz\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.xz\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.xz\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.xz\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.xz\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.xz\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.xz\shell\LOVI\shell\3extract"; ValueType: string; ValueData: "Распаковать здесь"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.xz\shell\LOVI\shell\3extract"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.xz\shell\LOVI\shell\3extract"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.xz\shell\LOVI\shell\3extract\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --extract ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.xz\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.xz\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.xz\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.xz\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.xz\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.xz\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.xz\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.xz\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.zip\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.zip\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.zip\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.zip\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.zip\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.zip\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.zip\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.zip\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.zip\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.zip\shell\LOVI\shell\3extract"; ValueType: string; ValueData: "Распаковать здесь"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.zip\shell\LOVI\shell\3extract"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.zip\shell\LOVI\shell\3extract"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.zip\shell\LOVI\shell\3extract\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --extract ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.zip\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.zip\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.zip\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.zip\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.zip\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.zip\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.zip\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.zip\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\*\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\*\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\*\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\*\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\*\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\*\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\*\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\*\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\*\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\*\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\*\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\*\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\*\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\*\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\*\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\*\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\*\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\LOVI.Convert"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\LOVI.Compress"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\LOVI.Extract"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\LOVI.Pack"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\LOVI.Phone"; ValueType: none; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\LOVI"; ValueType: string; ValueName: "MUIVerb"; ValueData: "LOVI"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\LOVI"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\LOVI"; ValueType: string; ValueName: "SubCommands"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\LOVI"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\LOVI\shell\4pack"; ValueType: string; ValueData: "В архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\LOVI\shell\4pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\LOVI\shell\4pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\LOVI\shell\5phone"; ValueType: string; ValueData: "LOVI Drop"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\LOVI\shell\5phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\LOVI\shell\5phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
 Root: HKCU; Subkey: "Software\LOVI\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\LOVI\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Фото, видео, музыка, PDF, макеты CorelDRAW, архивы и торренты"
 Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "LOVI"; ValueData: "Software\LOVI\Capabilities"; Flags: uninsdeletevalue

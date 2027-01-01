@@ -85,7 +85,7 @@ TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr
          ("visor", "Visor", "Рука вместо мыши", "tool.visor"),
          ("locker", "Locker", "Замок на файлы и программы", "tool.locker"),
          ("widget", "Widget", "Виджеты на рабочем столе", "tool.widget"),
-         ("chat", "Messenger", "Чат по своей сети", "tool.chat"),
+         ("chat", "Messenger", "Локальный чат", "tool.chat"),
          ("dock", "Dock", "Программы под рукой", "tool.dock"),
          ("scanner", "Сканер", "Бумага в чистый PDF", "tool.scanner"),
          ("viewphoto", "Photo", "Правки, увеличить, убрать фон", "tool.view_photo"),
