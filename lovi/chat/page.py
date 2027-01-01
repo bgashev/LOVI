@@ -69,6 +69,7 @@ class ChatPage(FullPage):
         self.people = People()
         self.people.picked.connect(self.pick)
         self.people.asked.connect(self.person_menu)
+        self.people.manual.connect(lambda: self.find_by_ip())
         self.list = self.scroller(self.people)
         self.talk = Talk(self.player)
         self.talk.act.connect(self.act)
@@ -279,6 +280,7 @@ class ChatPage(FullPage):
         self.space.fill()
         self.list.setGeometry(int(left.x()) + 6, int(left.y()) + 54, wide - 12, int(left.height()) - 54 - 72)
         self.people.setFixedWidth(wide - 12)
+        self.people.fill()
         x, y, w = int(right.x()), int(right.y()), int(right.width())
         bottom = int(right.bottom())
         self.flow.setGeometry(x + 2, y + HEAD_H, w - 4, bottom - y - HEAD_H - BAR)
@@ -346,14 +348,14 @@ class ChatPage(FullPage):
             rows.append(("head", "Нужно обновить"))
             rows += [("old", name) for name in old]
         if not rows:
-            rows = [("head", "Пока никого рядом" if not query else "Никого не нашлось")]
+            rows = [("head", "Никого не нашлось")] if query else [("seek",)]
         self.people.muted, self.people.teams = self.muted(), set(self.engine.groups)
         self.talk.plain = bool(self.group())
         self.people.show_rows(rows, self.current)
         peer = self.peer()
         self.sonar.show_peers([(p.id, p.name) for p in everyone if p.online], self.engine.name)
         self.sonar.setVisible(peer is None)
-        self.lost.setVisible(peer is None)
+        self.lost.setVisible(peer is None and not self.people.seeking())   # на пустом списке та же кнопка слева
         self.lost.raise_()
         for cover in (self.composer, self.reader, self.sheet, self.picker, self.options, self.finder, self.board, self.bench, self.maker, self.reel, self.space, self.seek, self.styler, self.stage):
             if cover.isVisible():

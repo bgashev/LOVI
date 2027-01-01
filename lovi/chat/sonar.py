@@ -1,9 +1,9 @@
-"""Радар «Луч»: пока никто не выбран, соседи проявляются на кольцах."""
+"""«Волна по точкам»: пока никто не выбран, соседи проявляются на поле точек."""
 import math
 import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QConicalGradient, QPen
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QWidget
 
 from .. import pace
@@ -13,7 +13,7 @@ from ..widgets import T
 from .draw import icon, square
 from .view import device
 
-TURN = 3.2     # секунд на оборот
+STEP, SPEED = 24, 150      # шаг точек и скорость волны, точек в секунду
 SEATS = ((-.62, -.40), (.58, -.52), (.52, .50), (-.55, .46), (.86, .02), (-.86, .04), (0, -.82), (0, .80))
 
 
@@ -56,24 +56,38 @@ class Sonar(QWidget):
         return next((pid for n, (pid, _) in enumerate(self.peers)
                      if QRectF(self.seat(n).x() - 55, self.seat(n).y() - 28, 110, 78).contains(point)), None)
 
+    def dots(self, p, now, mid):
+        """Волна по точкам: расходится от середины и поднимает те, по которым идёт."""
+        far = math.hypot(self.width(), self.height()) / 2
+        front = (now * SPEED) % (far + 180)
+        idle = QColor(T["mu"])
+        idle.setAlphaF(.28)
+        p.setPen(Qt.NoPen)
+        names = [QRectF(at.x() - 55, at.y() + 24, 110, 28) for at in (mid, *(self.seat(n) for n in range(len(self.peers))))]
+        y = mid.y() % STEP
+        while y < self.height() - 40:                    # внизу подсказка, туда не заходим
+            x = mid.x() % STEP
+            while x < self.width():
+                if any(box.contains(x, y) for box in names):     # под подписями точек нет
+                    x += STEP
+                    continue
+                dist = math.hypot(x - mid.x(), y - mid.y())
+                up = math.exp(-((dist - front) / 34) ** 2)
+                if up > .05:
+                    lit = QColor(T["ac"])
+                    lit.setAlphaF(.15 + .85 * up)
+                    p.setBrush(lit)
+                else:
+                    p.setBrush(idle)
+                p.drawEllipse(QPointF(x, y - up * 5), 1.4 + up * 2.6, 1.4 + up * 2.6)
+                x += STEP
+            y += STEP
+
     def paintEvent(self, _):
         p = painter(self)
-        now, mid, reach = time.monotonic(), self.middle(), self.reach()
-        p.setBrush(Qt.NoBrush)
-        p.setPen(QPen(QColor(T["line"]), 1))
-        for share in (.36, .68, 1.0):
-            p.drawEllipse(mid, reach * share, reach * share)
-        angle = -(now % TURN) / TURN * 360
-        beam = QConicalGradient(mid, angle)
-        head, tail = QColor(T["ac"]), QColor(T["ac"])
-        head.setAlphaF(.30)
-        tail.setAlphaF(0)
-        beam.setColorAt(0, head)
-        beam.setColorAt(.20, tail)
-        beam.setColorAt(1, tail)
+        now, mid = time.monotonic(), self.middle()
+        self.dots(p, now, mid)
         p.setPen(Qt.NoPen)
-        p.setBrush(beam)
-        p.drawEllipse(mid, reach, reach)
         p.setBrush(QColor(T["ac"]))
         p.drawEllipse(mid, 27, 27)
         icon(p, "desk", square(mid.x(), mid.y(), 22), T["on"])

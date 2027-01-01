@@ -8,6 +8,7 @@ from PySide6.QtCore import QPointF, QRectF, QSize, QTimer, Qt, Signal
 from PySide6.QtGui import (QLinearGradient, QColor, QFont, QFontMetricsF, QImageReader, QPainter, QPainterPath, QPen, QPixmap, QTextCharFormat, QTextLayout, QTextOption)
 from PySide6.QtWidgets import QWidget
 
+from .. import pace
 from ..haze import puff
 from ..home import draw_thing
 from . import article, marks, picker, polls, spoil, stick, stickers, todo
@@ -135,22 +136,51 @@ def avatar(p, box, name, online, ground, group=False, photo=None):
 class People(QWidget):
     picked = Signal(str)
     asked = Signal(str, object)          # правая кнопка по собеседнику
+    manual = Signal()                    # «Подключить по IP» на пустом списке
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setMouseTracking(True)
         self.rows, self.places, self.current, self.over = [], [], None, None
         self.muted, self.teams = set(), set()
+        self.go, self.hot = QRectF(), False
+        self.clock = QTimer(self)
+        self.clock.setInterval(50)
+        self.clock.timeout.connect(lambda: pace.rest(self.clock, 250) or self.update())
+
+    def seeking(self):
+        return [r[0] for r in self.rows] == ["seek"]
+
+    def fill(self):
+        """Высота: по строкам; пока ищем, во всё окно списка."""
+        if self.seeking():
+            room = self.parentWidget().height() if self.parentWidget() else 0
+            return self.setFixedHeight(max(250, room))
+        self.setFixedHeight(sum(26 if r[0] == "head" else ROW for r in self.rows) + 4)
+
+    def showEvent(self, _):
+        if self.seeking():
+            self.clock.start()
+
+    def hideEvent(self, _):
+        self.clock.stop()
 
     def show_rows(self, rows, current):
         """rows: ("head", подпись) или ("peer", id, имя, в сети, строка, время, непрочитанные) или ("old", имя)."""
         self.rows, self.current = rows, current
-        self.setFixedHeight(sum(26 if r[0] == "head" else ROW for r in rows) + 4)
+        self.fill()
+        if self.seeking() and self.isVisible():
+            self.clock.start()
+        elif not self.seeking():
+            self.clock.stop()
+            self.go, self.hot = QRectF(), False
         self.update()
 
     def paintEvent(self, _):
         p = painter(self)
         y, self.places = 2, []
+        if self.seeking():
+            return self.paint_seek(p)
         for row in self.rows:
             if row[0] == "head":
                 text(p, QRectF(10, y + 4, self.width() - 20, 20), row[1], 11, T["mu"], 700,
@@ -202,19 +232,44 @@ class People(QWidget):
                 text(p, badge, str(unread), 10, T["on"], 800)
             p.setOpacity(1)
 
+    def paint_seek(self, p):
+        """Пока никого: бледные заготовки строк «дышат» там, где появятся люди."""
+        now = time.monotonic()
+        text(p, QRectF(10, 6, self.width() - 20, 20), "Ищу рядом…", 11, T["mu"], 700, align=Qt.AlignLeft | Qt.AlignVCenter)
+        wide = self.width() - 78
+        for i in range(3):
+            y = 34 + i * ROW
+            p.setOpacity((1 - i * .24) * (.65 + .35 * math.cos((now - i * .25) * 3.5)))
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(T["soft"]))
+            p.drawRoundedRect(QRectF(10, y + 7, 40, 40), 14, 14)
+            p.drawRoundedRect(QRectF(62, y + 15, wide * (.72 - i * .1), 9), 4.5, 4.5)
+            p.drawRoundedRect(QRectF(62, y + 31, wide * (.46 - i * .05), 9), 4.5, 4.5)
+        p.setOpacity(1)
+        words = "Подключить по IP"
+        broad = QFontMetricsF(face(12, 700)).horizontalAdvance(words) + 50
+        self.go = QRectF((self.width() - broad) / 2, self.height() - 44, broad, 34)
+        p.setBrush(mix(T["soft"], T["fg"], .08) if self.hot else QColor(T["soft"]))
+        p.drawRoundedRect(self.go, 12, 12)
+        icon(p, "wifi", QRectF(self.go.x() + 13, self.go.y() + 9, 16, 16), T["fg"])
+        text(p, self.go.adjusted(35, 0, -8, 0), words, 12, T["fg"], 700, align=Qt.AlignLeft | Qt.AlignVCenter)
+
     def at(self, point):
         return next((pid for box, pid in self.places if box.contains(point)), None)
 
     def mouseMoveEvent(self, event):
         self.over = self.at(event.position())
-        self.setCursor(Qt.PointingHandCursor if self.over else Qt.ArrowCursor)
+        self.hot = self.seeking() and self.go.contains(event.position())
+        self.setCursor(Qt.PointingHandCursor if self.over or self.hot else Qt.ArrowCursor)
         self.update()
 
     def leaveEvent(self, _):
-        self.over = None
+        self.over, self.hot = None, False
         self.update()
 
     def mousePressEvent(self, event):
+        if self.seeking() and self.go.contains(event.position()) and event.button() == Qt.LeftButton:
+            return self.manual.emit()
         pid = self.at(event.position())
         if pid and event.button() == Qt.LeftButton:
             self.picked.emit(pid)

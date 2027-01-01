@@ -338,7 +338,12 @@ def test_lost_computer_and_new_key(tmp_path, monkeypatch):
     window.tools.open("chat")
     page = window.tools.screen("chat")
     page.reload()
-    assert page.lost.isVisible()
+    assert page.people.seeking() and not page.lost.isVisible()      # никого: кнопка живёт внизу списка
+    page.people.grab()
+    assert not page.people.go.isEmpty()
+    QTest.mouseClick(page.people, Qt.LeftButton, pos=page.people.go.center().toPoint())
+    assert page.finder.isVisible()
+    page.finder.hide()
     mine.ips = ["192.168.1.2"]
     asked = []
     page.access = lambda: ("Брандмауэр может\nне пускать соседей", "Разрешить", lambda: asked.append(1) or True)
