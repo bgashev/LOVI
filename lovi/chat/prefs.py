@@ -28,7 +28,8 @@ TABS = (
                                    ("!folder", "folder", "Принятые файлы", "Открыть"),
                                    ("!ips", "wifi", "Адреса по IP", "Забыть"))),
 )
-WIDE, HIGH, RAIL, ROW = 660, 474, 196, 54
+WIDE, HIGH, RAIL, ROW = 660, 408, 196, 54
+PALS = ("ghost:0", "cat:9", "heart:2", "cactus:11")     # кто живёт внизу слева в каждом разделе
 
 
 def on(settings, key):
@@ -87,6 +88,7 @@ class Prefs(QWidget):
         super().__init__(page)
         self.page, self.tab, self.made, self.sure = page, 0, [], False
         self.slide, self.born, self.turned = 0.0, 0.0, 0.0
+        self.tint = QColor(TABS[0][2])          # фон слева перетекает в цвет раздела
         self.name = QLineEdit(self)
         self.name.setAccessibleName("Имя в сети")
         self.name.setMaxLength(40)
@@ -103,6 +105,7 @@ class Prefs(QWidget):
         self.setGeometry(self.page.rect())
         self.build(0)
         self.slide = 0.0
+        self.tint = QColor(TABS[0][2])
         self.show()
         self.raise_()
         self.setFocus()
@@ -117,6 +120,7 @@ class Prefs(QWidget):
 
     def tick(self):
         self.slide = ease(self.slide, float(self.tab))
+        self.tint = mix(self.tint.name(), TABS[self.tab][2], .16)
         for item in self.made:
             if isinstance(item, Switch):
                 item.step()
@@ -132,11 +136,12 @@ class Prefs(QWidget):
 
     def stage(self):
         card = self.card()
-        return QRectF(card.x() + RAIL, card.y() + 14, card.width() - RAIL - 14, 188 if len(TABS[self.tab][3]) < 4 else 150)
+        high = HIGH - 14 - 10 - len(TABS[self.tab][3]) * ROW - 10        # строки прижаты к низу, остальное — сцене
+        return QRectF(card.x() + RAIL, card.y() + 14, card.width() - RAIL - 14, high)
 
     def row(self, n):
         stage = self.stage()
-        return QRectF(stage.x(), stage.bottom() + 12 + n * ROW, stage.width(), ROW)
+        return QRectF(stage.x(), stage.bottom() + 10 + n * ROW, stage.width(), ROW)
 
     def pill(self, words, slot, glyph, fill="card", ink="fg"):
         button = Round(self, glyph, words, slot, 30, fill, ink, words)
@@ -257,14 +262,22 @@ class Prefs(QWidget):
             self.line(p, self.row(n), key, mark, name, extra, colour, n == len(rows) - 1)
 
     def rail(self, p, card):
+        now = time.monotonic()
+        panel = QRectF(card.x() + 6, card.y() + 6, RAIL - 16, card.height() - 12)
+        tint = self.tint.name()
+        shade = QLinearGradient(panel.topLeft(), panel.bottomRight())
+        shade.setColorAt(0, mix(T["card"], tint, .05))
+        shade.setColorAt(1, mix(T["card"], tint, .22))
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["soft"]))
-        p.drawRoundedRect(QRectF(card.x() + 6, card.y() + 6, RAIL - 16, card.height() - 12), 23, 23)
+        p.setBrush(shade)
+        p.drawRoundedRect(panel, 23, 23)
         text(p, QRectF(card.x() + 24, card.y() + 22, 150, 26), "Настройки", 17, T["fg"], 900,
              align=Qt.AlignLeft | Qt.AlignVCenter)
         colour = TABS[self.tab][2]
-        p.setPen(Qt.NoPen)
         pick = self.item(0).translated(0, self.slide * 52)          # подсветка скользит к разделу
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(0, 0, 0, 16))
+        p.drawRoundedRect(pick.translated(0, 3), 16, 16)
         p.setBrush(QColor(T["card"]))
         p.drawRoundedRect(pick, 16, 16)
         p.setBrush(QColor(colour))
@@ -273,13 +286,20 @@ class Prefs(QWidget):
             box = self.item(n)
             chosen = n == self.tab
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor(own) if chosen else mix(T["soft"], own, .18))
+            p.setBrush(QColor(own) if chosen else QColor(T["card"]))
             p.drawRoundedRect(QRectF(box.x() + 8, box.y() + 7, 32, 32), 11, 11)
             icon(p, glyph, square(box.x() + 24, box.y() + 23, 18), "#FFFFFF" if chosen else own, 2.1)
             text(p, QRectF(box.x() + 50, box.y(), box.width() - 56, box.height()), title, 13,
                  T["fg" if chosen else "mu"], 800 if chosen else 700, align=Qt.AlignLeft | Qt.AlignVCenter)
-        text(p, QRectF(card.x() + 24, card.bottom() - 42, 160, 16), "Меняется сразу", 10, T["mu"], 600,
-             align=Qt.AlignLeft | Qt.AlignVCenter)
+        # персонаж раздела: выпрыгивает при переходе и тихонько дышит
+        pop = min(1.0, (now - max(self.turned, self.born)) / .35)
+        size = 100 * (1 + math.sin(pop * math.pi) * .14) * (.6 + .4 * pop)
+        middle, floor = panel.center().x(), panel.bottom() - 8
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(0, 0, 0, 20))
+        p.drawEllipse(QRectF(middle - 30, floor - 12, 60, 9))
+        hop = math.sin(now * 2.2) * 2
+        stick.paint(p, PALS[self.tab], QRectF(middle - size / 2, floor - size + hop, size, size), None, now)
 
     def line(self, p, box, key, mark, name, extra, colour, last):
         p.setPen(Qt.NoPen)
