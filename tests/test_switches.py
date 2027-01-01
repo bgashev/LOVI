@@ -52,3 +52,10 @@ class Passports(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_lists():
+    assert switches.parse("что заперто?") == {"tool": "locker", "on": "show"}
+    assert switches.parse("покажи запертые папки") == {"tool": "locker", "on": "show"}
+    assert skills.understand("покажи мои сценарии") == [("hotkey", {"act": "list", "text": "покажи мои сценарии"})]
+    assert switches.parse("запри мои папки") == {"tool": "locker", "on": "on"}

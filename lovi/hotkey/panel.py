@@ -178,9 +178,9 @@ class Flip(QAbstractButton):
 class Pick(QAbstractButton):
     """Поле-список: нынешний вариант и меню по нажатию."""
 
-    def __init__(self, options, value, slot):
+    def __init__(self, options, value, slot, icons=None):
         super().__init__()
-        self.options, self.value, self.slot = list(options), value, slot
+        self.options, self.value, self.slot, self.icons = list(options), value, slot, icons or {}
         self.setFixedHeight(40)
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.TabFocus)
@@ -188,7 +188,9 @@ class Pick(QAbstractButton):
         self.clicked.connect(lambda _=False: self.open())
 
     def open(self):
-        self.list_ = drop_menu(self, [(name, lambda key=key: self.choose(key)) for key, name in self.options])
+        signs = {key: (lambda p, box, colour, icon=icon: art.sign(p, icon, box, colour)) for key, icon in self.icons.items()}
+        self.list_ = drop_menu(self, [(name, lambda key=key: self.choose(key), *([signs[key]] if key in signs else []))
+                                      for key, name in self.options])
 
     def choose(self, key):
         self.value = key
@@ -399,7 +401,7 @@ class Panel(QWidget):
                 one["when"] = fresh
                 self.edited.emit()
                 QTimer.singleShot(0, self, lambda: self.show_what(one, -1))
-        self.put(Pick(kinds, when["kind"], switch), 6)
+        self.put(Pick(kinds, when["kind"], switch, {"keys": "key", "time": "clock", "file": "dir", "app": "app", "words": "sparkle"}), 6)
         if when["kind"] == "keys":
             field = self.put(Keys(when["combo"]))
             field.listening.connect(self.service.pause)

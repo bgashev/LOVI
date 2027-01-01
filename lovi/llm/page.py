@@ -3419,13 +3419,18 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         """Тумблер инструмента из чата. Камеру и клики включаем, только если инструмент назвал сам человек."""
         host, key, on = self.box.host, args.get("tool"), args.get("on") != "off"
         if not key:
-            return self.note_here(switches.report(host))
+            self.note_here(switches.report(host))
+            return self.lens_here("switches")
         if key not in switches.TOOLS:
             return self.note_here("Такого тумблера у меня нет.")
         said = next((m.get("shown", "") for m in reversed(self.chat["messages"]) if m["role"] == "user"), question)
         if on and key in ("visor", "clicker") and not switches.named(key, said):
             return self.note_here(f"Чтобы включить {switches.TOOLS[key][0]}, напиши это прямо.")
+        if key == "locker" and args.get("on") == "show":
+            return self.lens_here("locker")
         self.note_here(switches.flip(host, key, on))
+        if key == "locker" and on:
+            self.lens_here("locker")
 
     def dictation_here(self, args):
         from ..dictate import keys
@@ -3477,6 +3482,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 return self.note_here("Такого сценария нет. Скажи, что он должен делать, и я соберу.")
             mine.go(one)
             return self.note_here(f"Запустил «{one['name']}».")
+        if act == "list":
+            return self.lens_here("scripts")
         if act == "open":
             self.note_here("Открываю HotKey.")
             return self.box.open("hotkey")
@@ -3637,6 +3644,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         words = {"player": "плеер", "torrent": "загрузки торрента", "record": "запись экрана",
                  "phone": "телефон", "trim": "обрезка", "develop": "проявка фото",
                  "track": "паспорт трека", "settings": "настройки LOVI", "dictate": "диктовка везде", "hotkey": "сценарий HotKey",
+                 "switches": "тумблеры инструментов", "locker": "Locker", "scripts": "сценарии",
                  "tool": ("открыл инструмент " if extra.get("opened") else "карточка инструмента ")
                  + skills.PLACES.get(extra.get("tool"), "")}[card]
         self.chat["messages"].append({"role": "assistant", "media": made,

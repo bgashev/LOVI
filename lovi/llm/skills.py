@@ -940,7 +940,7 @@ SKILLS = {skill.key: skill for skill in (
           need_files=False),
     Skill("hotkey", "Собираю сценарий", ANY, None,
           "Сценарии и горячие клавиши компьютера: собрать цепочку действий по просьбе, запустить готовый сценарий по имени или открыть список",
-          {"act": _text("что сделать", "make", "run", "open"), "text": _text("просьба человека дословно")}, need_files=False),
+          {"act": _text("что сделать", "make", "run", "open", "list"), "text": _text("просьба человека дословно")}, need_files=False),
     Skill("metro_song", "Ловлю темп песни", AUDIO + VIDEO, None,
           "Определить темп приложенной песни и сразу включить метроном в этот темп"),
     Skill("record_screen", "Записываю экран", ANY, None,
@@ -1106,7 +1106,7 @@ SKILLS = {skill.key: skill for skill in (
     Skill("switch", "Переключаю", ANY, None,
           "Включить или выключить инструмент LOVI: QWERTY, Visor, Clicker, Dock, виджеты, Locker (только запереть). "
           "Без tool: перечислить, что сейчас включено",
-          {"tool": _text("какой", *switches.TOOLS), "on": _text("включить или выключить", "on", "off")}, need_files=False),
+          {"tool": _text("какой", *switches.TOOLS), "on": _text("включить, выключить или показать запертое", "on", "off", "show")}, need_files=False),
     Skill("dictation", "Диктовка везде", ANY, None,
           "Диктовка везде: открыть её настройки, включить, выключить или сменить горячую клавишу",
           {"action": _text("что сделать", "open", "on", "off"),
@@ -1991,6 +1991,8 @@ def understand(question, files=()):
     flip = None if files else switches.parse(question)
     if flip is not None:
         return [("switch", flip)]
+    if not files and switches.SCRIPTS.match(question.lower().replace("ё", "е")):
+        return [("hotkey", {"act": "list", "text": question})]
     tool = "" if files else switches.shown(text.strip())
     if tool:
         return [("open_tool", {"tool": tool})]

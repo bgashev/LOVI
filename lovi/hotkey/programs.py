@@ -300,6 +300,8 @@ class Picker(QWidget):
         super().__init__(host)
         from .panel import Flat
         self.done, self.many, self.links, self.t, self.anim = done, many, links, 0.0, None
+        self.near = False
+        self.setMouseTracking(True)
         self.setGeometry(host.rect())
         host.installEventFilter(self)
         self.find = QLineEdit(self)
@@ -422,6 +424,17 @@ class Picker(QWidget):
     def wheelEvent(self, event):
         event.accept()
 
+    def mouseMoveEvent(self, event):
+        near = self.cross().contains(event.position())
+        if near != self.near:
+            self.near = near
+            self.setCursor(Qt.PointingHandCursor if near else Qt.ArrowCursor)
+            self.update()
+
+    def leaveEvent(self, _):
+        self.near = False
+        self.update()
+
     def took(self, one):
         if self.many:
             return self.tell()
@@ -463,7 +476,10 @@ class Picker(QWidget):
         path.addRoundedRect(box, 26, 26)
         p.fillPath(path, QColor(T["card"]))
         text(p, QRectF(box.left() + 22, box.top() + 14, box.width() - 80, 34), "Какие закрыть" if self.many else "Программа", 17, T["fg"], 800, True, LEFT)
-        art.sign(p, "x", self.cross().adjusted(9, 9, -9, -9), T["mu"], 2.2)
+        p.setPen(Qt.NoPen)                            # кнопка, а не голый крестик: кружок и отклик под мышью
+        p.setBrush(blend(T["card"], T["fg"], .18 if self.near else .08))
+        p.drawEllipse(self.cross())
+        art.sign(p, "x", self.cross().adjusted(9, 9, -9, -9), T["fg"] if self.near else T["mu"], 2.2)
         if self.loading or not self.rows.rows:
             text(p, QRectF(self.area.geometry()), "Смотрю, что установлено" if self.loading else "Ничего не нашлось", 13, T["mu"], 600)
 

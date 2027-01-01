@@ -9,7 +9,9 @@ WHERE = {"player": ("player", "PlayerCard"), "torrent": ("torrent", "TorrentCard
          "trim": ("trim", "TrimCard"), "develop": ("develop", "DevelopCard"),
          "track": ("track", "TrackCard"), "tool": ("tool", "ToolCard"),
          "settings": ("tool", "SettingsCard"), "dictate": ("tool", "DictateCard"),
-         "hotkey": ("hotkey", "HotKeyCard")}
+         "hotkey": ("hotkey", "HotKeyCard"),
+         "switches": ("control", "SwitchCard"), "locker": ("control", "LockerCard"),
+         "scripts": ("control", "ScriptsCard")}
 
 
 def __getattr__(name):
