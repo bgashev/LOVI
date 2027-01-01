@@ -277,6 +277,22 @@ _LOOPS = tuple(tuple(map(int, loop.split())) for loop in (
     "234 127 162 21 54 103 67 109 10"))
 
 
+# дрожь сети в долях кадра: расхождение меньше этого считаем шумом
+NOISE = .0025
+
+
+def steady(shown, fresh, dt):
+    """Сетка идёт к свежим точкам. Голова стоит — очень плавно, чтобы сетка не подёргивалась;
+    поехала — тем быстрее, чем дальше ушла, чтобы не отставать от лица."""
+    def follow(gap, calm):
+        away = np.linalg.norm(gap, axis=-1, keepdims=True)
+        return gap * (1 - np.exp(-dt * (calm + 2000 * np.maximum(away - NOISE, 0))))
+
+    centre, goal = shown.mean(0), fresh.mean(0)
+    shape = shown - centre          # сдвиг головы и мимика сглаживаются порознь
+    return centre + follow(goal - centre, 2.5) + shape + follow(fresh - goal - shape, 3.0)
+
+
 def face_mesh(p, points, place, alpha=1.0, age=None):
     """Сетка лица поверх кадра: тонкие треугольники и точки, в тех же цветах, что и скелет руки.
     age — секунды с появления лица: сетка собирается у него на глазах. None — сразу готовая."""

@@ -218,9 +218,7 @@ class View(QWidget):
         mesh = shot.get("skin") if shot and mesh is None else mesh
         if mesh is not None:
             fresh = self.skin is None or self.skin_shown <= 0
-            # голова движется — сетка идёт вплотную; стоит — сглаживаем, чтобы не дрожала
-            share = 1.0 if fresh else min(1.0, dt * 25 + float(abs(mesh - self.skin).mean()) * 90)
-            self.skin = mesh.copy() if fresh else self.skin + (mesh - self.skin) * share
+            self.skin = mesh.copy() if fresh else art.steady(self.skin, mesh, dt)
             # собираем заново после включения камеры или долгого отсутствия, а не после руки у лица
             self.skin_age = 0.0 if self.skin_gone > 3 else self.skin_age + dt
             self.skin_gone = 0.0
