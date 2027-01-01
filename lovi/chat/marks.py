@@ -10,6 +10,8 @@ from .draw import icon, mix, square
 
 WIDE, SHOWN, CROP = 264.0, 3, 66
 MINE, THEIRS = "#FF6B4A", "#8B6CF0"
+# тёмные «рабочие» окна: разбор видео и правки на фото
+PANEL, RAISE, HAIR, INK, DIM = "#141210", "#1F1C19", "#2C2824", "#EDE8E3", "#8C847D"
 _cache = {}
 
 
@@ -47,14 +49,14 @@ def colour(mark, me):
 
 
 def pin(p, at, number, tone, size=22, lift=0.0):
-    p.setPen(Qt.NoPen)
-    p.setBrush(QColor(0, 0, 0, 60))
-    p.drawEllipse(square(at.x(), at.y() + 2 + lift, size + 2))
-    p.setBrush(QColor("#FFFFFF"))
-    p.drawEllipse(square(at.x(), at.y(), size + 4))
+    """Метка с номером: плоский квадратик с тонкой светлой кромкой."""
+    side = round(size * .86)
+    box = square(at.x(), at.y() - lift * .2, side)
+    p.setPen(QPen(QColor(255, 255, 255, 215), 1))
     p.setBrush(QColor(tone))
-    p.drawEllipse(square(at.x(), at.y(), size))
-    text(p, square(at.x(), at.y(), size), str(number), max(10, int(size * .5)), "#FFFFFF", 900)
+    p.drawRoundedRect(box, side * .26, side * .26)
+    text(p, box, str(number), max(9, int(side * .52)), "#FFFFFF", 800)
+    p.setPen(Qt.NoPen)
 
 
 def lines_of(words, wide):

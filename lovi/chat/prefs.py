@@ -28,7 +28,7 @@ TABS = (
                                    ("!folder", "folder", "Принятые файлы", "Открыть"),
                                    ("!ips", "wifi", "Адреса по IP", "Забыть"))),
 )
-WIDE, HIGH, RAIL, ROW = 660, 408, 196, 54
+WIDE, HIGH, RAIL, ROW, STEP = 660, 408, 196, 54, 48
 PALS = ("ghost:0", "cat:9", "heart:2", "cactus:11")     # кто живёт внизу слева в каждом разделе
 
 
@@ -132,7 +132,7 @@ class Prefs(QWidget):
 
     def item(self, n):
         card = self.card()
-        return QRectF(card.x() + 12, card.y() + 62 + n * 52, RAIL - 24, 46)
+        return QRectF(card.x() + 12, card.y() + 58 + n * STEP, RAIL - 24, 44)
 
     def stage(self):
         card = self.card()
@@ -213,13 +213,16 @@ class Prefs(QWidget):
                 if self.tab == 3:
                     self.page.rename(self.name.text())
                 return self.build(n)
+        if self.item(len(TABS)).contains(at):
+            self.close_()
+            return self.page.space.present()
         switches = [i for i in self.made if isinstance(i, Switch)]
         for n, switch in enumerate(switches):                # нажать можно на всю строку
             if self.row(n).contains(at):
                 return switch.flip()
 
     def mouseMoveEvent(self, event):
-        hot = any(self.item(n).contains(event.position()) for n in range(len(TABS)))
+        hot = any(self.item(n).contains(event.position()) for n in range(len(TABS) + 1))
         self.setCursor(Qt.PointingHandCursor if hot else Qt.ArrowCursor)
 
     def keyPressEvent(self, event):
@@ -274,7 +277,7 @@ class Prefs(QWidget):
         text(p, QRectF(card.x() + 24, card.y() + 22, 150, 26), "Настройки", 17, T["fg"], 900,
              align=Qt.AlignLeft | Qt.AlignVCenter)
         colour = TABS[self.tab][2]
-        pick = self.item(0).translated(0, self.slide * 52)          # подсветка скользит к разделу
+        pick = self.item(0).translated(0, self.slide * STEP)          # подсветка скользит к разделу
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(0, 0, 0, 16))
         p.drawRoundedRect(pick.translated(0, 3), 16, 16)
@@ -287,13 +290,21 @@ class Prefs(QWidget):
             chosen = n == self.tab
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(own) if chosen else QColor(T["card"]))
-            p.drawRoundedRect(QRectF(box.x() + 8, box.y() + 7, 32, 32), 11, 11)
-            icon(p, glyph, square(box.x() + 24, box.y() + 23, 18), "#FFFFFF" if chosen else own, 2.1)
+            p.drawRoundedRect(QRectF(box.x() + 8, box.y() + 6, 32, 32), 11, 11)
+            icon(p, glyph, square(box.x() + 24, box.y() + 22, 18), "#FFFFFF" if chosen else own, 2.1)
             text(p, QRectF(box.x() + 50, box.y(), box.width() - 56, box.height()), title, 13,
                  T["fg" if chosen else "mu"], 800 if chosen else 700, align=Qt.AlignLeft | Qt.AlignVCenter)
+        box = self.item(len(TABS))                       # «Память» открывается отдельным экраном
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["card"]))
+        p.drawRoundedRect(QRectF(box.x() + 8, box.y() + 6, 32, 32), 11, 11)
+        icon(p, "disk", square(box.x() + 24, box.y() + 22, 18), "#3B8BD4", 2.1)
+        text(p, QRectF(box.x() + 50, box.y(), box.width() - 56, box.height()), "Память", 13, T["mu"], 700,
+             align=Qt.AlignLeft | Qt.AlignVCenter)
+        icon(p, "reply", square(box.right() - 12, box.center().y(), 13), T["mu"], 2)
         # персонаж раздела: выпрыгивает при переходе и тихонько дышит
         pop = min(1.0, (now - max(self.turned, self.born)) / .35)
-        size = 100 * (1 + math.sin(pop * math.pi) * .14) * (.6 + .4 * pop)
+        size = 82 * (1 + math.sin(pop * math.pi) * .14) * (.6 + .4 * pop)
         middle, floor = panel.center().x(), panel.bottom() - 8
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(0, 0, 0, 20))

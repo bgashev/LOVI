@@ -9,10 +9,9 @@ from ..studio import face, text
 from ..toolparts import painter
 from ..widgets import T
 from . import marks
-from .draw import Round, icon, mix, square
+from .draw import Round, appear, icon, mix, square
 
-SIDE, TOP, ROW, LIMIT, LETTERS = 300, 58, 56, 30, 200
-BACK = "#151210"
+SIDE, TOP, ROW, LIMIT, LETTERS = 300, 52, 52, 30, 200
 
 
 def clock(seconds):
@@ -91,25 +90,33 @@ class Screen(QObject):
 
 
 class Reel(QWidget):
+    def showEvent(self, event):
+        appear(self)
+        super().showEvent(event)
+
     def __init__(self, page):
         super().__init__(page)
         self.page, self.path, self.ref, self.pid = page, "", "", None
         self.notes, self.pick, self.spot, self.span = [], None, None, None
-        self.drafts, self.scroll, self.grab, self.held = {}, 0, None, 0.0
+        self.drafts, self.scroll, self.dragged, self.held = {}, 0, None, 0.0
         self.screen = Screen(self)
         self.screen.changed.connect(self.refresh)
         self.setMouseTracking(True)
         self.field = QLineEdit(self)
         self.field.setAccessibleName("Замечание к видео")
         self.field.setMaxLength(LETTERS)
+        self.field.setStyleSheet(f"QLineEdit {{ background: {marks.RAISE}; color: {marks.INK}; border: 1px solid {marks.HAIR}; "
+                                 f"border-radius: 8px; padding: 0 12px; font-size: 13px; selection-background-color: {T['ac']}; }}")
         self.field.returnPressed.connect(self.add)
         self.field.textEdited.connect(self.typing)
         self.field.installEventFilter(self)
-        self.play_btn = Round(self, "play", "Пуск и пауза (пробел)", self.toggle, 40, "ac", "on")
-        self.add_btn = Round(self, "plus", "Добавить замечание", self.add, 40, "soft", "fg")
-        self.send_btn = Round(self, "up", "Отправить правки", self.send, 38, "ac", "on", "Отправить правки")
-        self.shut = Round(self, "x", "Закрыть", self.close_, 32)
-        self.trash = Round(self, "trash", "Убрать замечание", self.remove, 28)
+        self.play_btn = Round(self, "play", "Пуск и пауза (пробел)", self.toggle, 32, marks.RAISE, marks.INK)
+        self.add_btn = Round(self, "plus", "Добавить замечание", self.add, 40, marks.RAISE, marks.INK)
+        self.send_btn = Round(self, "up", "Отправить правки", self.send, 34, "ac", "on", "Отправить правки")
+        self.shut = Round(self, "x", "Закрыть", self.close_, 30, marks.PANEL, marks.DIM)
+        self.trash = Round(self, "trash", "Убрать замечание", self.remove, 26, marks.RAISE, marks.DIM)
+        for button in (self.play_btn, self.add_btn, self.send_btn, self.shut, self.trash):
+            button.corner = 8
         self.hide()
 
     # --- открыть и закрыть ---
@@ -193,7 +200,7 @@ class Reel(QWidget):
             self.screen.play(False)
             self.screen.seek(self.notes[n]["s"])
             area = self.list_box()
-            top = n * (ROW + 6)
+            top = n * ROW
             self.scroll = int(max(min(self.scroll, top), top + ROW - area.height(), 0))
             self.arrange()
 
@@ -204,7 +211,7 @@ class Reel(QWidget):
 
     # --- геометрия ---
     def stage(self):
-        return QRectF(20, TOP, self.width() - SIDE - 40, self.height() - TOP - 128)
+        return QRectF(16, TOP, self.width() - SIDE - 32, self.height() - TOP - 112)
 
     def picture(self):
         stage, image = self.stage(), self.screen.image
@@ -212,32 +219,31 @@ class Reel(QWidget):
 
     def track(self):
         stage = self.stage()
-        return QRectF(stage.x() + 52, stage.bottom() + 20, stage.width() - 150, 8)
+        return QRectF(stage.x() + 44, stage.bottom() + 26, stage.width() - 132, 4)
 
     def list_box(self):
-        return QRectF(self.width() - SIDE, TOP + 34, SIDE - 10, self.height() - TOP - 104)
+        return QRectF(self.width() - SIDE, TOP + 24, SIDE, self.height() - TOP - 88)
 
     def rows(self):
         box = self.list_box()
-        return [QRectF(box.x() + 12, box.y() + n * (ROW + 6) - self.scroll, box.width() - 24, ROW)
+        return [QRectF(box.x() + 1, box.y() + n * ROW - self.scroll, box.width() - 1, ROW)
                 for n in range(len(self.notes))]
 
     def arrange(self):
         stage = self.stage()
-        self.shut.move(self.width() - 44, 12)
-        self.play_btn.move(int(stage.x()), int(stage.bottom() + 4))
-        y = int(stage.bottom() + 62)
+        self.shut.move(self.width() - 40, 10)
+        self.play_btn.move(int(stage.x()), int(stage.bottom() + 12))
+        y = int(stage.bottom() + 58)
         self.field.setGeometry(int(stage.x()), y, int(stage.width() - 50), 40)
         self.add_btn.move(int(stage.right() - 40), y)
-        left = self.width() - SIDE
-        self.send_btn.move(int(left + (SIDE - 10 - self.send_btn.width()) / 2), self.height() - 56)
+        self.send_btn.move(int(self.width() - 16 - self.send_btn.width()), self.height() - 52)
         self.send_btn.setVisible(bool(self.fresh()))
         own = self.pick is not None and self.pick < len(self.notes) and self.notes[self.pick].get("new")
         self.trash.setVisible(False)
         if own:
             row = self.rows()[self.pick]
             if self.list_box().contains(row.center()):
-                self.trash.move(int(row.right() - 36), int(row.y() + 6))
+                self.trash.move(int(row.right() - 38), int(row.center().y() - 13))
                 self.trash.setVisible(True)
         self.refresh()
 
@@ -272,9 +278,9 @@ class Reel(QWidget):
                 if abs(at.x() - x) <= 7 and at.y() < track.y():
                     return self.jump(n)
             self.screen.play(False)
-            self.grab = self.held = self.seconds_at(at.x())
+            self.dragged = self.held = self.seconds_at(at.x())
             self.pick, self.span = None, None
-            self.screen.seek(self.grab)
+            self.screen.seek(self.dragged)
             return self.arrange()
         picture = self.picture()
         if picture.contains(at):
@@ -287,24 +293,24 @@ class Reel(QWidget):
 
     def mouseMoveEvent(self, event):
         at = event.position()
-        if self.grab is not None:                      # тянем по дорожке: получается отрезок
+        if self.dragged is not None:                      # тянем по дорожке: получается отрезок
             to = self.seconds_at(at.x())
-            self.span = tuple(sorted((self.grab, to))) if abs(to - self.grab) >= .5 else None
+            self.span = tuple(sorted((self.dragged, to))) if abs(to - self.dragged) >= .5 else None
             self.screen.seek(to)
             return self.refresh()
         hot = self.list_box().contains(at) or self.track().adjusted(-6, -12, 6, 12).contains(at)
         self.setCursor(Qt.PointingHandCursor if hot else Qt.CrossCursor if self.picture().contains(at) else Qt.ArrowCursor)
 
     def mouseReleaseEvent(self, _):
-        if self.grab is not None:
-            self.grab = None
+        if self.dragged is not None:
+            self.dragged = None
             if self.span:
                 self.screen.seek(self.span[0])
                 self.field.setFocus()
             self.refresh()
 
     def wheelEvent(self, event):
-        spare = max(0, len(self.notes) * (ROW + 6) - int(self.list_box().height()))
+        spare = max(0, len(self.notes) * ROW - int(self.list_box().height()))
         self.scroll = max(0, min(spare, self.scroll - event.angleDelta().y() // 2))
         self.arrange()
 
@@ -339,120 +345,127 @@ class Reel(QWidget):
     def paintEvent(self, _):
         p = painter(self)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(BACK))
-        p.drawRoundedRect(QRectF(self.rect()), 24, 24)
-        text(p, QRectF(20, 12, 300, 22), "Разбор видео", 17, "#FFFFFF", 900, align=Qt.AlignLeft | Qt.AlignVCenter)
-        text(p, QRectF(20, 34, self.width() - SIDE - 40, 16),
-             f"{os.path.basename(self.path)} · ткни в кадр — отметишь место, потяни по дорожке — отрезок", 11,
-             "#A89F97", 600, align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
+        p.setBrush(QColor(marks.PANEL))
+        p.drawRoundedRect(QRectF(self.rect()), 14, 14)
+        text(p, QRectF(16, 10, 300, 18), "Разбор видео", 14, marks.INK, 800, align=Qt.AlignLeft | Qt.AlignVCenter)
+        text(p, QRectF(16, 29, self.width() - SIDE - 32, 14), os.path.basename(self.path), 11, marks.DIM, 500,
+             align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
         stage, picture = self.stage(), self.picture()
         clip = QPainterPath()
-        clip.addRoundedRect(stage, 18, 18)
+        clip.addRoundedRect(stage, 8, 8)
         p.save()
         p.setClipPath(clip)
         p.fillRect(stage, QColor("#000000"))
         if self.screen.image is not None:
             p.drawImage(picture, self.screen.image)
         else:
-            text(p, stage.adjusted(30, 0, -30, 0), self.screen.problem or "Открываю видео…", 12, "#A89F97", 600)
+            text(p, stage.adjusted(30, 0, -30, 0), self.screen.problem or "Открываю видео…", 12, marks.DIM, 500)
         for n, note in enumerate(self.notes):
             if "x" in note and self.shown(n, note):
                 at = QPointF(picture.x() + note["x"] * picture.width(), picture.y() + note["y"] * picture.height())
-                marks.pin(p, at, n + 1, marks.MINE if note["mine"] else marks.THEIRS, 26)
+                marks.pin(p, at, n + 1, marks.MINE if note["mine"] else marks.THEIRS, 24)
         if self.spot:
             at = QPointF(picture.x() + self.spot[0] * picture.width(), picture.y() + self.spot[1] * picture.height())
-            p.setPen(QPen(QColor(marks.MINE), 2, Qt.DashLine))
+            p.setPen(QPen(QColor(marks.MINE), 1.5))
             p.setBrush(Qt.NoBrush)
-            p.drawEllipse(square(at.x(), at.y(), 40))
-            marks.pin(p, at, len(self.notes) + 1, marks.MINE, 24)
+            p.drawRoundedRect(square(at.x(), at.y(), 34), 6, 6)
+            marks.pin(p, at, len(self.notes) + 1, marks.MINE, 22)
         showing = next((n for n, note in enumerate(self.notes) if self.shown(n, note)), None)
         if self.pick is not None or (showing is not None and self.screen.playing):
             self.caption(p, self.pick if self.pick is not None else showing, stage)
         p.restore()
         self.timeline(p)
         self.side(p)
+        p.end()
 
     def caption(self, p, n, stage):
-        """Замечание крупно внизу кадра, как субтитр."""
+        """Замечание внизу кадра, как субтитр."""
         from .view import lines
         note = self.notes[n]
-        tone = marks.MINE if note["mine"] else marks.THEIRS
-        body = lines(note["t"], face(13, 700), min(420, int(stage.width() - 90)))
-        wide, high = min(470.0, stage.width() - 40), max(46.0, body[2] + 22)
+        body = lines(note["t"], face(13, 600), min(440, int(stage.width() - 72)))
+        wide, high = body[1] + 32, body[2] + 14
         box = QRectF(stage.center().x() - wide / 2, stage.bottom() - high - 14, wide, high)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["card"]))
-        p.drawRoundedRect(box, 16, 16)
-        marks.pin(p, QPointF(box.x() + 24, box.center().y()), n + 1, tone, 24)
-        p.setPen(QColor(T["fg"]))
+        p.setBrush(QColor(0, 0, 0, 185))
+        p.drawRoundedRect(box, 6, 6)
+        p.setPen(QColor("#FFFFFF"))
         for layout, top in body[0]:
-            layout.draw(p, QPointF(box.x() + 46, box.y() + (high - body[2]) / 2 + top))
+            layout.draw(p, QPointF(box.x() + 16, box.y() + 7 + top))
 
     def timeline(self, p):
+        """Тонкая дорожка: замечание — короткая черта, отрезок — полоса над ней."""
         track, length = self.track(), self.screen.length
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor("#3A332E"))
-        p.drawRoundedRect(track, 4, 4)
-        text(p, QRectF(track.right() + 10, track.y() - 6, 90, 20), f"{clock(self.screen.now)} / {clock(length)}", 11,
-             "#E9E2DB", 700, align=Qt.AlignLeft | Qt.AlignVCenter)
+        p.setBrush(QColor(marks.HAIR))
+        p.drawRoundedRect(track, 2, 2)
+        text(p, QRectF(track.right() + 12, track.center().y() - 10, 80, 20), f"{clock(self.screen.now)} / {clock(length)}",
+             11, marks.DIM, 600, align=Qt.AlignLeft | Qt.AlignVCenter)
         if not length:
             return
 
         def place(seconds):
             return track.x() + track.width() * min(1.0, seconds / length)
 
-        p.setBrush(QColor(T["ac"]))
-        p.drawRoundedRect(QRectF(track.x(), track.y(), max(8.0, place(self.screen.now) - track.x()), 8), 4, 4)
-        for note in self.notes:
-            if note.get("e"):
-                tone = QColor(marks.MINE if note["mine"] else marks.THEIRS)
-                tone.setAlphaF(.55)
-                p.setBrush(tone)
-                p.drawRoundedRect(QRectF(place(note["s"]), track.y() - 3, place(note["e"]) - place(note["s"]), 14), 5, 5)
+        p.setBrush(QColor(marks.INK))
+        p.drawRoundedRect(QRectF(track.x(), track.y(), max(2.0, place(self.screen.now) - track.x()), 4), 2, 2)
+        spans = [(n["s"], n["e"], n["mine"], .45) for n in self.notes if n.get("e")]
         if self.span:
-            p.setBrush(QColor(255, 255, 255, 90))
-            p.drawRoundedRect(QRectF(place(self.span[0]), track.y() - 4, place(self.span[1]) - place(self.span[0]), 16), 5, 5)
+            spans.append((*self.span, True, .7))
+        for start, end, mine, strength in spans:
+            tone = QColor(marks.MINE if mine else marks.THEIRS)
+            tone.setAlphaF(strength)
+            p.setBrush(tone)
+            p.drawRect(QRectF(place(start), track.y() - 4, max(2.0, place(end) - place(start)), 12))
         for n, note in enumerate(self.notes):
-            marks.pin(p, QPointF(place(note["s"]), track.y() - 12), n + 1, marks.MINE if note["mine"] else marks.THEIRS,
-                      18 if n == self.pick else 14)
+            on = n == self.pick
+            x = place(note["s"])
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(marks.MINE if note["mine"] else marks.THEIRS))
+            p.drawRect(QRectF(x - 1, track.y() - (9 if on else 6), 2, 16 if on else 12))
+            text(p, QRectF(x - 12, track.y() - 22, 24, 12), str(n + 1), 9, marks.INK if on else marks.DIM, 800)
         p.setPen(Qt.NoPen)
         p.setBrush(QColor("#FFFFFF"))
-        p.drawEllipse(square(place(self.screen.now), track.center().y(), 14))
+        p.drawRoundedRect(QRectF(place(self.screen.now) - 1.5, track.center().y() - 9, 3, 18), 1.5, 1.5)
 
     def side(self, p):
+        """Список: таймкод колонкой, текст рядом, между строками волосяные линии."""
         left = self.width() - SIDE
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["card"]))
-        p.drawRoundedRect(QRectF(left, TOP, SIDE - 10, self.height() - TOP - 10), 22, 22)
-        text(p, QRectF(left + 16, TOP + 10, 220, 20), f"Замечания · {len(self.notes)}", 12, T["mu"], 800,
+        p.setPen(QPen(QColor(marks.HAIR), 1))
+        p.drawLine(QPointF(left + .5, TOP), QPointF(left + .5, self.height()))
+        p.drawLine(QPointF(left, self.height() - 64.5), QPointF(self.width(), self.height() - 64.5))
+        text(p, QRectF(left + 16, TOP, 200, 18), f"ЗАМЕЧАНИЯ  {len(self.notes)}", 10, marks.DIM, 800,
              align=Qt.AlignLeft | Qt.AlignVCenter)
         if not self.notes:
-            middle = left + (SIDE - 10) / 2
-            p.setBrush(mix(T["card"], T["ac"], .12))
-            p.drawRoundedRect(square(middle, TOP + 112, 64), 22, 22)
-            icon(p, "timer", square(middle, TOP + 112, 30), T["ac"], 2)
-            text(p, QRectF(left, TOP + 156, SIDE - 10, 18), "Пока без замечаний", 13, T["fg"], 800)
-            text(p, QRectF(left, TOP + 176, SIDE - 10, 16), "Останови на нужном месте и пиши", 11, T["mu"], 600)
+            text(p, QRectF(left, TOP + 110, SIDE, 18), "Пока без замечаний", 12, marks.INK, 700)
+            text(p, QRectF(left, TOP + 130, SIDE, 16), "Останови на нужном месте и пиши", 11, marks.DIM, 500)
             return
         p.save()
         p.setClipRect(self.list_box())
         for n, (note, row) in enumerate(zip(self.notes, self.rows())):
             tone = marks.MINE if note["mine"] else marks.THEIRS
-            p.setPen(QPen(QColor(tone), 1.5) if n == self.pick else Qt.NoPen)
-            p.setBrush(mix(T["card"], tone, .10) if n == self.pick else QColor(T["soft"]))
-            p.drawRoundedRect(row, 15, 15)
-            marks.pin(p, QPointF(row.x() + 20, row.y() + 18), n + 1, tone, 20)
-            words = stamp(note)
-            chip = QRectF(row.x() + 38, row.y() + 8, 14 + len(words) * 7, 20)
+            own = n == self.pick and note.get("new")
             p.setPen(Qt.NoPen)
-            p.setBrush(mix(T["card"], tone, .18))
-            p.drawRoundedRect(chip, 10, 10)
-            text(p, chip, words, 11, tone, 900)
-            if note.get("done"):
-                text(p, QRectF(chip.right() + 8, chip.y(), 90, 20), "✓ готово", 11, T["ok"], 800,
-                     align=Qt.AlignLeft | Qt.AlignVCenter)
-            text(p, QRectF(row.x() + 38, row.y() + 32, row.width() - 46, 18), note["t"], 12, T["fg"], 600,
-                 align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
+            if n == self.pick:
+                p.setBrush(QColor(marks.RAISE))
+                p.drawRect(row)
+                p.setBrush(QColor(tone))
+                p.drawRect(QRectF(row.x(), row.y(), 2, row.height()))
+            p.setBrush(QColor(marks.HAIR))
+            p.drawRect(QRectF(row.x() + 16, row.bottom() - 1, row.width() - 16, 1))
+            text(p, QRectF(row.x() + 15, row.y() + 9, 58, 16), clock(note["s"]), 12, tone, 800,
+                 align=Qt.AlignLeft | Qt.AlignVCenter)
+            under = f"до {clock(note['e'])}" if note.get("e") else f"№ {n + 1}"
+            text(p, QRectF(row.x() + 15, row.y() + 27, 58, 14), "✓ готово" if note.get("done") else under, 10,
+                 T["ok"] if note.get("done") else marks.DIM, 600, align=Qt.AlignLeft | Qt.AlignVCenter)
+            from .view import lines
+            body = lines(note["t"], face(12, 500), row.width() - (124 if own else 88))
+            p.setPen(QColor(marks.DIM if note.get("done") else marks.INK))
+            p.save()
+            p.setClipRect(row.adjusted(0, 0, 0, -1), Qt.IntersectClip)
+            top = max(7.0, (row.height() - min(body[2], 36)) / 2)
+            for layout, at in body[0]:
+                layout.draw(p, QPointF(row.x() + 76, row.y() + top + at))
+            p.restore()
         p.restore()
 
 
@@ -515,6 +528,8 @@ def paint(talk, p, item, box):
         for layout, top in body[0]:
             layout.draw(p, QPointF(box.x() + 78, y + (high - body[2]) / 2 + top))
         tick = QRectF(box.right() - 32, y + high / 2 - 9, 18, 18)
+        size = talk.pop((mid, n), entry["done"])
+        tick = square(tick.center().x(), tick.center().y(), 18 * size)
         if entry["done"]:
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(T["ok"]))

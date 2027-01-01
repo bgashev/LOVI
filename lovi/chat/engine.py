@@ -20,7 +20,7 @@ from http.server import BaseHTTPRequestHandler
 
 from .. import __version__, bridge
 from ..nearby import local, system
-from . import spoil, crypto
+from . import crypto, fmt, spoil
 
 PORT = 47655
 BEAT, FORGET = 2.0, 7.0
@@ -34,10 +34,10 @@ CHUNK = 256 * 1024
 KINDS = ("text", "file", "photo", "voice", "tool", "article", "sticker", "list", "review")
 REACTIONS = ("❤️", "👍", "😂", "🔥", "😮", "👌")
 # что умеет эта версия; новую функцию добавляем сюда и в LABELS, старым соседям придёт карточка «обнови»
-FEATURES = ("text", "file", "photo", "voice", "react", "burn", "resume", "tool", "delete", "article", "nudge", "sticker", "reply", "spoiler", "marks", "list", "review")
+FEATURES = ("text", "file", "photo", "voice", "react", "burn", "resume", "tool", "delete", "article", "nudge", "sticker", "reply", "spoiler", "marks", "list", "review", "format")
 LABELS = {"text": "сообщения", "file": "файлы", "photo": "фото", "voice": "голосовые", "react": "реакции",
           "burn": "исчезающие сообщения", "resume": "докачку", "tool": "инструмент LOVI", "delete": "удаление сообщений",
-          "article": "статью", "nudge": "тук-тук", "sticker": "стикер", "reply": "ответы на сообщения", "spoiler": "спойлер", "marks": "правки на фото", "list": "чек-листы", "review": "правки по видео"}
+          "article": "статью", "nudge": "тук-тук", "sticker": "стикер", "reply": "ответы на сообщения", "spoiler": "спойлер", "marks": "правки на фото", "list": "чек-листы", "review": "правки по видео", "format": "оформление текста"}
 BURNS = {0: "выключены", 60: "через минуту", 3600: "через час", 86400: "через сутки"}
 PICTURES = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".heic", ".tif", ".tiff")
 
@@ -370,13 +370,18 @@ class Engine:
         if message.get("marks") and "marks" not in peer.can:     # без плашек это просто то же фото
             self.too_old(peer, "marks", LABELS["marks"])
             return None
+        if message["kind"] == "text" and "format" not in peer.can:
+            message["text"] = fmt.bare(message["text"])          # старой версии — без оформления, но с ||спойлером||
         veiled = pid in self.veiled
-        if (veiled or spoil.MARK.search(message.get("text", ""))) and "spoiler" not in peer.can:
+        if (veiled or spoil.secret(message.get("text", ""))) and "spoiler" not in peer.can:
             self.too_old(peer, "spoiler", LABELS["spoiler"])     # старая версия показала бы скрытое: не шлём вовсе
             return None
         if veiled:
             if message["kind"] == "text":
-                message["text"] = "||" + spoil.strip(message["text"]) + "||"
+                plain, spans = fmt.parse(message["text"])
+                message["text"] = fmt.build(plain, dict(spans, spoil=[(0, len(plain))]))
+                if "format" not in peer.can:
+                    message["text"] = fmt.bare(message["text"])
             else:
                 message["spoiler"] = True
         quoted = self.replying.pop(pid, None)

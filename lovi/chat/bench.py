@@ -14,7 +14,7 @@ from ..toolbox import Work
 from ..toolparts import painter
 from ..widgets import T
 from . import marks
-from .draw import Round, icon, mix, square
+from .draw import Round, appear, icon, mix, square
 
 PACKED = (".jpg", ".jpeg", ".png", ".webp", ".heic", ".mp4", ".mov", ".mkv", ".mp3", ".m4a", ".zip", ".7z", ".rar")
 HEAVY = {"img": 4 * 1048576, "vid": 25 * 1048576}
@@ -68,6 +68,10 @@ def zipped(paths, folder, progress, cancelled):
 
 
 class Bench(QWidget):
+    def showEvent(self, event):
+        appear(self)
+        super().showEvent(event)
+
     def __init__(self, page):
         super().__init__(page)
         self.page, self.mode, self.state = page, "", ""
@@ -220,7 +224,7 @@ class Bench(QWidget):
         self.setGeometry(self.page.rect().adjusted(8, 48, -8, -8))
 
     def card(self):
-        high = 150 + 56 * min(4, len(self.paths)) + 110 if self.mode == "squeeze" else 320 if self.mode == "pack" else 460
+        high = 120 + 56 * min(4, len(self.paths)) + 110 if self.mode == "squeeze" else 320 if self.mode == "pack" else 460
         high = min(high, self.height() - 20)
         return QRectF((self.width() - 500) / 2, (self.height() - high) / 2, 500, high)
 

@@ -3,26 +3,29 @@ import os
 import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QPainterPath, QPen
+from PySide6.QtGui import QColor, QDesktopServices, QFontMetrics, QPainterPath, QPen
 from PySide6.QtWidgets import QLineEdit, QWidget
 
 from ..studio import face, text
 from ..toolparts import painter
 from ..widgets import T
 from . import marks
-from .draw import Round, icon, mix, square
+from .draw import Round, appear, square
 
 SIDE, TOP, ROW, LIMIT, LETTERS = 286, 64, 52, 30, 300
-BACK = "#151210"
 
 
 class Board(QWidget):
+    def showEvent(self, event):
+        appear(self)
+        super().showEvent(event)
+
     def __init__(self, page):
         super().__init__(page)
         self.page, self.shot, self.path = page, None, ""
         self.marks, self.pick, self.edit, self.born = [], None, None, {}
         self.drafts = {}                      # путь → незаотправленные точки: закрыл и вернулся
-        self.grab, self.moved, self.scroll = None, False, 0
+        self.dragged, self.moved, self.scroll = None, False, 0
         self.zoom, self.goal = (1.0, .5, .5), (1.0, .5, .5)
         self.began = 0.0
         self.setMouseTracking(True)
@@ -30,26 +33,31 @@ class Board(QWidget):
         self.field.setPlaceholderText("Что поправить? Enter — готово")
         self.field.setAccessibleName("Текст правки")
         self.field.setMaxLength(LETTERS)
+        self.field.setStyleSheet(f"QLineEdit {{ background: {marks.RAISE}; color: {marks.INK}; border: 1px solid {marks.MINE}; "
+                                 f"border-radius: 8px; padding: 0 12px; font-size: 13px; selection-background-color: {T['ac']}; }}")
         self.field.returnPressed.connect(self.commit)
         self.field.installEventFilter(self)
         self.field.hide()
-        self.send_btn = Round(self, "up", "Отправить с правками", self.send, 38, "ac", "on", "Отправить с правками")
-        self.open_btn = Round(self, "folder", "Открыть файл", self.outside, 30, "soft", "fg", "Открыть файл")
-        self.shut = Round(self, "x", "Закрыть", self.close_, 32)
-        self.trash = Round(self, "trash", "Убрать точку", self.remove, 28)
-        self.pencil = Round(self, "doc", "Изменить текст", lambda: self.write(self.pick), 28)
+        self.send_btn = Round(self, "up", "Отправить с правками", self.send, 34, "ac", "on", "Отправить с правками")
+        self.open_btn = Round(self, "folder", "Открыть файл", self.outside, 34, marks.RAISE, marks.INK, "Открыть файл")
+        self.shut = Round(self, "x", "Закрыть", self.close_, 30, marks.PANEL, marks.DIM)
+        self.trash = Round(self, "trash", "Убрать точку", self.remove, 26, marks.RAISE, marks.DIM)
+        self.pencil = Round(self, "pencil", "Изменить текст", lambda: self.write(self.pick), 26, marks.RAISE, marks.DIM)
+        for button in (self.send_btn, self.open_btn, self.shut, self.trash, self.pencil):
+            button.corner = 8
         self.clock = QTimer(self)
         self.clock.setInterval(16)
         self.clock.timeout.connect(self.tick)
+        self.sending = False
         self.hide()
 
     # --- открыть и закрыть ---
-    def present(self, path, existing=(), my_message=False):
+    def present(self, path, existing=(), my_message=False, sending=False):
         shot = marks.load(path)
         if shot is None:
             self.page.say("Этот формат не открывается для правок")
             return False
-        self.path, self.shot = path, shot
+        self.path, self.shot, self.sending = path, shot, sending
         # «mine» в точке значит «поставил автор сообщения»: переводим в «поставил я»
         self.marks = [dict(m, mine=bool(m.get("mine")) == my_message) for m in existing]
         for extra in self.drafts.get(path, ()):
@@ -82,6 +90,10 @@ class Board(QWidget):
     def send(self):
         self.commit()
         if not self.fresh():
+            if self.sending:                                  # правок нет — уходит обычным фото
+                self.clock.stop()
+                self.hide()
+                self.page.add([self.path])
             return
         peer = self.page.peer()
         if not peer or not peer.online:
@@ -89,6 +101,7 @@ class Board(QWidget):
         ready = [{"x": m["x"], "y": m["y"], "t": m["t"], "mine": m["mine"]} for m in self.marks]
         if self.page.engine.send_marks(peer.id, self.path, ready):
             self.drafts.pop(self.path, None)
+            self.page.set_veil(False)
             self.clock.stop()
             self.hide()
         self.page.reload()
@@ -140,7 +153,7 @@ class Board(QWidget):
 
     # --- геометрия ---
     def stage(self):
-        return QRectF(24, TOP, self.width() - SIDE - 48, self.height() - TOP - 24)
+        return QRectF(16, TOP, self.width() - SIDE - 32, self.height() - TOP - 16)
 
     def picture(self):
         """Где сейчас снимок на экране с учётом приближения."""
@@ -165,10 +178,10 @@ class Board(QWidget):
 
     def rows(self):
         left = self.width() - SIDE
-        return [QRectF(left + 14, TOP + 34 + n * (ROW + 6) - self.scroll, SIDE - 28, ROW) for n in range(len(self.marks))]
+        return [QRectF(left + 1, TOP + 24 + n * ROW - self.scroll, SIDE - 1, ROW) for n in range(len(self.marks))]
 
     def list_box(self):
-        return QRectF(self.width() - SIDE, TOP + 30, SIDE, self.height() - TOP - 30 - 118)
+        return QRectF(self.width() - SIDE, TOP + 24, SIDE, self.height() - TOP - 24 - 112)
 
     def place(self):
         if self.edit is None:
@@ -182,16 +195,17 @@ class Board(QWidget):
     def arrange(self):
         left = self.width() - SIDE
         count = len(self.fresh())
-        self.send_btn.move(int(left + (SIDE - self.send_btn.width()) / 2), self.height() - 100)
-        self.send_btn.setVisible(count > 0)
-        self.open_btn.move(int(left + (SIDE - self.open_btn.width()) / 2), self.height() - 52)
-        self.shut.move(self.width() - 46, 16)
+        self.caption()
+        self.send_btn.move(int(left + (SIDE - self.send_btn.width()) / 2), self.height() - 94)
+        self.send_btn.setVisible(count > 0 or self.sending)
+        self.open_btn.move(int(left + (SIDE - self.open_btn.width()) / 2), self.height() - 50)
+        self.shut.move(self.width() - 40, 12)
         own = self.pick is not None and self.pick < len(self.marks) and self.marks[self.pick].get("new")
-        for button, shift in ((self.pencil, 66), (self.trash, 34)):
+        for button, shift in ((self.pencil, 66), (self.trash, 38)):
             button.setVisible(bool(own))
             if own:
                 row = self.rows()[self.pick]
-                button.move(int(row.right()) - shift, int(row.center().y() - 14))
+                button.move(int(row.right()) - shift, int(row.center().y() - 13))
                 button.setVisible(self.list_box().contains(row.center()))
         self.place()
         self.update()
@@ -200,8 +214,22 @@ class Board(QWidget):
         if self.zoom != self.goal:
             self.zoom = tuple(g if abs(g - v) < .002 else v + (g - v) * .22 for v, g in zip(self.zoom, self.goal))
             self.place()
-        self.send_btn.setVisible(bool(self.fresh()))
+        self.send_btn.setVisible(bool(self.fresh()) or self.sending)
+        if self.caption():
+            self.arrange()
         self.update()
+
+    def caption(self):
+        """Подпись на кнопке: что именно уйдёт. → поменялась ли."""
+        count = len(self.fresh())
+        words = f"Отправить с правками · {count}" if count else "Отправить фото"
+        button = self.send_btn
+        if button.label == words:
+            return False
+        button.label = words
+        button.setAccessibleName(words)
+        button.setFixedWidth(QFontMetrics(face(12, 700)).horizontalAdvance(words) + 44)
+        return True
 
     def resizeEvent(self, _):
         if self.shot:
@@ -225,7 +253,7 @@ class Board(QWidget):
             return self.commit()
         n = self.pin_at(spot)
         if n is not None:
-            self.pick, self.grab, self.moved = n, n, False
+            self.pick, self.dragged, self.moved = n, n, False
             return self.arrange()
         if self.goal[0] > 1 or self.pick is not None:           # сначала выходим из приближения
             self.pick, self.goal = None, (1.0, .5, .5)
@@ -236,12 +264,12 @@ class Board(QWidget):
 
     def mouseMoveEvent(self, event):
         spot = event.position()
-        if self.grab is not None and self.marks[self.grab].get("new"):
+        if self.dragged is not None and self.marks[self.dragged].get("new"):
             at = self.picture()
-            if not self.moved and (spot - self.point(self.grab)).manhattanLength() < 6:
+            if not self.moved and (spot - self.point(self.dragged)).manhattanLength() < 6:
                 return
             self.moved = True
-            self.marks[self.grab].update(x=min(1.0, max(0.0, (spot.x() - at.x()) / at.width())),
+            self.marks[self.dragged].update(x=min(1.0, max(0.0, (spot.x() - at.x()) / at.width())),
                                          y=min(1.0, max(0.0, (spot.y() - at.y()) / at.height())))
             return self.update()
         over = self.pin_at(spot) is not None
@@ -249,7 +277,7 @@ class Board(QWidget):
                        and self.goal[0] == 1 else Qt.ArrowCursor)
 
     def mouseReleaseEvent(self, _):
-        self.grab = None
+        self.dragged = None
 
     def wheelEvent(self, event):
         spare = max(0, len(self.marks) * (ROW + 6) - int(self.list_box().height()))
@@ -262,6 +290,8 @@ class Board(QWidget):
                 self.pick, self.goal = None, (1.0, .5, .5)
                 return self.arrange()
             return self.close_()
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter) and self.sending:
+            return self.send()
         if event.key() in (Qt.Key_Delete, Qt.Key_Backspace):
             self.remove()
 
@@ -278,15 +308,16 @@ class Board(QWidget):
         p = painter(self)
         now = time.monotonic()
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(BACK))
-        p.drawRoundedRect(QRectF(self.rect()), 24, 24)
-        text(p, QRectF(24, 16, 300, 22), "Правки на фото", 17, "#FFFFFF", 900, align=Qt.AlignLeft | Qt.AlignVCenter)
-        text(p, QRectF(24, 38, 420, 16), "Ткни в место, которое нужно поправить · точку можно перетащить", 11,
-             "#A89F97", 600, align=Qt.AlignLeft | Qt.AlignVCenter)
+        p.setBrush(QColor(marks.PANEL))
+        p.drawRoundedRect(QRectF(self.rect()), 14, 14)
+        text(p, QRectF(16, 12, 300, 20), "Фото перед отправкой" if self.sending else "Правки на фото", 14, marks.INK, 800, align=Qt.AlignLeft | Qt.AlignVCenter)
+        text(p, QRectF(16, 34, 440, 16), "Можно сразу отправить или отметить место и подписать правку" if self.sending else
+             "Нажми на место, которое нужно поправить · метку можно перетащить", 11,
+             marks.DIM, 500, align=Qt.AlignLeft | Qt.AlignVCenter)
         stage, at = self.stage(), self.picture()
         p.save()
         clip = QPainterPath()
-        clip.addRoundedRect(stage, 18, 18)
+        clip.addRoundedRect(stage, 8, 8)
         p.setClipPath(clip)
         grow = .96 + .04 * min(1.0, (now - self.began) / .25)
         p.translate(stage.center())
@@ -305,9 +336,9 @@ class Board(QWidget):
                 p.setBrush(Qt.NoBrush)
                 p.drawEllipse(square(spot.x(), spot.y(), 26 + age * 70))
             if n == self.pick:
-                p.setPen(QPen(QColor(tone), 2, Qt.DashLine))
+                p.setPen(QPen(QColor(tone), 1.5))
                 p.setBrush(Qt.NoBrush)
-                p.drawEllipse(square(spot.x(), spot.y(), 44))
+                p.drawRoundedRect(square(spot.x(), spot.y(), 34), 6, 6)
             marks.pin(p, spot - QPointF(0, drop * drop * 40), n + 1, tone, 26, drop * 14)
         p.restore()
         if self.pick is not None and self.edit is None and self.pick < len(self.marks) and self.marks[self.pick]["t"]:
@@ -315,55 +346,51 @@ class Board(QWidget):
         self.side(p)
 
     def bubble(self, p, n):
-        """Крупная плашка у выбранной точки."""
+        """Подпись у выбранной метки."""
         from .view import lines
         mark, spot, stage = self.marks[n], self.point(n), self.stage()
         tone = marks.MINE if mark["mine"] else marks.THEIRS
-        body = lines(mark["t"], face(13, 700), 252)
-        high = body[2] + 46
-        x = min(max(spot.x() - 140, stage.x()), stage.right() - 280)
-        y = spot.y() + 30 if spot.y() + 40 + high < stage.bottom() else spot.y() - 30 - high
-        box = QRectF(x, y, 280, high)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(0, 0, 0, 90))
-        p.drawRoundedRect(box.translated(0, 6), 18, 18)
-        p.setBrush(QColor(T["card"]))
-        p.drawRoundedRect(box, 18, 18)
-        p.setBrush(QColor(tone))
-        p.drawRoundedRect(QRectF(box.x(), box.y() + 14, 4, box.height() - 28), 2, 2)
+        body = lines(mark["t"], face(13, 500), 244)
+        high = body[2] + 40
+        x = min(max(spot.x() - 136, stage.x()), stage.right() - 272)
+        y = spot.y() + 26 if spot.y() + 36 + high < stage.bottom() else spot.y() - 26 - high
+        box = QRectF(x, y, 272, high)
+        p.setPen(QPen(QColor(marks.HAIR), 1))
+        p.setBrush(QColor(20, 18, 16, 238))
+        p.drawRoundedRect(box, 8, 8)
         who = "Ты" if mark["mine"] else (self.page.peer().name if self.page.peer() else "Собеседник")
-        text(p, QRectF(box.x() + 16, box.y() + 11, 240, 16), f"{n + 1} · {who}", 11, tone, 800,
+        text(p, QRectF(box.x() + 14, box.y() + 9, 240, 14), f"{n + 1}  ·  {who}", 10, tone, 800,
              align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
-        p.setPen(QColor(T["fg"]))
+        p.setPen(QColor(marks.INK))
         for layout, top in body[0]:
-            layout.draw(p, QPointF(box.x() + 16, box.y() + 32 + top))
+            layout.draw(p, QPointF(box.x() + 14, box.y() + 28 + top))
 
     def side(self, p):
         left = self.width() - SIDE
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["card"]))
-        p.drawRoundedRect(QRectF(left, TOP, SIDE - 10, self.height() - TOP - 10), 22, 22)
-        text(p, QRectF(left + 18, TOP + 8, 200, 20), f"Замечания · {len(self.marks)}", 12, T["mu"], 800,
+        p.setPen(QPen(QColor(marks.HAIR), 1))
+        p.drawLine(QPointF(left + .5, TOP), QPointF(left + .5, self.height()))
+        text(p, QRectF(left + 16, TOP, 200, 18), f"ЗАМЕЧАНИЯ  {len(self.marks)}", 10, marks.DIM, 800,
              align=Qt.AlignLeft | Qt.AlignVCenter)
         if not self.marks:
-            middle = left + (SIDE - 10) / 2
-            p.setBrush(mix(T["card"], T["ac"], .12))
-            p.drawRoundedRect(square(middle, TOP + 110, 64), 22, 22)
-            icon(p, "pin", square(middle, TOP + 110, 30), T["ac"], 2)
-            text(p, QRectF(left, TOP + 154, SIDE - 10, 18), "Пока чисто", 13, T["fg"], 800)
-            text(p, QRectF(left, TOP + 174, SIDE - 10, 16), "Ткни прямо в картинку", 11, T["mu"], 600)
+            text(p, QRectF(left, TOP + 110, SIDE, 18), "Без правок" if self.sending else "Пока чисто", 12, marks.INK, 700)
+            text(p, QRectF(left, TOP + 130, SIDE, 16), "Нажми на картинку, чтобы добавить", 11, marks.DIM, 500)
             return
         p.save()
         p.setClipRect(self.list_box())
         for n, (mark, row) in enumerate(zip(self.marks, self.rows())):
-            row = row.adjusted(0, 0, -10, 0)
             tone = marks.MINE if mark["mine"] else marks.THEIRS
-            p.setPen(QPen(QColor(tone), 1.5) if n == self.pick else Qt.NoPen)
-            p.setBrush(mix(T["card"], tone, .10) if n == self.pick else QColor(T["soft"]))
-            p.drawRoundedRect(row, 15, 15)
-            marks.pin(p, QPointF(row.x() + 22, row.center().y()), n + 1, tone, 22)
-            room = row.width() - 50 - (66 if n == self.pick and mark.get("new") else 8)
+            p.setPen(Qt.NoPen)
+            if n == self.pick:
+                p.setBrush(QColor(marks.RAISE))
+                p.drawRect(row)
+                p.setBrush(QColor(tone))
+                p.drawRect(QRectF(row.x(), row.y(), 2, row.height()))
+            p.setBrush(QColor(marks.HAIR))
+            p.drawRect(QRectF(row.x() + 16, row.bottom() - 1, row.width() - 16, 1))
+            text(p, QRectF(row.x() + 15, row.y(), 22, row.height()), str(n + 1), 12, tone, 800,
+                 align=Qt.AlignLeft | Qt.AlignVCenter)
+            room = row.width() - 42 - (74 if n == self.pick and mark.get("new") else 14)
             words = mark["t"] or "пишешь…"
-            text(p, QRectF(row.x() + 42, row.y(), room, row.height()), words, 12, T["fg" if mark["t"] else "mu"], 700,
+            text(p, QRectF(row.x() + 40, row.y(), room, row.height()), words, 12, marks.INK if mark["t"] else marks.DIM, 500,
                  align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
         p.restore()

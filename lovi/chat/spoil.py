@@ -1,12 +1,12 @@
 """Спойлер «Пыль»: разбор ||скрытого|| и частицы поверх него."""
 import math
 import random
-import re
 
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor, QPen
 
-MARK = re.compile(r"\|\|(.+?)\|\|", re.S)
+from . import fmt
+
 OPEN = .7                     # секунд разлетается пыль
 PER = {"text": 11, "card": 46, "photo": 105, "sticker": 38}     # точек площади на одну пылинку
 _seeds = {}
@@ -14,21 +14,24 @@ _seeds = {}
 
 def parse(words):
     """«а ||б|| в» → («а б в», [(2, 3)])."""
-    plain, ranges, last = "", [], 0
-    for found in MARK.finditer(words):
-        plain += words[last:found.start()]
-        ranges.append((len(plain), len(plain) + len(found.group(1))))
-        plain += found.group(1)
-        last = found.end()
-    return plain + words[last:], ranges
+    plain, spans = fmt.parse(words)
+    return plain, fmt.merge(spans["spoil"])
+
+
+def secret(words):
+    """Есть ли в строке что-то скрытое."""
+    return bool(parse(words)[1])
 
 
 def mask(words):
-    return MARK.sub("░░░", words)
+    plain, hidden = parse(words)
+    for a, b in reversed(hidden):
+        plain = plain[:a] + "░░░" + plain[b:]
+    return plain
 
 
 def strip(words):
-    return parse(words)[0]
+    return fmt.parse(words)[0]
 
 
 def _grains(w, h, kind):

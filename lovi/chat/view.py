@@ -4,14 +4,14 @@ import os
 import random
 import time
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import (QColor, QFontMetricsF, QImageReader, QPainter, QPainterPath, QPen, QPixmap,
-                           QTextLayout, QTextOption)
+from PySide6.QtCore import QPointF, QRectF, QSize, QTimer, Qt, Signal
+from PySide6.QtGui import (QColor, QFont, QFontMetricsF, QImageReader, QPainter, QPainterPath, QPen, QPixmap, QTextCharFormat, QTextLayout, QTextOption)
 from PySide6.QtWidgets import QWidget
 
 from ..haze import puff
 from ..home import draw_thing
 from . import article, marks, picker, spoil, stick, stickers, todo
+from . import fmt
 from . import reel
 from ..convert import VIDEO_TYPES as VIDEO
 from ..studio import face, text
@@ -179,14 +179,43 @@ class People(QWidget):
             self.picked.emit(pid)
 
 
-def lines(words, font, wide):
+def looks(part, before, spans):
+    """Оформление одного абзаца; before — сколько символов было до него."""
+    found = []
+    for kind, ranges in spans.items():
+        for a, b in ranges:
+            start, end = max(0, a - before), min(len(part), b - before)
+            if kind == "spoil" or start >= end:
+                continue
+            run = QTextLayout.FormatRange()
+            run.start = fmt.utf16(part, start)
+            run.length = fmt.utf16(part, end) - run.start
+            look = QTextCharFormat()
+            if kind == "bold":
+                look.setFontWeight(QFont.ExtraBold)
+            elif kind == "italic":
+                look.setFontItalic(True)
+            elif kind == "under":
+                look.setFontUnderline(True)
+            else:
+                look.setFontStrikeOut(True)
+            run.format = look
+            found.append(run)
+    return found
+
+
+def lines(words, font, wide, spans=None):
     """Разложить текст по ширине: ([QTextLayout], ширина, высота, ширина последней строки)."""
     layouts, width, height, last = [], 0.0, 0.0, 0.0
     option = QTextOption()
     option.setWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)
+    before = 0
     for part in words.split("\n"):
         layout = QTextLayout(part or " ", font)
         layout.setTextOption(option)
+        if spans:
+            layout.setFormats(looks(part, before, spans))
+        before += len(part) + 1
         layout.beginLayout()
         top = 0.0
         while True:
@@ -222,6 +251,7 @@ class Talk(QWidget):
         self.unfolded, self.opening, self.anims = set(), {}, {}     # раскрытые плашки правок
         self.opened = {}        # id открытого спойлера → (когда, откуда разлетается)
         self.veils = {}         # id → размытая копия фото
+        self.checked, self.popped = {}, {}          # галочки чек-листов: что было и когда отметили
         self.gaps = []          # (время убранного сообщения, его высота, когда убрали): остальные съезжаются плавно
         self.thumbs, self.waves = {}, {}
         self.typing = False
@@ -253,7 +283,7 @@ class Talk(QWidget):
         """Есть что прятать и это ещё не открыли."""
         if message["id"] in self.opened or message["kind"] == "notice":
             return False
-        return bool(message.get("spoiler")) or bool(message["kind"] == "text" and spoil.MARK.search(message["text"]))
+        return bool(message.get("spoiler")) or bool(message["kind"] == "text" and spoil.secret(message["text"]))
 
     def reveal(self, mid):
         self.opened[mid] = time.monotonic(), QPointF(self.mouse)
@@ -287,6 +317,17 @@ class Talk(QWidget):
             self.clock.setInterval(40)
             self.clock.start()
         self.update()
+
+    def pop(self, key, done):
+        """Галочка подпрыгивает, когда пункт только что отметили. → во сколько раз увеличить."""
+        was, self.checked[key] = self.checked.get(key), done
+        if done and was is False:
+            self.popped[key] = time.monotonic()
+        age = time.monotonic() - self.popped.get(key, 0.0)
+        if age >= .4:
+            return 1.0
+        QTimer.singleShot(16, self.update)
+        return 1.0 + .55 * math.sin(math.pi * age / .4)
 
     def flash(self, mid):
         """Подсветить сообщение, к которому перешли из цитаты."""
@@ -372,9 +413,10 @@ class Talk(QWidget):
             elif kind == "sticker":
                 width, height = stick.SIDE, stick.SIDE + 2
             elif kind == "text":
-                plain, hidden = spoil.parse(message["text"])
+                plain, spans = fmt.parse(message["text"])
+                hidden = fmt.merge(spans["spoil"])
                 item["plain"], item["hidden"] = plain, hidden
-                layouts, wide, high, last = lines(plain, font, limit - 26)
+                layouts, wide, high, last = lines(plain, font, limit - 26, spans)
                 item["text"] = (layouts, wide, high, last)
                 inline = last + stamp + 10 <= limit - 26
                 width = max(wide, last + stamp + 10 if inline else stamp) + 26
@@ -655,8 +697,8 @@ class Talk(QWidget):
             for a, b in item["hidden"]:
                 for n in range(layout.lineCount()):
                     line = layout.lineAt(n)
-                    start = max(a - before, line.textStart())
-                    end = min(b - before, line.textStart() + line.textLength())
+                    start = max(fmt.utf16(part, max(0, a - before)), line.textStart())
+                    end = min(fmt.utf16(part, max(0, b - before)), line.textStart() + line.textLength())
                     if start < end:
                         left, right = line.cursorToX(start)[0], line.cursorToX(end)[0]
                         found.append(QRectF(box.x() + 13 + min(left, right), box.y() + 8 + top + line.y(),

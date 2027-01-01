@@ -37,7 +37,22 @@ class Hub(QObject):
         engine.autofile = on(settings, "autofile")
         engine.name = str(settings.get("chat_name") or "").strip()[:40] or engine.name
 
+    def book(self, pid, message):
+        """Чей файл лежит в папке переписки: для «Памяти», переживает перезапуск."""
+        path, peer = message.get("path"), self.engine.peers.get(pid)
+        if not path or not peer or os.path.dirname(os.path.abspath(path)) != os.path.abspath(self.engine.folder):
+            return
+        ledger = dict(self.host.settings.get("chat_ledger") or {})
+        name = os.path.basename(path)
+        if ledger.get(name) != peer.name:
+            ledger[name] = peer.name
+            while len(ledger) > 2000:
+                del ledger[next(iter(ledger))]
+            self.host.set_option("chat_ledger", ledger)
+
     def here(self, what, pid, value):
+        if what in ("message", "changed") and value:
+            self.book(pid, value)
         if what == "keep":
             self.host.set_option("chat_verified", value)
         elif what == "known":

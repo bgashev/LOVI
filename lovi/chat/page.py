@@ -29,7 +29,9 @@ from .engine import BURNS, REACTIONS
 from .picker import Picker, about as about_tool
 from .sheets import Sheet
 from .sonar import Sonar
+from .space import Space
 from .stick import Hints, Panel
+from .styler import KEYS, Styler
 from .sound import Player, Recorder
 from .view import People, Talk, avatar, brief, clock, quoted
 
@@ -134,6 +136,7 @@ class ChatPage(FullPage):
         self.bench = Bench(self)
         self.maker = Maker(self)
         self.reel = Reel(self)
+        self.space = Space(self)
         self.scribe = Transcriber(self)
         self.talk.peel = prefs.on(box.host.settings, "peel")
         self.composer.send.connect(self.send_article)
@@ -153,6 +156,7 @@ class ChatPage(FullPage):
         self.answer = None                 # id сообщения, на которое отвечаем
         self.answer_off = Round(self, "x", "Не отвечать", self.drop_answer, 28)
         self.answer_off.hide()
+        self.styler = Styler(self, self.field, self.typed)
         self.dictate = Dictation(self)
         self.hints = Hints(self)
         self.hints.picked.connect(self.send_hint)
@@ -251,6 +255,7 @@ class ChatPage(FullPage):
         self.bench.fill()
         self.maker.fill()
         self.reel.fill()
+        self.space.fill()
         self.list.setGeometry(int(left.x()) + 6, int(left.y()) + 54, wide - 12, int(left.height()) - 54 - 72)
         self.people.setFixedWidth(wide - 12)
         self.lock.move(int(right.right()) - self.lock.width() - 14, int(right.y()) + 17)
@@ -310,7 +315,7 @@ class ChatPage(FullPage):
         self.sonar.setVisible(peer is None)
         self.lost.setVisible(peer is None)
         self.lost.raise_()
-        for cover in (self.composer, self.reader, self.sheet, self.picker, self.options, self.finder, self.board, self.bench, self.maker, self.reel, self.stage):
+        for cover in (self.composer, self.reader, self.sheet, self.picker, self.options, self.finder, self.board, self.bench, self.maker, self.reel, self.space, self.styler, self.stage):
             if cover.isVisible():
                 cover.raise_()
         self.knock_btn.setVisible(bool(peer))
@@ -573,11 +578,8 @@ class ChatPage(FullPage):
 
     def spoiler(self):
         """Выделено — прячем кусок, иначе всё следующее сообщение."""
-        if self.field.hasSelectedText():
-            start, part = self.field.selectionStart(), self.field.selectedText()
-            words = self.field.text()
-            self.field.setText(words[:start] + "||" + spoil.strip(part) + "||" + words[start + len(part):])
-            return self.typed(self.field.text())
+        if self.styler.apply("spoil"):
+            return
         self.set_veil(not self.veil)
         if self.veil:
             self.say("Следующее уйдёт под спойлером")
@@ -725,10 +727,14 @@ class ChatPage(FullPage):
     # --- статья ---
     def eventFilter(self, item, event):
         """Вставили длинное или в несколько строк — это статья, одна строка ввода его бы склеила."""
-        if (item is getattr(self, "field", None) and event.type() == QEvent.KeyPress and event.key() == Qt.Key_P
-                and event.modifiers() == (Qt.ControlModifier | Qt.ShiftModifier)):
-            self.spoiler()
-            return True
+        if (item is getattr(self, "field", None) and event.type() == QEvent.KeyPress
+                and event.modifiers() & Qt.ControlModifier and not event.modifiers() & Qt.AltModifier):
+            kind = KEYS.get((Qt.Key(event.key()), bool(event.modifiers() & Qt.ShiftModifier)))
+            if kind == "spoil":
+                self.spoiler()
+                return True
+            if kind and getattr(self, "styler", None) and self.styler.apply(kind):
+                return True
         if (item is getattr(self, "field", None) and event.type() == QEvent.KeyPress and event.key() == Qt.Key_Escape
                 and getattr(self, "dictate", None) and self.dictate.listening):
             self.dictate.cancel()
@@ -796,19 +802,12 @@ class ChatPage(FullPage):
             QTimer.singleShot(0, self.reload)
 
     def attach_menu(self):
-        entries = [("Фото", lambda: self.choose(True)), ("Файл с компьютера", lambda: self.choose(False)), ("Статья", lambda: self.compose_article(self.field.text())), ("Инструмент LOVI", self.picker.present), ("Фото с правками", self.mark_new), ("Видео с правками", self.mark_video), ("Чек-лист", self.maker.present)]
+        entries = [("Фото", lambda: self.choose(True)), ("Файл с компьютера", lambda: self.choose(False)), ("Статья", lambda: self.compose_article(self.field.text())), ("Инструмент LOVI", self.picker.present), ("Видео с правками", self.mark_video), ("Чек-лист", self.maker.present)]
         entries.append(("Убрать спойлер" if self.veil else "Спойлер", lambda: self.set_veil(not self.veil)))
         if self.can_speak():
             entries.append(("Отправить голосом", self.speak_send))
         box = menu(self.window(), signed(entries))
         box.popup(self.clip.mapToGlobal(self.clip.rect().topLeft()) - QPoint(0, box.sizeHint().height() + 6))
-
-    def mark_new(self):
-        """Своё фото: сначала расставить точки, потом отправить."""
-        masks = "Фото (*.jpg *.jpeg *.png *.gif *.webp *.bmp *.tif *.tiff)"
-        path, _ = QFileDialog.getOpenFileName(self.window(), "Фото для правок", self.box.host.settings.get("folder", ""), masks)
-        if path:
-            self.board.present(path)
 
     def mark_video(self):
         """Своё видео: отправляем и сразу открываем разбор."""
@@ -845,6 +844,9 @@ class ChatPage(FullPage):
         masks = "Фото (*.jpg *.jpeg *.png *.gif *.webp *.bmp *.heic *.tif *.tiff)" if photos else "Все файлы (*)"
         paths, _ = QFileDialog.getOpenFileNames(self.window(), "Что отправить",
                                                 self.box.host.settings.get("folder", ""), masks)
+        peer = self.peer()
+        if photos and len(paths) == 1 and peer and peer.online and self.board.present(paths[0], sending=True):
+            return                                       # одно фото: отправить сразу или с правками
         self.add(paths)
 
     def add(self, paths):

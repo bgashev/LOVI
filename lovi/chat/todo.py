@@ -6,7 +6,7 @@ from PySide6.QtWidgets import QApplication, QLineEdit, QWidget
 from ..studio import face, text
 from ..toolparts import painter
 from ..widgets import T
-from .draw import Round, icon, mix, square
+from .draw import Round, appear, icon, mix, square
 
 WIDE, MOST, LETTERS = 286.0, 30, 200
 
@@ -54,6 +54,8 @@ def paint(talk, p, item, box):
             p.setBrush(mix(T["card"], T["ac"], .10))
             p.drawRoundedRect(line, 10, 10)
         tick = QRectF(box.x() + 13, y + high / 2 - 9, 18, 18)
+        size = talk.pop((mid, n), row["done"])
+        tick = square(tick.center().x(), tick.center().y(), 18 * size)
         if row["done"]:
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(T["ok"]))
@@ -80,6 +82,10 @@ def paint(talk, p, item, box):
 
 # --- окно составления ------------------------------------------------------
 class Maker(QWidget):
+    def showEvent(self, event):
+        appear(self)
+        super().showEvent(event)
+
     def __init__(self, page):
         super().__init__(page)
         self.page, self.rows, self.scroll = page, [], 0
@@ -117,6 +123,7 @@ class Maker(QWidget):
             return None
         field = self.edit("Что сделать?", LETTERS)
         field.setText(words)
+        field.setCursorPosition(0)                  # длинный пункт видно с начала
         cross = Round(self, "x", "Убрать пункт", lambda: self.drop(field), 24)
         at = len(self.rows) if after is None else after + 1
         self.rows.insert(at, field)
@@ -209,6 +216,8 @@ class Maker(QWidget):
             self.close_()
 
     def eventFilter(self, field, event):
+        if event.type() == event.Type.FocusOut:
+            field.setCursorPosition(0)
         if event.type() == event.Type.KeyPress:
             key = event.key()
             if key == Qt.Key_Escape:

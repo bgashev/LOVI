@@ -4,7 +4,7 @@ import time
 
 from PySide6.QtCore import QPointF, QPoint, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QFileDialog, QApplication
 
 from lovi import ui
 from lovi.chat import engine as net
@@ -275,7 +275,8 @@ def test_spoilers(tmp_path, monkeypatch):
     page.field.setText("Цена: 45 000 тенге 🔥")
     page.field.setSelection(6, 12)
     page.spoiler()
-    assert page.field.text() == "Цена: ||45 000 тенге|| 🔥"
+    from lovi.chat import spoil as hiding
+    assert hiding.parse(page.field.text()) == ("Цена: 45 000 тенге 🔥", [(6, 18)])
     page.send()
     log = mine.peers[other.id].log
     assert brief(log[-1]) == "Вы: Цена: ░░░ 🔥"
@@ -800,7 +801,7 @@ def test_video_review(tmp_path, monkeypatch):
     assert [round(n["s"]) for n in board.notes] == [6, 19, 36] and "x" in board.notes[0] and board.notes[1]["e"] > 27
     board.jump(1)
     assert board.screen.now == board.notes[1]["s"]
-    QTest.qWait(200)
+    QTest.qWait(1200)
     shot("reel")
     board.send()
     assert not board.isVisible()
@@ -854,5 +855,174 @@ def test_smart_input(tmp_path, monkeypatch):
     assert pump(lambda: page.smile.isVisible() and not page.veil_btn.isVisible())
     page.set_veil(True)
     assert page.veil_btn.isVisible() and page.smile.isVisible()
+    mine.stop()
+    other.stop()
+
+
+def test_memory_screen(tmp_path, monkeypatch):
+    from lovi.chat import space
+    monkeypatch.setenv("LOVI_DATA", str(tmp_path / "data"))
+    app = QApplication.instance() or QApplication([])
+    window = ui.Window()
+    window.show()
+    window.open_start()
+    window.skip_intro()
+    other = make(tmp_path, "Марат", [])
+    mine = net.Engine("Мой", str(tmp_path / "in"), tmp_path / "me.key", port=0)
+    window.chat_hub = service.Hub(window, mine)
+    mine.start()
+    meet(mine, other)
+    mine.trust(other.id, True)
+    window.settings["chat_told"] = True
+    mine.emit = lambda what, pid, value: window.chat_hub.happened.emit(what, pid, value)
+    window.tools.open("chat")
+    page = window.tools.screen("chat")
+    page.pick(other.id)
+    shot = lambda name: window.grab().save(f"{os.environ['SHOTS']}/{name}.png") if os.environ.get("SHOTS") else None
+
+    for name, size in (("ролик.mp4", 3_000_000), ("макет.cdr", 900_000), ("фото.jpg", 400_000)):
+        (tmp_path / name).write_bytes(os.urandom(size))
+        other.send_file(mine.id, str(tmp_path / name))
+    assert pump(lambda: len(mine.peers[other.id].log) == 3)
+    for message in mine.peers[other.id].log:
+        if not message.get("path"):
+            mine.fetch(other.id, message["id"])
+    assert pump(lambda: all(m.get("path") for m in mine.peers[other.id].log))
+    assert pump(lambda: len(window.settings.get("chat_ledger") or {}) == 3)
+    (tmp_path / "in" / "старый.zip").write_bytes(b"z" * 200_000)
+    (tmp_path / "in" / "копия фото.jpg").write_bytes((tmp_path / "фото.jpg").read_bytes())
+    os.utime(tmp_path / "in" / "копия фото.jpg", (time.time() + 60,) * 2)
+    os.utime(tmp_path / "in" / "старый.zip", (time.time() - 90 * 86400,) * 2)
+
+    page.options.present()
+    QTest.qWait(600)
+    shot("prefs_rail")
+    box = page.options.item(4)
+    QTest.mouseClick(page.options, Qt.LeftButton, pos=box.center().toPoint())
+    screen = page.space
+    assert screen.isVisible() and not page.options.isVisible()
+    assert pump(lambda: not screen.busy)
+    assert len(screen.files) == 5 and screen.files[0]["name"] == "ролик.mp4" and screen.files[0]["who"] == "Марат"
+    assert [f["name"] for f in screen.files if f["copy"]] == ["копия фото.jpg"]
+    screen.select(lambda f: f["copy"] or time.time() - f["time"] > space.OLD)
+    assert len(screen.picked) == 2
+    QTest.qWait(200)
+    shot("memory")
+    trashed = []
+    monkeypatch.setattr(space.QFile, "moveToTrash", lambda path: (trashed.append(path), os.remove(path))[1] is None)
+    screen.remove()
+    assert not trashed                                   # первое нажатие только спрашивает
+    screen.remove()
+    assert len(trashed) == 2
+    assert pump(lambda: not screen.busy and len(screen.files) == 3)
+    mine.stop()
+    other.stop()
+
+
+def test_format_selection(tmp_path, monkeypatch):
+    from lovi.chat import fmt, spoil
+    assert fmt.parse(fmt.toggle("привет мир", 0, 6, "bold")[0]) == ("привет мир", dict({k: [] for k in fmt.KINDS}, bold=[(0, 6)]))
+    once, a, b = fmt.toggle("слово", 2, 3, "spoil")                       # одна буква
+    assert spoil.strip(once) == "слово" and spoil.parse(once)[1] == [(2, 3)] and spoil.mask(once) == "сл░░░во"
+    assert fmt.toggle(once, a, b, "spoil")[0] == "слово"                  # повторно — снимается
+    assert spoil.strip(fmt.stress("замок", 3, 4)[0]) == "замо\u0301к"
+    assert fmt.stress(*fmt.stress("замок", 3, 4))[0] == "замок"
+    assert fmt.bare(once) == "сл||о||во" and fmt.parse("__init__ и ~~не~~")[0] == "__init__ и ~~не~~"
+
+    monkeypatch.setenv("LOVI_DATA", str(tmp_path / "data"))
+    app = QApplication.instance() or QApplication([])
+    window = ui.Window()
+    window.show()
+    window.open_start()
+    window.skip_intro()
+    other = make(tmp_path, "Марат", [])
+    mine = net.Engine("Мой", str(tmp_path / "in"), tmp_path / "me.key", port=0)
+    window.chat_hub = service.Hub(window, mine)
+    mine.start()
+    meet(mine, other)
+    mine.trust(other.id, True)
+    window.settings["chat_told"] = True
+    window.tools.open("chat")
+    page = window.tools.screen("chat")
+    page.pick(other.id)
+    shot = lambda name: window.grab().save(f"{os.environ['SHOTS']}/{name}.png") if os.environ.get("SHOTS") else None
+    QTest.qWait(700)
+    field = page.field
+    field.setText("🔥 Сдаём баннер в пятницу, пароль 4815")
+    page.fit_field()
+
+    def pick(word):
+        words = field.text()
+        start = words.index(word)
+        field.setSelection(fmt.utf16(words, start), fmt.utf16(words, start + len(word)) - fmt.utf16(words, start))
+
+    pick("баннер")
+    assert page.styler.isVisible()
+    page.styler.apply("bold")
+    assert page.styler.isVisible() and field.selectedText() == "баннер"
+    page.styler.apply("under")
+    pick("пятницу")
+    QTest.keyClick(field, Qt.Key_I, Qt.ControlModifier)
+    pick("4815")
+    page.spoiler()
+    pick("Сда")
+    page.styler.apply("strike")
+    pick("пароль")
+    QTest.mouseClick(page.styler, Qt.LeftButton, pos=page.styler.cell(0).center().toPoint())
+    QTest.qWait(200)
+    shot("styler")
+    field.deselect()
+    assert not page.styler.isVisible()
+    page.send()
+    sent = mine.peers[other.id].log[-1]
+    assert spoil.strip(sent["text"]) == "🔥 Сдаём баннер в пятницу, пароль 4815" and spoil.secret(sent["text"])
+    assert pump(lambda: other.peers[mine.id].log)
+    assert other.peers[mine.id].log[-1]["text"] == sent["text"]
+    QTest.qWait(500)
+    page.reload()
+    QTest.qWait(200)
+    shot("styled")
+    mine.stop()
+    other.stop()
+
+
+def test_one_photo_button(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOVI_DATA", str(tmp_path / "data"))
+    app = QApplication.instance() or QApplication([])
+    window = ui.Window()
+    window.show()
+    window.open_start()
+    window.skip_intro()
+    other = make(tmp_path, "Марат", [])
+    mine = net.Engine("Мой", str(tmp_path / "in"), tmp_path / "me.key", port=0)
+    window.chat_hub = service.Hub(window, mine)
+    mine.start()
+    meet(mine, other)
+    mine.trust(other.id, True)
+    window.settings["chat_told"] = True
+    window.tools.open("chat")
+    page = window.tools.screen("chat")
+    page.pick(other.id)
+    shot = lambda name: window.grab().save(f"{os.environ['SHOTS']}/{name}.png") if os.environ.get("SHOTS") else None
+    from PIL import Image
+    Image.new("RGB", (640, 400), (60, 130, 190)).save(tmp_path / "ф.png")
+    monkeypatch.setattr(QFileDialog, "getOpenFileNames", lambda *a: ([str(tmp_path / "ф.png")], ""))
+    page.choose(True)
+    assert page.board.isVisible() and page.board.sending
+    QTest.qWait(400)
+    assert page.board.send_btn.isVisible() and page.board.send_btn.label == "Отправить фото"
+    shot("photo_before")
+    QTest.keyClick(page.board, Qt.Key_Return)
+    sent = mine.peers[other.id].log[-1]
+    assert sent["kind"] == "photo" and not sent.get("marks") and not page.board.isVisible()
+    page.choose(True)
+    page.board.add(.5, .5)
+    page.board.field.setText("вот тут")
+    page.board.commit()
+    QTest.qWait(400)
+    assert page.board.send_btn.label == "Отправить с правками · 1"
+    shot("photo_marked")
+    page.board.send()
+    assert mine.peers[other.id].log[-1]["marks"][0]["t"] == "вот тут"
     mine.stop()
     other.stop()

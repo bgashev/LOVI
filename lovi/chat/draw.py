@@ -1,8 +1,8 @@
 """Значки и мелкие кисти «Рядом»."""
-from PySide6.QtCore import QByteArray, QRectF, Qt, Signal
+from PySide6.QtCore import QByteArray, QEasingCurve, QRectF, QVariantAnimation, Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import QAbstractButton
+from PySide6.QtWidgets import QAbstractButton, QGraphicsOpacityEffect
 
 from ..studio import text
 from ..toolparts import painter
@@ -32,6 +32,7 @@ PATHS = {
     "dots": '<path d="M21 12a8 8 0 01-11.5 7.2L4 20l1-4.6A8 8 0 1121 12z"/><path d="M8.5 12h.01M12.5 12h.01M16.5 12h.01"/>',
     "trash": '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/>',
     "copy": '<rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M15 9V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7a2 2 0 002 2h3"/>',
+    "pencil": '<path d="M4 20h4L19 9a2.8 2.8 0 00-4-4L4 16zM13.5 6.5l4 4"/>',
     "doc": '<path d="M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6"/>',
     "grid": '<rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/>',
     "shield": '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM9 12l2 2 4-4"/>',
@@ -45,6 +46,7 @@ PATHS = {
     "totext": '<path d="M4 6h16M4 11h16M4 16h10"/>',
     "list": '<path d="M9 6h11M9 12h11M9 18h11M3.500 6l1 1 2-2M3.500 12l1 1 2-2M3.500 18l1 1 2-2"/>',
     "plus": '<path d="M12 5v14M5 12h14"/>',
+    "disk": '<path d="M12 3a9 9 0 109 9h-9z"/><path d="M15 3.500A9 9 0 0120.500 9H15z"/>',
     "wifi": '<path d="M4 9a12 12 0 0116 0M7 13a7.5 7.5 0 0110 0M10 17a3 3 0 014 0"/>',
     "redo": '<path d="M20 11a8 8 0 10-2.3 6.3M20 5v6h-6"/>',
     "moon": '<path d="M20 14.5A8.5 8.5 0 019.5 4 8.5 8.5 0 1020 14.5z"/>',
@@ -93,7 +95,7 @@ def mix(first, second, share):
 # значки строк в меню «Рядом»: по названию
 MENU = {"Файл с компьютера": "clip", "Статья": "doc", "Инструмент LOVI": "grid", "Ответить": "reply",
         "Показать спойлер": "eye", "Читать": "doc", "Копировать": "copy", "Прослушать": "speak", "Остановить": "x",
-        "Показать в папке": "folder", "Пометить на фото": "pin", "Фото с правками": "pin", "Убрать фон": "wand", "Увеличить ×2": "grow", "Увеличить ×4": "grow", "В вектор": "vector", "В текст": "totext", "Чек-лист": "list", "Комментировать видео": "timer", "Видео с правками": "timer", "Фото": "photo", "Спойлер": "eyeoff", "Убрать спойлер": "eye", "Отправить голосом": "speak", "Удалить у себя": "trash", "Удалить у обоих": "trash"}
+        "Показать в папке": "folder", "Пометить на фото": "pin", "Убрать фон": "wand", "Увеличить ×2": "grow", "Увеличить ×4": "grow", "В вектор": "vector", "В текст": "totext", "Чек-лист": "list", "Комментировать видео": "timer", "Видео с правками": "timer", "Фото": "photo", "Спойлер": "eyeoff", "Убрать спойлер": "eye", "Отправить голосом": "speak", "Удалить у себя": "trash", "Удалить у обоих": "trash"}
 
 
 def sign(name):
@@ -108,6 +110,12 @@ def signed(entries, other="timer"):
 class Round(QAbstractButton):
     """Круглая кнопка со значком; с подписью — капсула по размеру текста."""
     hovered = Signal()
+    corner = None                      # None — капсула; число — прямоугольник с таким скруглением
+    keyed = False                      # кольцо фокуса — только когда ходят клавиатурой
+
+    def focusInEvent(self, event):
+        self.keyed = event.reason() in (Qt.TabFocusReason, Qt.BacktabFocusReason)
+        super().focusInEvent(event)
 
     def __init__(self, parent, glyph, name, slot, side=36, fill=None, ink=None, label=""):
         super().__init__(parent)
@@ -131,13 +139,14 @@ class Round(QAbstractButton):
         p = painter(self)
         p.setOpacity(self.alpha)
         box = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        fill = QColor(T[self.fill or "soft"])
+        fill = QColor(T.get(self.fill or "soft", self.fill))     # ключ темы или сам цвет
         if self.underMouse():
             fill = fill.lighter(112) if fill.lightness() < 160 else fill.darker(105)
-        p.setPen(QColor(T["ac"]) if self.hasFocus() else Qt.NoPen)
+        p.setPen(QColor(T["ac"]) if self.keyed and self.hasFocus() else Qt.NoPen)
         p.setBrush(fill)
-        p.drawRoundedRect(box, box.height() / 2, box.height() / 2)
-        ink = T[self.ink or "fg"]
+        radius = box.height() / 2 if self.corner is None else self.corner
+        p.drawRoundedRect(box, radius, radius)
+        ink = T.get(self.ink or "fg", self.ink)
         if not self.label:
             icon(p, self.glyph, square(box.center().x(), box.center().y(), box.height() * .5), ink)
             return
@@ -147,3 +156,24 @@ class Round(QAbstractButton):
             left = 32
         text(p, QRectF(left, 0, self.width() - left - 10, self.height()), self.label, 12, ink, 700,
              align=Qt.AlignVCenter | (Qt.AlignLeft if self.glyph else Qt.AlignHCenter))
+
+
+def appear(widget, rise=14, ms=220):
+    """Окно не выскакивает, а всплывает: проявляется и чуть поднимается на место."""
+    home = widget.pos()
+    veil = QGraphicsOpacityEffect(widget)
+    widget.setGraphicsEffect(veil)
+    veil.setOpacity(0.0)
+    move = QVariantAnimation(widget)
+    move.setDuration(ms)
+    move.setStartValue(0.0)
+    move.setEndValue(1.0)
+    move.setEasingCurve(QEasingCurve.OutCubic)
+
+    def step(value):
+        veil.setOpacity(value)
+        widget.move(home.x(), home.y() + round(rise * (1 - value)))
+
+    move.valueChanged.connect(step)
+    move.finished.connect(lambda: widget.setGraphicsEffect(None))
+    move.start(QVariantAnimation.DeleteWhenStopped)
