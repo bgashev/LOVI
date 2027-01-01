@@ -11,10 +11,12 @@ import time
 import wave
 from pathlib import Path
 
+import numpy as np
+
 from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QImage
 
-from . import custom, enroll, face, facemesh, gestures, mouse, owner, sound, watch, youtube
+from . import custom, enroll, face, facemesh, gestures, mouse, owner, sound, watch, youtube, window
 from .mover import Mover
 
 WIDE = 640                 # ширина кадра для сетей
@@ -32,7 +34,7 @@ def settings_of(host):
     kept = saved.get("visor")
     kept = dict(kept) if isinstance(kept, dict) else {}
     out = {**gestures.DEFAULTS, "yield": True, "ring": True, "sound": False, "background": False, "camera": "",
-           "taught": False, "offered": bool(kept),   # урок уже предлагали: сам не выскакивает
+           "taught": False, "auto": True, "offered": bool(kept),   # урок уже предлагали: сам не выскакивает
            "owner": [], "views": [], "onlyme": True, "eyes": True, "lock": False, "blur": False, "pause": False, "screens": False,
            "custom": []}
     for key, value in out.items():
@@ -163,6 +165,7 @@ class Worker(threading.Thread):
         self.note = ("", 0.0)       # короткая новость про лицо: что и до какого мига
         self.places = {}            # где был курсор на каждом мониторе
         self.did = ""               # что сделал свой жест
+        self.lit, self.dim = 0.0, ""
 
     def see(self, picture, found, now):
         """Лица кадра: пять раз в секунду, а пока Visor ждёт кивка, вдвое чаще."""
@@ -291,6 +294,31 @@ class Worker(threading.Thread):
             elif kind in ("yes", "no"):
                 self.note = (kind, now + 1.5)
 
+    def sample(self, world, now):
+        """Замер щипка под руку: две секунды сомкнутых пальцев."""
+        engine = self.engine
+        if world is not None:
+            engine.samples.append(gestures.pinches(world)[0])
+        if now >= engine.measure_till:
+            engine.measure_till = 0.0
+            engine.measured_pinch.emit(gestures.pinch_level([v for v in engine.samples if v < .6]) or 0.0)
+
+    def light(self, picture, faces, now):
+        """Раз в секунду: хватает ли света и не окно ли за спиной."""
+        if now - self.lit < 1.0:
+            return
+        self.lit = now
+        grey = picture.convert("L")
+        box = faces[0]["box"] if faces else None
+        whole = float(np.asarray(grey.resize((32, 18))).mean())
+        if box is None:
+            self.dim = "Темно: добавь света" if whole < 45 else ""
+            return
+        x, y, wide, high = (int(v) for v in box)
+        near = float(np.asarray(grey.crop((x, y, x + max(wide, 1), y + max(high, 1))).resize((16, 16))).mean())
+        self.dim = ("Свет за спиной: повернись к нему" if near < 80 and whole > near * 1.5
+                    else "Темно: добавь света" if near < 60 else "")
+
     def own(self, actions, now):
         """Свой жест сработал: превращаем его действие в нажатия, остальное делаем сами."""
         engine, out = self.engine, []
@@ -306,6 +334,9 @@ class Worker(threading.Thread):
                 engine.scenario.emit(what[4:])
             elif what == "mute":
                 engine.toggle_sound()
+            elif what == "dictate":
+                self.mine = now + 3.0           # вставка текста — не «человек взял клавиатуру»
+                engine.dictate.emit()
             elif what == "lock":
                 engine.mover.halt(engine.brain.let_go())
                 engine.lock()
@@ -482,6 +513,9 @@ class Worker(threading.Thread):
                               "right": None if self.lean is None else self.lean > .5,
                               "face": self.head(), "veil": False, "note": "", **extra})
             return
+        if engine.measure_till:
+            self.sample(None if hand is None else found.world, now)
+        self.light(picture, faces, now)
         paused = False
         # «Пульт» курсором не водит, значит и уступать нечего: мышь и клавиши ему не мешают
         if brain.awake and settings["yield"] and settings["mode"] != "media":
@@ -525,6 +559,8 @@ class Worker(threading.Thread):
             click = any(action[0] in ("down", "click") for action in actions)
         state = self.told[0] if now < self.told[1] else "pause" if paused and brain.state != "shush" else brain.state
         state, words = self.told_face(state, now)
+        if not words and state in QUIET:
+            words = self.dim
         if state == "pause":
             words = self.why
         if stranger:
@@ -533,7 +569,7 @@ class Worker(threading.Thread):
                           "world": None if hand is None else hand[1],
                           "face": self.head(), "skin": skin, "veil": self.watch.veil, "note": words, **extra,
                           "pose": brain.pose, "progress": brain.progress, "awake": brain.awake,
-                          "click": click, "since": brain.since, "long": brain.long, "other": other,
+                          "click": click, "dim": self.dim, "since": brain.since, "long": brain.long, "other": other,
                           "other_world": None if second is None or stranger else second.world,
                           "right": None if self.lean is None else self.lean > .5})
 
@@ -546,6 +582,9 @@ class Engine(QObject):
     learned = Signal(bool)       # «запомнить меня» закончилось: получилось или нет
     capture = Signal(str)        # свой жест просит снимок: "shot" весь экран, "snip" область
     scenario = Signal(str)       # свой жест зовёт сценарий HotKey: запускать из главного потока
+    dictate = Signal()           # начать или кончить диктовку LOVI
+    measured_pinch = Signal(float)   # замер щипка: новый порог или 0 — не вышло
+    moded = Signal(str)          # сам сменил «Тачпад» на «Пульт» или обратно
 
     def __init__(self, host=None, mouse_=None, tracker=None):
         super().__init__()
@@ -556,6 +595,10 @@ class Engine(QObject):
         self.camera = self.session = self.sink = self.worker = self.mover = None
         self.capture.connect(self._capture)
         self.school = None
+        self.measure_till, self.samples = 0.0, []
+        self.video = None            # что было впереди в прошлую проверку
+        self.dictate.connect(self._dictate)
+        self.measured_pinch.connect(self._measured)
         self.borrowed = False        # камеру включили только ради «Запомнить меня»
         self.face_wanted = False     # запомнить, как только камера заработает
         self.monitors = {}           # {сторона: прямоугольник}: 0 главный, -1 левее, 1 правее
@@ -576,6 +619,7 @@ class Engine(QObject):
         self.broke.connect(self._no_camera)
         self.seen.connect(self._keep)
         self.scenario.connect(self._scenario)
+        self.watch.timeout.connect(self.follow_window)
 
     # --- настройки ---
     def settings(self):
@@ -597,6 +641,46 @@ class Engine(QObject):
             self.brain.settings[key] = value
         if key == "smooth" and self.mover:
             self.mover.glide.stiff = stiffness(value)
+
+    def _dictate(self):
+        service = getattr(self.host, "dictate", None)
+        if service is not None:
+            service.toggle()
+
+    def measure_pinch(self, seconds=5.0):
+        """Замерить щипок под руку. False — Visor выключен, мерить нечем."""
+        if not self.on or self.brain is None:
+            return False
+        self.samples = []
+        self.measure_till = time.monotonic() + seconds
+        self.brain.hush = True           # пока меряем, мышь не трогаем
+        return True
+
+    def _measured(self, level):
+        if self.brain is not None:
+            self.brain.hush = self.borrowed
+        if level:
+            self.set("pinch", level)
+
+    def follow_window(self, front=None):
+        """Видео впереди — «Пульт», ушли с него — как было. Выбранное руками держится, пока окно не сменят."""
+        if not (self.on and self.brain and self.brain.settings.get("auto")) or self.school is not None:
+            self.video = None
+            return
+        title, program = front or window.front()
+        if not title and not program:
+            return
+        video = window.watching(title, program)
+        if video == self.video or self.brain.held:
+            return
+        first, self.video = self.video is None, video
+        mode = "media" if video else settings_of(self.host)["mode"]
+        if first and not video or mode == self.brain.settings["mode"]:
+            return
+        if self.mover is not None:
+            self.mover.halt(self.brain.let_go())
+        self.brain.settings["mode"] = mode
+        self.moded.emit(mode)
 
     # --- свои жесты ---
     def skin_now(self):
@@ -748,6 +832,7 @@ class Engine(QObject):
 
     def run(self):
         """Всё, кроме камеры: мозг и поток. Отдельно, чтобы проверять без камеры."""
+        self.video, self.measure_till = None, 0.0
         self.brain = gestures.Brain(settings_of(self.host), self.mouse.screen())
         self.mover = Mover(self.mouse, stiffness(self.brain.settings["smooth"]))
         self.mover.start()

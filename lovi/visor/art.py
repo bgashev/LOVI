@@ -18,12 +18,14 @@ GESTURES = (("move", "Вести курсор", "указательный пал
             ("scroll", "Прокрутка", "два пальца вверх-вниз"), ("snipe", "Снайпер", "отведи большой палец"),
             ("wake", "Разбудить", "ладонь на 1 секунду"), ("sleep", "Усыпить", "кулак на 1 секунду"),
             ("shush", "Тсс", "палец к губам: звук"),
+            ("dictate", "Диктовка", "«позвони»: начать и кончить"),
             ("zoom", "Масштаб", "два щипка: развести"))
 # режим «Пульт»
 MEDIA = (("play", "Пауза и пуск", "ладонь на полсекунды"), ("like", "Лайк", "палец вверх"),
          ("dislike", "Дизлайк", "палец вниз"), ("seek", "Перемотка", "взмах вбок: 5 секунд"),
          ("feed", "Следующее", "взмах вверх или вниз"), ("volume", "Громкость", "щипни и крути"),
-         ("shush", "Тсс", "палец к губам: звук"), ("sleep", "Усыпить", "кулак на 1 секунду"))
+         ("shush", "Тсс", "палец к губам: звук"), ("sleep", "Усыпить", "кулак на 1 секунду"),
+         ("dictate", "Диктовка", "«позвони»: начать и кончить"))
 BONES = ((0, 1, 2, 3, 4), (0, 5, 6, 7, 8), (9, 10, 11, 12), (13, 14, 15, 16), (0, 17, 18, 19, 20), (5, 9, 13, 17))
 
 
@@ -101,6 +103,11 @@ def badge(p, key, box):
         path.addEllipse(QPointF(0, 0), 5, 5)
         for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
             line((4 * dx, 4 * dy), (7.5 * dx, 7.5 * dy))
+    elif key == "dictate":                               # микрофон
+        path.addRoundedRect(QRectF(-2.8, -7, 5.6, 9), 2.8, 2.8)
+        path.moveTo(-5.5, -1)
+        path.cubicTo(-5.5, 6, 5.5, 6, 5.5, -1)
+        line((0, 4.5), (0, 7.5))
     elif key == "shush":
         line((-6, -2.5), (-3, -2.5), (1, -6), (1, 6), (-3, 2.5), (-6, 2.5), (-6, -2.5))
         line((3.5, -2.5), (7.5, 2.5))
@@ -161,7 +168,7 @@ POSES = {"move": ("i", "fold", "i"), "click": ("", "index", "it"), "right": ("ir
          "wake": ("imrp", "open", "imrpt"), "sleep": ("", "fold", "imrpt"), "like": ("", "up", "t"),
          "dislike": ("", "up", "t"), "play": ("imrp", "open", "imrpt"), "seek": ("imrp", "open", "imrpt"),
          "feed": ("im", "fold", "im"), "volume": ("", "index", "it"), "zoom": ("", "index", "it"),
-         "shush": ("i", "fold", "i")}
+         "shush": ("i", "fold", "i"), "dictate": ("p", "wide", "pt")}
 
 
 def bones(key):
@@ -348,7 +355,7 @@ def face_mesh(p, points, place, alpha=1.0, age=None):
 
 
 # что держат и чьим рисунком
-HOLDS = {"wake": "wake", "tosleep": "sleep", "shush": "shush", "like": "like", "dislike": "dislike", "play": "play"}
+HOLDS = {"wake": "wake", "tosleep": "sleep", "shush": "shush", "dictate": "dictate", "like": "like", "dislike": "dislike", "play": "play"}
 
 
 class Gauge:

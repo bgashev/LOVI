@@ -274,7 +274,8 @@ class Learning(unittest.TestCase):
             hold("snipe", at=p.spot()[:2], seconds=.8)
         self.assertTrue(p.done)
         p.begin(8); p.act(("mute",)); self.assertTrue(p.done)
-        p.begin(9); hold("rest", True); self.assertFalse(p.done); hold("sleep", False); self.assertTrue(p.done)
+        p.begin(9); p.act(("custom", "dictate")); self.assertTrue(p.done)
+        p.begin(10); hold("rest", True); self.assertFalse(p.done); hold("sleep", False); self.assertTrue(p.done)
 
 
 class Nets(unittest.TestCase):
@@ -1122,3 +1123,56 @@ def test_the_face_mesh_runs_on_its_own_and_lets_go():
         loop.stop()
         loop.join(2)
     assert not loop.is_alive()
+
+
+class Comfort(unittest.TestCase):
+    """Управление в воздухе: щипок не уводит курсор, перетаскивание не срывается, «позвони» — диктовка."""
+
+    def setUp(self):
+        self.brain = gestures.Brain({"smooth": 0.0}, (0, 0, 1000, 800))
+        self.now = 100.0
+        self.feed(hand((1, 1, 1, 1), "out"), 35)
+        self.feed(hand(), 6)
+
+    def feed(self, shape, frames=1, cursor=(500, 400)):
+        out = []
+        for _ in range(frames):
+            self.now += 1 / 30
+            out += self.brain.update(shape, self.now, 1 / 30, cursor)
+        return out
+
+    def test_pinch_brings_the_cursor_back(self):
+        out = self.feed(hand(pinch=8), 3, cursor=(512, 405))
+        self.assertEqual([a[0] for a in out if a[0] in ("snap", "down")], ["snap", "down"])
+        self.assertEqual(next(a for a in out if a[0] == "snap")[1:], (500.0, 400.0))
+
+    def test_one_bad_frame_does_not_drop_the_drag(self):
+        self.feed(hand(pinch=8), 3)
+        self.assertNotIn(("up", "left"), self.feed(hand(), 1) + self.feed(hand(pinch=8), 3))
+        self.assertIn(("up", "left"), self.feed(hand(), 2))
+
+    def test_call_me_starts_dictation_once(self):
+        shape = hand((0, 0, 0, 1), "out")
+        self.assertEqual(gestures.pose(shape[1]), "call")
+        self.assertEqual(self.feed(shape, 60), [("custom", "dictate")])
+
+    def test_own_pinch_level(self):
+        self.assertIsNone(gestures.pinch_level([.2] * 5))
+        self.assertAlmostEqual(gestures.pinch_level([.2] * 30), .36)
+        self.brain.settings["pinch"] = .2
+        self.assertAlmostEqual(self.brain.off, .35)
+
+
+def test_video_window_turns_on_the_remote():
+    from lovi.visor import window
+    assert window.watching("Клип - YouTube - Google Chrome", "chrome")
+    assert window.watching("", "vlc")
+    assert not window.watching("YouTube - Google Chrome", "chrome")
+    assert not window.watching("Макет.psd", "photoshop")
+
+
+def test_new_dim_room_is_noticed():
+    class Lamp:
+        lit, dim = 0.0, ""
+    eng.Worker.light(Lamp, Image.new("RGB", (640, 360), (10, 10, 10)), [], 5.0)
+    assert Lamp.dim.startswith("Темно")

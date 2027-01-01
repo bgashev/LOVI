@@ -25,6 +25,7 @@ STEPS = (("wake", "Разбуди Visor", "Покажи камере откры�
          ("zoom", "Две руки", "Щипни обеими руками и разведи их, чтобы увеличить картинку"),
          ("snipe", "Прицелься", "Отведи большой палец: курсор замедлится. Задержись на точке"),
          ("shush", "Тсс", "Приложи указательный палец к губам и замри: так выключается звук"),
+         ("dictate", "Продиктуй", "Отогни большой и мизинец, как «позвони», и подержи: так начинается диктовка"),
          ("sleep", "Отпусти", "Сожми кулак на секунду, и Visor уснёт"))
 SPOTS = ((.2, .34), (.74, .24), (.56, .74))
 TINY = ((.68, .36), (.3, .68))
@@ -92,6 +93,8 @@ class Practice:
             if spot and self.near(spot[0], spot[1], spot[2] + 6):
                 self.count += 1
                 self.done = self.count == 3
+        elif kind == "custom" and action[1] == "dictate" and self.key == "dictate":
+            self.done = True        # в уроке настоящую диктовку не запускаем
         elif kind == "mute" and self.key == "shush":
             self.done = True        # в уроке звук не трогаем
         elif kind == "click" and action[1] == "right" and self.key == "right":

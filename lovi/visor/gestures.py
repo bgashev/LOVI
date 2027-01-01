@@ -66,6 +66,8 @@ def pose(world):
         cos = float(thumb @ index) / max(float(np.linalg.norm(thumb) * np.linalg.norm(index)), 1e-9)
         wide = span(world[4], world[5]) / size > .8 and cos < .65
         return "snipe" if wide else "point"
+    if up == [False, False, False, True] and span(world[4], world[5]) / palm_size(world) > .75:
+        return "call"                    # большой и мизинец в стороны: «позвони мне»
     return "other"
 
 
@@ -113,6 +115,19 @@ PAD = (.6, .5)      # тачпад: мера движения в долях ка
 CREEP, CRUISE, FLICK = .10, .70, 2.2     # скорость руки в мерах PAD за секунду
 FINE, FAR = .16, 2.2                     # во сколько раз тише на самом медленном ходу и дальше на взмахе
 HUSH = .8           # сколько неподвижно держать палец у губ
+CALL = .6           # сколько держать «позвони», чтобы началась или кончилась диктовка
+GRACE = .45         # с зажатой кнопкой пропажу руки терпим дольше: перетаскивание не должно срываться
+LEAP = .14          # скачок точки за кадр (в долях кадра): это не рука двигалась, а сеть промахнулась
+BACK, SHIFT = .16, 34        # щипок: курсор возвращаем туда, где был столько секунд назад, если уехал не дальше
+DOUBLE, SPOT = .55, 40       # второй щипок так скоро и так близко бьёт в ту же точку: двойной клик
+
+
+def pinch_level(values):
+    """Личный порог щипка по замерам сомкнутых пальцев. None — пальцы не сомкнуты или замеров мало."""
+    if len(values) < 12:
+        return None
+    closed = float(np.median(values))
+    return None if closed > .5 else round(min(max(closed + .16, .24), .44), 3)
 DRIVING = ("move", "snipe", "scroll", "drag", "click")   # в этих состояниях человек уже ведёт мышь
 STEP_AWAY, SETTLED = .03, .8      # сдвиг (в долях кадра), считающийся движением, и пауза, после которой рука «встала»
 STIR = .014         # сдвинулся сильнее (в долях кадра) — это не «тсс», а возня у лица
@@ -128,7 +143,7 @@ def pace_gain(speed):
     return 1 + (FAR - 1) * ease((speed - CRUISE) / (FLICK - CRUISE))
 
 
-DEFAULTS = {"mode": "pad", "smooth": .55, "speed": .45, "freeze": True, "snipe": True, "nap": True, "shush": True}
+DEFAULTS = {"mode": "pad", "smooth": .55, "speed": .45, "freeze": True, "snipe": True, "nap": True, "shush": True, "pinch": PINCH_ON}
 
 
 def thumb(world):
@@ -279,7 +294,33 @@ class Brain:
         self.faced_till = 0.0       # до этого мига рука считается у лица, даже если на кадр отошла
         self.sure, self.sign = False, None      # у лица показали жест нарочно; (когда замерли, где)
         self.made, self.fired = "", ""           # свой жест: какой держат и какой уже сработал
+        self.open_frames, self.trail = 0, []     # кадры с разжатыми пальцами при зажатой кнопке; где был курсор
+        self.tapped = (-1e9, (0, 0))             # когда и где щипнули в прошлый раз
+        self.called = False                      # «позвони» уже сработал, ждём, пока руку сменят
         self.euro.reset()
+
+    @property
+    def on_(self):
+        return self.settings.get("pinch", PINCH_ON)
+
+    @property
+    def off(self):
+        return self.on_ + PINCH_OFF - PINCH_ON
+
+    @property
+    def close(self):
+        return self.on_ + NEAR - PINCH_ON
+
+    def _press(self, cursor, now):
+        """Сомкнутые пальцы чуть уводят руку: курсор возвращаем, откуда начали щипать."""
+        aim = next((p for t, p in reversed(self.trail) if now - t >= BACK), self.trail[0][1] if self.trail else cursor)
+        when, last = self.tapped
+        if now - when < DOUBLE and math.dist(last, cursor) < SPOT:
+            aim = last
+        elif math.dist(aim, cursor) > SHIFT:
+            aim = cursor
+        self.tapped = (now, aim)
+        return [("snap", *aim)] if math.dist(aim, cursor) >= 1 else []
 
     def reads(self, points, world, aspect=16 / 9):
         """(что показывает рука, насколько это похоже на команду): чтобы из двух рук выбрать говорящую."""
@@ -294,12 +335,12 @@ class Brain:
         if not self.awake:
             return (shape, 3) if shape == "open" else ("", 0)
         kept = self.settings.get("custom") or []
-        found = custom.closest(world, kept) if kept and min(near) > PINCH_ON else None
+        found = custom.closest(world, kept) if kept and min(near) > self.on_ else None
         if found is not None:
             return found["id"], 3
-        if shape != "fist" and (near[0] if media else min(near)) < PINCH_ON:
+        if shape != "fist" and (near[0] if media else min(near)) < self.on_:
             return "pinch", 1                     # с телефоном пальцы часто сложены так же: щипок не в счёт
-        levels = {"open": 2} if media else {"point": 2, "snipe": 2, "two": 2, "open": 1}     # кулак тоже похож на телефон
+        levels = {"open": 2, "call": 2} if media else {"point": 2, "snipe": 2, "two": 2, "open": 1, "call": 2}     # кулак тоже похож на телефон
         return (shape, levels[shape]) if shape in levels else ("", 0)
 
     def busy(self, now):
@@ -348,10 +389,10 @@ class Brain:
         Раз поверили — верим, пока пальцы держат жест (можно вести, щипать, листать)."""
         from . import custom
         kept = self.settings.get("custom") or []
-        mine = bool(kept) and min(near) > PINCH_ON and custom.closest(world, kept) is not None
+        mine = bool(kept) and min(near) > self.on_ and custom.closest(world, kept) is not None
         level = liked or upright(points, aspect)
         if self.sure:
-            self.sure = bool(level and (self.held or self.right or mine or liked or min(near) < NEAR
+            self.sure = bool(level and (self.held or self.right or mine or liked or min(near) < self.close
                                         or pose(world) in ("point", "snipe", "two", "open")
                                         or bend(world[5], world[6], world[8]) > .75))      # согнутый палец — это уже чешут
             if self.sure:
@@ -371,7 +412,7 @@ class Brain:
         from . import custom
         kept = self.settings.get("custom") or []
         found = None
-        if kept and not self.held and not self.right and min(near) > PINCH_ON:
+        if kept and not self.held and not self.right and min(near) > self.on_:
             found = custom.closest(world, kept)
         if found is None:
             if self.made:
@@ -447,7 +488,7 @@ class Brain:
             if now - self.seen > LOST:
                 self.sure, self.sign = False, None
             out = []
-            if now - self.seen > LOST:
+            if now - self.seen > (GRACE if self.held else LOST):
                 out = self.let_go()
                 self.euro.reset()
                 self.right = False
@@ -486,7 +527,7 @@ class Brain:
             self.last, self.base, self.right = None, None, False
             self.pose = "none"
             self.state = "sleep" if not self.awake else "face" if near_face else "rest"
-            if self.held and near[0] > PINCH_OFF:          # тащил и разжал уже у лица: отпускаем
+            if self.held and near[0] > self.off:          # тащил и разжал уже у лица: отпускаем
                 self.held, self.still = False, None
                 return [("up", "left")]
             return []
@@ -505,6 +546,17 @@ class Brain:
         hushed = self.shush(points, lips, now)
         if hushed is not None:
             return hushed
+        if shape != "call":
+            if self.called or self.state == "dictate":
+                self.since, self.progress, self.state = 0.0, 0.0, "rest"
+            self.called = False
+        elif not self.held and not self.right:
+            self.pose, self.state, self.pinch_frames = "call", "dictate", [0, 0]
+            self.last, self.base = None, None
+            if self._hold(now, CALL) and not self.called:
+                self.called = True
+                return [("custom", "dictate")]
+            return []
         made = self._custom(world, near, now)
         if made is not None:
             return made
@@ -520,22 +572,26 @@ class Brain:
         calm = float(max(abs(spot - self.recent[0][1]))) < CALM_WITHIN
         first = 0 if near[0] <= near[1] else 1
         for i in (0, 1):
-            closed = near[i] < PINCH_ON and i == first and (i == 0 or meant_right(world))
+            closed = near[i] < self.on_ and i == first and (i == 0 or meant_right(world))
             # новый щипок: только у спокойной руки и не сразу после прокрутки; уже нажатое так не отпускаем
             if closed and not (self.held if i == 0 else self.right):
                 closed = calm and now - self.scrolled > AFTER_SCROLL
             self.pinch_frames[i] = self.pinch_frames[i] + 1 if closed else 0
         anchor = self.euro(points[5].astype(np.float64), dt, 4.0 - 3.4 * self.settings["smooth"])
 
+        self.trail = [(t, p) for t, p in self.trail if now - t <= .4] + [(now, (float(cursor[0]), float(cursor[1])))]
         if self.held:
-            if near[0] > PINCH_OFF:
+            self.open_frames = self.open_frames + 1 if near[0] > self.off else 0      # один плохой кадр не в счёт
+            if self.open_frames >= 2:
+                self.open_frames = 0
                 self.held, self.still = False, None
                 out.append(("up", "left"))
         elif self.pinch_frames[0] >= 2 and not self.right:
-            self.held, self.still, self.base = True, anchor, None
+            self.held, self.still, self.base, self.open_frames = True, anchor, None, 0
+            out += self._press(cursor, now)
             out.append(("down", "left"))
         if self.right:
-            if near[1] > PINCH_OFF:
+            if near[1] > self.off:
                 self.right = False
         elif self.pinch_frames[1] >= 3 and not self.held:       # правый клик строже левого: три кадра
             self.right = True
@@ -565,7 +621,7 @@ class Brain:
             slow = shape == "snipe" and self.settings["snipe"]
             frozen = self.settings["freeze"] and (
                 self.held and self.still is not None and span(anchor, self.still) < .03
-                or not self.held and near[0] < NEAR)
+                or not self.held and near[0] < self.close)
             if self.held and self.still is not None and span(anchor, self.still) >= .03:
                 self.still = None
                 self.last = anchor          # начинаем тащить без скачка
@@ -582,20 +638,20 @@ class Brain:
     def _zoom(self, points, near, other, aspect, now):
         """Обе руки щипнули: развёл — крупнее, свёл — мельче. None — щипков на двух руках нет."""
         second = None if other is None else pinches(other[1])[0]
-        if second is None or second > PINCH_OFF:
+        if second is None or second > self.off:
             self.other_since = 0.0
-        elif second < PINCH_ON and not self.other_since:
+        elif second < self.on_ and not self.other_since:
             self.other_since = now
         if self.zoom is None:
             # вторая давно «щипает» или опущена — это телефон в руке, а не масштаб
-            if (second is None or second >= PINCH_ON or near[0] >= PINCH_ON or now - self.other_since > 1.0
+            if (second is None or second >= self.on_ or near[0] >= self.on_ or now - self.other_since > 1.0
                     or not upright(other[0], aspect)):
-                if self.rearm and near[0] <= PINCH_OFF:          # после масштаба щипок не становится кликом
+                if self.rearm and near[0] <= self.off:          # после масштаба щипок не становится кликом
                     self.state = "rest"
                     return []
                 self.rearm = False
                 return None
-        elif second is None or second > PINCH_OFF or near[0] > PINCH_OFF:
+        elif second is None or second > self.off or near[0] > self.off:
             self.zoom, self.rearm, self.state = None, True, "rest"
             return []
         out = self.let_go()
@@ -617,9 +673,9 @@ class Brain:
         first = near[0] <= near[1]
         if shape != "open":
             self.wait_open = False
-        if remote.knob is not None and near[0] > PINCH_OFF:
+        if remote.knob is not None and near[0] > self.off:
             remote.knob = None
-        remote.frames = remote.frames + 1 if first and near[0] < PINCH_ON and not liked and shape != "fist" else 0
+        remote.frames = remote.frames + 1 if first and near[0] < self.on_ and not liked and shape != "fist" else 0
         if remote.knob is not None or remote.frames >= 2:
             if remote.knob is None:
                 remote.turned_at = now
@@ -682,6 +738,8 @@ class Brain:
             return []
         d = anchor - self.last
         self.last = anchor
+        if float(np.linalg.norm(d)) > LEAP:
+            return []
         dx, dy = float(d[0]) / PAD[0], float(d[1]) / PAD[1]
         self.pace += Euro._share(5.0, dt) * (math.hypot(dx, dy) / dt - self.pace)      # скорость, а не шаг: не зависит от fps
         gain = (.6 + 1.4 * speed) * pace_gain(self.pace)

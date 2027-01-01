@@ -65,6 +65,12 @@ class Glide:
         dt = min(max(dt, 1e-4), .05)
         self._yield(dt)
         for action in self.queue:
+            if action[0] == "snap":              # вернуться на место щипка сразу, без пружины
+                self.x, self.y = self.tx, self.ty = self.px, self.py = self._inside(action[1], action[2])
+                self.written = (round(self.x), round(self.y))
+                self.system.to(*self.written)
+                self.expected = self.system.where()
+                continue
             # нажимаем там, где курсор виден, а не там, куда он ещё едет
             self.tx, self.ty = self.px, self.py = self.x, self.y
             self.vx = self.vy = 0.0

@@ -376,7 +376,12 @@ class View(QWidget):
         text(p, QRectF(18, top, wide, 22), words, 10, "#99F4F0E9", 700, align=LEFT)
 
     def corner(self, p):
-        """Справа вверху: какой режим и что в нём делать."""
+        """Справа вверху: какой режим и что в нём делать. Под ним — если мешает свет."""
+        dim = (self.engine.shot or {}).get("dim")
+        if dim and not self.demo:
+            box = self.chip_box(dim).translated(0, 40)
+            plate(p, box, QColor(20, 18, 16, 180), 16)
+            text(p, box, dim, 12, "#FFD27A", 800)
         if not self.demo:
             self.chip(p, "Пульт: YouTube и музыка" if self.engine.settings()["mode"] == "media"
                       else "Тачпад: веди рукой где удобно", DIM)
@@ -501,6 +506,10 @@ class Bar(QWidget):
 
     def pick_mode(self, key):
         self.page.engine.set("mode", key)
+        self.show_mode(key)
+
+    def show_mode(self, key):
+        self.mode.select(key)
         self.page.rows.use(key)
         self.page.cards.items = art.MEDIA if key == "media" else art.GESTURES
         self.resizeEvent(None)
@@ -537,7 +546,7 @@ class Bar(QWidget):
 
 class Cards(QWidget):
     """Вкладка «Жесты»: по карточке на жест, руки двигаются так, как их надо показывать."""
-    COLUMNS = 5
+    COLUMNS = 6
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -603,7 +612,7 @@ class Cards(QWidget):
             plate(p, box, T["card"], 22)
             if i == self.over:
                 edge(p, box, 22)
-            side = min(88, box.height() - 82)
+            side = min(88, box.height() - 94)
             icon = QRectF(box.center().x() - side / 2, box.top() + 18, side, side)
             if key == "plus":
                 title, note = "Свой жест", "покажи и назначь действие"
@@ -625,12 +634,14 @@ class Cards(QWidget):
             else:
                 title, note = entry[1], entry[2]
                 art.hand(p, key, icon, self.t + i * .17)
-            if key in ("wake", "sleep", "shush"):
+            if key in ("wake", "sleep", "shush", "dictate"):
                 art.ring(p, QPointF(box.right() - 24, box.top() + 24), 9, max(0.0, min(((self.t % 2.6) - .5) / 1.2, 1)), 3,
                          T["soft"])
-            text(p, QRectF(box.left() + 14, box.bottom() - 48, box.width() - 28, 20), title, 14, None, 800, align=LEFT)
-            text(p, QRectF(box.left() + 14, box.bottom() - 28, box.width() - 28, 18), note, 11, T["mu"], 500,
-                 align=LEFT, elide=True)
+            text(p, QRectF(box.left() + 12, box.bottom() - 60, box.width() - 24, 20), title, 14, None, 800, align=LEFT)
+            p.setFont(face(11, 500))                       # пояснение в две строки: карточек в ряду шесть
+            p.setPen(QColor(T["mu"]))
+            p.drawText(QRectF(box.left() + 12, box.bottom() - 40, box.width() - 24, 32),
+                       Qt.AlignLeft | Qt.AlignTop | Qt.TextWordWrap, note)
         p.setOpacity(1)
         bottom = self.box(len(entries) - 1).bottom()
         words = ("Пульт жмёт клавиши плеера: окно YouTube должно быть активным. Лайк и дизлайк только на Windows"
@@ -644,7 +655,9 @@ class Settings(QWidget):
     LEFT_ROWS = (("freeze", "Замри при клике", "Пока пальцы смыкаются, курсор стоит"),
                  ("snipe", "Снайпер", "Отведи большой палец: курсор в 4 раза медленнее"),
                  ("ring", "Кольцо у курсора", "Показывает, как смыкаются пальцы"),
-                 ("sound", "Звук щипка", "Тихий щелчок на клик"))
+                 ("sound", "Звук щипка", "Тихий щелчок на клик"),
+                 ("calibrate", "Подстроить под руку", "Замер твоего щипка, 5 секунд"),
+                 ("auto", "Сам включать «Пульт»", "На YouTube и в плеерах (Windows)"))
     RIGHT_ROWS = (("shush", "Жест «тсс»", "Палец к губам выключает и возвращает звук"),
                   ("yield", "Уступать настоящей мыши", "Тачпад ждёт, пока ты её ведёшь"),
                   ("nap", "Засыпать без руки", "Через 2 минуты тишины"),
@@ -653,7 +666,8 @@ class Settings(QWidget):
     ROW = 58
     TITLES = ("Мышь", "Чтобы не срабатывало само")
     SIGNS = {"freeze": "flake", "snipe": "aim", "ring": "halo", "sound": "bell", "yield": "mouse",
-             "nap": "moon", "": "power", "camera": "cam", "shush": "sound"}
+             "nap": "moon", "": "power", "camera": "cam", "shush": "sound",
+             "calibrate": "aim", "auto": "halo"}
 
     def __init__(self, page):
         super().__init__(page)
@@ -668,11 +682,25 @@ class Settings(QWidget):
                 item.setAccessibleName(title)
                 item.toggled.connect(lambda on, key=key: page.engine.set(key, on))
                 self.switches[key] = item
+        self.said = ""
         self.make_buttons()
 
     def make_buttons(self):
         self.camera = self.pill(self.choose, "Выбрать камеру")
         self.buttons["camera"] = self.camera
+        measure = self.buttons["calibrate"] = self.pill(self.calibrate, "Замерить щипок")
+        measure.setText("Замерить")
+        measure.adjustSize()
+        self.page.engine.measured_pinch.connect(self.measured)
+
+    def calibrate(self):
+        self.said = ("Сомкни большой и указательный и держи" if self.page.engine.measure_pinch()
+                     else "Сначала включи Visor")
+        self.update()
+
+    def measured(self, level):
+        self.said = "Готово: щипок запомнил" if level else "Не увидел щипок, попробуй ещё раз"
+        self.update()
 
     def pill(self, action, name):
         """Небольшая кнопка в строке."""
@@ -685,7 +713,7 @@ class Settings(QWidget):
 
     def note(self, key, words):
         """Пояснение строки; вкладка «Лицо» меняет его на ходу."""
-        return words
+        return self.said if key == "calibrate" and self.said else words
 
     def columns(self):
         wide = min(self.width(), 880)
@@ -868,6 +896,7 @@ class VisorPage(FullPage):
         self.engine.changed.connect(self.switched)
         self.engine.broke.connect(self.failed)
         self.engine.seen.connect(self.seen)
+        self.engine.moded.connect(self.bar.show_mode)
         self.arrange()
         self.show_tab("cam")
         self.switched(self.engine.on)

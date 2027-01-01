@@ -301,6 +301,12 @@ class Service(QObject):
         page = getattr(tools, "pages", {}).get("llm") if tools else None
         return page if page is not None and page.isVisible() else None
 
+    def toggle(self):
+        """Жест Visor: раз — слушаю, ещё раз — печатаю. Клавишу держать не надо."""
+        self.on_press()
+        if self.state == "app":
+            self.state = "app-tap"
+
     # --- клавиша ------------------------------------------------------------------------
     def on_press(self):
         self.pressed_at = time.monotonic()
