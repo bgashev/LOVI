@@ -67,7 +67,7 @@ def fit(pix, points):
     return made
 
 
-MIRROR = ("lava", "space", "horizon", "dots", "string", "arc")        # сверху экрана эти отражаются, остальные просто висят
+MIRROR = ("lava", "space", "horizon", "dots", "string", "arc", "notch")        # сверху экрана эти отражаются, остальные просто висят
 
 
 def stage(p, name, scene, v, high, edge, thick, top=False):
@@ -1132,9 +1132,150 @@ class Outline(Scene):
         return out
 
 
-SCENES = {"capsule": Capsule, "slider": Slider, "outline": Outline, "focus": Focus, "lava": Lava, "rope": Rope, "water": Water, "space": Space, "neon": Neon,
+class Notch(Scene):
+    """Вырез: чёрная полка растёт прямо из края экрана и поднимается за мышью."""
+    tall, zoom = 1.6, 0.0
+
+    def middle(self, v):
+        return v.size * .5 + 8
+
+    def paint(self, p, v):
+        s, out, best = v.size, {}, under(v)
+        if not v.keys:
+            return out
+        near = [clamp(self.spring(k, "u", v.near[k] ** 1.5 if v.hot > .05 else 0.0, 170, 22, v.dt)) for k in v.keys]
+        floor = v.high or v.ground                                   # низ полки это сам край экрана
+        top = v.ground - s * (.92 + max(near) * .55)
+        a, b = v.left - s * .25, v.right + s * .25
+        r = min(s * .36, (floor - top) / 2)
+        shape = QPainterPath(QPointF(a - r, floor))
+        shape.quadTo(QPointF(a, floor), QPointF(a, floor - r))       # вогнутый угол: полка вытекает из края
+        shape.lineTo(a, top + r)
+        shape.quadTo(QPointF(a, top), QPointF(a + r, top))
+        shape.lineTo(b - r, top)
+        shape.quadTo(QPointF(b, top), QPointF(b, top + r))
+        shape.lineTo(b, floor - r)
+        shape.quadTo(QPointF(b, floor), QPointF(b + r, floor))
+        shape.closeSubpath()
+        p.fillPath(shape, QColor("#000000"))
+        for key, u in zip(v.keys, near):
+            place = QPointF(v.x[key], v.ground - s * (.46 + u * .34) - leap(v.since(key), s * .22))
+            colour = self.tint(v, key) if key == best else QColor("#FFFFFF")
+            self.put(p, v, key, place, s * (.6 + u * .14), 0, "ink", colour.name())
+            if key in v.open:
+                p.setPen(Qt.NoPen)
+                p.setBrush(tone(PAPER, .75))
+                p.drawEllipse(QPointF(v.x[key], v.ground - 3), 1.8, 1.8)
+            out[key] = place, s * .9
+        return out
+
+
+class Sharp(Scene):
+    """Резкость: всё слегка не в фокусе, резким становится только то, на что смотришь."""
+    tall, zoom = 1.5, 0.0
+
+    def middle(self, v):
+        return v.size * .6 + 12
+
+    def soft_copy(self, pix):
+        """Размытая и почти серая копия значка с полями под размытие: делаем один раз."""
+        name = "blur", pix.cacheKey()
+        if name not in self.kept:
+            if len(self.kept) > 160:
+                self.kept.clear()
+            side = 96
+            canvas = QImage(side, side, QImage.Format_ARGB32_Premultiplied)
+            canvas.fill(Qt.transparent)
+            q = QPainter(canvas)
+            q.setRenderHint(QPainter.SmoothPixmapTransform)
+            q.drawPixmap(QRectF(side / 6, side / 6, side * 2 / 3, side * 2 / 3), pix, QRectF(pix.rect()))
+            q.end()
+            data = np.frombuffer(canvas.constBits(), np.uint8).reshape(side, side, 4).astype(np.float32)
+            grey = data[..., :3] @ np.array((.07, .72, .21), np.float32)                     # порядок байтов: B, G, R
+            data[..., :3] = data[..., :3] * .2 + grey[..., None] * .8
+            for _ in range(3):
+                for axis in (0, 1):
+                    data = sum(np.roll(data, k, axis) for k in range(-4, 5)) / 9
+            made = np.ascontiguousarray(data.clip(0, 255).astype(np.uint8))
+            image = QImage(made.data, side, side, side * 4, QImage.Format_ARGB32_Premultiplied).copy()
+            self.kept[name] = QPixmap.fromImage(image)
+        return self.kept[name]
+
+    def paint(self, p, v):
+        s, out = v.size, {}
+        y = v.ground - self.middle(v)
+        for key in v.keys:
+            u = clamp(self.spring(key, "u", v.near[key] ** 2 if v.hot > .05 else 0.0, 170, 24, v.dt))
+            place = QPointF(v.x[key], y - leap(v.since(key), s * .22))
+            size = s * (.78 + u * .3)
+            pix, full = v.pic(key, False), p.opacity()
+            if pix is not None and u < .99:
+                blurred = self.soft_copy(pix)
+                p.setOpacity(full * (1 - u) * .7)
+                p.drawPixmap(QRectF(place.x() - size * .75, place.y() - size * .75, size * 1.5, size * 1.5),
+                             blurred, QRectF(blurred.rect()))
+            p.setOpacity(full * (u if pix is not None else 1.0))
+            self.put(p, v, key, place, size)
+            p.setOpacity(full)
+            if key in v.open:
+                p.setPen(Qt.NoPen)
+                p.setBrush(tone(PAPER, .8))
+                p.drawEllipse(QPointF(v.x[key], v.ground - 6), 2, 2)
+            out[key] = place, size
+        return out
+
+
+class Negative(Scene):
+    """Негатив: белые знаки на тёмной полосе и кружок, который переворачивает цвета под собой."""
+    tall, zoom = 1.55, 0.0
+    DARK, LIGHT = "#161413", "#F4F0E9"
+
+    def middle(self, v):
+        return v.size * .6 + 10
+
+    def paint(self, p, v):
+        s, out = v.size, {}
+        if not v.keys:
+            return out
+        y = v.ground - self.middle(v)
+        bar = QRectF(v.left - s * .22, y - s * .6, v.right - v.left + s * .44, s * 1.2)
+        p.setPen(QPen(tone("#FFFFFF", .12), 1))
+        p.setBrush(QColor(self.DARK))
+        p.drawRoundedRect(bar, s * .6, s * .6)
+        inside = v.mouse is not None and v.hot > .2
+        there = clamp(self.spring("*", "there", 1.0 if inside else 0.0, 170, 24, v.dt))
+        goal = clamp(v.mouse[0], v.x[v.keys[0]], v.x[v.keys[-1]]) if inside else self.o.get(("*", "x"), (v.wide / 2, 0))[0]
+        if inside and there < .06:
+            self.o["*", "x"] = goal, 0.0                             # кружок появляется прямо под рукой
+        at = self.spring("*", "x", goal, 190, 24, v.dt)
+        places = {k: QPointF(v.x[k], y - leap(v.since(k), s * .2)) for k in v.keys}
+
+        def signs(colour):
+            for key, place in places.items():
+                self.put(p, v, key, place, s * .6, 0, "ink", colour)
+                if key in v.open:
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(QColor(colour))
+                    p.drawEllipse(QPointF(v.x[key], bar.bottom() - 5), 1.8, 1.8)
+
+        signs(self.LIGHT)
+        if there > .02:
+            circle = QPainterPath()
+            circle.addEllipse(QPointF(at, y), s * .56 * there, s * .56 * there)
+            p.save()
+            p.fillPath(circle, QColor(self.LIGHT))
+            p.setClipPath(circle, Qt.IntersectClip)
+            signs(self.DARK)
+            p.restore()
+        for key, place in places.items():
+            out[key] = place, s * .9
+        return out
+
+
+SCENES = {"notch": Notch, "sharp": Sharp, "negative": Negative, "capsule": Capsule, "slider": Slider, "outline": Outline, "focus": Focus, "lava": Lava, "rope": Rope, "water": Water, "space": Space, "neon": Neon,
           "horizon": Horizon, "dots": Dots, "lens": Lens, "string": String, "light": Light, "fold": Fold, "arc": Arc}
-QUIET = ("capsule", "slider", "outline", "horizon", "dots", "lens", "string", "light", "fold", "arc", "focus")          # минималистичные
+QUIET = ("capsule", "slider", "outline", "horizon", "dots", "lens", "string", "light", "fold", "arc", "focus",
+         "notch", "sharp", "negative")          # минималистичные
 
 
 def block(key):
