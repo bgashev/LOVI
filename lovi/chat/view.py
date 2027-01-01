@@ -46,7 +46,8 @@ def brief(message):
         return "Пока пусто"
     kind = message["kind"]
     if kind == "notice":
-        return "Нужно обновление"
+        return f"Исчезают {message['text']}" if message["side"] == "burn" and message["text"] != "выключены" else (
+            "Больше не исчезают" if message["side"] == "burn" else "Нужно обновление")
     words = {"text": message.get("text", "").replace("\n", " "), "voice": "Голосовое", "photo": "Фото",
              "file": message.get("name", "Файл")}[kind]
     return ("Вы: " if message["me"] else "") + words
@@ -238,6 +239,8 @@ class Talk(QWidget):
                          f"У собеседника старая версия: «{message['text']}» не открылось. Отправили ему приглашение обновиться."
                          if message["side"] == "mine" else f"Чтобы открыть «{message['text']}», обнови LOVI.")
                 wide = min(360.0, self.wide - 60)
+                if message["side"] == "burn":       # короткая строка — короткая плашка
+                    wide = min(wide, QFontMetricsF(face(12, 600)).horizontalAdvance(words) + 30)
                 item["text"] = lines(words, face(12, 600), wide - 28)
                 high = item["text"][2] + 22 + (40 if message["side"] == "theirs" else 0)
                 item["box"] = QRectF((self.wide - wide) / 2, y + 6, wide, high)
