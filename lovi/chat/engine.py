@@ -238,7 +238,9 @@ class Engine:
         with self.lock:
             if not self.suspect(peer) or any(m.get("side") == "key" for m in peer.log):
                 return
+            before = next(k for k, n in reversed(self.known.items()) if str(n).casefold() == peer.name.casefold())
             message = {"id": secrets.token_hex(8), "me": False, "kind": "notice", "side": "key", "text": peer.name,
+                       "was": str(before)[:4].upper(), "now": peer.id[:4].upper(),
                        "ts": time.time(), "state": "sent", "mine": None, "theirs": None}
             self.add(peer, message)
             peer.unread += 1

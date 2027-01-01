@@ -331,18 +331,22 @@ class Talk(QWidget):
             kind, me = message["kind"], message["me"]
             item = {"m": message}
             y += self.room(message["ts"], passed)
+            if kind == "notice" and message["side"] == "key":      # карточка тревоги: своя вёрстка
+                wide = min(340.0, self.wide - 40)
+                item["box"] = QRectF((self.wide - wide) / 2, y + 6, wide, 206)
+                y += 222
+                side = None
+                self.items.append(item)
+                continue
             if kind == "notice":
                 words = (f"Исчезающие сообщения: {message['text']}" if message["side"] == "burn" else
                          f"У собеседника старая версия: «{message['text']}» не открылось. Отправили ему приглашение обновиться."
-                         if message["side"] == "mine" else
-                         f"У «{message['text']}» новый ключ. Переустановили LOVI или это другой компьютер? "
-                         "Сверь значки, прежде чем писать важное."
-                         if message["side"] == "key" else f"Чтобы открыть «{message['text']}», обнови LOVI.")
+                         if message["side"] == "mine" else f"Чтобы открыть «{message['text']}», обнови LOVI.")
                 wide = min(360.0, self.wide - 60)
                 if message["side"] == "burn":       # короткая строка — короткая плашка
                     wide = min(wide, QFontMetricsF(face(12, 600)).horizontalAdvance(words) + 30)
                 item["text"] = lines(words, face(12, 600), wide - 28)
-                high = item["text"][2] + 22 + (40 if message["side"] in ("theirs", "key") else 0)
+                high = item["text"][2] + 22 + (40 if message["side"] == "theirs" else 0)
                 item["box"] = QRectF((self.wide - wide) / 2, y + 6, wide, high)
                 y += high + 16
                 side = None
@@ -440,6 +444,8 @@ class Talk(QWidget):
         message, box = item["m"], item["box"]
         mid, kind, me = message["id"], message["kind"], message["me"]
         p.setPen(Qt.NoPen)
+        if kind == "notice" and message["side"] == "key":
+            return self.alarm(p, item)
         if kind == "notice":
             p.setBrush(mix(T["card"], T["ac"], .10))
             edge = QColor(T["ac"])
@@ -453,10 +459,6 @@ class Talk(QWidget):
                 button = QRectF(box.center().x() - 70, box.bottom() - 42, 140, 30)
                 self.pill(p, button, "Обновить LOVI", "ac", "on")
                 self.hits.append((button, "update", mid, ""))
-            if message["side"] == "key":
-                button = QRectF(box.center().x() - 70, box.bottom() - 42, 140, 30)
-                self.pill(p, button, "Сверить значки", "ac", "on")
-                self.hits.append((button, "check", mid, ""))
             return
         ground = mix(T["card"], T["ac"], .20) if me else QColor(T["soft"])
         stamp_y = box.bottom() - 20
@@ -566,6 +568,55 @@ class Talk(QWidget):
             text(p, QRectF(box.x() + 13, stamp_y, box.width() - 90, 15), message["name"], 11, T["mu"], 500,
                  align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
         self.chips(p, message, box, ground)
+
+    def alarm(self, p, item):
+        """Новый ключ под знакомым именем: предупредительная лента, «было → стало» и сверка."""
+        message, box = item["m"], item["box"]
+        amber = "#E2A52E"
+        p.save()
+        shape = QPainterPath()
+        shape.addRoundedRect(box, 22, 22)
+        p.setClipPath(shape, Qt.IntersectClip)
+        p.fillRect(box, QColor(T["card"]))
+        band = QRectF(box.x(), box.y(), box.width(), 8)
+        p.fillRect(band, QColor(amber))
+        p.setClipRect(band, Qt.IntersectClip)
+        p.setPen(QPen(QColor("#3A2E12"), 6))
+        for x in range(int(box.x()) - 10, int(box.right()) + 20, 18):
+            p.drawLine(x, int(box.y()) + 12, x + 12, int(box.y()) - 4)
+        p.restore()
+        edge = QColor(amber)
+        edge.setAlphaF(.55)
+        p.setPen(QPen(edge, 1.4))
+        p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(box, 22, 22)
+        p.setPen(Qt.NoPen)
+        p.setBrush(mix(T["card"], amber, .22))
+        p.drawRoundedRect(QRectF(box.x() + 16, box.y() + 22, 40, 40), 14, 14)
+        icon(p, "key", square(box.x() + 36, box.y() + 42, 22), amber, 2.2)
+        left = box.x() + 68
+        text(p, QRectF(left, box.y() + 23, box.width() - 80, 20), "Новый ключ", 15, T["fg"], 800,
+             align=Qt.AlignLeft | Qt.AlignVCenter)
+        text(p, QRectF(left, box.y() + 44, box.width() - 80, 17), f"у «{message['text']}»", 11, T["mu"], 600,
+             align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
+        half = (box.width() - 32 - 34) / 2
+        for n, (label, code) in enumerate((("раньше", message.get("was", "")), ("сейчас", message.get("now", "")))):
+            chip = QRectF(box.x() + 16 + n * (half + 34), box.y() + 74, half, 46)
+            p.setPen(Qt.NoPen)
+            p.setBrush(mix(T["card"], amber, .16) if n else QColor(T["soft"]))
+            p.drawRoundedRect(chip, 14, 14)
+            text(p, QRectF(chip.x(), chip.y() + 6, chip.width(), 14), label, 10, T["mu"], 600)
+            text(p, QRectF(chip.x(), chip.y() + 21, chip.width(), 20), "· ".join((code[:2], code[2:])), 15,
+                 T["fg"] if n else T["mu"], 800)
+        p.setPen(QPen(QColor(amber), 2.2, Qt.SolidLine, Qt.RoundCap))
+        x, y = box.center().x(), box.y() + 97
+        for a, b in (((-8, 0), (8, 0)), ((2, -6), (8, 0)), ((2, 6), (8, 0))):
+            p.drawLine(QPointF(x + a[0], y + a[1]), QPointF(x + b[0], y + b[1]))
+        for n, words in enumerate(("Переустановили LOVI или это чужой компьютер?", "Сверь значки до того, как писать важное.")):
+            text(p, QRectF(box.x(), box.y() + 128 + n * 15, box.width(), 15), words, 11, T["fg" if not n else "mu"], 600)
+        button = QRectF(box.center().x() - 80, box.bottom() - 42, 160, 30)
+        self.pill(p, button, "Сверить значки", "ac", "on")
+        self.hits.append((button, "check", item["m"]["id"], ""))
 
     def hidden_rects(self, item, box):
         """Где на экране лежат скрытые куски текста."""

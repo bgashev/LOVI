@@ -333,17 +333,35 @@ def test_lost_computer_and_new_key(tmp_path, monkeypatch):
     page.reload()
     assert page.lost.isVisible()
     mine.ips = ["192.168.1.2"]
-    page.access = lambda: ("Брандмауэр Windows может не пускать соседей", "Разрешить в брандмауэре", lambda: None)
+    asked = []
+    page.access = lambda: ("Брандмауэр может\nне пускать соседей", "Разрешить", lambda: asked.append(1) or True)
     page.find_by_ip()
-    assert page.sheet.isVisible() and page.sheet.address.isVisible()
-    QTest.qWait(200)
-    if os.environ.get("SHOTS"):
-        window.grab().save(f"{os.environ['SHOTS']}/find.png")
-    page.sheet.address.setText("192.168.1.7")
-    page.sheet.done(lambda: page.reach(page.sheet.address.text()))
-    assert window.settings["chat_ips"] == ["192.168.1.7"]
+    finder = page.finder
+    assert finder.isVisible() and finder.address.text() == "192.168.1."
+    QTest.qWait(1200)
+    shot = lambda name: window.grab().save(f"{os.environ['SHOTS']}/{name}.png") if os.environ.get("SHOTS") else None
+    shot("find_ask")
+    QTest.keyClicks(finder.address, "7")
+    assert finder.address.text() == "192.168.1.7"
+    finder.submit()
+    assert finder.state == "knock" and window.settings["chat_ips"] == ["192.168.1.7"]
+    QTest.qWait(500)
+    shot("find_knock")
+    finder.since -= 10
+    QTest.qWait(100)
+    assert finder.state == "silent"
+    shot("find_silent")
+    finder.permit()
+    assert asked and finder.access is None
     other = make(tmp_path, "Ноутбук Марата", [])
+    finder.submit()
     meet(mine, other)
+    mine.peers[other.id].ip = "192.168.1.7"
+    QTest.qWait(500)
+    assert finder.state == "found"
+    shot("find_found")
+    QTest.qWait(1300)
+    assert not finder.isVisible() and page.current == other.id
     page.pick(other.id)
     QTest.qWait(700)
     page.talk.grab()
@@ -405,7 +423,53 @@ def test_settings(tmp_path, monkeypatch):
 
 def test_icons_everywhere():
     from lovi.chat import draw, prefs
-    rows = [row for _, group in prefs.TABS for row in group]
-    assert all(row[1] in draw.PATHS for row in rows) and all(m in draw.PATHS for m in prefs.MARKS)
+    assert all(tab[1] in draw.PATHS and all(row[1] in draw.PATHS for row in tab[3]) for tab in prefs.TABS)
     assert all(name in draw.PATHS for name in draw.MENU.values())
     assert all(len(e) == 3 for e in draw.signed([("Ответить", None), ("через час", None)]))
+
+
+def test_dictation_in_the_field(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOVI_DATA", str(tmp_path / "data"))
+    app = QApplication.instance() or QApplication([])
+    window = ui.Window()
+    window.show()
+    window.open_start()
+    window.skip_intro()
+    other = make(tmp_path, "Ноутбук Марата", [])
+    mine = net.Engine("Мой", str(tmp_path / "in"), tmp_path / "me.key", port=0)
+    window.chat_hub = service.Hub(window, mine)
+    mine.start()
+    meet(mine, other)
+    window.settings["chat_told"] = True
+    window.tools.open("chat")
+    page = window.tools.screen("chat")
+    page.pick(other.id)
+    box = page.dictate
+    assert box.button.isVisible()
+    monkeypatch.setattr(box, "model", lambda: "")
+    box.toggle()
+    assert box.window() and not box.listening          # сначала спрашиваем про скачивание
+    box.window().close_up()
+    monkeypatch.setattr(box, "model", lambda: str(tmp_path / "m" / "x"))
+    from lovi.llm import ears
+    monkeypatch.setattr(ears, "allowed", lambda parent, then: then(True))
+    monkeypatch.setattr(ears.Ears, "start", lambda self, folder, device=None: None)
+    monkeypatch.setattr(ears.Ears, "close_microphone", lambda self: None)
+    monkeypatch.setattr(ears.Ears, "stop", lambda self: self.finished.emit("макет готов", ""))
+    page.field.setText("Марат,")
+    box.toggle()
+    assert box.listening and page.field.isReadOnly()
+    box.ears.words.emit(["макет"], ["гот"])
+    assert page.field.text() == "Марат, макет гот"
+    box.button.level = .15
+    QTest.qWait(1200)
+    if os.environ.get("SHOTS"):
+        window.grab().save(f"{os.environ['SHOTS']}/dictate.png")
+    page.send()                                        # Enter: закончить, но не отправлять
+    assert not box.listening and page.field.text() == "Марат, макет готов" and not mine.peers[other.id].log
+    box.toggle()
+    box.ears.words.emit([], ["лишнее"])
+    box.cancel()
+    assert page.field.text() == "Марат, макет готов" and not page.field.isReadOnly()
+    mine.stop()
+    other.stop()

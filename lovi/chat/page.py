@@ -6,7 +6,7 @@ import time
 
 from PySide6.QtCore import QEvent, QPoint, QRectF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication, QKeySequence, QPen
-from PySide6.QtWidgets import QFileDialog, QFrame, QLineEdit, QScrollArea, QWidget
+from PySide6.QtWidgets import QFileDialog, QFrame, QHBoxLayout, QLineEdit, QScrollArea, QToolButton, QWidget, QWidgetAction
 
 from .. import appupdate, bridge
 from ..studio import TOP, FullPage, face, menu, text
@@ -15,7 +15,9 @@ from ..voiceparts import header, place_header
 from ..widgets import T
 from . import prefs, service, spoil, stickers
 from .article import LONG, Composer, Reader
+from .dictation import Dictation
 from .draw import Round, signed, square
+from .find import Finder
 from .effects import Stage, knock_sound
 from .engine import BURNS, REACTIONS
 from .picker import Picker, about as about_tool
@@ -120,6 +122,7 @@ class ChatPage(FullPage):
         self.lost = Round(self, "wifi", words, self.find_by_ip, 34, "soft", "fg", words)
         self.composer = Composer(self)
         self.options = prefs.Prefs(self)
+        self.finder = Finder(self)
         self.talk.peel = prefs.on(box.host.settings, "peel")
         self.composer.send.connect(self.send_article)
         self.reader = Reader(self)
@@ -138,6 +141,7 @@ class ChatPage(FullPage):
         self.answer = None                 # id сообщения, на которое отвечаем
         self.answer_off = Round(self, "x", "Не отвечать", self.drop_answer, 28)
         self.answer_off.hide()
+        self.dictate = Dictation(self)
         self.hints = Hints(self)
         self.hints.picked.connect(self.send_hint)
         self.stage = Stage(self)
@@ -204,6 +208,7 @@ class ChatPage(FullPage):
         self.find.setGeometry(int(left.x()), int(left.y()), wide - 46, 38)
         self.gear.move(int(left.x()) + wide - 38, int(left.y()))
         self.options.setGeometry(self.rect())
+        self.finder.setGeometry(self.rect())
         self.list.setGeometry(int(left.x()) + 6, int(left.y()) + 54, wide - 12, int(left.height()) - 54 - 72)
         self.people.setFixedWidth(wide - 12)
         self.lock.move(int(right.right()) - self.lock.width() - 14, int(right.y()) + 17)
@@ -264,13 +269,15 @@ class ChatPage(FullPage):
         self.sonar.setVisible(peer is None)
         self.lost.setVisible(peer is None)
         self.lost.raise_()
-        for cover in (self.composer, self.reader, self.sheet, self.picker, self.options, self.stage):
+        for cover in (self.composer, self.reader, self.sheet, self.picker, self.options, self.finder, self.stage):
             if cover.isVisible():
                 cover.raise_()
         self.knock_btn.setVisible(bool(peer))
         self.knock_btn.setEnabled(bool(peer and peer.online))
         ready = bool(peer and peer.online)
         recording = self.recorder.source is not None
+        if not ready or recording:
+            self.dictate.cancel()
         if recording and not ready:
             self.drop_record()
             recording = False
@@ -341,12 +348,14 @@ class ChatPage(FullPage):
         x, w, row = int(right.x()), int(right.width()), int(right.bottom()) - 50
         self.voiced.setVisible(on)
         self.voiced.setEnabled(not self.speaking)
-        self.field.setGeometry(x + 104, row + 1, w - 104 - 60 - (40 if on else 0) - 76, 38)
+        self.field.setGeometry(x + 104, row + 1, w - 104 - 60 - (40 if on else 0) - 114, 38)
         self.voiced.move(x + w - 92, row + 4)
         self.smile.setVisible(live)
         self.smile.move(x + w - 92 - (40 if on else 0), row + 4)
         self.veil_btn.setVisible(live)
         self.veil_btn.move(x + w - 130 - (40 if on else 0), row + 4)
+        self.dictate.button.setVisible(live)
+        self.dictate.button.move(x + w - 168 - (40 if on else 0), row + 4)
         tips = live and peer and prefs.on(self.box.host.settings, "suggest")
         found = stickers.suggest(typed, self.recent(), min(8, (w - 30) // 68)) if tips else []
         if found != self.hints.found:
@@ -370,6 +379,7 @@ class ChatPage(FullPage):
 
     def pick(self, pid):
         if self.current != pid:
+            self.dictate.cancel()
             self.drop_record()
             self.player.stop()
             self.field.clear()
@@ -472,45 +482,35 @@ class ChatPage(FullPage):
 
     # --- брандмауэр и вход по адресу ---
     def access(self):
-        """Что может не пускать соседей: (пояснение, кнопка, действие) или None."""
+        """Что может не пускать соседей: (пояснение в две строки, кнопка, действие → True, если помогло) или None."""
         host = self.box.host
         if os.name == "nt" and getattr(sys, "frozen", False) and host.settings.get("firewall_udp") != sys.executable:
             def allow():
-                if bridge.allow_in_firewall():
+                done = bridge.allow_in_firewall()
+                if done:
                     host.set_option("firewall_udp", sys.executable)
                     host.set_option("firewall", sys.executable)
-                    self.sheet.done(lambda: self.say("Брандмауэр пропускает LOVI"))
-            return "Брандмауэр Windows может не пускать соседей", "Разрешить в брандмауэре", allow
+                return done
+            return "Брандмауэр может\nне пускать соседей", "Разрешить", allow
         if sys.platform == "darwin":
             url = QUrl("x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork")
-            return ("Включи LOVI Studio в «Локальной сети»", "Открыть настройки macOS",
-                    lambda: QDesktopServices.openUrl(url))
+
+            def show():
+                QDesktopServices.openUrl(url)
+                return False
+            return "Включи LOVI в разделе\n«Локальная сеть»", "Открыть", show
         return None
 
     def find_by_ip(self):
-        self.sheet.access = self.access()
-        self.sheet.address.clear()
-        mine = ", ".join(self.engine.ips[:2])
-        self.sheet.present("find", (("Закрыть", False, lambda: None),
-                                    ("Подключить", True, lambda: self.reach(self.sheet.address.text()))), mine)
-        if not getattr(self, "entered", False):
-            self.entered = True
-            self.sheet.address.returnPressed.connect(
-                lambda: self.sheet.done(lambda: self.reach(self.sheet.address.text())))
+        self.finder.present(self.engine.ips[0] if self.engine.ips else "", self.access())
 
-    def reach(self, ip):
-        ip = ip.strip()
+    def connect_to(self, ip):
+        """Постучаться по адресу и запомнить его. Возвращает причину отказа или пустую строку."""
         problem = self.engine.reach(ip)
-        if problem:
-            return self.say(problem)
-        saved = [x for x in self.box.host.settings.get("chat_ips") or [] if x != ip]
-        self.box.host.set_option("chat_ips", (saved + [ip])[-10:])
-        self.say(f"Стучусь на {ip}…")
-        QTimer.singleShot(5000, lambda: self.reached(ip))
-
-    def reached(self, ip):
-        found = next((p for p in self.engine.contacts() if p.online and p.ip == ip), None)
-        self.say(f"Нашёлся: {found.name}" if found else f"{ip} молчит. Проверь адрес и брандмауэр у него")
+        if not problem:
+            saved = [x for x in self.box.host.settings.get("chat_ips") or [] if x != ip]
+            self.box.host.set_option("chat_ips", (saved + [ip])[-10:])
+        return problem
 
     # --- спойлер ---
     def set_veil(self, on):
@@ -566,6 +566,8 @@ class ChatPage(FullPage):
             self.reload()
 
     def send(self):
+        if self.dictate.listening:                      # Enter во время диктовки — это «готово»
+            return self.dictate.toggle()
         words = self.field.text()
         if len(words) > LONG:
             return self.compose_article(words)
@@ -576,6 +578,8 @@ class ChatPage(FullPage):
             self.reload()
 
     def primary(self):
+        if self.dictate.listening:
+            return self.dictate.toggle()
         if self.recorder.source is not None:
             wav, seconds = self.recorder.stop()
             if wav and self.current:
@@ -677,6 +681,10 @@ class ChatPage(FullPage):
         if (item is getattr(self, "field", None) and event.type() == QEvent.KeyPress and event.key() == Qt.Key_P
                 and event.modifiers() == (Qt.ControlModifier | Qt.ShiftModifier)):
             self.spoiler()
+            return True
+        if (item is getattr(self, "field", None) and event.type() == QEvent.KeyPress and event.key() == Qt.Key_Escape
+                and getattr(self, "dictate", None) and self.dictate.listening):
+            self.dictate.cancel()
             return True
         if (item is getattr(self, "field", None) and event.type() == QEvent.KeyPress and event.key() == Qt.Key_Escape
                 and getattr(self, "answer", None)):
@@ -844,13 +852,33 @@ class ChatPage(FullPage):
             entries.append(("Показать в папке", lambda: self.act("folder", mid, "")))
         if peer.online:
             entries.insert(0, ("Ответить", lambda: self.start_answer(mid)))
-        entries += [("Реакция", lambda emoji=emoji: self.act("react", mid, emoji),
-                     lambda p, box, colour, emoji=emoji: text(p, box.adjusted(-4, -4, 4, 4), emoji, 13, colour))
-                    for emoji in REACTIONS]
         entries.append(("Удалить у себя", lambda: self.remove(mid, False)))
         if message["me"] and peer.online:
             entries.append(("Удалить у обоих", lambda: self.remove(mid, True)))
-        menu(self.window(), signed(entries)).popup(point)
+        box = menu(self.window(), signed(entries))
+        self.faces(box, mid, message.get("mine"))
+        box.popup(point)
+
+    def faces(self, box, mid, mine):
+        """Реакции одной строкой над меню, как в мессенджерах."""
+        row = QWidget()
+        line = QHBoxLayout(row)
+        line.setContentsMargins(6, 2, 6, 6)
+        line.setSpacing(2)
+        for emoji in REACTIONS:
+            button = QToolButton(row)
+            button.setText(emoji)
+            button.setAccessibleName("Реакция " + emoji)
+            button.setCursor(Qt.PointingHandCursor)
+            button.setFixedSize(34, 34)
+            button.setStyleSheet(f"QToolButton {{ border: 0; border-radius: 17px; font-size: 18px; "
+                                 f"background: {T['soft'] if emoji == mine else 'transparent'}; }} "
+                                 f"QToolButton:hover {{ background: {T['soft']}; font-size: 22px; }}")
+            button.clicked.connect(lambda _=False, emoji=emoji: (box.close(), self.act("react", mid, emoji)))
+            line.addWidget(button)
+        strip = QWidgetAction(box)
+        strip.setDefaultWidget(row)
+        box.insertAction(box.actions()[0], strip)
 
     def remove(self, mid, both):
         peer = self.peer()
@@ -941,6 +969,7 @@ class ChatPage(FullPage):
         super().hideEvent(event)
         if hasattr(self, "clock"):
             self.clock.stop()
+            self.dictate.cancel()
             self.drop_record()
             self.player.stop()
             self.hub.watching = None
