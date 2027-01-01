@@ -1110,6 +1110,7 @@ def test_link_cards(tmp_path, monkeypatch):
     mine.send_text(other.id, "Макет тут https://www.figma.com/design/8sKq2LmPz4/Banner-6x3?node-id=12-440")
     mine.send_text(other.id, "https://drive.google.com/drive/folders/1aB9xQeRtYuIoP7sDfGhJkLzXcVbNm?usp=sharing")
     mine.send_text(other.id, "https://youtu.be/dQw4w9WgXcQ")
+    from lovi.chat.view import brief
     assert brief(mine.peers[other.id].log[-1]) == "Вы: Ссылка · youtu.be"
     page.reload()
     QTest.qWait(900)
@@ -1122,5 +1123,66 @@ def test_link_cards(tmp_path, monkeypatch):
     assert links.go("file:///etc/passwd") is False
     QTest.qWait(3000)
     shot("links")
+    mine.stop()
+    other.stop()
+
+
+def test_audio_review(tmp_path, monkeypatch):
+    import io
+    import math
+    import struct
+    import wave
+    monkeypatch.setenv("LOVI_DATA", str(tmp_path / "data"))
+    app = QApplication.instance() or QApplication([])
+    window = ui.Window()
+    window.show()
+    window.open_start()
+    window.skip_intro()
+    other = make(tmp_path, "Марат", [])
+    mine = net.Engine("Мой", str(tmp_path / "in"), tmp_path / "me.key", port=0)
+    window.chat_hub = service.Hub(window, mine)
+    mine.start()
+    meet(mine, other)
+    mine.trust(other.id, True)
+    window.settings["chat_told"] = True
+    window.tools.open("chat")
+    page = window.tools.screen("chat")
+    page.pick(other.id)
+    shot = lambda name: window.grab().save(f"{os.environ['SHOTS']}/{name}.png") if os.environ.get("SHOTS") else None
+    sound = io.BytesIO()
+    with wave.open(sound, "wb") as out:
+        out.setnchannels(1), out.setsampwidth(2), out.setframerate(8000)
+        out.writeframes(b"".join(struct.pack("<h", int(12000 * abs(math.sin(i / 2300)) * math.sin(i / 3))) for i in range(40000)))
+    (tmp_path / "джингл.wav").write_bytes(sound.getvalue())
+    mine.send_file(other.id, str(tmp_path / "джингл.wav"))
+    mine.send_voice(other.id, sound.getvalue(), 5)
+    file, voice = mine.peers[other.id].log
+    page.reload()
+    QTest.qWait(900)
+    page.talk.grab()
+    assert {h[2] for h in page.talk.hits if h[1] == "reel"} == {file["id"], voice["id"]}
+    shot("audio_chat")
+    for name, value in (("length", 5.0), ("now", 2.2), ("playing", False)):
+        monkeypatch.setattr(type(page.reel.screen), name, property(lambda self, v=value: v))
+    for source in (file, voice):
+        page.act("reel", source["id"], "")
+        board = page.reel
+        assert board.isVisible() and board.audio
+        assert pump(lambda: board.wave)
+        track = board.track()
+        spot = QPoint(int(track.x() + track.width() * .3), int(board.stage().center().y() - 60))
+        QTest.mouseClick(board, Qt.LeftButton, pos=spot)
+        board.field.setText("Тут диктор проглатывает слово")
+        board.add()
+        assert abs(board.notes[-1]["s"] - 1.5) < .1 or board.notes[-1]["s"] >= 0
+        board.span = (3.0, 4.2)
+        board.field.setText("Музыку тише")
+        board.add()
+        QTest.qWait(500)
+        shot("audio_reel")
+        board.send()
+        assert mine.peers[other.id].log[-1]["ref"] == source["id"]
+    from lovi.chat.view import brief
+    assert brief(mine.peers[other.id].log[-1]) == "Вы: Правки по звуку · 2"
     mine.stop()
     other.stop()

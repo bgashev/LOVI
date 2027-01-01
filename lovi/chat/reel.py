@@ -1,17 +1,38 @@
 """Разбор видео: останавливаешь на кадре и пишешь, что не так. Уходят только замечания с таймкодами."""
 import os
+import subprocess
 
-from PySide6.QtCore import QObject, QPointF, QRectF, Qt, QUrl, Signal
+from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QObject, QPointF, QRectF, Qt, QUrl, Signal
 from PySide6.QtGui import QColor, QPainterPath, QPen
 from PySide6.QtWidgets import QLineEdit, QWidget
 
+from ..convert import AUDIO_TYPES as AUDIO
+from ..lazynp import np
 from ..studio import face, text
+from ..toolbox import Work
 from ..toolparts import painter
+from ..voicelab import NO_WINDOW, ffmpeg
 from ..widgets import T
 from . import marks
+from .sound import bars
 from .draw import Round, appear, icon, mix, square
 
 SIDE, TOP, ROW, LIMIT, LETTERS = 300, 52, 52, 30, 200
+
+
+PEAKS = 140
+
+
+def peaks(path):
+    """Высоты волны 0..1: декодируем в моно и берём среднее по кускам."""
+    result = subprocess.run([ffmpeg(), "-v", "error", "-nostdin", "-i", str(path), "-vn", "-ac", "1", "-ar", "4000",
+                             "-f", "s16le", "-"], capture_output=True, creationflags=NO_WINDOW, timeout=120)
+    sound = np.abs(np.frombuffer(result.stdout[:len(result.stdout) // 2 * 2], np.int16).astype(np.float32))
+    if len(sound) < PEAKS:
+        return None
+    levels = [float(part.mean()) for part in np.array_split(sound, PEAKS)]
+    top = max(levels) or 1.0
+    return [max(.04, level / top) for level in levels]
 
 
 def clock(seconds):
@@ -32,7 +53,7 @@ class Screen(QObject):
         self.player = self.sound = self.sink = None
         self.image, self.problem = None, ""
 
-    def load(self, path):
+    def load(self, path, data=None):
         self.image, self.problem = None, ""
         if self.player is None:
             try:
@@ -48,7 +69,13 @@ class Screen(QObject):
             except (ImportError, AttributeError, TypeError):
                 self.problem = "Видео здесь не проигрывается, но таймкоды писать можно"
                 return
-        self.player.setSource(QUrl.fromLocalFile(path))
+        if data is None:
+            self.player.setSource(QUrl.fromLocalFile(path))
+        else:
+            self.buffer = QBuffer(self)
+            self.buffer.setData(QByteArray(data))
+            self.buffer.open(QIODevice.ReadOnly)
+            self.player.setSourceDevice(self.buffer, QUrl("voice.wav"))
         self.player.play()          # пауза сразу после старта: так появляется первый кадр
         self.player.pause()
 
@@ -105,6 +132,9 @@ class Reel(QWidget):
         self.drafts, self.scroll, self.dragged, self.held = {}, 0, None, 0.0
         self.screen = Screen(self)
         self.screen.changed.connect(self.refresh)
+        self.audio, self.wave = False, []                  # звук: вместо кадра волна, она же дорожка
+        self.work = Work(self)
+        self.work.finished.connect(self.heard)
         self.setMouseTracking(True)
         self.field = QLineEdit(self)
         self.field.setAccessibleName("Замечание к видео")
@@ -124,8 +154,16 @@ class Reel(QWidget):
         self.hide()
 
     # --- открыть и закрыть ---
-    def present(self, pid, ref, path, existing=(), my_message=False, at=None):
+    def present(self, pid, ref, path, existing=(), my_message=False, at=None, data=None):
+        """path — файл; у голосового его нет, тогда data, а path — только подпись."""
         self.pid, self.ref, self.path = pid, ref, path
+        self.audio = data is not None or path.lower().endswith(AUDIO)
+        self.wave = []
+        self.work.cancel()
+        if data is not None:
+            self.wave = bars(data, PEAKS)
+        elif self.audio:
+            self.work.start(lambda progress, cancelled: peaks(path))
         self.notes = [dict(n, mine=bool(n.get("mine")) == my_message, new=False) for n in existing]
         self.notes += [dict(n) for n in self.drafts.get(ref, ())]
         self.pick = self.spot = self.span = None
@@ -134,12 +172,20 @@ class Reel(QWidget):
         self.fill()
         self.show()
         self.raise_()
-        self.screen.load(path)
+        if data is None:
+            self.screen.load(path)
+        else:
+            self.screen.load(path, data)
         if at is not None:
             self.jump(at)
         self.arrange()
         self.setFocus()
         return True
+
+    def heard(self, found, error, stopped):
+        if not stopped:
+            self.wave = found or [.25] * PEAKS
+            self.update()
 
     def fill(self):
         self.setGeometry(self.page.rect().adjusted(8, 48, -8, -8))
@@ -223,6 +269,8 @@ class Reel(QWidget):
 
     def track(self):
         stage = self.stage()
+        if self.audio:                                     # у звука дорожка — сама волна
+            return QRectF(stage.x() + 16, stage.center().y() - 2, stage.width() - 32, 4)
         return QRectF(stage.x() + 44, stage.bottom() + 26, stage.width() - 132, 4)
 
     def list_box(self):
@@ -276,10 +324,10 @@ class Reel(QWidget):
                     return self.jump(n)
             return
         track = self.track()
-        if track.adjusted(-6, -12, 6, 12).contains(at) and self.screen.length:
+        if self.zone().contains(at) and self.screen.length:
             for n, note in enumerate(self.notes):
                 x = track.x() + track.width() * note["s"] / self.screen.length
-                if abs(at.x() - x) <= 7 and at.y() < track.y():
+                if abs(at.x() - x) <= 7 and at.y() < (self.stage().y() + 34 if self.audio else track.y()):
                     return self.jump(n)
             self.screen.play(False)
             self.dragged = self.held = self.seconds_at(at.x())
@@ -287,13 +335,17 @@ class Reel(QWidget):
             self.screen.seek(self.dragged)
             return self.arrange()
         picture = self.picture()
-        if picture.contains(at):
+        if not self.audio and picture.contains(at):
             if self.screen.playing:
                 return self.toggle()
             self.pick = None
             self.spot = ((at.x() - picture.x()) / picture.width(), (at.y() - picture.y()) / picture.height())
             self.field.setFocus()
             self.arrange()
+
+    def zone(self):
+        """Где по дорожке можно нажимать и тянуть."""
+        return self.stage() if self.audio else self.track().adjusted(-6, -12, 6, 12)
 
     def mouseMoveEvent(self, event):
         at = event.position()
@@ -302,7 +354,7 @@ class Reel(QWidget):
             self.span = tuple(sorted((self.dragged, to))) if abs(to - self.dragged) >= .5 else None
             self.screen.seek(to)
             return self.refresh()
-        hot = self.list_box().contains(at) or self.track().adjusted(-6, -12, 6, 12).contains(at)
+        hot = self.list_box().contains(at) or self.zone().contains(at)
         self.setCursor(Qt.PointingHandCursor if hot else Qt.CrossCursor if self.picture().contains(at) else Qt.ArrowCursor)
 
     def mouseReleaseEvent(self, _):
@@ -351,7 +403,7 @@ class Reel(QWidget):
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(marks.PANEL))
         p.drawRoundedRect(QRectF(self.rect()), 14, 14)
-        text(p, QRectF(16, 10, 300, 18), "Разбор видео", 14, marks.INK, 800, align=Qt.AlignLeft | Qt.AlignVCenter)
+        text(p, QRectF(16, 10, 300, 18), "Разбор звука" if self.audio else "Разбор видео", 14, marks.INK, 800, align=Qt.AlignLeft | Qt.AlignVCenter)
         text(p, QRectF(16, 29, self.width() - SIDE - 32, 14), os.path.basename(self.path), 11, marks.DIM, 500,
              align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
         stage, picture = self.stage(), self.picture()
@@ -360,7 +412,9 @@ class Reel(QWidget):
         p.save()
         p.setClipPath(clip)
         p.fillRect(stage, QColor("#000000"))
-        if self.screen.image is not None:
+        if self.audio:
+            p.fillRect(stage, QColor(marks.RAISE))
+        elif self.screen.image is not None:
             p.drawImage(picture, self.screen.image)
         else:
             text(p, stage.adjusted(30, 0, -30, 0), self.screen.problem or "Открываю видео…", 12, marks.DIM, 500)
@@ -378,7 +432,10 @@ class Reel(QWidget):
         if self.pick is not None or (showing is not None and self.screen.playing):
             self.caption(p, self.pick if self.pick is not None else showing, stage)
         p.restore()
-        self.timeline(p)
+        if self.audio:
+            self.waveform(p)
+        else:
+            self.timeline(p)
         self.side(p)
         p.end()
 
@@ -395,6 +452,46 @@ class Reel(QWidget):
         p.setPen(QColor("#FFFFFF"))
         for layout, top in body[0]:
             layout.draw(p, QPointF(box.x() + 16, box.y() + 7 + top))
+
+    def waveform(self, p):
+        """Волна во весь кадр: сыгранное светлее, замечания — черты сверху донизу, отрезок — подсветка."""
+        stage, track, length = self.stage(), self.track(), self.screen.length
+
+        def place(seconds):
+            return track.x() + track.width() * min(1.0, seconds / length)
+
+        top, bottom = stage.y() + 34, stage.bottom() - 70
+        p.setPen(Qt.NoPen)
+        spans = [(n["s"], n["e"], n["mine"], .22) for n in self.notes if n.get("e")] if length else []
+        if self.span and length:
+            spans.append((*self.span, True, .38))
+        for start, end, mine, strength in spans:
+            tone = QColor(marks.MINE if mine else marks.THEIRS)
+            tone.setAlphaF(strength)
+            p.setBrush(tone)
+            p.drawRect(QRectF(place(start), top, max(2.0, place(end) - place(start)), bottom - top))
+        levels = self.wave or [.06] * PEAKS
+        step = track.width() / len(levels)
+        played = self.screen.now / length if length else 0
+        for i, level in enumerate(levels):
+            high = 3 + level * (bottom - top - 40)
+            p.setBrush(QColor(marks.INK if i / len(levels) < played else "#4A433C"))
+            p.drawRoundedRect(QRectF(track.x() + i * step, (top + bottom) / 2 - high / 2, max(1.5, step - 1.5), high), 1, 1)
+        if length:
+            for n, note in enumerate(self.notes):
+                x, tone = place(note["s"]), marks.MINE if note["mine"] else marks.THEIRS
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(tone))
+                p.drawRect(QRectF(x - .5, top - 4, 1 if n != self.pick else 2, bottom - top + 4))
+                marks.pin(p, QPointF(x, top - 12), n + 1, tone, 22 if n == self.pick else 18)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor("#FFFFFF"))
+            p.drawRect(QRectF(place(self.screen.now) - 1, top, 2, bottom - top))
+        if not self.wave:
+            text(p, QRectF(stage.x(), bottom + 2, stage.width(), 16), "Рисую волну…", 11, marks.DIM, 500)
+        clock_text = f"{clock(self.screen.now)} / {clock(length)}"
+        text(p, QRectF(stage.x(), stage.bottom() + 16, stage.width() - 4, 20), clock_text, 12, marks.DIM, 700,
+             align=Qt.AlignRight | Qt.AlignVCenter)
 
     def timeline(self, p):
         """Тонкая дорожка: замечание — короткая черта, отрезок — полоса над ней."""
@@ -477,6 +574,11 @@ class Reel(QWidget):
 WIDE, SHOWN = 288.0, 4
 
 
+def sounds(message):
+    name = message.get("name", "")
+    return name == "Голосовое" or name.lower().endswith(AUDIO)
+
+
 def measure(talk, item, message):
     every = (message["id"], "all") in talk.unfolded
     rows = message["items"] if every else message["items"][:SHOWN]
@@ -497,7 +599,7 @@ def paint(talk, p, item, box):
     p.setBrush(mix(T["card"], T["ac"], .18))
     p.drawRoundedRect(badge, 11, 11)
     icon(p, "play", square(badge.center().x() + 1, badge.center().y(), 15), T["ac"], 2.2, True)
-    text(p, QRectF(box.x() + 52, box.y() + 11, box.width() - 64, 18), "Правки по видео", 13, T["fg"], 800,
+    text(p, QRectF(box.x() + 52, box.y() + 11, box.width() - 64, 18), "Правки по звуку" if sounds(message) else "Правки по видео", 13, T["fg"], 800,
          align=Qt.AlignLeft | Qt.AlignVCenter)
     note = "Всё исправлено 🎉" if done == len(notes) else f"{message['name']} · {done} из {len(notes)}"
     text(p, QRectF(box.x() + 52, box.y() + 29, box.width() - 64, 16), note, 11, T["ok"] if done == len(notes) else T["mu"],

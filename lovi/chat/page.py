@@ -14,7 +14,7 @@ from ..toolparts import painter
 from ..voiceparts import header, place_header
 from ..widgets import T
 from . import links, marks, prefs, service, spoil, stickers
-from ..convert import VIDEO_TYPES as VIDEO
+from ..convert import AUDIO_TYPES as AUDIO, VIDEO_TYPES as VIDEO
 from .bench import Bench, heavy
 from .board import Board
 from .reel import Reel
@@ -811,7 +811,7 @@ class ChatPage(FullPage):
             QTimer.singleShot(0, self.reload)
 
     def attach_menu(self):
-        entries = [("Фото", lambda: self.choose(True)), ("Файл с компьютера", lambda: self.choose(False)), ("Статья", lambda: self.compose_article(self.field.text())), ("Инструмент LOVI", self.picker.present), ("Видео с правками", self.mark_video), ("Чек-лист", self.maker.present)]
+        entries = [("Фото", lambda: self.choose(True)), ("Файл с компьютера", lambda: self.choose(False)), ("Статья", lambda: self.compose_article(self.field.text())), ("Инструмент LOVI", self.picker.present), ("Видео или звук с правками", self.mark_video), ("Чек-лист", self.maker.present)]
         entries.append(("Убрать спойлер" if self.veil else "Спойлер", lambda: self.set_veil(not self.veil)))
         if self.can_speak():
             entries.append(("Отправить голосом", self.speak_send))
@@ -819,9 +819,9 @@ class ChatPage(FullPage):
         box.popup(self.clip.mapToGlobal(self.clip.rect().topLeft()) - QPoint(0, box.sizeHint().height() + 6))
 
     def mark_video(self):
-        """Своё видео: отправляем и сразу открываем разбор."""
-        masks = "Видео (" + " ".join(f"*{ext}" for ext in VIDEO) + ")"
-        path, _ = QFileDialog.getOpenFileName(self.window(), "Видео для правок", self.box.host.settings.get("folder", ""), masks)
+        """Своё видео или звук: отправляем и сразу открываем разбор."""
+        masks = "Видео и звук (" + " ".join(f"*{ext}" for ext in VIDEO + AUDIO) + ")"
+        path, _ = QFileDialog.getOpenFileName(self.window(), "Файл для правок", self.box.host.settings.get("folder", ""), masks)
         peer = self.peer()
         if not path:
             return
@@ -835,12 +835,14 @@ class ChatPage(FullPage):
     def review(self, peer, message, n):
         """Открыть разбор: по самому видео или по присланным замечаниям."""
         source = peer.find(message["ref"]) if message["kind"] == "review" else message
-        if not source or not source.get("path") or not os.path.exists(source["path"]):
+        voice = source and source["kind"] == "voice"
+        if not voice and (not source or not source.get("path") or not os.path.exists(source["path"])):
             waiting = source and not source.get("path") and not source["me"]
-            return self.say("Сначала прими видео" if waiting else "Самого видео в переписке уже нет")
+            return self.say("Сначала прими файл" if waiting else "Самого файла в переписке уже нет")
         notes = message.get("items", ()) if message["kind"] == "review" else ()
-        self.reel.present(peer.id, source["id"], source["path"], notes, message["me"],
-                          int(n) if n else None)
+        self.player.stop()
+        self.reel.present(peer.id, source["id"], "Голосовое" if voice else source["path"], notes, message["me"],
+                          int(n) if n else None, source["data"] if voice else None)
 
     def send_tool(self, key):
         known = about_tool(key)
@@ -977,9 +979,11 @@ class ChatPage(FullPage):
                 entries.append((label, lambda action=action: self.act("do:" + action, mid, "")))
         if message["kind"] == "voice" and not message.get("heard") and not self.talk.hides(message):
             entries.append(("В текст", lambda: self.act("totext", mid, "")))
-        video = message.get("path", "").lower().endswith(VIDEO) and not self.talk.hides(message)
-        if video or message["kind"] == "review":
-            entries.append(("Комментировать видео", lambda: self.act("reel", mid, "")))
+        open_to = not self.talk.hides(message)
+        video = open_to and message.get("path", "").lower().endswith(VIDEO)
+        sound = open_to and (message["kind"] == "voice" or message.get("path", "").lower().endswith(AUDIO))
+        if video or sound or message["kind"] == "review":
+            entries.append(("Комментировать звук" if sound else "Комментировать видео", lambda: self.act("reel", mid, "")))
         if message.get("path") and not self.talk.hides(message):
             entries.append(("Показать в папке", lambda: self.act("folder", mid, "")))
         if peer.online:

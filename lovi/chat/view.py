@@ -13,7 +13,7 @@ from ..home import draw_thing
 from . import article, marks, picker, spoil, stick, stickers, todo
 from . import fmt, links
 from . import reel
-from ..convert import VIDEO_TYPES as VIDEO
+from ..convert import AUDIO_TYPES as AUDIO, VIDEO_TYPES as VIDEO
 from ..studio import face, text
 from ..toolparts import painter
 from ..widgets import T
@@ -48,6 +48,11 @@ def left(seconds):
     return f"{seconds // 60} мин" if seconds < 3600 else f"{seconds // 3600} ч {seconds % 3600 // 60} мин"
 
 
+def about_review(message):
+    name = message.get("name", "")
+    return "Правки по звуку" if name == "Голосовое" or name.lower().endswith(AUDIO) else "Правки по видео"
+
+
 def brief(message):
     """Строка под именем в списке."""
     if not message:
@@ -69,7 +74,7 @@ def brief(message):
     words = {"text": said.replace("\n", " "), "voice": "Голосовое", "photo": "Фото",
              "sticker": "Стикер",
              "list": "Чек-лист: " + message.get("title", ""),
-             "review": f"Правки по видео · {len(message.get('items', ()))}",
+             "review": f"{about_review(message)} · {len(message.get('items', ()))}",
              "article": "Статья: " + article.parts(said)[0] if kind == "article" else "",
              "file": message.get("name", "Файл"), "tool": message.get("title", "Инструмент")}[kind]
     return ("Вы: " if message["me"] else "") + words
@@ -438,7 +443,7 @@ class Talk(QWidget):
                 width, height = todo.measure(item, message)
             elif kind == "voice":
                 width, height = 268.0, 66.0
-                if message.get("heard"):
+                if message.get("heard"):                      # под волной — расшифровка и «Оставить правки»
                     item["said"] = lines(message["heard"], face(12, 600), width - 28)
                     height += item["said"][2] + 14
                 else:
@@ -459,7 +464,7 @@ class Talk(QWidget):
                 height = 78.0
                 if not me and not message.get("path") and message.get("progress") is None:
                     height += 36
-                elif message.get("path") and name.lower().endswith(VIDEO):
+                elif message.get("path") and name.lower().endswith(VIDEO + AUDIO):
                     height += 36
             if message.get("reply"):
                 origin = next((m for m in self.log if m["id"] == message["reply"]), None)
@@ -820,6 +825,13 @@ class Talk(QWidget):
         text(p, chip.adjusted(28, 0, -4, 0), "Слушаю…" if message.get("hearing") else "В текст", 11, T["fg"], 800,
              align=Qt.AlignLeft | Qt.AlignVCenter)
         self.hits.append((chip, "totext", message["id"], ""))
+        note = QRectF(chip.right() + 7, chip.y(), 88, 24)                  # правки к голосовому
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["bg"]))
+        p.drawRoundedRect(note, 12, 12)
+        icon(p, "pencil", square(note.x() + 16, note.center().y(), 13), T["ac"], 2.2)
+        text(p, note.adjusted(28, 0, -4, 0), "Правки", 11, T["fg"], 800, align=Qt.AlignLeft | Qt.AlignVCenter)
+        self.hits.append((note, "reel", message["id"], ""))
 
     def article(self, p, item):
         message, box = item["m"], item["box"]
@@ -891,7 +903,7 @@ class Talk(QWidget):
         text(p, QRectF(box.x() + 66, box.y() + 33, wide, 16), note, 11, T["mu"], 500,
              align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
         path = message.get("path")
-        if path and message["name"].lower().endswith(VIDEO):
+        if path and message["name"].lower().endswith(VIDEO + AUDIO):
             button = QRectF(box.x() + 11, box.y() + 62, 150, 28)
             self.pill(p, button, "Оставить правки", "ac", "on")
             self.hits.append((button, "reel", mid, ""))
