@@ -101,6 +101,7 @@ EXAMPLES = (
     ("make_qr", None, "сделай qr; кьюар код; куар на сайт; qr на ссылку"),
     ("record_screen", "_record_args", "запиши экран; запись экрана; сними что на экране; скринкаст"),
     ("app_settings", "_settings_args", "темная тема; светлая тема; включи темную тему; поменяй тему; папка загрузок"),
+    ("switch", "_switch_args", "включи visor; выключи виджеты; включи qwerty; останови кликер; спрячь dock; что сейчас включено"),
     ("dictation", "_dictate_args", "включи диктовку; диктовать голосом; печатать голосом"),
     ("to_phone", {}, "отправь на телефон; перекинь с телефона; прими файлы с телефона; скинь на айфон"),
 )
@@ -112,7 +113,7 @@ CHAT = ("отличный трек; классная песня; красиво�
         "привет; здравствуй; добрый день; спасибо; благодарю; понял; супер; класс; круто; все супер; "
         "верни как было; исправь второй абзац; короче")
 LONE = {"timer", "metronome", "tuner", "disk_usage", "make_qr", "record_screen",
-        "app_settings", "dictation", "to_phone"}       # им файлы ни к чему
+        "app_settings", "dictation", "to_phone", "switch"}       # им файлы ни к чему
 FILLER = re.compile(r"\b(пожалуйста|плиз|мне|бы|можно|можешь|этот|эту|это|эти|файл\w*|хочу|надо|нужно|нужн\w*|ну|"
                     r"давай|сделай|сделать|пусть|чтобы|немного|чуть|очень|просто|а|и|теперь|еще|уже|там|тут)\b")
 TALK = re.compile(r"^\W*(как\b(?! (в кино|кино|робот|по ради|по телеф|из телеф))|почему|зачем|чем\b(?! забит)|что такое|что лучше|"
@@ -309,7 +310,7 @@ def step(n, question):
     if isinstance(args, str):
         text = " " + question.lower().replace("ё", "е") + " "
         args = (globals().get(args) or getattr(skills, args))(text)
-        if args is None and key in ("app_settings", "dictation"):
+        if args is None and key in ("app_settings", "dictation", "switch"):
             return None
     return key, dict(args or {})
 

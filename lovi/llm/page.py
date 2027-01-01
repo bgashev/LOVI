@@ -30,6 +30,7 @@ from ..widgets import T, button, reduced_motion
 from . import retire, beforeafter, chain, chips, catalog, listen, device, engine, guides, lens, media, parts, plaque, skills, store
 from . import ears, glasscard, hear, memos, metrocard, modelpop, nocode, persona, squeeze, sure, tunercard, speechask
 from . import ready as warmup
+from . import switches
 from .ask import Card
 from .. import photo
 from . import cards
@@ -2900,7 +2901,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.stick = True
         self.idle.stop()
         memo = guides.context(question, lambda key: bool(self.models.path(key)))
-        guide = memos.context(question)
+        guide = "\n\n".join(filter(None, (memos.context(question), switches.context(self.box.host, question))))
         # Начало у всех вопросов одинаковое: прочитав его раз, модель дальше берёт готовое. Всё, что
         # зависит от вопроса (памятки, вид документа), едет вместе с последней репликой.
         prompt, called = self.system_prompt(), skills.IN_CHAT if tools else ""
@@ -3121,7 +3122,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if any(phone) and not steps:
             return self.bridge_here(attached or earlier)
         if len(steps) > 1:   # плашки, которыми управляет человек, в цепочку не встают
-            plain = [s for s in steps if s[0] not in ("play_music", "torrent_status", "trim_card", "track_card")]
+            plain = [s for s in steps if s[0] not in ("play_music", "torrent_status", "trim_card", "track_card", "switch")]
             steps = plain or steps[:1]
         if len(steps) > 1 and not planned and all(key in skills.SKILLS for key, _ in steps):
             return self.plan_offer(steps, attached or earlier, any(phone))
@@ -3154,6 +3155,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 return self.torrent_here(args, attached or earlier, said)
             if key == "card_control":
                 return self.card_control(args)
+            if key == "switch":
+                return self.switch_here(args, question)
             if key == "record_screen":
                 if args:   # что снимать и со звуком ли — сказано: пульт сразу начинает отсчёт
                     return self.record_here(args)
@@ -3411,6 +3414,18 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if done:
             self.note_here(". ".join(done))
         self.lens_here("settings")
+
+    def switch_here(self, args, question):
+        """Тумблер инструмента из чата. Камеру и клики включаем, только если инструмент назвал сам человек."""
+        host, key, on = self.box.host, args.get("tool"), args.get("on") != "off"
+        if not key:
+            return self.note_here(switches.report(host))
+        if key not in switches.TOOLS:
+            return self.note_here("Такого тумблера у меня нет.")
+        said = next((m.get("shown", "") for m in reversed(self.chat["messages"]) if m["role"] == "user"), question)
+        if on and key in ("visor", "clicker") and not switches.named(key, said):
+            return self.note_here(f"Чтобы включить {switches.TOOLS[key][0]}, напиши это прямо.")
+        self.note_here(switches.flip(host, key, on))
 
     def dictation_here(self, args):
         from ..dictate import keys

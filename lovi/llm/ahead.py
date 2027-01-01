@@ -15,7 +15,7 @@ from . import chain, lens, skills, toolbook
 HIGH, PAD = 52, 14                  # высота плашки и поле под тень
 FORMATS = ((".mp4", "видео", "video"), (".mp3", "звук", "music"), (".jpg", "фото", "image"), (".pdf", "PDF", "file"),
            (".docx", "документ", "file"), (".xlsx", "таблицу", "sheet"), (".zip", "архив", "pack"), (".cdr", "макет", "file"))
-QUIET = ("card_control",)
+QUIET = ("card_control", "switch")
 
 
 def read(question, files=()):

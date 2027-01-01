@@ -8,13 +8,17 @@ TUNE можно смотреть, когда правишь правила и п
 Добавляй сюда живые фразы, которые LOVI AI понял неправильно."""
 
 TUNE = """
-выключи qwerty | | open_tool
-выключи visor | | open_tool
-выключи локер | | open_tool
-выключи dock | | open_tool
-выключи виджеты | | open_tool
-выключи кликер | | open_tool
-запусти clicker | | open_tool
+выключи qwerty | | switch
+выключи visor | | switch
+выключи локер | | switch
+выключи dock | | switch
+выключи виджеты | | switch
+выключи кликер | | switch
+запусти clicker | | switch
+включи визор | | switch
+спрячь виджеты | | switch
+запри всё | | switch
+что сейчас включено? | | switch
 открой визор | | open_tool
 выключи компьютер через час | | timer
 хочу чтобы голос звучал громче | a | sound/clean_voice

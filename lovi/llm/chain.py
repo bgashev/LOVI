@@ -77,6 +77,7 @@ LOOKS = {
     "card_control": ("Управление", "lens:play", NOTES),
     "app_settings": ("Настройки", "lens:auto", STUDY),
     "dictation": ("Диктовка", "mic", VOICE),
+    "switch": ("Тумблер", "lens:play", NOTES),
 }
 
 
