@@ -344,8 +344,12 @@ class CutPage(FullPage):
         self.history = History(self.project)
         self.view, self.ribbon = View(self), Ribbon(self)
         self.shelf, self.props = Shelf(self), Props(self)
-        self.modes = voiceparts.Marked(MODES, self.mode, 96)
+        self.modes = voiceparts.Marked([(key, "", icon) for key, _, icon in MODES], self.mode, 40)          # «Вид»: одни значки, слова в подсказке
         self.modes.setParent(self)
+        self.sight = None                                 # где пишем «Вид»; None — тесно, уступаем место названию
+        for button, (key, word, _) in zip(self.modes.buttons, MODES):
+            button.setToolTip(f"{word}: {ABOUT[key].lower()}")
+            button.setAccessibleName(word)
         self.modes.changed.connect(self.turn_mode)
         self.back_bar = Bar(self, lambda: [("undo", "cut:undo", "", "Отменить, Ctrl+Z", False, bool(self.history.past)), ("redo", "cut:redo", "", "Вернуть, Ctrl+Y", False, bool(self.history.future))])
         self.save = Flat("Сохранить", "cut:export", True, self.export_clicked, 38)
@@ -422,7 +426,11 @@ class CutPage(FullPage):
         x = w - SIDE - self.save.width()
         self.save.move(x, TOP + 1)
         self.back_bar.move(x - 8 - self.back_bar.width(), TOP + 1)
-        self.modes.move(max(SIDE + 230, min((w - self.modes.width()) // 2, self.back_bar.x() - self.modes.width() - 12)), TOP + 1)
+        # вид стоит у отмены и «Сохранить». Тесно — сначала уходит слово «Вид», потом сокращается подсказка под названием
+        self.modes.move(self.back_bar.x() - (0 if start else 8) - self.modes.width(), TOP + 1)
+        word = QRectF(self.modes.x() - 38, TOP + 1, 30, self.modes.height())
+        self.sight = word if not start and word.left() >= SIDE + 250 else None
+        self.update()
         if start:
             return
         size, top, low = self.sizes[self.mode], TOP + 54, h - 18
@@ -501,7 +509,9 @@ class CutPage(FullPage):
 
     def paintEvent(self, _):
         p = painter(self)
-        header(p, self.title, self.status(), TOP, SIDE, self.modes.x() - SIDE - 70)
+        header(p, self.title, self.status(), TOP, SIDE, (self.sight.left() if self.sight else self.modes.x()) - SIDE - 66)
+        if self.sight and not self.starting:
+            text(p, self.sight, "Вид", 12.5, T["mu"], 600)
         if self.starting or not hasattr(self, "clock_at"):
             return
         text(p, self.clock_at, tall_time(self.engine.t, True), 16, T["fg"], 800, True, LEFT)
