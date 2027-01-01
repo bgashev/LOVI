@@ -8,6 +8,8 @@ import random
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPolygonF, QRadialGradient
 
+from . import motion
+
 # ключ, название появления, название исчезания
 KINDS = (
     ("fade", "Проявление", "Растворение"),
@@ -65,8 +67,22 @@ def joined(clip, t):
     return clamp((t - clip.start) / min(clip.join_dur, clip.dur)) if clip.join and clip.track == "main" else 1.0
 
 
-def enter(painter, canvas, box, image, clip, came, stays, passed):
-    """Клип на кадре: сначала переход, потом своё появление и исчезание."""
+def enter(painter, canvas, box, image, clip, came, stays, passed, t=None):
+    """Клип на кадре: его движение и эффект, потом переход или своё появление и исчезание."""
+    painter.save()
+    if clip.motion or clip.fx:
+        seconds = (clip.start if t is None else t) - clip.start
+        u = seconds / clip.dur if clip.dur else 0.0
+        if clip.motion and clip.fx:              # рамка и кинополосы стоят на месте, движется картинка под ними
+            image = motion.dress(motion.inside(image, clip.motion, u, seconds), clip.fx, seconds)
+        else:
+            image = motion.dress(image, clip.fx, seconds)
+            box = motion.move(painter, box, clip.motion, u, seconds)
+    _enter(painter, canvas, box, image, clip, came, stays, passed)
+    painter.restore()
+
+
+def _enter(painter, canvas, box, image, clip, came, stays, passed):
     if passed < 1:
         return draw(painter, canvas, box, image, clip.join, passed, clip.anim_out, stays)
     draw(painter, canvas, box, image, clip.anim_in, came, clip.anim_out, stays)

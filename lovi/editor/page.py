@@ -19,7 +19,7 @@ from ..toolbox import Work
 from ..toolparts import painter
 from ..voiceparts import cool, header, place_header
 from ..widgets import T, animate, reduced_motion
-from . import captions, colour, export, extra, glyphs, matte, media, newproject, shelfstore, studio, titles
+from . import captions, colour, export, extra, glyphs, matte, media, motion, newproject, shelfstore, studio, titles
 from .bin import Bin
 from .keys import letter
 from .model import FORMATS, LAYERS, POSE, History, Project, own_size, sort
@@ -1341,6 +1341,23 @@ class CutPage(FullPage):
         if key:
             self.engine.seek(max(0.0, clip.start if side == "in" else clip.end - clip.anim_out_dur - .2))
             self.engine.play()
+
+    def set_look_of(self, ident, part, key):
+        """Движение или эффект клипа; движение сразу проигрывается с начала клипа."""
+        clip = self.project.get(ident)
+        setattr(clip, part, key)
+        self.commit(False)
+        if key:
+            self.engine.seek(clip.start)
+            self.engine.play()
+
+    def set_layout(self, ident, key):
+        """Половина кадра, уголок или весь кадр: два клипа на разных дорожках дают разделённый экран."""
+        clip = self.project.get(ident)
+        _, _, scale, x, y, crop = next(row for row in motion.LAYOUTS if row[0] == key)
+        clip.scale, clip.x, clip.y, clip.fill, clip.keys = scale, x, y, False, []
+        clip.crop_l, clip.crop_t, clip.crop_r, clip.crop_b = crop
+        self.commit(False)
 
     def detach(self, ident):
         made = self.project.detach_sound(ident)

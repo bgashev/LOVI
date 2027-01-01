@@ -179,7 +179,7 @@ class View(QWidget):
             if passed < 1:
                 passed = self.under(p, project, engine, clip, canvas, side, passed)
             p.setOpacity(clip.pose(t)["opacity"])
-            anim.enter(p, canvas, self.box(clip, t), image, clip, came, stays, passed)
+            anim.enter(p, canvas, self.box(clip, t), image, clip, came, stays, passed, t)
             p.setOpacity(1)
         if sheet is not None:
             p.end()

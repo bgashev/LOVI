@@ -72,7 +72,7 @@ def render(project, clip, length, source, writer, progress=lambda *_: None,
             if not ground.isNull() and passed < 1:
                 painter.drawImage(canvas_box, ground)          # прошлый клип ещё виден под новым
             painter.setOpacity(now.opacity)
-            anim.enter(painter, canvas_box, box, frame, clip, came, stays, passed if not ground.isNull() else 1.0)
+            anim.enter(painter, canvas_box, box, frame, clip, came, stays, passed if not ground.isNull() else 1.0, t)
             painter.end()
             # прозрачный холст отдаём с обычной (не умноженной) прозрачностью
             out = canvas if background else canvas.convertToFormat(QImage.Format_ARGB32)

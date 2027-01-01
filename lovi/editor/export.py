@@ -116,7 +116,7 @@ def _faded(clip):
 
 
 def animated(clip):
-    return clip is not None and bool(clip.anim_in or clip.anim_out or clip.keys or clip.join and clip.track == "main" or matte.active(clip))
+    return clip is not None and bool(clip.anim_in or clip.anim_out or clip.motion or clip.fx or clip.keys or clip.join and clip.track == "main" or matte.active(clip))
 
 
 def frames_commands(project, clip, length, out, background):

@@ -48,6 +48,22 @@ class Moves(unittest.TestCase):
             self.assertEqual(len({r[0] for r in rows}), len(rows))
             self.assertEqual(len({r[1] for r in rows}), len(rows))
 
+    def test_motion_and_effects_change_the_frame(self):
+        from lovi.editor import motion
+        plain = source()
+        for key, _ in motion.EFFECTS[1:]:
+            with self.subTest(key):
+                self.assertGreater(differs(motion.dress(plain, key, .4), plain), .02 if key in ("grain", "frame") else .1)
+        box = QRectF(0, 0, 160, 90)
+        for key, _ in motion.MOVES[1:]:
+            with self.subTest(key):
+                out = QImage(160, 90, QImage.Format_ARGB32_Premultiplied)
+                p = QPainter(out)
+                where = motion.move(p, box, key, .9, .11)
+                p.end()
+                self.assertNotEqual(where, box)
+                self.assertTrue(where.contains(box), key)      # ни один край не оголяется
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -12,7 +12,7 @@ from ..studio import face, text
 from ..toolparts import painter
 from ..voiceparts import cool
 from ..widgets import T, reduced_motion
-from . import anim, captions, colour, matte, extra, glyphs, titles, tunes  # noqa: F401
+from . import anim, captions, colour, matte, motion, extra, glyphs, titles, tunes  # noqa: F401
 from .model import SPEEDS, sort
 from .ribbon import tall_time
 from .fader import Fader
@@ -787,6 +787,8 @@ class Props(QWidget):
                                  self.slide("Насыщенность", 0, 200, clip.sat * 100, pc, "sat", lambda v: v / 100), self.slide("Теплота", -100, 100, clip.warm * 100, lambda v: f"{v:+d}" if v else "0", "warm", lambda v: v / 100),
                                  pair(Flat("Студия", "sun", False, lambda: page.open_studio(ident), 36),
                                       Flat("Как снято", "cut:undo", False, lambda: page.set_mood("", ident), 36))))
+        if clip.kind in ("video", "image"):
+            out += self.style_folds(clip)
         if clip.kind != "audio":
             here = clip.key_near(page.engine.t, page.project.fps) is not None
             moves = [wide(Flat("Убрать ключ здесь, D" if here else "Поставить ключ здесь, D", "cut:key", False, page.do_key, 36))]
@@ -822,6 +824,22 @@ class Props(QWidget):
                 out.append(self.fold("anim_" + side, icon, title, names[now][side == "out"] if now else "нет", grid, *([self.slide("Длина", 1, 30, long * 10, lambda v: f"{v / 10:.1f} с".replace(".", ","), f"anim_{side}_dur", lambda v: v / 10)] if now else [])))
         return out
 
+    def style_folds(self, clip):
+        """Движение в кадре, эффект картинки и раскладка для разделённого экрана."""
+        page, ident, out = self.page, clip.id, []
+        for part, icon, title, table, draw in (("motion", "cut:nxt", "Движение", motion.MOVES, drifting), ("fx", "cut:fx", "Эффект", motion.EFFECTS, dressed)):
+            now = getattr(clip, part)
+            rows = [{"key": k, "name": name, "on": k == now, "draw": lambda p, box, t, k=k, draw=draw: draw(p, box, k, t)} for k, name in table]
+            grid = Grid(self, rows, 66, 78, True)
+            grid.picked.connect(lambda row, part=part: page.set_look_of(ident, part, row["key"]))
+            out.append(self.fold(part, icon, title, dict(table)[now] if now else "нет", grid))
+        now = next((row for row in motion.LAYOUTS if (clip.scale, clip.x, clip.y, (clip.crop_l, clip.crop_t, clip.crop_r, clip.crop_b)) == (row[2], row[3], row[4], row[5])), None)
+        rows = [{"key": row[0], "name": row[1].replace(" половина", ""), "on": now is row, "draw": lambda p, box, t, row=row: placed(p, box, row)} for row in motion.LAYOUTS]
+        grid = Grid(self, rows, 66, 78, True)
+        grid.picked.connect(lambda row: page.set_layout(ident, row["key"]))
+        out.append(self.fold("layout", "cut:split", "Раскладка", now[1] if now else "своя", Heading("Разделённый экран", "Второе видео положи дорожкой выше"), grid))
+        return out
+
     def presets(self, clip):
         grid = Grid(self, [{"key": key, "name": name, "on": clip.look.get("preset") == key, "draw": lambda p, box, t, key=key, name=name: sample(p, box, name, key, t)} for key, name, _, _ in titles.PRESETS], 62, 84, True)
         grid.picked.connect(lambda row: self.page.set_preset(clip.id, row["key"]))
@@ -833,6 +851,26 @@ def moving(p, box, key, t, side):
     v = .62 if t is None else min(1.0, (t % 1.4) / .8)
     v = v if side == "in" else 1 - v if t is not None else .62
     anim.draw(p, box, box, scene_image(box, side == "out"), key, v)
+
+
+def drifting(p, box, key, t):
+    p.save()
+    u = .5 if t is None else (t % 2.4) / 2.4
+    where = motion.move(p, box, key, u, .3 if t is None else t)
+    p.drawImage(where, scene_image(box, True))
+    p.restore()
+
+
+def dressed(p, box, key, t):
+    p.drawImage(box, motion.dress(scene_image(box, True), key, .4 if t is None else t))
+
+
+def placed(p, box, row):
+    p.fillRect(box, QColor("#0E0E0F"))
+    _, _, scale, x, y, (left, top, right, bottom) = row
+    w, h = box.width() * scale * (1 - left - right), box.height() * scale * (1 - top - bottom)
+    spot = QRectF(box.center().x() + x * box.width() - w / 2, box.center().y() + y * box.height() - h / 2, w, h)
+    p.drawImage(spot, scene_image(box, True))
 
 
 class Speeds(QWidget):

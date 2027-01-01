@@ -113,6 +113,8 @@ class Clip:
     sat: float = 1.0
     warm: float = 0.0
     grade: dict = field(default_factory=dict)  # цветовая студия (grade.py): Log, колёса, кривые, LUT
+    motion: str = ""        # движение внутри кадра и эффект картинки (motion.py)
+    fx: str = ""
     join: str = ""          # переход с прошлого клипа главной дорожки (anim.KEYS) и сколько секунд
     join_dur: float = .5
     opacity: float = 1.0
