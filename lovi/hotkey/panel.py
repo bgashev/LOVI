@@ -11,7 +11,7 @@ from ..smart import halt
 from ..studio import drop_menu, face, text
 from ..voiceparts import Marked, cool
 from ..widgets import Knobs, T, animate, reduced_motion
-from . import admin, art, programs, ready, steps as nodes, system
+from . import admin, art, choices, programs, ready, steps as nodes, system
 from .board import blend
 from .hud import tinted
 
@@ -189,7 +189,7 @@ class Pick(QAbstractButton):
         self.clicked.connect(lambda _=False: self.open())
 
     def open(self):
-        signs = {key: (lambda p, box, colour, icon=icon: art.sign(p, icon, box, colour)) for key, icon in self.icons.items()}
+        signs = {key: choices.painter(icon) for key, icon in self.icons.items()}
         self.list_ = drop_menu(self, [(name, lambda key=key: self.choose(key), *([signs[key]] if key in signs else []))
                                       for key, name in self.options])
 
@@ -456,7 +456,7 @@ class Panel(QWidget):
                 continue
             self.label(title)
             if sort == "choice":
-                self.put(Pick(rest[0], value, lambda v, name=name: self.set(step, name, v)))
+                self.put(Pick(rest[0], value, lambda v, name=name: self.set(step, name, v), choices.of(step["do"], name, rest[0])))
             elif sort == "app":
                 self.app_field(step, name)
             elif sort == "apps":
