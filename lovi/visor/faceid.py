@@ -11,6 +11,7 @@ from ..studio import text
 from ..toolparts import painter
 from ..widgets import T, button
 from . import art, enroll
+from .drop import Drop
 
 PILL_W, PILL_H = 148, 36
 WORDS = {"wait": ("Включаю камеру", ""),
@@ -157,19 +158,21 @@ class FaceID(QWidget):
         if self.stage in ("front", "turn"):
             text(p, QRectF(0, top + 50, self.width(), 18), f"{self.share}%", 12, T["ok"], 800)
 
-    def face(self, p, box):
-        p.save()
-        shape = QPainterPath()
-        shape.addEllipse(box)
-        p.setClipPath(shape)
-        p.fillRect(box, QColor(T["card"]))
+    def form(self):
+        """Окно с лицом сейчас: круг или капля по форме кадра."""
         shot = self.engine.shot
         image = self.engine.preview or (shot["image"] if shot else None)
-        if image is not None and self.centre is not None:
-            high = box.height() / max(self.size, .05)            # высота всего кадра на экране
-            wide = high * image.width() / image.height()
-            frame = QRectF(box.center().x() - self.centre[0] * wide, box.center().y() - self.centre[1] * high,
-                           wide, high)
+        if image is None or self.centre is None:
+            return Drop(self.circle()), None
+        return Drop(self.circle(), (*self.centre, self.size), (image.width(), image.height())), image
+
+    def face(self, p, box):
+        p.save()
+        drop, image = self.form()
+        p.setClipPath(drop.path())
+        p.fillRect(box.adjusted(-box.width(), 0, box.width(), 0), QColor(T["card"]))
+        if image is not None:
+            frame = drop.frame
             p.setRenderHint(QPainter.SmoothPixmapTransform)
             p.drawImage(frame, image)
             if self.skin is not None and self.stage in ("front", "turn"):
@@ -179,7 +182,7 @@ class FaceID(QWidget):
         if self.stage == "done":
             shade = QColor(T["bg"])
             shade.setAlphaF(.55 * self.ready)
-            p.fillRect(box, shade)
+            p.fillPath(drop.path(), shade)
         p.restore()
 
     def ring(self, p, centre, radius):
@@ -188,6 +191,7 @@ class FaceID(QWidget):
         idle.setAlpha(90)
         ok, accent = QColor(T["ok"]), QColor(T["ac"])
         wave = self.ready if self.stage == "done" else 0.0
+        drop = self.form()[0]
         for i in range(enroll.TICKS):
             angle = i / enroll.TICKS * 2 * math.pi
             near = max(0.0, 1 - abs((angle - self.glow[0] + math.pi) % (2 * math.pi) - math.pi) / .6) * self.glow[1]
@@ -197,15 +201,16 @@ class FaceID(QWidget):
             if near > .05 and grow < .5:
                 colour = QColor(*(int(a + (b - a) * near) for a, b in zip(colour.getRgb(), accent.getRgb())))
             p.setPen(QPen(colour, 3.4, Qt.SolidLine, Qt.RoundCap))
-            x, y = math.cos(angle), math.sin(angle)
-            inner = radius + 10
-            p.drawLine(QPointF(centre.x() + x * inner, centre.y() + y * inner),
-                       QPointF(centre.x() + x * (inner + length), centre.y() + y * (inner + length)))
+            at, out = drop.edge(angle, 10)
+            p.drawLine(at, at + out * length)
         if self.stage == "front" and self.arc > .01:             # пока смотришь прямо, круг обводится
             p.setPen(QPen(accent, 3, Qt.SolidLine, Qt.RoundCap))
             p.setBrush(Qt.NoBrush)
-            p.drawArc(QRectF(centre.x() - radius - 3, centre.y() - radius - 3, 2 * radius + 6, 2 * radius + 6),
-                      90 * 16, int(-360 * 16 * min(self.arc, 1.0)))
+            steps = max(int(120 * min(self.arc, 1.0)), 1)
+            line = QPainterPath(drop.edge(-math.pi / 2, 3)[0])
+            for n in range(1, steps + 1):
+                line.lineTo(drop.edge(-math.pi / 2 + 2 * math.pi * min(self.arc, 1.0) * n / steps, 3)[0])
+            p.drawPath(line)
         angle = self.missing() if self.stage == "turn" else None
         idle_for = self.ticked - self.moved
         if angle is not None and idle_for > 1.6:                 # застрял: стрелка, куда ещё повернуть
@@ -214,11 +219,10 @@ class FaceID(QWidget):
             colour = QColor(accent)
             colour.setAlphaF(alpha)
             p.setPen(QPen(colour, 4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-            x, y = math.cos(angle), math.sin(angle)
-            tip = radius + 46 + push
+            tip, out = drop.edge(angle, 46 + push)
+            x, y = out.x(), out.y()
             for side in (-1, 1):
-                p.drawLine(QPointF(centre.x() + x * tip, centre.y() + y * tip),
-                           QPointF(centre.x() + x * (tip - 10) - y * 9 * side, centre.y() + y * (tip - 10) + x * 9 * side))
+                p.drawLine(tip, tip + QPointF(-10 * x - y * 9 * side, -10 * y + x * 9 * side))
         p.restore()
 
     def tickmark(self, p, centre, radius):

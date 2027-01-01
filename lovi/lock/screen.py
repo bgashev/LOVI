@@ -19,6 +19,7 @@ from ..toolparts import painter
 from ..typeface import DISPLAY
 from ..widgets import T, animate, reduced_motion, window_shape
 from . import camera, core
+from ..visor.drop import Drop
 from .pad import PinPad
 
 RING = 200                  # диаметр круга с камерой
@@ -391,31 +392,29 @@ class LockScreen(QWidget):
 
     def face(self, p):
         box = self.circle()
-        centre, radius = box.center(), box.width() / 2
-        shape = QPainterPath()
-        shape.addEllipse(box)
+        centre = box.center()
+        image = self.eye.preview if self.eye.on else self.still if self.stage == "done" else None
+        seen = image is not None and self.crop is not None
+        drop = Drop(box, self.crop, (image.width(), image.height())) if seen else Drop(box)
+        shape = drop.path()
         p.save()
         p.setClipPath(shape, Qt.IntersectClip)
-        p.fillRect(box, voiceparts.cool())
-        image = self.eye.preview if self.eye.on else self.still if self.stage == "done" else None
-        if image is not None and self.crop is not None:
-            high = box.height() / max(self.crop[2], .05)
-            wide = high * image.width() / image.height()
-            frame = QRectF(centre.x() - self.crop[0] * wide, centre.y() - self.crop[1] * high, wide, high)
-            p.drawImage(frame, image)
+        p.fillRect(box.adjusted(-box.width(), 0, box.width(), 0), voiceparts.cool())
+        if seen:
+            p.drawImage(drop.frame, image)
         else:
             kit.draw_icon(p, "face", centre.x() - 34, centre.y() - 34, 68, "mu")
         if self.stage == "done":
             shade = QColor(T["bg"])
             shade.setAlphaF(.55)
-            p.fillRect(box, shade)
+            p.fillPath(shape, shade)
         p.restore()
-        self.ring(p, centre, radius)
+        self.ring(p, drop)
         if self.stage == "done":
             p.setPen(QPen(QColor(T["ok"]), 9, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
             p.drawPolyline([centre + QPointF(-28, 2), centre + QPointF(-8, 22), centre + QPointF(30, -18)])
 
-    def ring(self, p, centre, radius):
+    def ring(self, p, drop):
         idle = QColor(T["mu"])
         idle.setAlpha(80)
         tone = QColor(T["bad" if self.stage == "failed" else "ok"])
@@ -432,9 +431,8 @@ class LockScreen(QWidget):
                 colour.setAlphaF(.35 + .65 * wave)
             length = 8 + 6 * wave + (4 if lit else 0)
             p.setPen(QPen(colour, 3, Qt.SolidLine, Qt.RoundCap))
-            x, y = math.cos(angle), math.sin(angle)
-            p.drawLine(QPointF(centre.x() + x * (radius + 9), centre.y() + y * (radius + 9)),
-                       QPointF(centre.x() + x * (radius + 9 + length), centre.y() + y * (radius + 9 + length)))
+            at, out = drop.edge(angle, 9)
+            p.drawLine(at, at + out * length)
 
 
 class Reset(QWidget):
