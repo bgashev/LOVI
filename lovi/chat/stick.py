@@ -124,6 +124,7 @@ class Panel(QWidget):
     """Наборы стикеров: сверху персонажи, под ними 16 стикеров."""
     picked = Signal(str)
     turned = Signal(str)          # открыли другой набор
+    veiled = Signal(str)          # правой кнопкой — под спойлером
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -178,6 +179,8 @@ class Panel(QWidget):
 
     def mousePressEvent(self, event):
         found = self.at(event.position())
+        if found and found[0] == "sticker" and event.button() == Qt.RightButton:
+            return self.veiled.emit(found[1])
         if not found or event.button() != Qt.LeftButton:
             return
         if found[0] == "tab":

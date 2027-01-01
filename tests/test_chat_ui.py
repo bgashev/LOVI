@@ -250,3 +250,66 @@ def test_side_can_be_dragged(tmp_path, monkeypatch):
     QTest.mouseDClick(page, Qt.LeftButton, pos=page.grip().center().toPoint())
     assert page.side() == 250
     mine.stop()
+
+
+def test_spoilers(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOVI_DATA", str(tmp_path / "data"))
+    app = QApplication.instance() or QApplication([])
+    from lovi.chat import spoil
+    from lovi.chat.view import brief
+    assert spoil.parse("а ||бв|| г") == ("а бв г", [(2, 4)]) and spoil.mask("||тайна||") == "░░░"
+    window = ui.Window()
+    window.show()
+    window.open_start()
+    window.skip_intro()
+    other = make(tmp_path, "Ноутбук Марата", [])
+    mine = net.Engine("Мой", str(tmp_path / "in"), tmp_path / "me.key", port=0)
+    window.chat_hub = service.Hub(window, mine)
+    mine.start()
+    meet(mine, other)
+    window.settings["chat_told"] = True
+    window.tools.open("chat")
+    page = window.tools.screen("chat")
+    page.pick(other.id)
+    page.field.setText("Цена: 45 000 тенге 🔥")
+    page.field.setSelection(6, 12)
+    page.spoiler()
+    assert page.field.text() == "Цена: ||45 000 тенге|| 🔥"
+    page.send()
+    log = mine.peers[other.id].log
+    assert brief(log[-1]) == "Вы: Цена: ░░░ 🔥"
+    from PIL import Image
+    Image.new("RGB", (400, 260), (255, 140, 80)).save(tmp_path / "фото.png")
+    page.spoiler()
+    assert page.veil
+    page.add([str(tmp_path / "фото.png")])
+    assert log[-1]["spoiler"] and not page.veil and brief(log[-1]) == "Вы: Спойлер"
+    page.panel.veiled.emit("cat:1")
+    assert log[-1]["spoiler"] and log[-1]["sticker"] == "cat:1"
+    (tmp_path / "секрет.cdr").write_bytes(b"x" * 100)
+    page.set_veil(True)
+    page.add([str(tmp_path / "секрет.cdr")])
+    assert wait(lambda: other.peers.get(mine.id) and len(other.peers[mine.id].log) == 4)
+    assert [bool(m.get("spoiler")) for m in other.peers[mine.id].log] == [False, True, True, True]
+    QTest.qWait(900)
+    page.reload()
+    QTest.qWait(200)
+    page.talk.grab()
+    hidden = [h for h in page.talk.hits if h[1] == "reveal"]
+    assert len({h[2] for h in hidden}) == 4 and not [h for h in page.talk.hits if h[1] in ("open", "folder", "stick")]
+    if os.environ.get("SHOTS"):
+        window.grab().save(f"{os.environ['SHOTS']}/spoilers.png")
+    for mid in [m["id"] for m in log]:
+        page.act("reveal", mid, "")
+    QTest.qWait(1000)
+    page.talk.grab()
+    assert not [h for h in page.talk.hits if h[1] == "reveal"] and [h for h in page.talk.hits if h[1] == "open"]
+    if os.environ.get("SHOTS"):
+        window.grab().save(f"{os.environ['SHOTS']}/opened.png")
+    mine.peers[other.id].can = ("text",)
+    before = len(log)
+    page.field.setText("||секрет||")
+    page.send()
+    assert page.field.text() == "||секрет||" and log[-1]["kind"] == "notice" and len(log) == before + 1
+    mine.stop()
+    other.stop()

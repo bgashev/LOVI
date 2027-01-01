@@ -20,7 +20,7 @@ from http.server import BaseHTTPRequestHandler
 
 from .. import __version__, bridge
 from ..nearby import local, system
-from . import crypto
+from . import spoil, crypto
 
 PORT = 47655
 BEAT, FORGET = 2.0, 7.0
@@ -34,10 +34,10 @@ CHUNK = 256 * 1024
 KINDS = ("text", "file", "photo", "voice", "tool", "article", "sticker")
 REACTIONS = ("❤️", "👍", "😂", "🔥", "😮", "👌")
 # что умеет эта версия; новую функцию добавляем сюда и в LABELS, старым соседям придёт карточка «обнови»
-FEATURES = ("text", "file", "photo", "voice", "react", "burn", "resume", "tool", "delete", "article", "nudge", "sticker", "reply")
+FEATURES = ("text", "file", "photo", "voice", "react", "burn", "resume", "tool", "delete", "article", "nudge", "sticker", "reply", "spoiler")
 LABELS = {"text": "сообщения", "file": "файлы", "photo": "фото", "voice": "голосовые", "react": "реакции",
           "burn": "исчезающие сообщения", "resume": "докачку", "tool": "инструмент LOVI", "delete": "удаление сообщений",
-          "article": "статью", "nudge": "тук-тук", "sticker": "стикер", "reply": "ответы на сообщения"}
+          "article": "статью", "nudge": "тук-тук", "sticker": "стикер", "reply": "ответы на сообщения", "spoiler": "спойлер"}
 BURNS = {0: "выключены", 60: "через минуту", 3600: "через час", 86400: "через сутки"}
 PICTURES = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".heic", ".tif", ".tiff")
 
@@ -77,6 +77,7 @@ class Engine:
         self.verified, self.keep, self.emit = set(verified), keep, emit
         self.lock = threading.RLock()
         self.replying = {}      # собеседник → на какое сообщение отвечаем следующим
+        self.veiled = set()      # кому сейчас шлём под спойлером
         self.peers = {}
         self.offers = {}         # fid → {path, key, peer}: что мы предложили скачать
         self.server = self.radio = None
@@ -292,6 +293,15 @@ class Engine:
         if message["kind"] not in peer.can:
             self.too_old(peer, message["kind"], LABELS.get(message["kind"], "это"))
             return None
+        veiled = pid in self.veiled
+        if (veiled or spoil.MARK.search(message.get("text", ""))) and "spoiler" not in peer.can:
+            self.too_old(peer, "spoiler", LABELS["spoiler"])     # старая версия показала бы скрытое: не шлём вовсе
+            return None
+        if veiled:
+            if message["kind"] == "text":
+                message["text"] = "||" + spoil.strip(message["text"]) + "||"
+            else:
+                message["spoiler"] = True
         quoted = self.replying.pop(pid, None)
         if quoted and peer.find(quoted):
             message["reply"] = quoted                # только номер: удалённое или сгоревшее не воскреснет цитатой
@@ -450,7 +460,7 @@ class Engine:
 
     def wire(self, peer, message):
         """Сообщение так, как его увидит сеть: без путей на этом компьютере."""
-        item = {k: message[k] for k in ("id", "kind", "ts", "me", "mine", "theirs", "text", "sticker", "reply", "name",
+        item = {k: message[k] for k in ("id", "kind", "ts", "me", "mine", "theirs", "text", "sticker", "reply", "spoiler", "name",
                                          "size", "fid", "fkey", "secs", "burn", "tool", "title") if k in message}
         if message.get("dies"):
             item["left"] = max(0.0, message["dies"] - time.time())
@@ -527,6 +537,8 @@ class Engine:
             message["burn"] = item["burn"]
             if "left" in item:
                 message["dies"] = time.time() + min(float(item["left"]), item["burn"])
+        if item.get("spoiler"):
+            message["spoiler"] = True
         if item.get("reply"):
             message["reply"] = str(item["reply"])[:32]
         if kind == "text":

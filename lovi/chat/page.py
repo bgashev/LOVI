@@ -12,7 +12,7 @@ from ..studio import TOP, FullPage, face, menu, text
 from ..toolparts import painter
 from ..voiceparts import header, place_header
 from ..widgets import T
-from . import service, stickers
+from . import service, spoil, stickers
 from .article import LONG, Composer, Reader
 from .draw import Round, square
 from .effects import Stage, knock_sound
@@ -125,6 +125,10 @@ class ChatPage(FullPage):
         self.panel = Panel(self)
         self.panel.pack = next(iter(r.partition(":")[0] for r in self.recent() if stickers.spec(r)), "cat")
         self.panel.picked.connect(self.send_sticker)
+        self.panel.veiled.connect(lambda sid: (self.set_veil(True), self.send_sticker(sid)))
+        self.veil = False                  # следующее отправленное уйдёт под спойлером
+        self.veil_btn = Round(self, "eyeoff", "Спойлер (выделенный текст: Ctrl+Shift+P)", self.spoiler, 32)
+        self.field.selectionChanged.connect(lambda: self.veil_btn.update())
         self.answer = None                 # id сообщения, на которое отвечаем
         self.answer_off = Round(self, "x", "Не отвечать", self.drop_answer, 28)
         self.answer_off.hide()
@@ -323,10 +327,12 @@ class ChatPage(FullPage):
         x, w, row = int(right.x()), int(right.width()), int(right.bottom()) - 50
         self.voiced.setVisible(on)
         self.voiced.setEnabled(not self.speaking)
-        self.field.setGeometry(x + 104, row + 1, w - 104 - 60 - (40 if on else 0) - 38, 38)
+        self.field.setGeometry(x + 104, row + 1, w - 104 - 60 - (40 if on else 0) - 76, 38)
         self.voiced.move(x + w - 92, row + 4)
         self.smile.setVisible(live)
         self.smile.move(x + w - 92 - (40 if on else 0), row + 4)
+        self.veil_btn.setVisible(live)
+        self.veil_btn.move(x + w - 130 - (40 if on else 0), row + 4)
         found = stickers.suggest(typed, self.recent(), min(8, (w - 30) // 68)) if live and peer else []
         if found != self.hints.found:
             self.hints.offer(found)
@@ -354,6 +360,7 @@ class ChatPage(FullPage):
             self.field.clear()
             self.panel.hide()
             self.drop_answer(False)
+            self.set_veil(False)
         self.current = pid
         self.reload()
 
@@ -414,6 +421,28 @@ class ChatPage(FullPage):
         if redraw:
             self.reload()
 
+    # --- спойлер ---
+    def set_veil(self, on):
+        peer = self.peer()
+        if on and peer and "spoiler" not in peer.can:
+            self.engine.too_old(peer, "spoiler", "спойлер")
+            return self.reload()
+        self.veil = bool(on and peer)
+        self.engine.veiled = {peer.id} if self.veil else set()
+        self.veil_btn.fill, self.veil_btn.ink = ("ac", "on") if self.veil else (None, None)
+        self.veil_btn.update()
+
+    def spoiler(self):
+        """Выделено — прячем кусок, иначе всё следующее сообщение."""
+        if self.field.hasSelectedText():
+            start, part = self.field.selectionStart(), self.field.selectedText()
+            words = self.field.text()
+            self.field.setText(words[:start] + "||" + spoil.strip(part) + "||" + words[start + len(part):])
+            return self.typed(self.field.text())
+        self.set_veil(not self.veil)
+        if self.veil:
+            self.say("Следующее уйдёт под спойлером")
+
     # --- стикеры ---
     def recent(self):
         return list(self.box.host.settings.get("chat_stickers") or [])
@@ -434,6 +463,7 @@ class ChatPage(FullPage):
             return False
         sent = self.engine.send_sticker(self.current, sid)
         if sent:
+            self.set_veil(False)
             self.box.host.set_option("chat_stickers", ([sid] + [r for r in self.recent() if r != sid])[:12])
         self.reload()
         return bool(sent)
@@ -449,15 +479,17 @@ class ChatPage(FullPage):
         if len(words) > LONG:
             return self.compose_article(words)
         if words.strip() and self.current:
-            self.field.clear()
-            self.engine.send_text(self.current, words)
+            if self.engine.send_text(self.current, words):     # не ушло — набранное не теряем
+                self.field.clear()
+                self.set_veil(False)
             self.reload()
 
     def primary(self):
         if self.recorder.source is not None:
             wav, seconds = self.recorder.stop()
             if wav and self.current:
-                self.engine.send_voice(self.current, wav, seconds)
+                if self.engine.send_voice(self.current, wav, seconds):
+                    self.set_veil(False)
             return self.reload()
         if self.field.text().strip():
             return self.send()
@@ -508,6 +540,7 @@ class ChatPage(FullPage):
         wav, seconds = result
         if not mid:                                   # отправить голосом то, что набрано
             if self.engine.send_voice(pid, wav, seconds):
+                self.set_veil(False)
                 if pid == self.current:
                     self.field.clear()
             else:
@@ -529,7 +562,8 @@ class ChatPage(FullPage):
             return
         if mid in self.voices:
             return self.listen_to(mid)
-        self.voice_of(self.current, mid, message["text"])
+        words = spoil.mask(message["text"]) if self.talk.hides(message) else spoil.strip(message["text"])
+        self.voice_of(self.current, mid, words.replace("░░░", "спойлер"))
 
     # --- исчезающие ---
     def burn_menu(self):
@@ -549,6 +583,10 @@ class ChatPage(FullPage):
     # --- статья ---
     def eventFilter(self, item, event):
         """Вставили длинное или в несколько строк — это статья, одна строка ввода его бы склеила."""
+        if (item is getattr(self, "field", None) and event.type() == QEvent.KeyPress and event.key() == Qt.Key_P
+                and event.modifiers() == (Qt.ControlModifier | Qt.ShiftModifier)):
+            self.spoiler()
+            return True
         if (item is getattr(self, "field", None) and event.type() == QEvent.KeyPress and event.key() == Qt.Key_Escape
                 and getattr(self, "answer", None)):
             self.drop_answer()
@@ -568,6 +606,7 @@ class ChatPage(FullPage):
     def send_article(self, words):
         if self.current and self.engine.send_article(self.current, words):
             self.field.clear()
+            self.set_veil(False)
         self.reload()
 
     def listen_article(self, words):
@@ -617,7 +656,8 @@ class ChatPage(FullPage):
     def send_tool(self, key):
         known = about_tool(key)
         if known and self.current:
-            self.engine.send_tool(self.current, key, known[0])
+            if self.engine.send_tool(self.current, key, known[0]):
+                self.set_veil(False)
             self.reload()
 
     def choose(self, photos):
@@ -632,13 +672,16 @@ class ChatPage(FullPage):
             return
         if not peer or not peer.online:
             return self.say("Сначала выбери компьютер, который сейчас в сети")
-        for path in paths[:50]:
-            self.engine.send_file(peer.id, path)
+        sent = [self.engine.send_file(peer.id, path) for path in paths[:50]]
+        if any(sent):
+            self.set_veil(False)
         self.reload()
 
     def act(self, what, mid, extra):
         if what == "info":
             return self.about()
+        if what == "reveal":
+            return self.talk.reveal(mid)
         if what == "reply":
             return self.start_answer(mid)
         if what == "jump":
@@ -658,7 +701,7 @@ class ChatPage(FullPage):
         if not message:
             return
         if what == "read":
-            return self.reader.present(message["text"])
+            return self.reader.present(spoil.strip(message["text"]))
         if what == "react":
             on = message["mine"] != extra
             self.engine.react(peer.id, mid, extra)
@@ -694,14 +737,16 @@ class ChatPage(FullPage):
         if message["kind"] == "notice":
             return menu(self.window(), [("Удалить у себя", lambda: self.remove(mid, False))]).popup(point)
         entries = []
-        if message["kind"] == "article":
+        if self.talk.hides(message):                        # пока скрыто, ни читать, ни открывать
+            entries.append(("Показать спойлер", lambda: self.talk.reveal(mid)))
+        elif message["kind"] == "article":
             entries.append(("Читать", lambda: self.act("read", mid, "")))
-            entries.append(("Копировать", lambda: QGuiApplication.clipboard().setText(message["text"])))
-        if message["kind"] == "text":
-            entries.append(("Копировать", lambda: QGuiApplication.clipboard().setText(message["text"])))
+            entries.append(("Копировать", lambda: QGuiApplication.clipboard().setText(spoil.strip(message["text"]))))
+        if message["kind"] == "text" and not self.talk.hides(message):
+            entries.append(("Копировать", lambda: QGuiApplication.clipboard().setText(spoil.strip(message["text"]))))
             playing = self.player.playing == "say" + mid
             entries.append(("Остановить" if playing else "Прослушать", lambda: self.read_out(mid)))
-        if message.get("path"):
+        if message.get("path") and not self.talk.hides(message):
             entries.append(("Показать в папке", lambda: self.act("folder", mid, "")))
         if peer.online:
             entries.insert(0, ("Ответить", lambda: self.start_answer(mid)))

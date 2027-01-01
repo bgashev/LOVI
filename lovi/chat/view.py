@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QWidget
 
 from ..haze import puff
 from ..home import draw_thing
-from . import article, picker, stick, stickers
+from . import article, picker, spoil, stick, stickers
 from ..studio import face, text
 from ..toolparts import painter
 from ..widgets import T
@@ -54,9 +54,12 @@ def brief(message):
     if kind == "notice":
         return f"Исчезают {message['text']}" if message["side"] == "burn" and message["text"] != "выключены" else (
             "Больше не исчезают" if message["side"] == "burn" else "Нужно обновление")
-    words = {"text": message.get("text", "").replace("\n", " "), "voice": "Голосовое", "photo": "Фото",
+    if message.get("spoiler"):
+        return ("Вы: " if message["me"] else "") + "Спойлер"
+    said = spoil.mask(message.get("text", ""))
+    words = {"text": said.replace("\n", " "), "voice": "Голосовое", "photo": "Фото",
              "sticker": "Стикер",
-             "article": "Статья: " + article.parts(message.get("text", ""))[0] if kind == "article" else "",
+             "article": "Статья: " + article.parts(said)[0] if kind == "article" else "",
              "file": message.get("name", "Файл"), "tool": message.get("title", "Инструмент")}[kind]
     return ("Вы: " if message["me"] else "") + words
 
@@ -207,6 +210,8 @@ class Talk(QWidget):
         self.moving = False     # есть стикеры на экране: им нужны часы
         self.lit = {}           # id → когда подсветили
         self.peer_name = ""
+        self.opened = {}        # id открытого спойлера → (когда, откуда разлетается)
+        self.veils = {}         # id → размытая копия фото
         self.gaps = []          # (время убранного сообщения, его высота, когда убрали): остальные съезжаются плавно
         self.thumbs, self.waves = {}, {}
         self.typing = False
@@ -222,7 +227,8 @@ class Talk(QWidget):
             self.arrange()
         self.stuck = {k: v for k, v in self.stuck.items() if now - v < stick.PLAY}
         self.lit = {k: v for k, v in self.lit.items() if now - v < 1.4}
-        busy = self.born or self.typing or self.gaps or self.stuck or self.lit
+        busy = self.born or self.typing or self.gaps or self.stuck or self.lit or any(
+            now - v[0] < spoil.OPEN for v in self.opened.values())
         if not busy and not (self.moving and self.isVisible()):
             self.clock.stop()
         self.clock.setInterval(40 if busy else 80)
@@ -230,8 +236,22 @@ class Talk(QWidget):
             self.update()
         else:                                           # только стикеры живут: перерисовываем их одних
             for item in self.items:
-                if item["m"]["kind"] == "sticker":
+                if item["m"]["kind"] == "sticker" or self.hides(item["m"]):
                     self.update(item["box"].toAlignedRect().adjusted(-4, -4, 4, 4))
+
+    def hides(self, message):
+        """Есть что прятать и это ещё не открыли."""
+        if message["id"] in self.opened or message["kind"] == "notice":
+            return False
+        return bool(message.get("spoiler")) or bool(message["kind"] == "text" and spoil.MARK.search(message["text"]))
+
+    def reveal(self, mid):
+        self.opened[mid] = time.monotonic(), QPointF(self.mouse)
+        if any(m["id"] == mid and m["kind"] == "sticker" for m in self.log):
+            self.stuck.pop(mid, None)
+        self.clock.setInterval(40)
+        self.clock.start()
+        self.update()
 
     def restick(self, mid):
         self.stuck[mid] = time.monotonic()
@@ -241,6 +261,7 @@ class Talk(QWidget):
     def show_log(self, who, log, typing, wide):
         if who != self.who:
             self.who, self.seen, self.born, self.gaps, self.stuck = who, {m["id"] for m in log}, {}, [], {}
+            self.opened = {}
         for message in log:
             if message["id"] not in self.seen:
                 self.seen.add(message["id"])
@@ -249,7 +270,7 @@ class Talk(QWidget):
                 elif message["kind"] == "sticker":
                     self.stuck[message["id"]] = time.monotonic()
         self.log, self.typing, self.wide = list(log), typing, wide
-        self.moving = any(m["kind"] == "sticker" for m in log)
+        self.moving = any(m["kind"] == "sticker" or self.hides(m) for m in log)
         self.arrange()
         if self.born or typing or self.moving:
             self.clock.setInterval(40)
@@ -330,7 +351,9 @@ class Talk(QWidget):
             if kind == "sticker":
                 width, height = stick.SIDE, stick.SIDE + 2
             elif kind == "text":
-                layouts, wide, high, last = lines(message["text"], font, limit - 26)
+                plain, hidden = spoil.parse(message["text"])
+                item["plain"], item["hidden"] = plain, hidden
+                layouts, wide, high, last = lines(plain, font, limit - 26)
                 item["text"] = (layouts, wide, high, last)
                 inline = last + stamp + 10 <= limit - 26
                 width = max(wide, last + stamp + 10 if inline else stamp) + 26
@@ -343,7 +366,7 @@ class Talk(QWidget):
             elif kind == "tool":
                 width, height = 262.0, 112.0
             elif kind == "article":
-                title, lead, minutes = article.parts(message["text"])
+                title, lead, minutes = article.parts(spoil.mask(message["text"]))
                 width = min(300.0, limit)
                 head = lines(title, face(14, 800), width - 28)
                 body = lines(lead, face(12, 500), width - 28)
@@ -427,12 +450,14 @@ class Talk(QWidget):
             return
         ground = mix(T["card"], T["ac"], .20) if me else QColor(T["soft"])
         stamp_y = box.bottom() - 20
+        veiled = bool(message.get("spoiler")) and mid not in self.opened
+        since = time.monotonic() - self.opened[mid][0] if mid in self.opened else None
         if mid in self.lit:
             glow = QColor(T["ac"])
             glow.setAlphaF(.18 * max(0.0, 1 - (time.monotonic() - self.lit[mid]) / 1.4))
             p.setBrush(glow)
             p.drawRoundedRect(QRectF(4, box.y() - 5, self.width() - 8, box.height() + 10), 14, 14)
-        if kind == "sticker":                            # без пузыря: наклейка прямо на переписке
+        if kind == "sticker" or veiled:                  # без пузыря: наклейка или пыль прямо на переписке
             ground = QColor(T["card"])
         else:
             p.setBrush(ground)
@@ -441,7 +466,9 @@ class Talk(QWidget):
             self.quote(p, item)
             box = box.adjusted(0, 44, 0, 0)               # остальное рисуется ниже цитаты
             item = dict(item, box=box)
-        if "picture" in item:
+        if veiled:
+            self.veil(p, item)
+        elif "picture" in item:
             inner = QRectF(box.x() + 4, box.y() + 4, 240, 148)
             clip = QPainterPath()
             clip.addRoundedRect(inner, 15, 15)
@@ -455,16 +482,26 @@ class Talk(QWidget):
             p.restore()
             self.hits.append((inner, "open", mid, ""))
         elif kind == "text":
+            hidden = self.hidden_rects(item, box)
+            p.save()
+            if hidden and since is None:
+                keep = QPainterPath()
+                keep.addRect(box)
+                for spot in hidden:
+                    hole = QPainterPath()
+                    hole.addRect(spot)
+                    keep = keep.subtracted(hole)
+                p.setClipPath(keep)
             p.setPen(QColor(T["fg"]))
             born = self.born.get(mid)
             if born:
                 share = min(1.0, (time.monotonic() - born) / .6)
-                words = message["text"]
+                words = item["plain"]
                 cut = int(len(words) * share)
                 shown = words[:cut] + "".join(c if c.isspace() else random.choice(GLYPHS) for c in words[cut:])
                 layouts = lines(shown, face(13, 500), box.width() - 22)[0]
                 p.save()
-                p.setClipRect(box)
+                p.setClipRect(box, Qt.IntersectClip)
                 p.setPen(QColor(T["ac"] if share < .5 else T["fg"]))
                 for layout, top in layouts:
                     layout.draw(p, QPointF(box.x() + 13, box.y() + 8 + top))
@@ -472,6 +509,11 @@ class Talk(QWidget):
             else:
                 for layout, top in item["text"][0]:
                     layout.draw(p, QPointF(box.x() + 13, box.y() + 8 + top))
+            p.restore()
+            for spot in hidden:
+                spoil.dust(p, spot, "text", T["fg"], time.monotonic(), since, self.opened.get(mid, (0, None))[1])
+            if hidden and since is None:
+                self.hits += [(spot, "reveal", mid, "") for spot in hidden]
             stamp_y = box.bottom() - 21
         elif kind == "voice":
             self.voice(p, message, box)
@@ -490,7 +532,14 @@ class Talk(QWidget):
             self.article(p, item)
         else:
             self.file(p, message, box)
+        if message.get("spoiler") and since is not None and since < spoil.OPEN:     # пыль разлетается поверх открытого
+            area = box.adjusted(0, 0, 0, -18) if kind != "sticker" else QRectF(box.x(), box.y(), stick.SIDE, stick.SIDE)
+            colour = "#FFFFFF" if "picture" in item else "#B0613F" if kind == "sticker" else T["mu"]
+            spoil.dust(p, area, "photo" if "picture" in item else "sticker" if kind == "sticker" else "card",
+                       colour, time.monotonic(), since, self.opened[mid][1])
         # время и пометки о доставке
+        if kind == "sticker":
+            stamp_y = box.bottom() - 18
         right = box.right() - 11
         colour = T["mu"]
         if me:
@@ -503,10 +552,57 @@ class Talk(QWidget):
             right -= 17
         text(p, QRectF(right - 60, stamp_y, 60, 15), clock(message["ts"]), 10, colour, 500,
              align=Qt.AlignRight | Qt.AlignVCenter)
-        if "picture" in item and message.get("name"):
+        if "picture" in item and message.get("name") and not veiled:   # имя файла тоже выдаёт
             text(p, QRectF(box.x() + 13, stamp_y, box.width() - 90, 15), message["name"], 11, T["mu"], 500,
                  align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
         self.chips(p, message, box, ground)
+
+    def hidden_rects(self, item, box):
+        """Где на экране лежат скрытые куски текста."""
+        found, before = [], 0
+        words = item["plain"].split("\n")
+        for (layout, top), part in zip(item["text"][0], words):
+            for a, b in item["hidden"]:
+                for n in range(layout.lineCount()):
+                    line = layout.lineAt(n)
+                    start = max(a - before, line.textStart())
+                    end = min(b - before, line.textStart() + line.textLength())
+                    if start < end:
+                        left, right = line.cursorToX(start)[0], line.cursorToX(end)[0]
+                        found.append(QRectF(box.x() + 13 + min(left, right), box.y() + 8 + top + line.y(),
+                                            abs(right - left), line.height()))
+            before += len(part) + 1
+        return found
+
+    def veil(self, p, item):
+        """Скрытое целиком: фото — размытое с пылью, остальное — одна пыль."""
+        message, box = item["m"], item["box"]
+        mid, now = message["id"], time.monotonic()
+        if "picture" in item:
+            area = QRectF(box.x() + 4, box.y() + 4, 240, 148)
+            if mid not in self.veils:
+                self.veils[mid] = spoil.blurred(item["picture"])
+            clip = QPainterPath()
+            clip.addRoundedRect(area, 15, 15)
+            p.save()
+            p.setClipPath(clip)
+            p.setRenderHint(QPainter.SmoothPixmapTransform)
+            p.drawPixmap(area.adjusted(-8, -8, 8, 8), self.veils[mid], QRectF(self.veils[mid].rect()))
+            p.fillRect(area, QColor(0, 0, 0, 45))
+            spoil.dust(p, area, "photo", "#FFFFFF", now)
+            p.restore()
+            tag = QRectF(area.center().x() - 40, area.center().y() - 14, 80, 28)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(0, 0, 0, 140))
+            p.drawRoundedRect(tag, 14, 14)
+            text(p, tag, "Спойлер", 12, "#FFFFFF", 700)
+        elif message["kind"] == "sticker":
+            area = QRectF(box.x(), box.y(), stick.SIDE, stick.SIDE)
+            spoil.dust(p, area, "sticker", "#B0613F", now)
+        else:
+            area = box.adjusted(0, 0, 0, -18)
+            spoil.dust(p, area, "card", T["fg"], now)
+        self.hits.append((area, "reveal", mid, ""))
 
     def quote(self, p, item):
         origin, who, words = item["quote"]
@@ -520,7 +616,8 @@ class Talk(QWidget):
         room = plate.width() - 24
         if origin and origin["kind"] == "sticker" and stickers.spec(origin["sticker"]):
             small = QRectF(plate.right() - 33, plate.y() + 2, 32, 32)
-            p.drawImage(small, stickers.frame(origin["sticker"], 0, int(32 * self.devicePixelRatioF())))
+            if not self.hides(origin):
+                p.drawImage(small, stickers.frame(origin["sticker"], 0, int(32 * self.devicePixelRatioF())))
             room -= 30
         if who:
             text(p, QRectF(plate.x() + 17, plate.y() + 4, room, 14), who, 11, T["ac"], 800,
