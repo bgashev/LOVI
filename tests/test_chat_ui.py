@@ -1432,3 +1432,45 @@ def test_wheel_glides():
     middle = area.verticalScrollBar().value()
     QTest.qWait(400)
     assert 0 < middle < area.verticalScrollBar().value() == 120 == glide.goal
+
+
+def test_wallpapers_and_flight(tmp_path, monkeypatch):
+    from lovi.chat import walls
+    monkeypatch.setenv("LOVI_DATA", str(tmp_path / "data"))
+    app = QApplication.instance() or QApplication([])
+    window = ui.Window()
+    window.show()
+    window.open_start()
+    window.skip_intro()
+    other = make(tmp_path, "Марат", [])
+    mine = net.Engine("Мой", str(tmp_path / "in"), tmp_path / "me.key", port=0)
+    window.chat_hub = service.Hub(window, mine)
+    mine.start()
+    meet(mine, other)
+    window.settings["chat_told"] = True
+    window.tools.open("chat")
+    page = window.tools.screen("chat")
+    page.pick(other.id)
+    QTest.qWait(900)
+    shot = lambda name: window.grab().save(f"{os.environ['SHOTS']}/{name}.png") if os.environ.get("SHOTS") else None
+    for index in range(len(walls.WALLS)):
+        assert not walls.picture(index, 200, 300).isNull()
+    page.set_wall(16)
+    page.papers.present()
+    QTest.qWait(500)
+    shot("wall_pick")
+    page.papers.hide()
+    page.field.setText("лети на место, это проверка полёта")
+    page.send()
+    QTest.qWait(120)
+    assert page.flyer.isVisible() and page.talk.flying
+    shot("wall_fly")
+    other.send_text(mine.id, "поймал, всё отлично")
+    assert pump(lambda: len(page.talk.items) == 2)
+    QTest.qWait(330)
+    shot("wall_unfold")
+    QTest.qWait(700)
+    assert not page.talk.flying and not page.talk.rising
+    shot("wall_done")
+    mine.stop()
+    other.stop()

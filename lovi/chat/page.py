@@ -4,8 +4,9 @@ import sys
 import threading
 import time
 
-from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QRectF, Qt, QTimer, QUrl, QVariantAnimation, Signal
-from PySide6.QtGui import QColor, QCursor, QDesktopServices, QGuiApplication, QKeySequence, QPen, QShortcut
+from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QRect, QRectF, Qt, QTimer, QUrl, QVariantAnimation, Signal
+from PySide6.QtGui import (QColor, QCursor, QDesktopServices, QGuiApplication, QKeySequence, QPen, QPixmap, QRegion,
+                           QShortcut)
 from PySide6.QtWidgets import QApplication, QFileDialog, QFrame, QHBoxLayout, QLineEdit, QScrollArea, QToolButton, QWidget, QWidgetAction
 
 from .. import appupdate, bridge
@@ -13,7 +14,7 @@ from ..studio import TOP, FullPage, face, menu, text
 from ..toolparts import painter
 from ..voiceparts import header, place_header
 from ..widgets import T
-from . import extras, pins, links, marks, prefs, service, spoil, stickers
+from . import extras, pins, links, marks, prefs, service, spoil, stickers, walls
 from ..convert import AUDIO_TYPES as AUDIO, VIDEO_TYPES as VIDEO
 from .bench import Bench, heavy
 from .board import Board
@@ -157,6 +158,9 @@ class ChatPage(FullPage):
         self.chosen_bar = extras.Chosen(self, lambda: self.forward(set(self.talk.picking or ())), self.remove_chosen,
                                         self.end_choose)
         self.tray = extras.Tray(self, self.add)
+        self.papers = extras.Wallpapers(self, self.wall, self.set_wall)
+        self.flyer = extras.Flyer(self)
+        self.talk.fresh.connect(lambda mid: QTimer.singleShot(0, lambda: self.fly(mid)))
         self.picker = Picker(self)
         self.picker.picked.connect(self.send_tool)
         self.smile = Round(self, "sticker", "Стикеры", self.toggle_stickers, 32)
@@ -298,6 +302,7 @@ class ChatPage(FullPage):
         self.send_btn.move(x + w - 52, row)
         self.chosen_bar.setGeometry(x + 2, bottom - BAR + 1, w - 4, BAR - 3)
         self.tray.setGeometry(self.rect())
+        self.papers.setGeometry(self.rect())
         self.sheet.setGeometry(self.rect())
         self.lost.move(int(right.center().x() - self.lost.width() / 2), int(right.bottom()) - 72)
         self.picker.setGeometry(self.rect())
@@ -819,6 +824,7 @@ class ChatPage(FullPage):
         quiet = peer.id in self.muted()
         entries = [("Тук-тук", self.knock), ("Исчезающие сообщения", self.burn_menu)] if peer.online else []
         entries.append(("Включить уведомления" if quiet else "Выключить уведомления", lambda: self.toggle_mute(peer.id)))
+        entries.append(("Обои чата", self.papers.present))
         if peer.online:
             entries.append(("Значки шифрования", self.check))
         self.drop_menu(entries)
@@ -1203,6 +1209,32 @@ class ChatPage(FullPage):
         entry = "Включить уведомления" if quiet else "Выключить уведомления"
         menu(self.window(), signed([(entry, lambda: self.toggle_mute(pid))])).popup(point)
 
+    # --- обои и полёт сообщения ---
+    def wall(self):
+        return walls.clean(self.box.host.settings.get("chat_wall"))
+
+    def set_wall(self, index):
+        self.box.host.set_option("chat_wall", walls.clean(index))
+        self.update()
+
+    def fly(self, mid):
+        item = next((i for i in self.talk.items if i["m"]["id"] == mid), None)
+        if not item or not self.isVisible() or not self.field.isVisible():
+            return self.talk.landed(mid)
+        bar = self.flow.verticalScrollBar()
+        bar.setValue(bar.maximum())
+        box = item["box"].toAlignedRect()
+        ratio = self.devicePixelRatioF()
+        shot = QPixmap(box.size() * ratio)
+        shot.setDevicePixelRatio(ratio)
+        shot.fill(Qt.transparent)
+        self.talk.flying.discard(mid)
+        self.talk.render(shot, QPoint(), QRegion(box), QWidget.RenderFlags())
+        self.talk.flying.add(mid)
+        goal = QRect(self.talk.mapTo(self, box.topLeft()), box.size())
+        ground = walls.mix_own()
+        self.flyer.fly(shot, self.field.geometry(), goal, ground, lambda: self.talk.landed(mid))
+
     def load_link(self, link):
         """Ролик из сообщения — сразу в загрузчик LOVI."""
         host = self.box.host
@@ -1464,6 +1496,9 @@ class ChatPage(FullPage):
         me = QRectF(left.x(), left.bottom() - 58, left.width(), 58)
         p.drawRoundedRect(me, 20, 20)
         p.drawRoundedRect(right, 20, 20)
+        if self.peer() and self.wall():                    # обои только под перепиской
+            area = self.flow.geometry()
+            p.drawPixmap(area.topLeft(), walls.picture(self.wall(), area.width(), area.height(), self.devicePixelRatioF()))
         busy = self.grip_hot or self.drag is not None       # ручка: видна всегда чуть-чуть, под мышью — ярче
         p.setBrush(QColor(T["ac" if busy else "line"]))
         p.drawRoundedRect(QRectF(left.right() + GAP / 2 - 2, left.center().y() - 22, 4, 44), 2, 2)

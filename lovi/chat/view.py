@@ -251,11 +251,13 @@ class Talk(QWidget):
     """Переписка. act(что, id сообщения, добавка) — нажатия."""
     act = Signal(str, str, str)
     menu = Signal(str, object)
+    fresh = Signal(str)                  # только что отправленное: страница поднимет его из строки
 
     def __init__(self, player, parent=None):
         super().__init__(parent)
         self.setMouseTracking(True)
         self.picking = None          # множество выбранных сообщений, пока идёт выбор
+        self.flying, self.rising = set(), {}      # летит из строки; входящее разворачивается из точек
         self.player = player
         self.log, self.items, self.over, self.wide = [], [], None, 600
         self.born, self.seen, self.who = {}, set(), None
@@ -322,14 +324,18 @@ class Talk(QWidget):
         for message in log:
             if message["id"] not in self.seen:
                 self.seen.add(message["id"])
-                if message["kind"] == "text":
-                    self.born[message["id"]] = time.monotonic()
-                elif message["kind"] == "sticker" and self.peel:
+                just = message["kind"] != "notice" and time.time() - message["ts"] < 5
+                if message["kind"] == "sticker" and self.peel:
                     self.stuck[message["id"]] = time.monotonic()
+                elif just and message["me"]:
+                    self.flying.add(message["id"])
+                    self.fresh.emit(message["id"])
+                elif just:
+                    self.rising[message["id"]] = time.monotonic()
         self.log, self.typing, self.wide = list(log), typing, wide
         self.moving = any(m["kind"] == "sticker" or self.hides(m) for m in log)
         self.arrange()
-        if self.born or typing or self.moving:
+        if self.born or self.rising or typing or self.moving:
             self.clock.setInterval(40)
             self.clock.start()
         self.update()
@@ -510,7 +516,12 @@ class Talk(QWidget):
         self.hits.append((pill, "info", "", ""))
         seen = QRectF(event.rect())
         for item in self.items:
-            if item["box"].adjusted(-220, -20, 220, 40).intersects(seen):
+            mid = item["m"]["id"]
+            if mid in self.flying or not item["box"].adjusted(-220, -20, 220, 40).intersects(seen):
+                continue
+            if mid in self.rising:
+                self.unfold(p, item)
+            else:
                 self.bubble(p, item)
         if self.typing:
             y = self.height() - 44
@@ -528,6 +539,37 @@ class Talk(QWidget):
             self.ticks(p, seen)
         elif over:
             self.picker(p, over)
+
+    def landed(self, mid):
+        self.flying.discard(mid)
+        self.update()
+
+    def unfold(self, p, item):
+        """Входящее: сначала три точки, потом пузырь разворачивается из них."""
+        mid, box = item["m"]["id"], item["box"]
+        age = time.monotonic() - self.rising[mid]
+        if age >= .6:
+            del self.rising[mid]
+            return self.bubble(p, item)
+        k = max(0.0, (age - .25) / .35)
+        k = 1 - (1 - k) ** 3
+        grow = QRectF(box.x(), box.y(), 54 + (box.width() - 54) * k, min(30.0, box.height()) + (box.height() - min(30.0, box.height())) * k)
+        clip = QPainterPath()
+        clip.addRoundedRect(grow, 15, 15)
+        p.save()
+        p.setClipPath(clip)
+        p.fillRect(grow, QColor(T["soft"]))
+        if age < .25:
+            for i in range(3):
+                hop = max(0.0, math.sin(age * 22 - i * .8)) * 3
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(T["mu"]))
+                p.drawEllipse(square(grow.x() + 17 + 10 * i, grow.center().y() - hop, 6))
+        else:
+            p.setOpacity(k)
+            self.bubble(p, item)
+        p.restore()
+        QTimer.singleShot(16, self.update)
 
     def ticks(self, p, seen):
         for item in self.items:

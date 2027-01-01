@@ -2,12 +2,13 @@
 import os
 
 from PySide6.QtCore import QEasingCurve, QEvent, QObject, QRectF, Qt, QVariantAnimation
-from PySide6.QtGui import QColor, QPen, QPixmap
+from PySide6.QtGui import QColor, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QWidget
 
 from ..studio import text
 from ..toolparts import painter
 from ..widgets import T
+from . import walls
 from .draw import Round, appear, icon, square
 from .engine import PICTURES
 
@@ -95,7 +96,6 @@ class Tray(QWidget):
             if thumb.isNull():
                 icon(p, "doc", square(box.center().x(), box.center().y(), 20), T["mu"])
             else:
-                from PySide6.QtGui import QPainterPath
                 clip = QPainterPath()
                 clip.addRoundedRect(box, 12, 12)
                 p.save()
@@ -203,3 +203,151 @@ class Glide(QObject):
         self.move.start()
         event.accept()
         return True
+
+
+class Wallpapers(QWidget):
+    """Окно выбора обоев: щёлкнул — сразу за окном видно, что получилось."""
+    COLS, ROWS = 6, 5
+
+    def __init__(self, parent, current, choose):
+        super().__init__(parent)
+        self.current, self.choose, self.over = current, choose, None
+        self.setMouseTracking(True)
+        self.shut = Round(self, "x", "Закрыть", self.hide, 30)
+        self.hide()
+
+    def present(self):
+        self.setGeometry(self.parentWidget().rect())
+        self.arrange()
+        self.show()
+        self.raise_()
+        self.setFocus()
+        appear(self)
+
+    def tile(self):
+        wide = max(36, int(min((self.width() - 80) / self.COLS - 10, ((self.height() - 130) / self.ROWS - 10) * .75, 72)))
+        return wide, int(wide / .75)
+
+    def card(self):
+        wide, high = self.tile()
+        w, h = self.COLS * (wide + 10) + 30, 60 + self.ROWS * (high + 10) + 10
+        return QRectF((self.width() - w) / 2, (self.height() - h) / 2, w, h)
+
+    def spot(self, n):
+        card, (wide, high) = self.card(), self.tile()
+        return QRectF(card.x() + 20 + (n % self.COLS) * (wide + 10), card.y() + 60 + (n // self.COLS) * (high + 10), wide, high)
+
+    def arrange(self):
+        card = self.card()
+        self.shut.move(int(card.right()) - 46, int(card.y()) + 16)
+
+    def hideEvent(self, _):
+        self.parentWidget().field.setFocus(Qt.OtherFocusReason)      # фокус не уезжает на соседнюю кнопку
+
+    def resizeEvent(self, _):
+        self.arrange()
+
+    def at(self, point):
+        return next((n for n in range(len(walls.WALLS)) if self.spot(n).contains(point)), None)
+
+    def mouseMoveEvent(self, event):
+        self.over = self.at(event.position())
+        self.setCursor(Qt.PointingHandCursor if self.over is not None else Qt.ArrowCursor)
+        self.update()
+
+    def mousePressEvent(self, event):
+        n = self.at(event.position())
+        if n is not None:
+            self.choose(n)
+            self.update()
+        elif not self.card().contains(event.position()):
+            self.hide()
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Escape:
+            self.hide()
+
+    def paintEvent(self, _):
+        p = painter(self)
+        p.fillRect(self.rect(), QColor(0, 0, 0, 110))
+        card = self.card()
+        p.setPen(QPen(QColor(T["line"]), 1))
+        p.setBrush(QColor(T["card"]))
+        p.drawRoundedRect(card, 22, 22)
+        chosen = self.current()
+        name = walls.WALLS[self.over if self.over is not None else chosen][0]
+        icon(p, "photo", square(card.x() + 30, card.y() + 31, 18), T["ac"])
+        text(p, QRectF(card.x() + 48, card.y() + 20, card.width() - 100, 22), f"Обои · {name}", 15, T["fg"], 800,
+             align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
+        ratio = self.devicePixelRatioF()
+        for n in range(len(walls.WALLS)):
+            box = self.spot(n)
+            clip = QPainterPath()
+            clip.addRoundedRect(box, 12, 12)
+            p.save()
+            p.setClipPath(clip)
+            p.fillRect(box, QColor(T["card"]))
+            # миниатюра — уменьшенный настоящий экран, а не обрезок узора
+            scale = box.width() / 180
+            p.translate(box.topLeft())
+            p.scale(scale, scale)
+            p.drawPixmap(0, 0, walls.picture(n, 180, 240, ratio))
+            p.restore()
+            edge = T["ac"] if n == chosen else T["mu"] if n == self.over else T["line"]
+            p.setPen(QPen(QColor(edge), 2.2 if n == chosen else 1))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(box, 12, 12)
+
+
+class Flyer(QWidget):
+    """«Из строки»: отправленное вырастает из поля ввода и летит на своё место."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.move_, self.k, self.done = None, 0.0, None
+        self.hide()
+
+    def fly(self, shot, start, goal, ground, done):
+        self.finish()
+        self.shot, self.start, self.goal, self.ground, self.done = shot, QRectF(start), QRectF(goal), ground, done
+        self.setGeometry(self.parentWidget().rect())
+        self.k = 0.0
+        self.move_ = QVariantAnimation(self)
+        self.move_.setDuration(380)
+        self.move_.setStartValue(0.0)
+        self.move_.setEndValue(1.0)
+        self.move_.setEasingCurve(QEasingCurve.OutCubic)
+        self.move_.valueChanged.connect(self.step)
+        self.move_.finished.connect(self.finish)
+        self.show()
+        self.raise_()
+        self.move_.start()
+
+    def step(self, value):
+        self.k = value
+        self.update()
+
+    def finish(self):
+        if self.move_ is not None:
+            move, self.move_ = self.move_, None
+            move.stop()
+        done, self.done = self.done, None
+        self.hide()
+        if done:
+            done()
+
+    def paintEvent(self, _):
+        if self.move_ is None:
+            return
+        p = painter(self)
+        k = self.k
+        a, b = self.start, self.goal
+        box = QRectF(a.x() + (b.x() - a.x()) * k, a.y() + (b.y() - a.y()) * k,
+                     a.width() + (b.width() - a.width()) * k, a.height() + (b.height() - a.height()) * k)
+        clip = QPainterPath()
+        clip.addRoundedRect(box, 18, 18)
+        p.setClipPath(clip)
+        soft, ground = QColor(T["soft"]), QColor(self.ground)
+        p.fillRect(box, QColor(*(round(x + (y - x) * k) for x, y in zip(soft.getRgb()[:3], ground.getRgb()[:3]))))
+        p.drawPixmap(box.topLeft(), self.shot)
