@@ -12,8 +12,8 @@ from .. import convert, toolwork
 from ..studio import text
 from ..toolbox import Work
 from ..toolparts import painter
-from ..widgets import T
 from . import marks
+from .marks import NIGHT as N
 from .draw import Round, appear, icon, mix, square
 
 PACKED = (".jpg", ".jpeg", ".png", ".webp", ".heic", ".mp4", ".mov", ".mkv", ".mp3", ".m4a", ".zip", ".7z", ".rar")
@@ -85,12 +85,14 @@ class Bench(QWidget):
         self.work = Work(self)
         self.work.progress.connect(self.progressed)
         self.work.finished.connect(self.done)
-        self.shut = Round(self, "x", "Закрыть", self.close_, 32)
+        self.shut = Round(self, "x", "Закрыть", self.close_, 32, marks.RAISE, marks.INK)
         self.main = Round(self, "up", "Отправить", self.go, 38, "ac", "on", "Отправить")
-        self.side = Round(self, "folder", "Показать в папке", self.show_file, 38, "soft", "fg", "В папке")
+        self.side = Round(self, "folder", "Показать в папке", self.show_file, 38, marks.RAISE, marks.INK, "В папке")
         self.whole = Round(self, "shrink", "Запаковать в ZIP и отправить", self.pack, 38, "ac", "on", "Одним архивом")
-        self.apart = Round(self, "up", "Отправить файлы по отдельности", lambda: self.send(self.paths), 38, "soft", "fg",
+        self.apart = Round(self, "up", "Отправить файлы по отдельности", lambda: self.send(self.paths), 38, marks.RAISE, marks.INK,
                            "По отдельности")
+        for button in (self.shut, self.main, self.side, self.whole, self.apart):
+            button.corner = 6
         self.hide()
 
     # --- открыть ---
@@ -293,25 +295,25 @@ class Bench(QWidget):
     def paintEvent(self, _):
         p = painter(self)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(18, 14, 11, 150))
-        p.drawRoundedRect(QRectF(self.rect()), 24, 24)
+        p.setBrush(QColor(8, 6, 5, 185))
+        p.drawRoundedRect(QRectF(self.rect()), 16, 16)
         card = self.card()
         p.setBrush(QColor(0, 0, 0, 70))
-        p.drawRoundedRect(card.translated(0, 10), 26, 26)
-        p.setBrush(QColor(T["card"]))
-        p.drawRoundedRect(card, 26, 26)
+        p.drawRoundedRect(card.translated(0, 10), 10, 10)
+        p.setBrush(QColor(N["card"]))
+        p.drawRoundedRect(card, 10, 10)
         badge = QRectF(card.x() + 20, card.y() + 14, 34, 34)
-        p.setBrush(mix(T["card"], T["ac"], .16))
-        p.drawRoundedRect(badge, 12, 12)
-        icon(p, self.glyph, square(badge.center().x(), badge.center().y(), 19), T["ac"], 2)
-        text(p, QRectF(card.x() + 64, card.y() + 20, 300, 22), self.title, 16, T["fg"], 900,
+        p.setBrush(mix(N["card"], N["ac"], .16))
+        p.drawRoundedRect(badge, 6, 6)
+        icon(p, self.glyph, square(badge.center().x(), badge.center().y(), 19), N["ac"], 2)
+        text(p, QRectF(card.x() + 64, card.y() + 20, 300, 22), self.title, 16, N["fg"], 900,
              align=Qt.AlignLeft | Qt.AlignVCenter)
         if self.state == "failed":
             middle = card.center()
-            p.setBrush(mix(T["card"], T["bad"], .14))
-            p.drawRoundedRect(square(middle.x(), middle.y() - 30, 64), 22, 22)
-            icon(p, "x", square(middle.x(), middle.y() - 30, 28), T["bad"], 2.4)
-            p.setPen(QColor(T["fg"]))
+            p.setBrush(mix(N["card"], N["bad"], .14))
+            p.drawRoundedRect(square(middle.x(), middle.y() - 30, 64), 6, 6)
+            icon(p, "x", square(middle.x(), middle.y() - 30, 28), N["bad"], 2.4)
+            p.setPen(QColor(N["fg"]))
             f = p.font()
             f.setPixelSize(12)
             p.setFont(f)
@@ -326,12 +328,12 @@ class Bench(QWidget):
 
     def ring(self, p, middle):
         p.setBrush(Qt.NoBrush)
-        p.setPen(QPen(QColor(T["soft"]), 7))
+        p.setPen(QPen(QColor(N["soft"]), 7))
         p.drawEllipse(square(middle.x(), middle.y(), 84))
-        p.setPen(QPen(QColor(T["ac"]), 7, Qt.SolidLine, Qt.RoundCap))
+        p.setPen(QPen(QColor(N["ac"]), 7, Qt.SolidLine, Qt.RoundCap))
         p.drawArc(square(middle.x(), middle.y(), 84), 90 * 16, -int(360 * 16 * max(.04, min(1.0, self.share))))
-        text(p, square(middle.x(), middle.y(), 80), f"{self.share * 100:.0f}%", 16, T["fg"], 900)
-        text(p, QRectF(middle.x() - 220, middle.y() + 58, 440, 18), self.note or "Начинаю…", 12, T["mu"], 600)
+        text(p, square(middle.x(), middle.y(), 80), f"{self.share * 100:.0f}%", 16, N["fg"], 900)
+        text(p, QRectF(middle.x() - 220, middle.y() + 58, 440, 18), self.note or "Начинаю…", 12, N["mu"], 600)
 
     def paint_photo(self, p, card):
         stage = self.stage()
@@ -341,25 +343,25 @@ class Bench(QWidget):
         clip.addRoundedRect(stage, 16, 16)
         p.save()
         p.setClipPath(clip)
-        p.fillRect(stage, mix(T["card"], "#000000", .06))
+        p.fillRect(stage, mix(N["card"], "#000000", .06))
         for row in range(int(stage.height() // 14) + 1):            # шахматка: видно прозрачность
             for column in range(row % 2, int(stage.width() // 14) + 1, 2):
                 p.fillRect(QRectF(stage.x() + column * 14, stage.y() + row * 14, 14, 14),
-                           mix(T["card"], "#000000", .12))
+                           mix(N["card"], "#000000", .12))
         shot = marks.load(self.source if self.held else self.made)
         if shot:
             p.drawPixmap(marks.fit(stage.adjusted(6, 6, -6, -6), shot), shot, QRectF(shot.rect()))
         else:
-            text(p, stage, os.path.basename(self.made), 13, T["fg"], 700)
+            text(p, stage, os.path.basename(self.made), 13, N["fg"], 700)
         p.restore()
         chip = QRectF(stage.x() + 10, stage.y() + 10, 92, 22)
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(0, 0, 0, 150))
-        p.drawRoundedRect(chip, 11, 11)
+        p.drawRoundedRect(chip, 6, 6)
         text(p, chip, "Было" if self.held else "Стало", 11, "#FFFFFF", 800)
         try:
             text(p, QRectF(stage.x(), stage.bottom() + 6, stage.width(), 18),
-                 f"{weight(os.path.getsize(self.made))} · зажми картинку, чтобы увидеть как было", 11, T["mu"], 600)
+                 f"{weight(os.path.getsize(self.made))} · зажми картинку, чтобы увидеть как было", 11, N["mu"], 600)
         except OSError:
             pass
 
@@ -372,16 +374,16 @@ class Bench(QWidget):
             p.translate(middle)
             p.rotate(turn)
             sheet = QRectF(-31, -40, 62, 80)
-            p.setPen(QPen(mix(T["card"], T["ac"], .55 * shade), 1.6))
-            p.setBrush(mix(T["card"], T["ac"], .10 * shade))
-            p.drawRoundedRect(sheet, 12, 12)
+            p.setPen(QPen(mix(N["card"], N["ac"], .55 * shade), 1.6))
+            p.setBrush(mix(N["card"], N["ac"], .10 * shade))
+            p.drawRoundedRect(sheet, 6, 6)
             p.restore()
-        text(p, square(middle.x(), middle.y(), 60), str(len(self.paths)), 24, T["ac"], 900)
+        text(p, square(middle.x(), middle.y(), 60), str(len(self.paths)), 24, N["ac"], 900)
         size = sum(os.path.getsize(path) for path in self.paths if os.path.exists(path))
         text(p, QRectF(card.x(), middle.y() + 58, card.width(), 20), f"{len(self.paths)} файлов · {weight(size)}",
-             15, T["fg"], 900)
+             15, N["fg"], 900)
         text(p, QRectF(card.x(), middle.y() + 82, card.width(), 16), "Одним архивом ему проще принять и не растерять",
-             11, T["mu"], 600)
+             11, N["mu"], 600)
 
     def paint_squeeze(self, p, card):
         if self.state in ("busy", "sending"):
@@ -401,29 +403,29 @@ class Bench(QWidget):
             if n < 4:
                 row = QRectF(card.x() + 20, y + n * 56, card.width() - 40, 50)
                 p.setPen(Qt.NoPen)
-                p.setBrush(QColor(T["soft"]))
-                p.drawRoundedRect(row, 15, 15)
+                p.setBrush(QColor(N["soft"]))
+                p.drawRoundedRect(row, 6, 6)
                 tile = QRectF(row.x() + 8, row.y() + 8, 34, 34)
-                p.setBrush(QColor(T["card"]))
-                p.drawRoundedRect(tile, 11, 11)
+                p.setBrush(QColor(N["card"]))
+                p.drawRoundedRect(tile, 6, 6)
                 kind = press.kind_of(path)
                 icon(p, "play" if kind == "vid" else "photo" if kind == "img" else "doc",
-                     square(tile.center().x(), tile.center().y(), 17), T["ac"], 2)
-                text(p, QRectF(row.x() + 52, row.y(), row.width() - 220, 50), os.path.basename(path), 12, T["fg"], 700,
+                     square(tile.center().x(), tile.center().y(), 17), N["ac"], 2)
+                text(p, QRectF(row.x() + 52, row.y(), row.width() - 220, 50), os.path.basename(path), 12, N["fg"], 700,
                      align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
                 tail = weight(size) if light >= size else f"{weight(size)} → {weight(light)}"
                 text(p, QRectF(row.right() - 164, row.y(), 152, 50), tail, 12,
-                     T["mu"] if light >= size else T["ok"], 800, align=Qt.AlignRight | Qt.AlignVCenter)
+                     N["mu"] if light >= size else N["ok"], 800, align=Qt.AlignRight | Qt.AlignVCenter)
         bottom = y + 56 * min(4, len(self.paths))
         total = f"Всего {weight(before)}" if after >= before else \
             f"Всего {weight(after)} вместо {weight(before)} · легче на {100 - after * 100 // max(1, before)}%"
         more = f" · ещё файлов: {len(self.paths) - 4}" if len(self.paths) > 4 else ""
-        text(p, QRectF(card.x(), bottom + 4, card.width(), 18), total + more, 12, T["fg"], 700)
+        text(p, QRectF(card.x(), bottom + 4, card.width(), 18), total + more, 12, N["fg"], 700)
         for n, ((label, _, glyph), box) in enumerate(zip(LEVELS, self.segments())):
             on = n == self.level
-            p.setPen(QPen(QColor(T["ac"]), 1.6) if on else Qt.NoPen)
-            p.setBrush(mix(T["card"], T["ac"], .12) if on else QColor(T["soft"]))
-            p.drawRoundedRect(box, 14, 14)
-            icon(p, glyph, square(box.x() + 20, box.center().y(), 16), T["ac"] if on else T["mu"], 2)
-            text(p, box.adjusted(34, 0, -4, 0), label, 12, T["fg"] if on else T["mu"], 800,
+            p.setPen(QPen(QColor(N["ac"]), 1.6) if on else Qt.NoPen)
+            p.setBrush(mix(N["card"], N["ac"], .12) if on else QColor(N["soft"]))
+            p.drawRoundedRect(box, 6, 6)
+            icon(p, glyph, square(box.x() + 20, box.center().y(), 16), N["ac"] if on else N["mu"], 2)
+            text(p, box.adjusted(34, 0, -4, 0), label, 12, N["fg"] if on else N["mu"], 800,
                  align=Qt.AlignLeft | Qt.AlignVCenter)

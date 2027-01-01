@@ -682,6 +682,7 @@ def test_checklist_and_zip(tmp_path, monkeypatch):
                                               "Цена другим шрифтом")):
         field.setText(words)
     QTest.qWait(200)
+    QTest.qWait(1200)
     shot("maker")
     page.maker.send()
     assert not page.maker.isVisible()
@@ -907,6 +908,7 @@ def test_memory_screen(tmp_path, monkeypatch):
     screen.select(lambda f: f["copy"] or time.time() - f["time"] > space.OLD)
     assert len(screen.picked) == 2
     QTest.qWait(200)
+    QTest.qWait(900)
     shot("memory")
     trashed = []
     monkeypatch.setattr(space.QFile, "moveToTrash", lambda path: (trashed.append(path), os.remove(path))[1] is None)
