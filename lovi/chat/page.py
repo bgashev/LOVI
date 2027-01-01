@@ -3,7 +3,7 @@ import os
 import threading
 import time
 
-from PySide6.QtCore import QRectF, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QPoint, QRectF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication, QPen
 from PySide6.QtWidgets import QFileDialog, QFrame, QLineEdit, QScrollArea, QWidget
 
@@ -15,6 +15,7 @@ from ..widgets import T
 from . import service
 from .draw import Round, icon, square
 from .engine import BURNS, REACTIONS
+from .picker import Picker, about as about_tool
 from .sheets import Sheet
 from .sound import Player, Recorder
 from .view import People, Talk, avatar, brief, clock
@@ -80,7 +81,7 @@ class ChatPage(FullPage):
         self.flow = self.scroller(self.talk)
         self.player.moved.connect(self.talk.update)
         self.lock = Round(self, "lock", "Сквозное шифрование", self.check, 30, label="Сверить значки")
-        self.clip = Round(self, "clip", "Отправить файл", lambda: self.choose(False), 40)
+        self.clip = Round(self, "clip", "Прикрепить", self.attach_menu, 40)
         self.photo = Round(self, "photo", "Отправить фото", lambda: self.choose(True), 40)
         self.field = QLineEdit(self)
         self.field.setPlaceholderText("Сообщение")
@@ -100,6 +101,8 @@ class ChatPage(FullPage):
         self.recorder.level.connect(self.hear)
         self.recorder.full.connect(self.primary)
         self.sheet = Sheet(self)
+        self.picker = Picker(self)
+        self.picker.picked.connect(self.send_tool)
         self.hub.codes = self.show_code
         self.verified_code.connect(self.got_code)
         self.hub.happened.connect(self.heard)
@@ -167,6 +170,7 @@ class ChatPage(FullPage):
         self.wave.setGeometry(x + 60, row, w - 60 - 60, 40)
         self.send_btn.move(x + w - 52, row)
         self.sheet.setGeometry(self.rect())
+        self.picker.setGeometry(self.rect())
         self.reload()
 
     # --- кто и что на экране ---
@@ -413,6 +417,17 @@ class ChatPage(FullPage):
             self.recorder.stop()
             QTimer.singleShot(0, self.reload)
 
+    def attach_menu(self):
+        entries = [("Файл с компьютера", lambda: self.choose(False)), ("Инструмент LOVI", self.picker.present)]
+        box = menu(self.window(), entries)
+        box.popup(self.clip.mapToGlobal(self.clip.rect().topLeft()) - QPoint(0, box.sizeHint().height() + 6))
+
+    def send_tool(self, key):
+        known = about_tool(key)
+        if known and self.current:
+            self.engine.send_tool(self.current, key, known[0])
+            self.reload()
+
     def choose(self, photos):
         masks = "Фото (*.jpg *.jpeg *.png *.gif *.webp *.bmp *.heic *.tif *.tiff)" if photos else "Все файлы (*)"
         paths, _ = QFileDialog.getOpenFileNames(self.window(), "Что отправить",
@@ -434,6 +449,8 @@ class ChatPage(FullPage):
             return self.about()
         if what == "update":
             return self.update_app()
+        if what == "tool":
+            return self.box.host.open_target(extra)
         peer = self.peer()
         message = peer and peer.find(mid)
         if not message:

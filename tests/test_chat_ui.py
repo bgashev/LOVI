@@ -66,11 +66,24 @@ def test_page_shows_and_answers(tmp_path, monkeypatch):
     mine.set_burn(other.id, 3600)
     page.reload()
     assert page.burn.label == "1 ч"
+    page.send_tool("qr")
+    assert wait(lambda: other.peers[mine.id].log[-1].get("tool") == "qr")
+    other.send_tool(mine.id, "scanner", "Сканер")
+    assert wait(lambda: (QApplication.processEvents(), mine.peers[other.id].log[-1].get("tool") == "scanner")[1])
+    QTest.qWait(900)
+    page.reload()
+    page.talk.grab()
+    open_hit = [h for h in page.talk.hits if h[1] == "tool"]
+    assert open_hit and open_hit[-1][3] == "scanner"
     shots = os.environ.get("SHOTS")
     if shots:
         window.resize(1040, 680)
         QTest.qWait(500)
         window.grab().save(f"{shots}/chat.png")
+        page.picker.present()
+        QTest.qWait(200)
+        window.grab().save(f"{shots}/pick.png")
+        page.picker.hide()
         page.about()
         QTest.qWait(400)
         window.grab().save(f"{shots}/info.png")

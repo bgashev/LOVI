@@ -9,6 +9,8 @@ from PySide6.QtGui import (QColor, QFontMetricsF, QImageReader, QPainter, QPaint
                            QTextLayout, QTextOption)
 from PySide6.QtWidgets import QWidget
 
+from ..home import draw_thing
+from . import picker
 from ..studio import face, text
 from ..toolparts import painter
 from ..widgets import T
@@ -49,7 +51,7 @@ def brief(message):
         return f"Исчезают {message['text']}" if message["side"] == "burn" and message["text"] != "выключены" else (
             "Больше не исчезают" if message["side"] == "burn" else "Нужно обновление")
     words = {"text": message.get("text", "").replace("\n", " "), "voice": "Голосовое", "photo": "Фото",
-             "file": message.get("name", "Файл")}[kind]
+             "file": message.get("name", "Файл"), "tool": message.get("title", "Инструмент")}[kind]
     return ("Вы: " if message["me"] else "") + words
 
 
@@ -265,6 +267,8 @@ class Talk(QWidget):
                 item["picture"] = picture
             elif kind == "voice":
                 width, height = 268.0, 66.0
+            elif kind == "tool":
+                width, height = 262.0, 112.0
             else:
                 name = message.get("name", "")
                 need = QFontMetricsF(face(13, 700)).horizontalAdvance(name) + 118
@@ -367,6 +371,8 @@ class Talk(QWidget):
             stamp_y = box.bottom() - 21
         elif kind == "voice":
             self.voice(p, message, box)
+        elif kind == "tool":
+            self.tool(p, message, box)
         else:
             self.file(p, message, box)
         # время и пометки о доставке
@@ -413,6 +419,29 @@ class Talk(QWidget):
         text(p, QRectF(box.right() - 44, box.y() + 18, 34, 16),
              f"{message['secs'] // 60}:{message['secs'] % 60:02d}", 11, T["mu"], 600, align=Qt.AlignRight | Qt.AlignVCenter)
         self.hits.append((button, "play", mid, ""))
+
+    def tool(self, p, message, box):
+        """Карточка инструмента: значок, имя и маленькая кнопка."""
+        mid, key = message["id"], message["tool"]
+        known = picker.about(key)
+        title, note, here = known or (message.get("title") or "Инструмент", "Появился в новой версии", True)
+        badge = QRectF(box.x() + 11, box.y() + 11, 46, 46)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["bg"]))
+        p.drawRoundedRect(badge, 14, 14)
+        draw_thing(p, key, badge.adjusted(6, 6, -6, -6))
+        wide = box.width() - 80
+        text(p, QRectF(box.x() + 68, box.y() + 14, wide, 18), title, 13, T["fg"], 700,
+             align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
+        text(p, QRectF(box.x() + 68, box.y() + 34, wide, 16), note, 11, T["mu"], 500,
+             align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
+        button = QRectF(box.x() + 11, box.y() + 70, 104, 28)
+        if not here:
+            text(p, button.adjusted(0, 0, 100, 0), "Нет на этом компьютере", 11, T["mu"], 600,
+                 align=Qt.AlignLeft | Qt.AlignVCenter)
+            return
+        self.pill(p, button, "Открыть" if known else "Обновить LOVI", "ac", "on")
+        self.hits.append((button, "tool" if known else "update", mid, key))
 
     def file(self, p, message, box):
         mid, me = message["id"], message["me"]

@@ -29,11 +29,12 @@ MAX_TEXT = 8000
 MAX_VOICE = 5 * 1024 * 1024
 MAX_LOG, MAX_PEERS = 2000, 64
 CHUNK = 256 * 1024
+KINDS = ("text", "file", "photo", "voice", "tool")
 REACTIONS = ("❤️", "👍", "😂", "🔥", "😮", "👌")
 # что умеет эта версия; новую функцию добавляем сюда и в LABELS, старым соседям придёт карточка «обнови»
-FEATURES = ("text", "file", "photo", "voice", "react", "burn", "resume")
+FEATURES = ("text", "file", "photo", "voice", "react", "burn", "resume", "tool")
 LABELS = {"text": "сообщения", "file": "файлы", "photo": "фото", "voice": "голосовые", "react": "реакции",
-          "burn": "исчезающие сообщения", "resume": "докачку"}
+          "burn": "исчезающие сообщения", "resume": "докачку", "tool": "инструмент LOVI"}
 BURNS = {0: "выключены", 60: "через минуту", 3600: "через час", 86400: "через сутки"}
 PICTURES = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".heic", ".tif", ".tiff")
 
@@ -366,6 +367,9 @@ class Engine:
         return self.send(pid, self.compose(kind, name=name, size=os.path.getsize(path), path=str(path),
                                            fid=secrets.token_hex(12), fkey=secrets.token_hex(32)))
 
+    def send_tool(self, pid, key, title):
+        return self.send(pid, self.compose("tool", tool=str(key)[:32], title=str(title)[:60]))
+
     def send_voice(self, pid, wav, seconds):
         if not wav or len(wav) > MAX_VOICE:
             return None
@@ -374,7 +378,7 @@ class Engine:
     def wire(self, peer, message):
         """Сообщение так, как его увидит сеть: без путей на этом компьютере."""
         item = {k: message[k] for k in ("id", "kind", "ts", "me", "mine", "theirs", "text", "name",
-                                         "size", "fid", "fkey", "secs", "burn") if k in message}
+                                         "size", "fid", "fkey", "secs", "burn", "tool", "title") if k in message}
         if message.get("dies"):
             item["left"] = max(0.0, message["dies"] - time.time())
         if "data" in message:
@@ -442,7 +446,7 @@ class Engine:
     def clean(self, item, me):
         """Сообщение из сети: берём только понятные поля нужных типов."""
         kind = item["kind"]
-        if kind not in ("text", "file", "photo", "voice"):
+        if kind not in KINDS:
             raise ValueError("вид")
         message = {"id": str(item["id"])[:32], "me": me, "kind": kind, "ts": float(item.get("ts") or time.time()),
                    "state": "sent" if me else "new", "mine": None, "theirs": None}
@@ -452,6 +456,8 @@ class Engine:
                 message["dies"] = time.time() + min(float(item["left"]), item["burn"])
         if kind == "text":
             message["text"] = str(item["text"])[:MAX_TEXT]
+        elif kind == "tool":
+            message["tool"], message["title"] = str(item["tool"])[:32], str(item.get("title", ""))[:60]
         elif kind == "voice":
             message["data"] = base64.b64decode(item["data"])[:MAX_VOICE]
             message["secs"] = max(1, min(600, int(item.get("secs", 1))))
@@ -466,7 +472,7 @@ class Engine:
         """Разобрать входящее. Возвращает то, что надо ответить, или None."""
         kind = value.get("type")
         if kind == "msg":
-            if value["item"].get("kind") not in ("text", "file", "photo", "voice"):   # из более новой версии
+            if value["item"].get("kind") not in KINDS:   # из более новой версии
                 self.invite_update(peer, value.get("label") or "новое сообщение")
                 return None
             message = self.clean(value["item"], False)
