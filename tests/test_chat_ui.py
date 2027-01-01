@@ -1186,3 +1186,43 @@ def test_audio_review(tmp_path, monkeypatch):
     assert brief(mine.peers[other.id].log[-1]) == "Вы: Правки по звуку · 2"
     mine.stop()
     other.stop()
+
+
+def test_pins(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOVI_DATA", str(tmp_path / "data"))
+    app = QApplication.instance() or QApplication([])
+    window = ui.Window()
+    window.show()
+    window.open_start()
+    window.skip_intro()
+    other = make(tmp_path, "Марат", [])
+    mine = net.Engine("Мой", str(tmp_path / "in"), tmp_path / "me.key", port=0)
+    window.chat_hub = service.Hub(window, mine)
+    mine.start()
+    meet(mine, other)
+    mine.trust(other.id, True)
+    window.settings["chat_told"] = True
+    window.tools.open("chat")
+    page = window.tools.screen("chat")
+    page.pick(other.id)
+    mine.send_text(other.id, "Сдаём макет в пятницу к 12:00")
+    mine.send_text(other.id, "Пароль от папки у Марата")
+    first, second = mine.peers[other.id].log
+    assert pump(lambda: len(other.peers[mine.id].log) == 2)
+    theirs = other.peers[mine.id].log
+    page.pin(first["id"], True, True)
+    page.pin(second["id"], True)
+    assert pump(lambda: theirs[0].get("pin") == "both") and not theirs[1].get("pin")
+    assert page.pins.isVisible() and page.pins.current() is second
+    QTest.qWait(900)
+    assert page.flow.y() == page.pins.geometry().bottom() + 1
+    if os.environ.get("SHOTS"):
+        window.grab().save(f"{os.environ['SHOTS']}/pins.png")
+    QTest.mouseClick(page.pins, Qt.LeftButton, pos=QPoint(120, 20))
+    assert page.pins.current() is first
+    page.pin(first["id"], False, True)
+    assert pump(lambda: not theirs[0].get("pin"))
+    page.pin(second["id"], False)
+    assert not page.pins.isVisible()
+    mine.stop()
+    other.stop()

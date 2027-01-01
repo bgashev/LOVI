@@ -13,7 +13,7 @@ from ..studio import TOP, FullPage, face, menu, text
 from ..toolparts import painter
 from ..voiceparts import header, place_header
 from ..widgets import T
-from . import links, marks, prefs, service, spoil, stickers
+from . import pins, links, marks, prefs, service, spoil, stickers
 from ..convert import AUDIO_TYPES as AUDIO, VIDEO_TYPES as VIDEO
 from .bench import Bench, heavy
 from .board import Board
@@ -141,6 +141,7 @@ class ChatPage(FullPage):
         self.maker = Maker(self)
         self.reel = Reel(self)
         self.seek = Seek(self)
+        self.pins = pins.Bar(self)
         self.space = Space(self)
         self.scribe = Transcriber(self)
         self.talk.peel = prefs.on(box.host.settings, "peel")
@@ -368,6 +369,13 @@ class ChatPage(FullPage):
             self.seek_btn.move(self.knock_btn.x() - 38, self.lock.y())
         bar = self.flow.verticalScrollBar()
         stuck = bar.value() >= bar.maximum() - 40 or self.talk.who != self.current
+        self.pins.show_for(self.current, peer.log if peer else [])
+        right = self.boxes()[1]
+        top = int(right.y()) + HEAD_H + (pins.HIGH if self.pins.found else 0)
+        self.pins.setGeometry(int(right.x()) + 2, int(right.y()) + HEAD_H, int(right.width()) - 4, pins.HIGH)
+        area = self.flow.geometry()
+        if area.y() != top:
+            self.flow.setGeometry(area.x(), top, area.width(), area.bottom() + 1 - top)
         typing = bool(peer) and time.monotonic() - peer.typing_at < 4
         self.talk.peer_name = peer.name if peer else ""
         self.talk.show_log(self.current, peer.log if peer else [], typing, max(320, self.flow.width() - 8))
@@ -956,6 +964,12 @@ class ChatPage(FullPage):
                     self.box.host.reveal_path(path)
         self.reload()
 
+    def pin(self, mid, on, both=False):
+        peer = self.peer()
+        if peer and self.engine.pin(peer.id, mid, on, both):
+            self.say(("Закреплено у обоих" if both else "Закреплено у тебя") if on else "Откреплено")
+        self.reload()
+
     def context(self, mid, point):
         peer = self.peer()
         message = peer and peer.find(mid)
@@ -988,6 +1002,16 @@ class ChatPage(FullPage):
             entries.append(("Показать в папке", lambda: self.act("folder", mid, "")))
         if peer.online:
             entries.insert(0, ("Ответить", lambda: self.start_answer(mid)))
+        pinned = message.get("pin")
+        if pinned:
+            entries.append(("Открепить у себя" if pinned == "both" else "Открепить", lambda: self.pin(mid, False)))
+            if peer.online:
+                entries.append(("Открепить у обоих", lambda: self.pin(mid, False, True)) if pinned == "both"
+                               else ("Закрепить у обоих", lambda: self.pin(mid, True, True)))
+        else:
+            entries.append(("Закрепить у себя", lambda: self.pin(mid, True)))
+            if peer.online:
+                entries.append(("Закрепить у обоих", lambda: self.pin(mid, True, True)))
         entries.append(("Удалить у себя", lambda: self.remove(mid, False)))
         if message["me"] and peer.online:
             entries.append(("Удалить у обоих", lambda: self.remove(mid, True)))

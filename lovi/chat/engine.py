@@ -34,10 +34,10 @@ CHUNK = 256 * 1024
 KINDS = ("text", "file", "photo", "voice", "tool", "article", "sticker", "list", "review")
 REACTIONS = ("❤️", "👍", "😂", "🔥", "😮", "👌")
 # что умеет эта версия; новую функцию добавляем сюда и в LABELS, старым соседям придёт карточка «обнови»
-FEATURES = ("text", "file", "photo", "voice", "react", "burn", "resume", "tool", "delete", "article", "nudge", "sticker", "reply", "spoiler", "marks", "list", "review", "format")
+FEATURES = ("text", "file", "photo", "voice", "react", "burn", "resume", "tool", "delete", "article", "nudge", "sticker", "reply", "spoiler", "marks", "list", "review", "format", "pin")
 LABELS = {"text": "сообщения", "file": "файлы", "photo": "фото", "voice": "голосовые", "react": "реакции",
           "burn": "исчезающие сообщения", "resume": "докачку", "tool": "инструмент LOVI", "delete": "удаление сообщений",
-          "article": "статью", "nudge": "тук-тук", "sticker": "стикер", "reply": "ответы на сообщения", "spoiler": "спойлер", "marks": "правки на фото", "list": "чек-листы", "review": "правки по видео и звуку", "format": "оформление текста"}
+          "article": "статью", "nudge": "тук-тук", "sticker": "стикер", "reply": "ответы на сообщения", "spoiler": "спойлер", "marks": "правки на фото", "list": "чек-листы", "review": "правки по видео и звуку", "format": "оформление текста", "pin": "закреплённые сообщения"}
 BURNS = {0: "выключены", 60: "через минуту", 3600: "через час", 86400: "через сутки"}
 PICTURES = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".heic", ".tif", ".tiff")
 
@@ -472,6 +472,28 @@ class Engine:
         self.emit("changed", pid, None)
         return True
 
+    def pin(self, pid, mid, on=True, both=False):
+        """Закрепить или открепить; both — и у него тоже (когда он в сети)."""
+        peer = self.peers.get(pid)
+        message = peer and peer.find(mid)
+        if not message or message["kind"] == "notice":
+            return False
+        if both:
+            if not peer.online:
+                return False
+            if "pin" not in peer.can:
+                self.too_old(peer, "pin", LABELS["pin"])
+                return False
+        with self.lock:
+            if not on:
+                message.pop("pin", None)
+            elif both or message.get("pin") != "both":
+                message["pin"] = "both" if both else "me"
+        if both:
+            self.post(peer, {"type": "pin", "id": mid, "on": bool(on)})
+        self.emit("changed", pid, message)
+        return True
+
     # --- у собеседника старая версия ---
     def notice(self, peer, side, label):
         """Служебная карточка в переписке: side «mine» — у него старая, «theirs» — обновиться нам."""
@@ -615,6 +637,8 @@ class Engine:
         """Сообщение так, как его увидит сеть: без путей на этом компьютере."""
         item = {k: message[k] for k in ("id", "kind", "ts", "me", "mine", "theirs", "text", "sticker", "reply", "spoiler", "marks", "title", "items", "ref", "name",
                                          "size", "fid", "fkey", "secs", "burn", "tool", "title") if k in message}
+        if message.get("pin") == "both":
+            item["pin"] = "both"
         if message.get("dies"):
             item["left"] = max(0.0, message["dies"] - time.time())
         if "data" in message:
@@ -764,6 +788,16 @@ class Engine:
                     message["items"][n]["done"] = bool(value.get("done"))
             if ok:
                 self.emit("changed", peer.id, message)
+        elif kind == "pin":
+            with self.lock:
+                message = peer.find(str(value.get("id")))
+                if message and message["kind"] != "notice":
+                    if value.get("on"):
+                        message["pin"] = "both"
+                    elif message.get("pin") == "both":      # своё личное закрепление не трогаем
+                        message.pop("pin")
+            if message:
+                self.emit("changed", peer.id, message)
         elif kind == "typing":
             peer.typing_at = time.monotonic()
             self.emit("typing", peer.id, None)
@@ -817,6 +851,8 @@ class Engine:
                         message[ours] = item[theirs]
             except (ValueError, KeyError, TypeError):
                 continue
+            if item.get("pin") == "both":
+                message["pin"] = "both"
             if message["state"] == "new":
                 message["state"] = "sent"
             if "name" in message:
