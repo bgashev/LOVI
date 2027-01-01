@@ -34,11 +34,11 @@ CHUNK = 256 * 1024
 KINDS = ("text", "file", "photo", "voice", "tool", "article", "sticker", "list", "review")
 REACTIONS = ("❤️", "👍", "😂", "🔥", "😮", "👌")
 # что умеет эта версия; новую функцию добавляем сюда и в LABELS, старым соседям придёт карточка «обнови»
-FEATURES = ("text", "file", "photo", "voice", "react", "burn", "resume", "tool", "delete", "article", "nudge", "sticker", "reply", "spoiler", "marks", "list", "review", "format", "pin")
+FEATURES = ("text", "file", "photo", "voice", "react", "burn", "resume", "tool", "delete", "article", "nudge", "sticker", "reply", "spoiler", "marks", "list", "review", "format", "pin", "quiet")
 LABELS = {"text": "сообщения", "file": "файлы", "photo": "фото", "voice": "голосовые", "react": "реакции",
           "burn": "исчезающие сообщения", "resume": "докачку", "tool": "инструмент LOVI", "delete": "удаление сообщений",
-          "article": "статью", "nudge": "тук-тук", "sticker": "стикер", "reply": "ответы на сообщения", "spoiler": "спойлер", "marks": "правки на фото", "list": "чек-листы", "review": "правки по видео и звуку", "format": "оформление текста", "pin": "закреплённые сообщения"}
-BURNS = {0: "выключены", 60: "через минуту", 3600: "через час", 86400: "через сутки"}
+          "article": "статью", "nudge": "тук-тук", "sticker": "стикер", "reply": "ответы на сообщения", "spoiler": "спойлер", "marks": "правки на фото", "list": "чек-листы", "review": "правки по видео и звуку", "format": "оформление текста", "pin": "закреплённые сообщения", "quiet": "сообщения без звука"}
+BURNS = {0: "выключены", 10: "через 10 секунд", 60: "через минуту", 3600: "через час", 86400: "через сутки"}
 PICTURES = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".heic", ".tif", ".tiff")
 
 
@@ -81,6 +81,7 @@ class Engine:
         self.receipts = self.shows_typing = self.autofile = True     # из настроек приватности
         self.lock = threading.RLock()
         self.replying = {}      # собеседник → на какое сообщение отвечаем следующим
+        self.extra = {}          # pid -> {"quiet": да, "burn": секунды} для следующей отправки
         self.veiled = set()      # кому сейчас шлём под спойлером
         self.peers = {}
         self.offers = {}         # fid → {path, key, peer}: что мы предложили скачать
@@ -384,11 +385,20 @@ class Engine:
                     message["text"] = fmt.bare(message["text"])
             else:
                 message["spoiler"] = True
+        extra = self.extra.get(pid) or {}            # «без звука» и свой таймер для этой отправки
+        for need, on in (("quiet", extra.get("quiet")), ("burn", extra.get("burn"))):
+            if on and need not in peer.can:
+                self.too_old(peer, need, LABELS[need])
+                return None
         quoted = self.replying.pop(pid, None)
         if quoted and peer.find(quoted):
             message["reply"] = quoted                # только номер: удалённое или сгоревшее не воскреснет цитатой
-        if peer.burn:
-            message["burn"] = peer.burn
+        if extra.get("quiet"):
+            message["quiet"] = True
+        if extra.get("burn") or peer.burn:
+            message["burn"] = extra.get("burn") or peer.burn
+        if extra:
+            extra["used"] = True      # окно снимет выбор, когда уйдёт вся пачка файлов
         self.add(peer, message)
         if "reply" in message and "reply" not in peer.can:
             self.too_old(peer, "reply", LABELS["reply"])
@@ -636,7 +646,7 @@ class Engine:
     def wire(self, peer, message):
         """Сообщение так, как его увидит сеть: без путей на этом компьютере."""
         item = {k: message[k] for k in ("id", "kind", "ts", "me", "mine", "theirs", "text", "sticker", "reply", "spoiler", "marks", "title", "items", "ref", "name",
-                                         "size", "fid", "fkey", "secs", "burn", "tool", "title") if k in message}
+                                         "size", "fid", "fkey", "secs", "burn", "quiet", "tool", "title") if k in message}
         if message.get("pin") == "both":
             item["pin"] = "both"
         if message.get("dies"):
@@ -719,6 +729,8 @@ class Engine:
                 message["dies"] = time.time() + min(float(item["left"]), item["burn"])
         if item.get("spoiler"):
             message["spoiler"] = True
+        if item.get("quiet"):
+            message["quiet"] = True
         if item.get("reply"):
             message["reply"] = str(item["reply"])[:32]
         if kind == "text":

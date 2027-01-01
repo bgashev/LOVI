@@ -62,7 +62,7 @@ class Hub(QObject):
             if peer:
                 self.open(pid)
                 self.codes(pid, value)
-        elif what == "message" and pid != self.watching:
+        elif what == "message" and pid != self.watching and not value.get("quiet"):
             self.notify(pid, value)
         elif what == "nudge" and getattr(getattr(self.host, "tools", None), "pages", {}).get("chat") is None:
             self.notify(pid, {"kind": "knock"})       # окно чата ещё не открывали

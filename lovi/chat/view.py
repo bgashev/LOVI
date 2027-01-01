@@ -413,6 +413,7 @@ class Talk(QWidget):
                 y += 8
             side = me
             stamp = QFontMetricsF(face(10, 500)).horizontalAdvance(clock(message["ts"])) + (20 if me else 0)
+            stamp += 14 * (bool(message.get("quiet")) + bool(message.get("burn")))
             item["stamp"] = stamp
             noted = bool(message.get("marks")) and not (message.get("spoiler") and message["id"] not in self.opened)
             picture = not noted and kind == "photo" and message.get("path") and self.thumb(message["path"])
@@ -651,6 +652,11 @@ class Talk(QWidget):
             right -= 17
         text(p, QRectF(right - 60, stamp_y, 60, 15), clock(message["ts"]), 10, colour, 500,
              align=Qt.AlignRight | Qt.AlignVCenter)
+        mark_x = right - QFontMetricsF(face(10, 500)).horizontalAdvance(clock(message["ts"])) - 15
+        for flag, glyph in (("burn", "timer"), ("quiet", "mute")):     # значки у времени: исчезнет, тихое
+            if message.get(flag):
+                icon(p, glyph, QRectF(mark_x, stamp_y + 2, 11, 11), colour, 2.2)
+                mark_x -= 14
         if "picture" in item and message.get("name") and not veiled:   # имя файла тоже выдаёт
             text(p, QRectF(box.x() + 13, stamp_y, box.width() - 90, 15), message["name"], 11, T["mu"], 500,
                  align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)

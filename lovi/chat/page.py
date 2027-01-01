@@ -162,6 +162,14 @@ class ChatPage(FullPage):
         self.answer = None                 # id сообщения, на которое отвечаем
         self.answer_off = Round(self, "x", "Не отвечать", self.drop_answer, 28)
         self.answer_off.hide()
+        # «без звука» и таймер: правой кнопкой по «Отправить», выбранное видно над полем
+        self.send_btn.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.send_btn.customContextMenuRequested.connect(lambda at: self.how_menu(self.send_btn.mapToGlobal(at)))
+        self.how_chip = Round(self, "mute", "Как отправить", lambda: self.how_menu(), 28)
+        self.how_off = Round(self, "x", "Отправить обычно", self.drop_how, 28)
+        self.how_chip.hide()
+        self.how_off.hide()
+        self.how_shown = ""
         self.styler = Styler(self, self.field, self.typed)
         self.dictate = Dictation(self)
         self.hints = Hints(self)
@@ -359,7 +367,7 @@ class ChatPage(FullPage):
                 self.lock.setFixedWidth(QFontMetrics(face(12, 700)).horizontalAdvance(label) + 44)
                 right = self.boxes()[1]
                 self.lock.move(int(right.right()) - self.lock.width() - 14, int(right.y()) + 17)
-            short = {0: "", 60: "1 мин", 3600: "1 ч", 86400: "1 д"}[peer.burn]
+            short = {0: "", 10: "10 с", 60: "1 мин", 3600: "1 ч", 86400: "1 д"}[peer.burn]
             if self.burn.label != short:
                 self.burn.label = short
                 from PySide6.QtGui import QFontMetrics
@@ -396,7 +404,11 @@ class ChatPage(FullPage):
             self.answer = None
         if self.answer and not (live and peer and peer.find(self.answer)):
             self.drop_answer(False)
-        lift = 44 if self.answer else 0                 # над полем стоит плашка «Ответ»
+        how = self.engine.extra.get(self.current) or {}
+        if how.get("used"):                             # сообщение ушло — выбор был только для него
+            QTimer.singleShot(0, lambda pid=self.current, seen=how: self.spend_how(pid, seen))
+        words = self.how_words(how) if live else ""
+        lift = (44 if self.answer else 0) + (34 if words else 0)     # над полем: «как отправить» и «Ответ»
         area = self.flow.geometry()
         floor = int(right.bottom()) - BAR - lift
         if area.bottom() + 1 != floor:
@@ -405,6 +417,17 @@ class ChatPage(FullPage):
             self.flow.setGeometry(area.x(), area.y(), area.width(), floor - area.y())
             if stuck:
                 QTimer.singleShot(0, lambda: bar.setValue(bar.maximum()))
+        if words != self.how_shown:
+            self.how_shown = words
+            if words:
+                from PySide6.QtGui import QFontMetrics
+                self.how_chip.label, self.how_chip.glyph = words, "mute" if how.get("quiet") else "timer"
+                self.how_chip.setFixedWidth(QFontMetrics(face(12, 700)).horizontalAdvance(words) + 44)
+                self.how_chip.update()
+        self.how_chip.setVisible(bool(words))
+        self.how_off.setVisible(bool(words))
+        self.how_chip.move(int(right.x()) + 12, floor + 3)
+        self.how_off.move(self.how_chip.x() + self.how_chip.width() + 4, floor + 3)
         self.answer_off.setVisible(bool(self.answer))
         self.answer_off.move(int(right.right()) - 42, int(right.bottom()) - BAR - 36)
         x, w, row = int(right.x()), int(right.width()), int(right.bottom()) - 50
@@ -819,7 +842,7 @@ class ChatPage(FullPage):
             QTimer.singleShot(0, self.reload)
 
     def attach_menu(self):
-        entries = [("Фото", lambda: self.choose(True)), ("Файл с компьютера", lambda: self.choose(False)), ("Статья", lambda: self.compose_article(self.field.text())), ("Инструмент LOVI", self.picker.present), ("Видео или звук с правками", self.mark_video), ("Чек-лист", self.maker.present)]
+        entries = [("Фото", lambda: self.choose(True)), ("Файл с компьютера", lambda: self.choose(False)), ("Статья", lambda: self.compose_article(self.field.text())), ("Инструмент LOVI", self.picker.present), ("Видео или звук с правками", self.mark_video), ("Чек-лист", self.maker.present), ("Тихо или с таймером", lambda: self.how_menu(self.clip.mapToGlobal(QPoint(0, -230))))]
         entries.append(("Убрать спойлер" if self.veil else "Спойлер", lambda: self.set_veil(not self.veil)))
         if self.can_speak():
             entries.append(("Отправить голосом", self.speak_send))
@@ -963,6 +986,49 @@ class ChatPage(FullPage):
                 else:
                     self.box.host.reveal_path(path)
         self.reload()
+
+    # --- как отправить: без звука и таймер на одно сообщение ---
+    def how_words(self, how):
+        parts = ["Без звука"] if how.get("quiet") else []
+        if how.get("burn"):
+            parts.append("исчезнет " + BURNS[how["burn"]] if parts else "Исчезнет " + BURNS[how["burn"]])
+        return " · ".join(parts)
+
+    def set_how(self, **change):
+        if not self.current:
+            return
+        how = dict(self.engine.extra.get(self.current) or {})
+        how.pop("used", None)
+        how.update(change)
+        how = {key: value for key, value in how.items() if value}
+        if how:
+            self.engine.extra[self.current] = how
+        else:
+            self.engine.extra.pop(self.current, None)
+        self.reload()
+        self.field.setFocus()
+
+    def drop_how(self):
+        self.set_how(quiet=False, burn=0)
+
+    def spend_how(self, pid, seen):
+        if self.engine.extra.get(pid) is seen:
+            del self.engine.extra[pid]
+            self.reload()
+
+    def how_menu(self, point=None):
+        peer = self.peer()
+        if not peer or not peer.online:
+            return
+        how = self.engine.extra.get(peer.id) or {}
+        quiet = how.get("quiet")
+        entries = [("Вернуть звук" if quiet else "Без звука", lambda: self.set_how(quiet=not quiet))]
+        entries += [("Исчезнет " + BURNS[secs], lambda secs=secs: self.set_how(burn=secs))
+                    for secs in (10, 60, 3600, 86400) if secs != how.get("burn")]
+        if how.get("burn"):
+            entries.append(("Без таймера", lambda: self.set_how(burn=0)))
+        box = menu(self.window(), signed(entries))
+        box.popup(point or self.how_chip.mapToGlobal(QPoint(0, -box.sizeHint().height() - 4)))
 
     def pin(self, mid, on, both=False):
         peer = self.peer()

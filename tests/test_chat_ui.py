@@ -1245,3 +1245,48 @@ def test_drop_toast():
     toast.leave()
     QTest.qWait(700)
     assert not toast.isVisible()
+
+
+def test_quiet_and_timer(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOVI_DATA", str(tmp_path / "data"))
+    app = QApplication.instance() or QApplication([])
+    window = ui.Window()
+    window.show()
+    window.open_start()
+    window.skip_intro()
+    other = make(tmp_path, "Марат", [])
+    mine = net.Engine("Мой", str(tmp_path / "in"), tmp_path / "me.key", port=0)
+    window.chat_hub = service.Hub(window, mine)
+    mine.start()
+    meet(mine, other)
+    mine.trust(other.id, True)
+    window.settings["chat_told"] = True
+    window.tools.open("chat")
+    page = window.tools.screen("chat")
+    page.pick(other.id)
+    page.set_how(quiet=True)
+    page.set_how(burn=60)
+    assert page.how_chip.isVisible() and page.how_chip.label == "Без звука · исчезнет через минуту"
+    page.field.setText("Тихонько: пароль от архива 4417")
+    QTest.qWait(900)
+    if os.environ.get("SHOTS"):
+        window.grab().save(f"{os.environ['SHOTS']}/how.png")
+    (tmp_path / "a.txt").write_text("a")
+    (tmp_path / "b.txt").write_text("b")
+    page.field.returnPressed.emit()
+    assert pump(lambda: other.peers[mine.id].log)
+    got = other.peers[mine.id].log[-1]
+    assert got["quiet"] and got["burn"] == 60
+    assert pump(lambda: mine.extra.get(other.id) is None) and not page.how_chip.isVisible()
+    page.set_how(quiet=True)
+    for name in ("a.txt", "b.txt"):                 # пачка файлов уходит целиком с тем же выбором
+        mine.send_file(other.id, str(tmp_path / name))
+    assert all(m["quiet"] for m in mine.peers[other.id].log[-2:])
+    assert pump(lambda: mine.extra.get(other.id) is None)
+    mine.send_text(other.id, "Обычное")
+    assert "quiet" not in mine.peers[other.id].log[-1]
+    QTest.qWait(900)
+    if os.environ.get("SHOTS"):
+        window.grab().save(f"{os.environ['SHOTS']}/how_sent.png")
+    mine.stop()
+    other.stop()
