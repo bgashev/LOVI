@@ -91,11 +91,13 @@ def _sound(clip, length, rate):
     return ",".join(chain)
 
 
-def _picture(clip, fps):
+def _picture(clip, fps, size=None):
     """Начало видеоцепочки клипа: скорость, ровные кадры, HDR, дрожание, поворот и зеркало."""
     chain = f"setpts=(PTS-STARTPTS)/{clip.speed:.4f}," if clip.speed != 1 else ""
     chain += f"fps={fps},{'' if clip.grade.get('cam') else tonemap(clip.hdr)}"
-    chain += grade.filters(clip.grade)
+    window = size and grade.windowed(clip.grade)          # окно считается по видимому кадру: после поворота и обрезки
+    if not window:
+        chain += grade.filters(clip.grade)
     if clip.steady and not clip.still:
         chain += "deshake=rx=32:ry=32:edge=mirror,"       # убрать дрожание рук
     chain += {90: "transpose=1,", 180: "hflip,vflip,", 270: "transpose=2,"}.get(clip.rotate, "")
@@ -103,6 +105,8 @@ def _picture(clip, fps):
     if clip.cropped:  # после поворота и отражения: режем то, что видно на экране
         chain += (f"crop=iw*{1 - clip.crop_l - clip.crop_r:.4f}:ih*{1 - clip.crop_t - clip.crop_b:.4f}"
                   f":iw*{clip.crop_l:.4f}:ih*{clip.crop_t:.4f},")
+    if window:
+        chain += grade.filters(clip.grade, size, clip.id)
     return chain + colour.filters(clip)
 
 
@@ -124,7 +128,7 @@ def frames_commands(project, clip, length, out, background):
     fps, rate = project.fps, project.rate
     head = [convert.tool(), "-hide_banner", "-nostdin", "-v", "error"]
     source = [*head, *_input(clip, length, fps), "-an", "-vf",
-              f"{_picture(clip, fps)}scale={w}:{h},setsar=1,format=bgra",
+              f"{_picture(clip, fps, (w, h))}scale={w}:{h},setsar=1,format=bgra",
               "-frames:v", str(round(length * fps)), "-f", "rawvideo", "-"]
     writer = [convert.tool(), "-hide_banner", "-y", "-v", "error", "-f", "rawvideo",
               "-pix_fmt", "bgra", "-s", f"{wide}x{high}", "-r", str(fps), "-i", "-"]
@@ -151,7 +155,7 @@ def segment_command(project, clip, length, out):
     else:
         w, h, left, top = place(clip, wide, high)
         inputs = _input(clip, length, fps)
-        graph.append(f"[0:v]{_picture(clip, fps)}scale={w}:{h},setsar=1{_faded(clip)},"
+        graph.append(f"[0:v]{_picture(clip, fps, (w, h))}scale={w}:{h},setsar=1{_faded(clip)},"
                      f"setpts=PTS-STARTPTS[pic]")
         graph.append(f"[bg][pic]overlay={left}:{top}:eof_action=repeat,format=yuv420p[v]")
         graph.append(f"[0:a:0]{_sound(clip, length, rate)}[a]" if clip.sound else silence)
@@ -194,7 +198,7 @@ def final_command(project, base, out, quality="normal", layers=None, subtitles=N
                          f"[o{number}]")
         else:
             inputs += _input(clip, clip.dur, fps)
-            graph.append(f"[{number}:v]{_picture(clip, fps)}format=rgba,scale={w}:{h},"
+            graph.append(f"[{number}:v]{_picture(clip, fps, (w, h))}format=rgba,scale={w}:{h},"
                          f"setsar=1{_faded(clip)},trim=0:{clip.dur:.6f},setpts=PTS-STARTPTS+{clip.start:.6f}/TB"
                          f"[o{number}]")
         graph.append(f"[{video}][o{number}]overlay={left}:{top}:eof_action=pass:"

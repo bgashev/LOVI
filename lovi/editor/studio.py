@@ -22,7 +22,9 @@ BACK, PANEL, WELL, LINE, FG, MUTE = "#101011", "#18181A", "#0C0C0D", "#2A2A2E", 
 WHEELS = (("Lift", "тени"), ("Gamma", "середина"), ("Gain", "света"), ("Offset", "всё"))
 SLIDERS = (("exposure", "Экспозиция", -100, 100), ("temp", "Температура", -100, 100), ("tint", "Оттенок", -100, 100),
            ("con", "Контраст", -100, 100), ("pivot", "Опора", 0, 100), ("sat", "Насыщенность", 0, 100))
-TABS = (("wheels", "Колёса"), ("curves", "Кривые"))
+TABS = (("wheels", "Колёса"), ("curves", "Кривые"), ("pick", "Выборочно"))
+PICK_COLOUR = (("range", "Ширина", 0, 100), ("soft", "Мягкость", 0, 100))
+PICK_DO = (("hue", "Оттенок", -100, 100), ("sat", "Насыщенность", 0, 100), ("exposure", "Экспозиция", -100, 100), ("temp", "Температура", -100, 100))
 CHANNELS = (("Y", "#E8E8EA"), ("R", "#E06A6A"), ("G", "#6AC48A"), ("B", "#6A94E0"))
 
 
@@ -51,6 +53,7 @@ class Studio(QWidget):
         self.page, self.ident, self.tab, self.channel = page, None, "wheels", 0
         self.zones, self.hot, self.held, self.bypass = [], None, None, False
         self.shown, self.frame, self.wave = None, QImage(), QImage()
+        self.source_frame, self.picking, self.show_pick = QImage(), False, False
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.ClickFocus)
         self.clock = QTimer(self)
@@ -64,7 +67,7 @@ class Studio(QWidget):
         return clip if clip and clip.kind in ("video", "image") else None
 
     def open(self, ident):
-        self.ident = ident
+        self.ident, self.picking, self.show_pick = ident, False, False
         clip = self.clip()
         if not clip.start <= self.page.engine.t < clip.end:
             self.page.engine.seek(clip.start + min(.5, clip.dur / 2))
@@ -115,7 +118,7 @@ class Studio(QWidget):
             return self.close_studio()
         image = self.source(clip)
         live = self.held is not None
-        stamp = self.page.engine.playing, round(self.page.engine.t, 2), image.cacheKey(), grade.key(clip.grade), clip.bright, clip.contrast, clip.sat, clip.warm, clip.rotate, clip.mirror, self.bypass, live
+        stamp = self.page.engine.playing, round(self.page.engine.t, 2), image.cacheKey(), grade.key(clip.grade), clip.bright, clip.contrast, clip.sat, clip.warm, clip.rotate, clip.mirror, self.bypass, live, self.tab, self.show_pick, self.picking
         if stamp == self.shown:
             return
         self.shown = stamp
@@ -126,9 +129,18 @@ class Studio(QWidget):
         if clip.mirror:
             image = image.mirrored(True, False)
         image = cropped(image, clip)
+        self.source_frame = image                                  # из него пипетка берёт цвет
+        side = 33 if live or self.page.engine.playing else grade.SIDE
+        marking = self.tab == "pick" and (self.show_pick or self.picking)
         if not self.bypass:
-            image = grade.apply(image, clip.grade, 33 if live or self.page.engine.playing else grade.SIDE)
-            if not colour.plain(clip):
+            if marking and not self.picking:
+                image = grade.selection(image, clip.grade)
+            elif self.picking:                                      # красим только основной коррекцией: цвет берут с неё
+                image = grade.apply(image, {**grade.full(clip.grade), "pick": {}}, side)
+                self.source_frame = image
+            else:
+                image = grade.apply(image, clip.grade, side)
+            if not colour.plain(clip) and not marking:
                 image = colour.apply(image, type("Tint", (), {"bright": clip.bright, "contrast": clip.contrast, "sat": clip.sat, "warm": clip.warm, "grade": {}, "tinted": True})())
         self.frame = image
         self.wave = self.waveform(image)
@@ -239,8 +251,10 @@ class Studio(QWidget):
             fit = min(area.width() / self.frame.width(), area.height() / self.frame.height())
             box = QRectF(0, 0, self.frame.width() * fit, self.frame.height() * fit)
             box.moveCenter(area.center())
-            self.zone(box, "play")
+            self.zone(box, "eyedrop" if self.picking else "play", box)
             p.drawImage(box, self.frame)
+            if self.tab == "pick" and not self.picking:
+                self.paint_window(p, s, box)
         play = QRectF(side + 10, top + mid - 32, 24, 24)
         if self.zone(play, "play"):
             p.fillRect(play, QColor(LINE))
@@ -273,10 +287,105 @@ class Studio(QWidget):
         for key, name in TABS:
             x = self.word(p, x, base + 6, name, "tab", key, self.tab == key)
         self.word(p, w - 118, base + 6, "На все клипы", "all")
-        if self.tab == "wheels":
+        if self.tab == "pick":
+            self.paint_pick(p, s, base + 38, low - 38)
+        elif self.tab == "wheels":
             self.paint_wheels(p, s, base + 34, low - 34)
         else:
             self.paint_curves(p, s, base + 34, low - 34)
+
+    # --- выборочная коррекция ---------------------------------------------------
+    def pick_of(self, s=None):
+        return {**grade.PICK, **((s or self.settings())["pick"] or {})}
+
+    def set_pick(self, **changes):
+        data = self.settings()
+        data["pick"] = {**self.pick_of(data), **changes}
+        self.save(data)
+
+    def paint_window(self, p, s, box):
+        """Окно прямо на кадре: тянут за середину или за уголок."""
+        pick = self.pick_of(s)
+        if not pick["shape"]:
+            return
+        shape = QRectF(0, 0, pick["w"] * box.width(), pick["h"] * box.height())
+        shape.moveCenter(QPointF(box.left() + pick["x"] * box.width(), box.top() + pick["y"] * box.height()))
+        self.zone(shape.intersected(box), "window", box)
+        corner = QPointF(min(box.right() - 6, shape.right()), min(box.bottom() - 6, shape.bottom()))
+        hot = self.zone(QRectF(corner.x() - 9, corner.y() - 9, 18, 18), "corner", box)
+        p.save()
+        p.setClipRect(box)
+        p.setBrush(Qt.NoBrush)
+        for ink, width in ((QColor(0, 0, 0, 150), 3), (QColor(255, 255, 255, 220), 1)):
+            p.setPen(QPen(ink, width))
+            p.drawEllipse(shape) if pick["shape"] == "ellipse" else p.drawRect(shape)
+        p.restore()
+        p.setPen(QPen(QColor(0, 0, 0, 150), 1))
+        p.setBrush(QColor(FG))
+        p.drawEllipse(corner, 6 if hot else 5, 6 if hot else 5)
+
+    def chip(self, p, x, y, words, kind, arg=None, on=False, icon=None):
+        """Кнопка со значком и рамкой по ширине слова."""
+        wide = QFontMetricsF(face(11.5, 600)).horizontalAdvance(words) + 36
+        box = QRectF(x, y, wide, 24)
+        hot = self.zone(box, kind, arg)
+        p.setPen(QPen(QColor(FG if on else MUTE if hot else LINE), 1))
+        p.setBrush(QColor(LINE) if on or hot else Qt.NoBrush)
+        p.drawRoundedRect(box, 4, 4)
+        art.sign(p, icon, QRectF(x + 9, y + 5.5, 13, 13), FG, 1.7)
+        text(p, box.adjusted(27, 0, 0, 0), words, 11.5, FG, 600, align=LEFT)
+        return x + wide + 6
+
+    def pick_track(self, p, box, name, words, low, high, value):
+        self.track(p, box, "pick:" + name, words, low, high, value, grade.PICK[name])
+
+    def paint_pick(self, p, s, top, tall):
+        pick, w = self.pick_of(s), self.width()
+        cell = (w - 28 - 2 * 28) / 3
+        xs = [14 + i * (cell + 28) for i in range(3)]
+        for x, title in zip(xs, ("Какой цвет", "Какая область", "Что сделать")):
+            text(p, QRectF(x, top, cell, 16), title, 11, MUTE, 800, align=LEFT)
+        for x in xs[1:]:
+            p.fillRect(QRectF(x - 14, top, 1, tall - 12), QColor(LINE))
+        # цвет
+        x = self.chip(p, xs[0], top + 24, "Пипетка", "dropper", on=self.picking, icon="cut:pipette")
+        if pick["color"]:
+            swatch = QRectF(x, top + 24, 24, 24)
+            p.setPen(QPen(QColor(LINE), 1))
+            p.setBrush(QColor(pick["color"]))
+            p.drawRoundedRect(swatch, 4, 4)
+            drop = QRectF(swatch.right() + 4, top + 24, 24, 24)
+            if self.zone(drop, "nocolour"):
+                p.fillRect(drop, QColor(LINE))
+            art.sign(p, "x", drop.adjusted(6, 6, -6, -6), FG, 1.7)
+            for n, (key, words, low, high) in enumerate(PICK_COLOUR):
+                self.pick_track(p, QRectF(xs[0], top + 58 + n * 24, cell, 20), key, words, low, high, pick[key])
+        else:
+            text(p, QRectF(xs[0], top + 58, cell, 20), "Возьми цвет с кадра", 11, MUTE, 500, align=LEFT, elide=True)
+        # область
+        x = self.chip(p, xs[1], top + 24, "Круг", "shape", "ellipse", pick["shape"] == "ellipse", "cut:ellipse")
+        self.chip(p, x, top + 24, "Прямоугольник", "shape", "rect", pick["shape"] == "rect", "cut:rect")
+        if pick["shape"]:
+            self.track(p, QRectF(xs[1], top + 58, cell, 20), "pick:edge", "Край", 0, 100, pick["edge"] * 100, 20)
+            self.chip(p, xs[1], top + 86, "Наоборот", "invert", None, pick["invert"], "again")
+        else:
+            text(p, QRectF(xs[1], top + 58, cell, 20), "Без окна: весь кадр", 11, MUTE, 500, align=LEFT, elide=True)
+        # что сделать
+        if pick["color"] or pick["shape"]:
+            for n, (key, words, low, high) in enumerate(PICK_DO):
+                self.pick_track(p, QRectF(xs[2], top + 24 + n * 24, cell, 20), key, words, low, high, pick[key])
+            x = self.chip(p, xs[2], top + 124, "Что выделено", "marked", None, self.show_pick, "eyeon")
+            self.chip(p, x, top + 124, "Убрать", "unpick", None, False, "cut:undo")
+        else:
+            text(p, QRectF(xs[2], top + 24, cell, 20), "Сначала выбери цвет или окно", 11, MUTE, 500, align=LEFT, elide=True)
+
+    def eyedrop(self, box, pos):
+        image = self.source_frame
+        self.picking = False
+        if not image.isNull():
+            x = min(image.width() - 1, max(0, int((pos.x() - box.left()) / box.width() * image.width())))
+            y = min(image.height() - 1, max(0, int((pos.y() - box.top()) / box.height() * image.height())))
+            self.set_pick(color=image.pixelColor(x, y).name().upper())
 
     def paint_wave(self, p, box):
         p.fillRect(box, QColor(WELL))
@@ -391,7 +500,7 @@ class Studio(QWidget):
         elif kind == "scrub":
             self.held = kind, arg, box, event.position(), s
             self.drag(event.position())
-        elif kind in ("wheel", "slider", "master"):
+        elif kind in ("wheel", "slider", "master", "window", "corner"):
             self.held = kind, arg, box, event.position(), s
             return self.drag(event.position())
         if kind == "curve":
@@ -407,6 +516,21 @@ class Studio(QWidget):
                 s["curves"] = [points if i == self.channel else c for i, c in enumerate(s["curves"])]
                 self.save(s)
             self.held = kind, at, box, event.position(), s
+        elif kind == "dropper":
+            self.picking = not self.picking
+        elif kind == "eyedrop":
+            self.eyedrop(box, event.position())
+        elif kind == "nocolour":
+            self.set_pick(color="")
+        elif kind == "shape":
+            self.set_pick(shape="" if self.pick_of(s)["shape"] == arg else arg)
+        elif kind == "invert":
+            self.set_pick(invert=not self.pick_of(s)["invert"])
+        elif kind == "marked":
+            self.show_pick = not self.show_pick
+        elif kind == "unpick":
+            self.show_pick = False
+            self.change("pick", {})
         elif kind == "cam":
             self.change("cam", arg)
         elif kind == "lut":
@@ -414,7 +538,7 @@ class Studio(QWidget):
         elif kind == "addlut":
             self.ask_lut()
         elif kind == "tab":
-            self.tab = arg
+            self.tab, self.picking = arg, False
         elif kind == "channel":
             self.channel = arg
         elif kind == "flat":
@@ -434,6 +558,7 @@ class Studio(QWidget):
             self.page.commit(False)
             self.page.say("Цвет перенесён на все клипы")
         self.update()
+        self.refresh()
 
     def drag(self, pos):
         kind, arg, box, start, before = self.held
@@ -443,6 +568,19 @@ class Studio(QWidget):
             self.page.engine.seek(clip.start + part * clip.dur)
             return self.update()
         s = grade.full(self.settings())
+        if kind == "window":
+            was = self.pick_of(before)
+            return self.set_pick(x=max(0.0, min(1.0, was["x"] + (pos.x() - start.x()) / arg.width())),
+                                 y=max(0.0, min(1.0, was["y"] + (pos.y() - start.y()) / arg.height())))
+        if kind == "corner":
+            was = self.pick_of(before)
+            return self.set_pick(w=max(.04, min(2.0, was["w"] + 2 * (pos.x() - start.x()) / arg.width())),
+                                 h=max(.04, min(2.0, was["h"] + 2 * (pos.y() - start.y()) / arg.height())))
+        if kind == "slider" and arg[0].startswith("pick:"):
+            name, low, high, x, wide = arg
+            value = round(low + max(0.0, min(1.0, (pos.x() - x) / max(1.0, wide))) * (high - low))
+            name = name[5:]
+            return self.set_pick(**{name: value / 100 if name == "edge" else value})
         if kind == "wheel":
             v = (pos - box.center()) / (box.width() / 2 - 7)
             far = max(1.0, (v.x() ** 2 + v.y() ** 2) ** .5)
@@ -476,6 +614,8 @@ class Studio(QWidget):
         s = grade.full(self.settings())
         if kind in ("wheel", "master"):
             s["wheels"][arg] = [0.0, 0.0, 0.0] if kind == "wheel" else [*s["wheels"][arg][:2], 0.0]
+        elif kind == "slider" and arg[0].startswith("pick:"):
+            return self.set_pick(**{arg[0][5:]: grade.PICK[arg[0][5:]]})
         elif kind == "slider":
             s[arg[0]] = grade.ZERO[arg[0]]
         elif kind == "curve":
@@ -488,6 +628,9 @@ class Studio(QWidget):
         self.save(s)
 
     def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Escape and self.picking:
+            self.picking = False
+            return self.refresh()
         if event.key() == Qt.Key_Escape:
             return self.close_studio()
         if event.key() == Qt.Key_Space:
