@@ -13,7 +13,7 @@ from ..studio import TOP, FullPage, face, menu, text
 from ..toolparts import painter
 from ..voiceparts import header, place_header
 from ..widgets import T
-from . import service, spoil, stickers
+from . import prefs, service, spoil, stickers
 from .article import LONG, Composer, Reader
 from .draw import Round, square
 from .effects import Stage, knock_sound
@@ -115,9 +115,12 @@ class ChatPage(FullPage):
         self.sonar.picked.connect(self.pick)
         self.knock_btn = Round(self, "knock", "Тук-тук", self.knock, 30)
         self.field.installEventFilter(self)
+        self.gear = Round(self, "tune", "Настройки чата", lambda: self.options.present(), 38)
         words = "Не видно компьютер?"
         self.lost = Round(self, "wifi", words, self.find_by_ip, 34, "soft", "fg", words)
         self.composer = Composer(self)
+        self.options = prefs.Prefs(self)
+        self.talk.peel = prefs.on(box.host.settings, "peel")
         self.composer.send.connect(self.send_article)
         self.reader = Reader(self)
         self.reader.listen.connect(self.listen_article)
@@ -198,7 +201,9 @@ class ChatPage(FullPage):
         place_header(self, TOP, SIDE)
         left, right = self.boxes()
         wide = int(left.width())
-        self.find.setGeometry(int(left.x()), int(left.y()), wide, 38)
+        self.find.setGeometry(int(left.x()), int(left.y()), wide - 46, 38)
+        self.gear.move(int(left.x()) + wide - 38, int(left.y()))
+        self.options.setGeometry(self.rect())
         self.list.setGeometry(int(left.x()) + 6, int(left.y()) + 54, wide - 12, int(left.height()) - 54 - 72)
         self.people.setFixedWidth(wide - 12)
         self.lock.move(int(right.right()) - self.lock.width() - 14, int(right.y()) + 17)
@@ -259,7 +264,7 @@ class ChatPage(FullPage):
         self.sonar.setVisible(peer is None)
         self.lost.setVisible(peer is None)
         self.lost.raise_()
-        for cover in (self.composer, self.reader, self.sheet, self.picker, self.stage):
+        for cover in (self.composer, self.reader, self.sheet, self.picker, self.options, self.stage):
             if cover.isVisible():
                 cover.raise_()
         self.knock_btn.setVisible(bool(peer))
@@ -342,7 +347,8 @@ class ChatPage(FullPage):
         self.smile.move(x + w - 92 - (40 if on else 0), row + 4)
         self.veil_btn.setVisible(live)
         self.veil_btn.move(x + w - 130 - (40 if on else 0), row + 4)
-        found = stickers.suggest(typed, self.recent(), min(8, (w - 30) // 68)) if live and peer else []
+        tips = live and peer and prefs.on(self.box.host.settings, "suggest")
+        found = stickers.suggest(typed, self.recent(), min(8, (w - 30) // 68)) if tips else []
         if found != self.hints.found:
             self.hints.offer(found)
         if found:
@@ -429,6 +435,40 @@ class ChatPage(FullPage):
         self.answer = None
         if redraw:
             self.reload()
+
+    # --- настройки ---
+    def set_pref(self, key, value):
+        saved = dict(self.box.host.settings.get("chat_prefs") or {})
+        saved[key] = bool(value)
+        self.box.host.set_option("chat_prefs", saved)
+        self.hub.apply()
+        self.talk.peel = prefs.on(self.box.host.settings, "peel")
+
+    def rename(self, words):
+        words = words.strip()[:40]
+        if words and words != self.engine.name:
+            self.box.host.set_option("chat_name", words)
+            self.hub.apply()
+            self.reload()
+
+    def tidy(self, what):
+        host = self.box.host
+        if what == "wipe":
+            self.player.stop()
+            self.engine.wipe_all()
+            self.say("Переписка стёрта на этом компьютере")
+        elif what == "recent":
+            host.set_option("chat_stickers", [])
+            self.say("Недавние стикеры очищены")
+        elif what == "ips":
+            for ip in host.settings.get("chat_ips") or []:
+                self.engine.manual.pop(ip, None)
+            host.set_option("chat_ips", [])
+            self.say("Адреса забыты")
+        elif what == "folder":
+            os.makedirs(self.engine.folder, exist_ok=True)
+            QDesktopServices.openUrl(QUrl.fromLocalFile(self.engine.folder))
+        self.reload()
 
     # --- брандмауэр и вход по адресу ---
     def access(self):
@@ -675,7 +715,8 @@ class ChatPage(FullPage):
         peer = self.engine.peers.get(pid)
         if not peer:
             return
-        sound = self.player.toggle("knock", knock_sound()) if self.player.playing != "knock" else ""
+        loud = prefs.on(self.box.host.settings, "sound") and self.player.playing != "knock"
+        sound = self.player.toggle("knock", knock_sound()) if loud else ""
         if self.isVisible() and self.window().isActiveWindow():
             self.pick(pid)
             self.stage.knock()

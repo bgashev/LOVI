@@ -209,6 +209,7 @@ class Talk(QWidget):
         self.log, self.items, self.over, self.wide = [], [], None, 600
         self.born, self.seen, self.who = {}, set(), None
         self.stuck = {}         # id стикера → когда начали наклеивать
+        self.peel = True        # настройка «анимация наклеивания»
         self.moving = False     # есть стикеры на экране: им нужны часы
         self.lit = {}           # id → когда подсветили
         self.peer_name = ""
@@ -269,7 +270,7 @@ class Talk(QWidget):
                 self.seen.add(message["id"])
                 if message["kind"] == "text":
                     self.born[message["id"]] = time.monotonic()
-                elif message["kind"] == "sticker":
+                elif message["kind"] == "sticker" and self.peel:
                     self.stuck[message["id"]] = time.monotonic()
         self.log, self.typing, self.wide = list(log), typing, wide
         self.moving = any(m["kind"] == "sticker" or self.hides(m) for m in log)

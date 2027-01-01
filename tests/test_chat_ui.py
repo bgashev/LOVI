@@ -239,7 +239,7 @@ def test_side_can_be_dragged(tmp_path, monkeypatch):
     QTest.mouseMove(page, start + QPoint(60, 0))
     QTest.mouseRelease(page, Qt.LeftButton, pos=start + QPoint(60, 0))
     wide = page.side()
-    assert 260 < wide <= 310 and wide == window.settings["chat_side"] == page.find.width()
+    assert 260 < wide <= 310 and wide == window.settings["chat_side"] == page.find.width() + 46
     assert page.boxes()[1].width() >= 440
     QTest.mousePress(page, Qt.LeftButton, pos=page.grip().center().toPoint())
     QTest.mouseMove(page, QPoint(5, start.y()))
@@ -350,5 +350,54 @@ def test_lost_computer_and_new_key(tmp_path, monkeypatch):
     assert [h for h in page.talk.hits if h[1] == "check"]
     if os.environ.get("SHOTS"):
         window.grab().save(f"{os.environ['SHOTS']}/key.png")
+    mine.stop()
+    other.stop()
+
+
+def test_settings(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOVI_DATA", str(tmp_path / "data"))
+    app = QApplication.instance() or QApplication([])
+    window = ui.Window()
+    window.show()
+    window.open_start()
+    window.skip_intro()
+    other = make(tmp_path, "Ноутбук Марата", [])
+    mine = net.Engine("Мой", str(tmp_path / "in"), tmp_path / "me.key", port=0)
+    window.chat_hub = service.Hub(window, mine)
+    mine.start()
+    meet(mine, other)
+    window.settings["chat_told"] = True
+    window.tools.open("chat")
+    page = window.tools.screen("chat")
+    page.pick(other.id)
+    page.options.present()
+    assert page.options.isVisible()
+    QTest.qWait(1200)
+    for n in range(4):
+        page.options.build(n)
+        QTest.qWait(100)
+        if os.environ.get("SHOTS"):
+            window.grab().save(f"{os.environ['SHOTS']}/prefs{n}.png")
+    for key in ("receipts", "typing", "autofile", "suggest"):
+        page.set_pref(key, False)
+    assert not mine.receipts and not mine.shows_typing and not mine.autofile
+    page.field.setText("🔥")
+    page.fit_field()
+    assert not page.hints.found
+    page.options.build(3)
+    page.options.name.setText("Влад")
+    page.options.close_()
+    assert mine.name == "Влад" and window.settings["chat_name"] == "Влад" and not page.options.isVisible()
+    page.send()
+    assert wait(lambda: other.peers.get(mine.id) and other.peers[mine.id].log)
+    other.send_text(mine.id, "ответ")
+    assert wait(lambda: len(mine.peers[other.id].log) == 2)
+    QTest.qWait(200)
+    page.options.present()
+    page.options.build(1)
+    page.options.act("!wipe")
+    assert mine.peers[other.id].log                   # первое нажатие только спрашивает
+    page.options.act("!wipe")
+    assert not mine.peers[other.id].log and other.peers[mine.id].log
     mine.stop()
     other.stop()

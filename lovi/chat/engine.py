@@ -78,6 +78,7 @@ class Engine:
         self.known, self.save_known = dict(known or {}), remember   # id → имя: кто был знаком раньше
         self.manual = dict.fromkeys(ips)   # адрес → None (введён человеком) или когда он сам стучался к нам
         self.ips = []                      # наши адреса в сети, обновляет beacon
+        self.receipts = self.shows_typing = self.autofile = True     # из настроек приватности
         self.lock = threading.RLock()
         self.replying = {}      # собеседник → на какое сообщение отвечаем следующим
         self.veiled = set()      # кому сейчас шлём под спойлером
@@ -259,6 +260,16 @@ class Engine:
         with self.lock:
             found = [p for p in self.peers.values() if p.online or p.log]
             return sorted(found, key=lambda p: (not p.online, p.name.lower()))
+
+    def wipe_all(self):
+        """Стереть всю переписку на этом компьютере. Собеседникам ничего не удаляется."""
+        with self.lock:
+            peers = list(self.peers.values())
+        for peer in peers:
+            for message in list(peer.log):
+                self.forget(peer, message["id"])
+            peer.unread = 0
+        self.emit("people", "", None)
 
     # --- конверты ---
     def envelope(self, peer, value):
@@ -561,7 +572,7 @@ class Engine:
 
     def typing(self, pid):
         peer = self.peers.get(pid)
-        if peer and peer.online and time.monotonic() - getattr(peer, "typed", 0) > 2:
+        if self.shows_typing and peer and peer.online and time.monotonic() - getattr(peer, "typed", 0) > 2:
             peer.typed = time.monotonic()
             self.post(peer, {"type": "typing"})
 
@@ -571,10 +582,12 @@ class Engine:
             if not peer or not peer.unread:
                 return
             peer.unread = 0
+            # без отчётов о прочтении всё равно сообщаем про исчезающие: иначе у него они не пропадут
+            tell = self.receipts or any(m.get("burn") and not m["me"] for m in peer.log)
             for message in peer.log:
                 if not message["me"]:
                     self.burn_from(message)
-        if peer.online:
+        if peer.online and tell:
             self.post(peer, {"type": "read"})
         self.emit("people", pid, None)
 
@@ -635,7 +648,7 @@ class Engine:
                 self.add(peer, message)
                 peer.unread += 1
                 peer.typing_at = 0
-            if message.get("fid") and peer.id in self.verified:   # от проверенного берём сразу
+            if message.get("fid") and self.autofile and peer.id in self.verified:   # от проверенного берём сразу
                 self.fetch(peer.id, message["id"])
             self.emit("message", peer.id, message)
         elif kind == "sync":

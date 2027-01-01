@@ -6,6 +6,7 @@ from PySide6.QtCore import QObject, Signal
 
 from .. import store
 from . import engine as net
+from .prefs import on
 
 
 class Hub(QObject):
@@ -27,6 +28,14 @@ class Hub(QObject):
             remember=lambda known: self.happened.emit("known", "", known),
             emit=lambda what, pid, value: self.happened.emit(what, pid, value))
         self.happened.connect(self.here)
+        self.apply()
+
+    def apply(self):
+        """Настройки приватности и имя — в сеть."""
+        settings, engine = self.host.settings, self.engine
+        engine.receipts, engine.shows_typing = on(settings, "receipts"), on(settings, "typing")
+        engine.autofile = on(settings, "autofile")
+        engine.name = str(settings.get("chat_name") or "").strip()[:40] or engine.name
 
     def here(self, what, pid, value):
         if what == "keep":
@@ -45,13 +54,15 @@ class Hub(QObject):
 
     def notify(self, pid, message):
         peer = self.engine.peers.get(pid)
-        if not peer:
+        if not peer or not on(self.host.settings, "notify"):
             return
         from .toast import Toast
         from .view import brief
         if self.toast is None:
             self.toast = Toast()
         line = "Тук-тук! Тебя зовут" if message["kind"] == "knock" else "Новый ключ: сверь значки" if message.get("side") == "key" else f"Обнови LOVI, чтобы открыть «{message['text']}»" if message["kind"] == "notice" else brief(message)
+        if message["kind"] not in ("knock", "notice") and not on(self.host.settings, "preview"):
+            line = "Новое сообщение"
         self.toast.tell(peer.name, line, lambda: self.open(pid))
 
     def open(self, pid):
