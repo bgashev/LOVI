@@ -57,47 +57,86 @@ def edge(p, box, radius, alpha=.55, width=1.6):
 
 
 class GoButton(QAbstractButton):
-    """«Включить» — коралловая капсула; пока работает — спокойная «Выключить»."""
+    """«Захват»: уголки камеры. Под мышью рамка сканирует, по нажатию ловит в кадр и заливается."""
 
     def __init__(self, parent):
         super().__init__(parent)
         self.on = False
+        self.grip, self.since = 0.0, 0.0        # 0 — уголки свободны, 1 — поймали; когда навели мышь
+        self.move_ = None
+        self.clock = QTimer(self)
+        self.clock.setInterval(16)
+        self.clock.timeout.connect(self.update)
         self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.TabFocus)                    # после щелчка мышью обводка фокуса не остаётся
         self.set_on(False)
 
     def set_on(self, on):
-        self.on = on
+        changed, self.on = on != self.on, on
         self.setText("Выключить Visor" if on else "Включить Visor")
         self.setAccessibleName(self.text())
-        self.setFixedSize(188, 42)
+        self.setFixedSize(196, 48)
+        if on:
+            self.clock.stop()
+        if changed:
+            goal = 1.0 if on else 0.0
+            if reduced_motion() or not self.isVisible():
+                self.grip = goal
+            else:
+                self.move_ = animate(self, self.grip, goal, 320, self._grip, QEasingCurve.OutBack)
+        self.update()
+
+    def _grip(self, value):
+        self.grip = value
         self.update()
 
     def enterEvent(self, _):
+        self.since = time.monotonic()
+        if not self.on and not reduced_motion():
+            self.clock.start()
         self.update()
 
     def leaveEvent(self, _):
+        self.clock.stop()
         self.update()
+
+    def hideEvent(self, _):
+        self.clock.stop()
 
     def paintEvent(self, _):
         p = painter(self)
-        box = QRectF(self.rect()).adjusted(0, 1, 0, -1)
+        grip = min(1.0, max(0.0, self.grip))
+        whole = QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5)
+        box = whole.adjusted(5, 5, -5, -5)
         if self.isDown():
-            box = box.adjusted(3, 1, -3, -1)
-        ink = T["fg"] if self.on else T["on"]
-        plate(p, box, T["card"] if self.on else T["ac2" if self.underMouse() else "ac"], box.height() / 2)
+            box = box.adjusted(2, 1, -2, -1)
+        fill = QColor(T["ac2" if self.underMouse() and self.on else "ac"])
+        fill.setAlphaF(.14 + .86 * grip)
+        plate(p, box, fill, 11)
+        if self.clock.isActive():                                  # луч ходит туда и обратно
+            share = (1 - math.cos((time.monotonic() - self.since) * math.pi / 1.2)) / 2
+            x = box.left() + 6 + (box.width() - 14) * share
+            glow = QColor(T["ac"])
+            for wide, alpha in ((10, .10), (6, .20), (2, 1.0)):
+                glow.setAlphaF(alpha)
+                plate(p, QRectF(x + 1 - wide / 2, box.top() + 5, wide, box.height() - 10), glow, 1)
+        # уголки: под мышью расходятся, после захвата остаются раскрытыми
+        gap = 0.0 if self.underMouse() else 2.5 * (1 - self.grip)
+        frame = whole.adjusted(gap, gap, -gap, -gap)
+        arm, round_ = 13.0, 9.0
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor(T["ac"]), 2.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        for x, sx in ((frame.left(), 1), (frame.right(), -1)):
+            for y, sy in ((frame.top(), 1), (frame.bottom(), -1)):
+                corner = QPainterPath(QPointF(x, y + sy * arm))
+                corner.lineTo(x, y + sy * round_)
+                corner.quadTo(QPointF(x, y), QPointF(x + sx * round_, y))
+                corner.lineTo(x + sx * arm, y)
+                p.drawPath(corner)
         if self.hasFocus():
-            edge(p, box, box.height() / 2, 1.0)
-        mark = QRectF(box.left() + 18, box.center().y() - 7, 14, 14)
-        if self.on:
-            plate(p, mark.adjusted(2, 2, -2, -2), ink, 3)
-        else:
-            path = QPainterPath()
-            path.moveTo(mark.left() + 2, mark.top() + 1)
-            path.lineTo(mark.right(), mark.center().y())
-            path.lineTo(mark.left() + 2, mark.bottom() - 1)
-            path.closeSubpath()
-            p.fillPath(path, QColor(ink))
-        text(p, box.adjusted(40, 0, -6, 0), self.text(), 13, ink, 800, align=LEFT)
+            edge(p, box, 11, 1.0)
+        ink = T["on"] if grip > .5 else T["fg"]
+        text(p, box, self.text(), 13, ink, 800, True)
 
 
 class Rows(QWidget):
