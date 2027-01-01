@@ -275,6 +275,7 @@ class Talk(QWidget):
         self.moving = False     # есть стикеры на экране: им нужны часы
         self.lit = {}           # id → когда подсветили
         self.peer_name = ""
+        self.update_share, self.shown_share = None, 0.0     # идёт загрузка обновления
         self.unfolded, self.opening, self.anims = set(), {}, {}     # раскрытые плашки правок
         self.opened = {}        # id открытого спойлера → (когда, откуда разлетается)
         self.veils = {}         # id → размытая копия фото
@@ -298,7 +299,8 @@ class Talk(QWidget):
             now - v[0] < spoil.OPEN for v in self.opened.values())
         if not busy and not (self.moving and self.isVisible()):
             self.clock.stop()
-        self.clock.setInterval(40 if busy else 80)
+        sealed = any(i["m"].get("side") == "theirs" and i["m"]["kind"] == "notice" for i in self.items)
+        self.clock.setInterval(40 if busy or sealed else 80)
         if busy:
             self.update()
         else:                                           # только стикеры живут: перерисовываем их одних
@@ -307,43 +309,82 @@ class Talk(QWidget):
                     self.update(item["box"].toAlignedRect().adjusted(-4, -4, 4, 4))
 
     def versions(self, p, item):
-        """«У нас разные версии»: значок слева, две строки и снизу кнопка или отметка об отправке."""
+        """Разные версии LOVI. У нас старая: сообщение «под замком» с кнопкой. У него: строка «не ушло»."""
         message, box = item["m"], item["box"]
-        ours, now = message["side"] == "mine", time.monotonic()
-        p.setBrush(QColor(T["card"]))
-        p.setPen(QPen(QColor(T["line"]), 1))
-        p.drawRoundedRect(box, 20, 20)
-        badge = QRectF(box.x() + 14, box.y() + 14, 44, 44)
-        shade = QLinearGradient(badge.topLeft(), badge.bottomRight())
-        shade.setColorAt(0, mix(QColor(T["ac"]), "#FFFFFF", .22))
-        shade.setColorAt(1, QColor(T["ac"]))
+        now = time.monotonic()
+        if message["side"] == "mine":
+            font, tail = face(11, 600), "приглашение отправлено"
+            bold = face(11, 800)
+            end = QFontMetricsF(bold).horizontalAdvance(tail)
+            head = item["words"] + "  ·  "
+            span = QFontMetricsF(font).horizontalAdvance(head)
+            left = box.right() - end - span
+            icon(p, "lock", square(left - 13, box.center().y(), 13), T["ac"], 2.2)
+            p.setFont(font)
+            p.setPen(QColor(T["mu"]))
+            p.drawText(QRectF(left, box.y(), span + 4, box.height()), Qt.AlignVCenter | Qt.AlignLeft, head)
+            p.setFont(bold)
+            p.setPen(QColor("#1F9D69"))
+            p.drawText(QRectF(left + span, box.y(), end + 4, box.height()), Qt.AlignVCenter | Qt.AlignLeft, tail)
+            return
+        shape = QPainterPath()
+        shape.addRoundedRect(box, 22, 22)
+        p.fillPath(shape, QColor(T["soft"]))
+        veil = QRectF(box.x(), box.y(), box.width(), 118)
+        p.save()
+        p.setClipPath(shape, Qt.IntersectClip)
+        drift = (math.sin(now * .45) + 1) / 2                 # перелив ходит туда-сюда
+        shade = QLinearGradient(veil.x() - veil.width() * drift, veil.y(),
+                                veil.right() + veil.width() * (1 - drift), veil.bottom() + 60)
+        for at, colour in ((0.0, "#FF9A7B"), (.38, T["ac"]), (.72, "#B45CFF"), (1.0, "#FF9A7B")):
+            shade.setColorAt(at, QColor(colour))
+        p.fillRect(veil, shade)
         p.setPen(Qt.NoPen)
-        p.setBrush(mix(T["card"], T["ac"], .14) if ours else shade)
-        p.drawRoundedRect(badge, 15, 15)
-        dip = 0.0 if ours else math.sin(now * 3) * 2          # стрелка зовёт вниз
-        icon(p, "timer" if ours else "down", square(badge.center().x(), badge.center().y() + dip, 24),
-             T["ac"] if ours else "#FFFFFF", 2.2)
-        left, y = box.x() + 70, box.y() + 14
+        for i in range(150):                                  # пыль спойлера
+            turn = i * 2.39996
+            x = (i * 61.8 + math.cos(turn) * now * 9) % veil.width()
+            y = (i * 37.3 + math.sin(turn) * now * 9) % veil.height()
+            p.setBrush(QColor(255, 255, 255, int(60 + 170 * abs(math.sin(now * 1.7 + i)))))
+            p.drawEllipse(QPointF(veil.x() + x, veil.y() + y), 1.0, 1.0)
+        p.restore()
+        beat = now % 3.2                                      # замок время от времени дёргается
+        swing = math.sin((beat - 2.5) * 22) * 13 * (1 - (beat - 2.5) / .7) if beat > 2.5 else 0.0
+        centre = veil.center()
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(255, 255, 255, 62))
+        p.drawEllipse(centre, 28, 28)
+        p.save()
+        p.translate(centre)
+        p.rotate(swing)
+        icon(p, "lock", QRectF(-13, -13, 26, 26), "#FFFFFF", 2.2)
+        p.restore()
+        y = veil.bottom() + 11
         for key, colour in (("title", "fg"), ("about", "mu")):
             p.setPen(QColor(T[colour]))
             for layout, top in item[key][0]:
-                layout.draw(p, QPointF(left, y + top))
+                layout.draw(p, QPointF(box.x() + 14, y + top))
             y += item[key][2] + 3
-        words = "Приглашение отправлено" if ours else "Обновить LOVI"
-        font = face(11, 800) if ours else face(12, 800)
-        button = QRectF(left, box.bottom() - 40, QFontMetricsF(font).horizontalAdvance(words) + 42, 28)
-        ink = QColor("#22A06B") if ours else QColor("#FFFFFF" if QColor(T["fg"]).lightness() < 128 else T["bg"])
-        ground = QColor("#22A06B")
-        ground.setAlphaF(.13)
+        goal = self.update_share
+        self.shown_share = 0.0 if goal is None else self.shown_share + (goal - self.shown_share) * .15
+        words = "Обновить LOVI" if goal is None else f"Качаю {self.shown_share * 100:.0f}%"
+        font = face(12, 800)
+        button = QRectF(box.x() + 14, box.bottom() - 47, QFontMetricsF(font).horizontalAdvance(words) + 52, 34)
         p.setPen(Qt.NoPen)
-        p.setBrush(ground if ours else QColor(T["fg"]))
-        p.drawRoundedRect(button, 14, 14)
-        icon(p, "checks" if ours else "down", square(button.x() + 18, button.center().y(), 15), ink.name(), 2.4)
-        p.setPen(ink)
+        p.setBrush(QColor(T["ac"]))
+        p.drawRoundedRect(button, 17, 17)
+        if goal is not None:                                  # кнопка заполняется по мере загрузки
+            pill = QPainterPath()
+            pill.addRoundedRect(button, 17, 17)
+            p.save()
+            p.setClipPath(pill, Qt.IntersectClip)
+            p.fillRect(QRectF(button.x(), button.y(), button.width() * self.shown_share, button.height()),
+                       QColor(0, 0, 0, 55))
+            p.restore()
+        icon(p, "down", square(button.x() + 22, button.center().y(), 16), "#FFFFFF", 2.4)
+        p.setPen(QColor("#FFFFFF"))
         p.setFont(font)
-        p.drawText(button.adjusted(31, 0, 0, 0), Qt.AlignVCenter | Qt.AlignLeft, words)
-        if not ours:
-            self.hits.append((button, "update", message["id"], ""))
+        p.drawText(button.adjusted(38, 0, 0, 0), Qt.AlignVCenter | Qt.AlignLeft, words)
+        self.hits.append((button, "update", message["id"], ""))
 
     def hides(self, message):
         """Есть что прятать и это ещё не открыли."""
@@ -460,17 +501,26 @@ class Talk(QWidget):
                 side = None
                 self.items.append(item)
                 continue
-            if kind == "notice" and message["side"] in ("mine", "theirs"):    # разные версии LOVI
-                ours = message["side"] == "mine"
-                title = f"«{message['text']}» " + ("не открылось" if ours else "пока не открыть")
-                about = (f"{self.peer_name or 'Собеседник'}: старая версия LOVI" if ours
-                         else "Нужна свежая версия LOVI")
-                wide = min(320.0, self.wide - 40)
-                item["title"] = lines(title, face(13, 800), wide - 86)
-                item["about"] = lines(about, face(11, 600), wide - 86)
-                high = max(76.0, 14 + item["title"][2] + 3 + item["about"][2] + 46)
-                item["box"] = QRectF((self.wide - wide) / 2, y + 6, wide, high)
-                y += high + 16
+            if kind == "notice" and message["side"] == "mine":     # у него старая: тихая строка под перепиской
+                words = f"Не ушло: {self.peer_name or 'собеседник'} со старой LOVI"
+                room = self.wide - 190
+                item["words"] = QFontMetricsF(face(11, 600)).elidedText(words, Qt.ElideRight, room)
+                item["box"] = QRectF(14, y - 2, self.wide - 28, 22)
+                y += 30
+                side = None
+                self.items.append(item)
+                continue
+            if kind == "notice" and message["side"] == "theirs":   # у нас старая: «запечатанное» сообщение
+                label = message["text"]
+                odd = label in ("удаление сообщений", "исправление сообщений", "закреплённые сообщения",
+                                "докачку", "ответы на сообщения", "реакции", "исчезающие сообщения")
+                wide = min(264.0, self.wide - 40)
+                item["title"] = lines("Тебе прислали новинку" if odd else f"Тебе прислали {label}",
+                                      face(13, 800), wide - 28)
+                item["about"] = lines("Обнови LOVI и попроси прислать ещё раз", face(11, 600), wide - 28)
+                high = 118 + 11 + item["title"][2] + 3 + item["about"][2] + 58
+                item["box"] = QRectF(14, y + 4, wide, high)
+                y += high + 14
                 side = None
                 self.items.append(item)
                 continue

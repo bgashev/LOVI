@@ -424,6 +424,9 @@ class ChatPage(FullPage):
             self.flow.setGeometry(area.x(), top, area.width(), area.bottom() + 1 - top)
         typing = bool(peer) and time.monotonic() - peer.typing_at < 4
         self.talk.peer_name = peer.name if peer else ""
+        host = self.box.host
+        loading = self.updating_wish and getattr(host, "stage", "") in ("load", "install")
+        self.talk.update_share = getattr(host, "update_share", 0.0) if loading else None
         if typing and getattr(peer, "voicing", False):
             typing = "voice"
         self.talk.show_log(self.current, peer.log if peer else [], typing, max(320, self.flow.width() - 8))
