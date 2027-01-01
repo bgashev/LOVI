@@ -25,6 +25,7 @@ def test_page_shows_and_answers(tmp_path, monkeypatch):
     other = make(tmp_path, "Ноутбук Марата", other_events)
     mine = net.Engine("Мой", str(tmp_path / "in"), tmp_path / "me.key", port=0)
     hub = window.chat_hub = service.Hub(window, mine)
+    mine.emit = lambda what, pid, value: hub.happened.emit(what, pid, value)     # как в программе
     mine.start()
     meet(mine, other)
     window.settings["chat_told"] = True
@@ -216,7 +217,9 @@ def test_stickers(tmp_path, monkeypatch):
         window.grab().save(f"{os.environ['SHOTS']}/replied.png")
     mine.peers[other.id].can = ("text",)
     page.toggle_stickers()
-    assert not page.panel.isVisible() and mine.peers[other.id].log[-1]["kind"] == "notice"
+    assert page.panel.isVisible() and page.panel.mode == "emoji"      # эмодзи работают и у старой версии
+    page.send_sticker("cat:1")
+    assert mine.peers[other.id].log[-1]["kind"] == "notice"
     mine.stop()
     other.stop()
 
@@ -240,7 +243,7 @@ def test_side_can_be_dragged(tmp_path, monkeypatch):
     QTest.mouseMove(page, start + QPoint(60, 0))
     QTest.mouseRelease(page, Qt.LeftButton, pos=start + QPoint(60, 0))
     wide = page.side()
-    assert 260 < wide <= 310 and wide == window.settings["chat_side"] == page.find.width() + 46
+    assert 260 < wide <= 310 and wide == window.settings["chat_side"] == page.find.width() + 92
     assert page.boxes()[1].width() >= 440
     QTest.mousePress(page, Qt.LeftButton, pos=page.grip().center().toPoint())
     QTest.mouseMove(page, QPoint(5, start.y()))
@@ -1428,10 +1431,13 @@ def test_wheel_glides():
     wheel = QWheelEvent(QPointF(10, 10), QPointF(10, 10), QPoint(0, 0), QPoint(0, -120), Qt.NoButton, Qt.NoModifier,
                         Qt.NoScrollPhase, False)
     app.sendEvent(area.viewport(), wheel)
-    QTest.qWait(60)
-    middle = area.verticalScrollBar().value()
-    QTest.qWait(400)
-    assert 0 < middle < area.verticalScrollBar().value() == 120 == glide.goal
+    seen = []
+    area.verticalScrollBar().valueChanged.connect(seen.append)
+    for _ in range(100):
+        QTest.qWait(20)
+        if seen and seen[-1] == 120:
+            break
+    assert len(seen) > 1 and 0 < seen[0] < 120 == area.verticalScrollBar().value() == glide.goal
 
 
 def test_wallpapers_and_flight(tmp_path, monkeypatch):
@@ -1472,5 +1478,219 @@ def test_wallpapers_and_flight(tmp_path, monkeypatch):
     QTest.qWait(700)
     assert not page.talk.flying and not page.talk.rising
     shot("wall_done")
+    mine.stop()
+    other.stop()
+
+
+def test_group_and_poll(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOVI_DATA", str(tmp_path / "data"))
+    app = QApplication.instance() or QApplication([])
+    window = ui.Window()
+    window.show()
+    window.open_start()
+    window.skip_intro()
+    other = make(tmp_path, "Марат", [])
+    third = make(tmp_path / "t", "Аня", [])
+    mine = net.Engine("Влад", str(tmp_path / "in"), tmp_path / "me.key", port=0)
+    window.chat_hub = service.Hub(window, mine)
+    mine.start()
+    meet(mine, other)
+    meet(mine, third)
+    meet(other, third)
+    window.settings["chat_told"] = True
+    window.tools.open("chat")
+    page = window.tools.screen("chat")
+    shot = lambda name: window.grab().save(f"{os.environ['SHOTS']}/{name}.png") if os.environ.get("SHOTS") else None
+    QTest.qWait(900)
+    page.new_group()
+    page.team_maker.chosen = {other.id, third.id}
+    page.team_maker.name.setText("Макетная")
+    QTest.qWait(400)
+    shot("group_new")
+    page.team_maker.done()
+    gid = page.current
+    assert gid in mine.groups
+    page.field.setText("всем привет")
+    page.send()
+    assert pump(lambda: gid in other.groups and gid in third.groups and other.groups[gid].log and third.groups[gid].log)
+    assert other.groups[gid].name == "Макетная" and set(other.groups[gid].members) == {mine.id, third.id}
+    assert other.send_text(gid, "и тебе")
+    assert pump(lambda: len(mine.groups[gid].log) == 2 and len(third.groups[gid].log) == 2)
+    assert mine.groups[gid].log[-1]["who"] == "Марат"
+    page.poll_maker.present()
+    page.poll_maker.question.setText("Какой макет берём в печать?")
+    page.poll_maker.rows[0].setText("Первый")
+    page.poll_maker.rows[1].setText("Второй, с крупным телефоном")
+    page.poll_maker.grow("")
+    QTest.qWait(400)
+    shot("poll_new")
+    page.poll_maker.done()
+    poll = mine.groups[gid].log[-1]
+    assert poll["kind"] == "poll"
+    assert pump(lambda: len(other.groups[gid].log) == 3 and len(third.groups[gid].log) == 3)
+    assert other.vote(gid, poll["id"], 1) and third.vote(gid, poll["id"], 1)
+    page.act("vote", poll["id"], "0")
+    assert pump(lambda: len(poll["votes"]) == 3 and len(other.groups[gid].log[-1]["votes"]) == 3)
+    picture = tmp_path / "эскиз.txt"
+    picture.write_text("x" * 5000)
+    assert mine.send_file(gid, str(picture))
+    assert pump(lambda: len(third.groups[gid].log) == 4)
+    third.fetch(gid, third.groups[gid].log[-1]["id"])
+    assert pump(lambda: third.groups[gid].log[-1].get("path"))
+    QTest.qWait(900)
+    page.reload()
+    page.talk.grab()
+    assert any(h[1] == "vote" for h in page.talk.hits)
+    shot("group_chat")
+    page.person_menu(gid, window.mapToGlobal(window.rect().center()))
+    page.head_menu()
+    page.leave(gid)
+    assert gid not in mine.groups
+    assert other.send_text(gid, "ты где?") and not pump(lambda: gid in mine.groups, 2)
+    mine.stop()
+    other.stop()
+    third.stop()
+
+
+def test_incoming_card_and_wave(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOVI_DATA", str(tmp_path / "data"))
+    app = QApplication.instance() or QApplication([])
+    window = ui.Window()
+    window.show()
+    window.open_start()
+    window.skip_intro()
+    other = make(tmp_path, "Марат", [])
+    mine = net.Engine("Влад", str(tmp_path / "in"), tmp_path / "me.key", port=0)
+    window.chat_hub = service.Hub(window, mine)
+    mine.start()
+    meet(mine, other)
+    window.settings["chat_told"] = True
+    window.tools.open("chat")
+    page = window.tools.screen("chat")
+    page.pick(other.id)
+    picture = tmp_path / "Макет_билборд_6x3_финал.cdr"
+    picture.write_bytes(b"x" * 300000)
+    assert other.send_file(mine.id, str(picture))
+    assert pump(lambda: mine.peers[other.id].log)
+    QTest.qWait(900)
+    peer = mine.peers[other.id]
+    peer.log[-1].update(progress=.4, speed=16.5 * 1048576, size=155_000_000)
+    peer.typing_at = time.monotonic()
+    page.reload()
+    page.grab()
+    QTest.qWait(1200)
+    assert page.head_state(peer) == "отправляет файл…"
+    if os.environ.get("SHOTS"):
+        window.grab().save(f"{os.environ['SHOTS']}/coming.png")
+    peer.log[-1].update(progress=None, speed=None)
+    assert page.head_state(peer) == "печатает…"
+    page.reload()
+    mine.stop()
+    other.stop()
+
+
+def test_island_and_emoji(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOVI_DATA", str(tmp_path / "data"))
+    app = QApplication.instance() or QApplication([])
+    window = ui.Window()
+    window.show()
+    window.open_start()
+    window.skip_intro()
+    other = make(tmp_path, "Марат", [])
+    mine = net.Engine("Влад", str(tmp_path / "in"), tmp_path / "me.key", port=0)
+    hub = window.chat_hub = service.Hub(window, mine)
+    mine.emit = lambda what, pid, value: hub.happened.emit(what, pid, value)     # как в программе
+    mine.start()
+    meet(mine, other)
+    window.settings["chat_told"] = True
+    shot = lambda name: window.grab().save(f"{os.environ['SHOTS']}/{name}.png") if os.environ.get("SHOTS") else None
+    QTest.qWait(900)
+    assert other.send_text(mine.id, "Скинь финал по билборду")
+    assert pump(lambda: hub.island and hub.island.isVisible())
+    QTest.qWait(700)
+    island = hub.island
+    assert island.width() > 150 and island.geometry().right() <= window.width() - 15
+    shot("island_open")
+    QTest.qWait(3600)
+    assert island.width() == island.height() - 6
+    shot("island_closed")
+    QTest.mouseClick(island, Qt.LeftButton)
+    page = window.tools.screen("chat")
+    window.activateWindow()
+    assert pump(lambda: not island.isVisible(), 3)
+    assert not island.isVisible()
+    QTest.qWait(900)
+    page.toggle_stickers()
+    page.panel.mode = "emoji"
+    page.panel.group = 1
+    spot = page.panel.shown()[0][0].center().toPoint()
+    QTest.mouseClick(page.panel, Qt.LeftButton, pos=spot)
+    assert page.field.text() == "😀" and window.settings["chat_emoji"] == ["😀"]
+    QTest.qWait(300)
+    shot("emoji")
+    mine.stop()
+    other.stop()
+
+
+def test_voice_hold_pause_trim(tmp_path, monkeypatch):
+    from lovi.chat import recbar, sound
+    monkeypatch.setenv("LOVI_DATA", str(tmp_path / "data"))
+    app = QApplication.instance() or QApplication([])
+
+    def start(self):
+        self.source, self.paused = object(), False
+        return ""
+
+    def stop(self):
+        live, self.source = self.source, None
+        return (sound.pack(bytes(range(256)) * 250, 16000), 2.0) if live else (b"", 0)
+
+    monkeypatch.setattr(sound.Recorder, "start", start)
+    monkeypatch.setattr(sound.Recorder, "stop", stop)
+    window = ui.Window()
+    window.show()
+    window.open_start()
+    window.skip_intro()
+    other = make(tmp_path, "Марат", [])
+    mine = net.Engine("Влад", str(tmp_path / "in"), tmp_path / "me.key", port=0)
+    window.chat_hub = service.Hub(window, mine)
+    mine.start()
+    meet(mine, other)
+    window.settings["chat_told"] = True
+    window.tools.open("chat")
+    page = window.tools.screen("chat")
+    page.pick(other.id)
+    QTest.qWait(900)
+    shot = lambda name: window.grab().save(f"{os.environ['SHOTS']}/{name}.png") if os.environ.get("SHOTS") else None
+    button, middle = page.send_btn, page.send_btn.rect().center()
+    QTest.mousePress(button, Qt.LeftButton, pos=middle)          # держим
+    assert page.recorder.source is not None and page.lift.isVisible()
+    for n in range(40):
+        page.hear(abs((n % 9) - 4) / 5)
+    QTest.qWait(100)
+    shot("voice_hold")
+    QTest.mouseMove(button, middle + QPoint(0, -90))             # потянули вверх
+    QTest.mouseRelease(button, Qt.LeftButton, pos=middle + QPoint(0, -90))
+    assert page.recorder.source is not None and page.held is None and not page.lift.isVisible()
+    page.pause_record()
+    assert page.recorder.paused and page.wave.stopped
+    QTest.qWait(100)
+    shot("voice_pause")
+    page.pause_record()
+    assert not page.recorder.paused and page.wave.stopped is None
+    page.review_record()
+    assert page.trim.isVisible() and not page.field.isVisible()
+    QTest.mousePress(page.trim, Qt.LeftButton, pos=QPoint(int(page.trim.x(0)), 20))
+    QTest.mouseMove(page.trim, QPoint(int(page.trim.x(.25)), 20))
+    QTest.mouseRelease(page.trim, Qt.LeftButton, pos=QPoint(int(page.trim.x(.25)), 20))
+    assert .2 < page.trim.start < .3 and 1.4 < page.trim.result()[1] < 1.6
+    QTest.qWait(100)
+    shot("voice_trim")
+    page.primary()
+    assert not page.trim.data and mine.peers[other.id].log[-1]["kind"] == "voice" and not page.trim.isVisible()
+    QTest.mousePress(button, Qt.LeftButton, pos=middle)          # держим и отпускаем: сразу уходит
+    page.held = (page.held[0], page.held[1] - 1)
+    QTest.mouseRelease(button, Qt.LeftButton, pos=middle)
+    assert page.recorder.source is None and len([m for m in mine.peers[other.id].log if m["kind"] == "voice"]) == 2
     mine.stop()
     other.stop()

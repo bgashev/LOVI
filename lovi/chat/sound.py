@@ -40,6 +40,7 @@ class Recorder(QObject):
         super().__init__(parent)
         self.source = None
         self.raw = bytearray()
+        self.paused = False
 
     def start(self):
         """Пусто — пошла запись; иначе почему нет."""
@@ -59,7 +60,7 @@ class Recorder(QObject):
         self.kind = {QAudioFormat.UInt8: "u1", QAudioFormat.Int16: "i2", QAudioFormat.Int32: "i4",
                      QAudioFormat.Float: "f4"}.get(form.sampleFormat(), "i2")
         self.rate, self.channels = form.sampleRate(), max(1, form.channelCount())
-        self.raw = bytearray()
+        self.raw, self.paused = bytearray(), False
         self.source = QAudioSource(device, form, self)
         self.pipe = self.source.start()
         if self.pipe is None:
@@ -70,6 +71,8 @@ class Recorder(QObject):
 
     def read(self):
         data = bytes(self.pipe.readAll())
+        if self.paused:                 # на паузе микрофон слушаем, но не пишем
+            return
         self.raw += data
         sound = self.convert(data)
         if len(sound):

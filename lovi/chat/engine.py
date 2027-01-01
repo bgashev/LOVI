@@ -21,6 +21,7 @@ from http.server import BaseHTTPRequestHandler
 from .. import __version__, bridge
 from ..nearby import local, system
 from . import crypto, fmt, spoil
+from .groups import Groups
 
 PORT = 47655
 BEAT, FORGET = 2.0, 7.0
@@ -31,13 +32,13 @@ KNOCK_EVERY = 4.0
 MAX_VOICE = 5 * 1024 * 1024
 MAX_LOG, MAX_PEERS = 2000, 64
 CHUNK = 256 * 1024
-KINDS = ("text", "file", "photo", "voice", "tool", "article", "sticker", "list", "review")
+KINDS = ("text", "file", "photo", "voice", "tool", "article", "sticker", "list", "review", "poll")
 REACTIONS = ("❤️", "👍", "😂", "🔥", "😮", "👌")
 # что умеет эта версия; новую функцию добавляем сюда и в LABELS, старым соседям придёт карточка «обнови»
-FEATURES = ("text", "file", "photo", "voice", "react", "burn", "resume", "tool", "delete", "article", "nudge", "sticker", "reply", "spoiler", "marks", "list", "review", "format", "pin", "quiet", "edit")
+FEATURES = ("text", "file", "photo", "voice", "react", "burn", "resume", "tool", "delete", "article", "nudge", "sticker", "reply", "spoiler", "marks", "list", "review", "format", "pin", "quiet", "edit", "group")
 LABELS = {"text": "сообщения", "file": "файлы", "photo": "фото", "voice": "голосовые", "react": "реакции",
           "burn": "исчезающие сообщения", "resume": "докачку", "tool": "инструмент LOVI", "delete": "удаление сообщений",
-          "article": "статью", "nudge": "тук-тук", "sticker": "стикер", "reply": "ответы на сообщения", "spoiler": "спойлер", "marks": "правки на фото", "list": "чек-листы", "review": "правки по видео и звуку", "format": "оформление текста", "pin": "закреплённые сообщения", "quiet": "сообщения без звука", "edit": "исправление сообщений"}
+          "article": "статью", "nudge": "тук-тук", "sticker": "стикер", "reply": "ответы на сообщения", "spoiler": "спойлер", "marks": "правки на фото", "list": "чек-листы", "review": "правки по видео и звуку", "format": "оформление текста", "pin": "закреплённые сообщения", "quiet": "сообщения без звука", "edit": "исправление сообщений", "group": "групповые чаты"}
 BURNS = {0: "выключены", 10: "через 10 секунд", 60: "через минуту", 3600: "через час", 86400: "через сутки"}
 PICTURES = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".heic", ".tif", ".tiff")
 
@@ -66,7 +67,7 @@ class Peer:
         return next((m for m in self.log if m["id"] == mid), None)
 
 
-class Engine:
+class Engine(Groups):
     def __init__(self, name, folder, keyfile, verified=(), keep=lambda ids: None,
                  emit=lambda what, pid, message: None, port=PORT, known=None, remember=lambda known: None, ips=()):
         self.name, self.folder, self.port = name[:60] or "Компьютер", folder, port
@@ -85,6 +86,7 @@ class Engine:
         self.veiled = set()      # кому сейчас шлём под спойлером
         self.forwarding = False
         self.peers = {}
+        self.groups, self.left = {}, set()
         self.offers = {}         # fid → {path, key, peer}: что мы предложили скачать
         self.server = self.radio = None
         self.stop_flag = threading.Event()
@@ -225,7 +227,7 @@ class Engine:
     # --- знакомые и их ключи ---
     def suspect(self, peer):
         """Имя знакомое, а ключ нет: переустановка или кто-то выдаёт себя за него."""
-        if peer.id in self.known or peer.id in self.verified or not peer.name:
+        if peer.id in self.groups or peer.id in self.known or peer.id in self.verified or not peer.name:
             return False
         name = peer.name.casefold()
         return any(str(n).casefold() == name for n in self.known.values())
@@ -269,7 +271,7 @@ class Engine:
     def wipe_all(self):
         """Стереть всю переписку на этом компьютере. Собеседникам ничего не удаляется."""
         with self.lock:
-            peers = list(self.peers.values())
+            peers = [*self.peers.values(), *self.groups.values()]
         for peer in peers:
             for message in list(peer.log):
                 self.forget(peer, message["id"])
@@ -364,7 +366,9 @@ class Engine:
 
     def send(self, pid, message):
         with self.lock:
-            peer = self.peers.get(pid)
+            group, peer = self.groups.get(pid), self.peers.get(pid)
+        if group is not None:
+            return self.send_group(group, message)
         if peer is None or not peer.online:
             return None
         if message["kind"] not in peer.can:
@@ -466,7 +470,7 @@ class Engine:
 
     def delete(self, pid, mid, both=False):
         """both — и у него тоже (только своё и только когда он в сети). Уже принятые файлы остаются в папке."""
-        peer = self.peers.get(pid)
+        peer = self.chat(pid)
         message = peer and peer.find(mid)
         if not message:
             return False
@@ -481,19 +485,19 @@ class Engine:
         if both:
             peer.wipe.add(mid)
             self.post(peer, {"type": "delete", "id": mid})
-        elif peer.online and not notice:      # пусть не присылает это обратно вместе с историей
+        elif peer.online and not notice and pid not in self.groups:      # пусть не присылает это обратно вместе с историей
             self.post(peer, {"type": "hide", "id": mid})
         self.emit("changed", pid, None)
         return True
 
     def pin(self, pid, mid, on=True, both=False):
         """Закрепить или открепить; both — и у него тоже (когда он в сети)."""
-        peer = self.peers.get(pid)
+        peer = self.chat(pid)
         message = peer and peer.find(mid)
         if not message or message["kind"] == "notice":
             return False
         if both:
-            if not peer.online:
+            if pid in self.groups or not peer.online:
                 return False
             if "pin" not in peer.can:
                 self.too_old(peer, "pin", LABELS["pin"])
@@ -744,8 +748,12 @@ class Engine:
         if "data" in message:
             item["data"] = base64.b64encode(message["data"]).decode()
         if message.get("fid") and message["me"] and message.get("path"):
+            offer = self.offers.get(message["fid"])
+            if offer and message.get("group"):
+                offer["peers"].add(peer.id)
             stat = os.stat(message["path"]) if os.path.isfile(message["path"]) else None
             self.offers.setdefault(message["fid"], {"path": message["path"], "key": message["fkey"], "peer": peer.id,
+                                                    "peers": {peer.id},
                                                     "stamp": stat and (stat.st_size, stat.st_mtime_ns)})
         return item
 
@@ -784,7 +792,7 @@ class Engine:
 
     def mark_read(self, pid):
         with self.lock:
-            peer = self.peers.get(pid)
+            peer = self.chat(pid)
             if not peer or not peer.unread:
                 return
             peer.unread = 0
@@ -793,7 +801,7 @@ class Engine:
             for message in peer.log:
                 if not message["me"]:
                     self.burn_from(message)
-        if peer.online and tell:
+        if pid not in self.groups and peer.online and tell:
             self.post(peer, {"type": "read"})
         self.emit("people", pid, None)
 
@@ -838,6 +846,11 @@ class Engine:
             message.update(title=str(item["title"])[:80], items=self.tidy_rows(item["items"]))
             if not message["items"]:
                 raise ValueError("пустой список")
+        elif kind == "poll":
+            message.update(title=str(item["title"])[:200], votes={},
+                           items=[{"t": str(row["t"])[:100]} for row in list(item["items"])[:8]])
+            if len(message["items"]) < 2:
+                raise ValueError("пустой опрос")
         elif kind == "review":
             message.update(ref=str(item["ref"])[:32], name=bridge.safe_name(item["name"]),
                            items=self.tidy_notes(item["items"]))
@@ -859,9 +872,15 @@ class Engine:
     def handle(self, peer, value):
         """Разобрать входящее. Возвращает то, что надо ответить, или None."""
         kind = value.get("type")
+        if kind == "vote":
+            return self.voted(peer, value)
         if kind == "msg":
             if value["item"].get("kind") not in KINDS:   # из более новой версии
                 self.invite_update(peer, value.get("label") or "новое сообщение")
+                return None
+            if value["item"].get("group"):
+                return self.receive_group(peer, value["item"])
+            if value["item"].get("kind") == "poll":      # опросы только в группах
                 return None
             message = self.clean(value["item"], False)
             self.warn(peer)
@@ -1010,9 +1029,10 @@ class Engine:
 
     # --- файлы ---
     def fetch(self, pid, mid):
-        peer = self.peers.get(pid)
-        message = peer and peer.find(mid)
-        if not message or message["me"] or message.get("path") or message.get("progress") is not None:
+        chat = self.chat(pid)
+        message = chat and chat.find(mid)
+        peer = self.peers.get(message.get("from", pid)) if message else None
+        if peer is None or not message or message["me"] or message.get("path") or message.get("progress") is not None:
             return
         message["progress"] = self.got(message) / max(1, message["size"])
         message.pop("failed", None)
@@ -1084,7 +1104,7 @@ class Engine:
                         shown = now
                         message["progress"] = got / max(1, message["size"])
                         message["speed"] = (got - before) / max(.001, now - mark)
-                        self.emit("changed", peer.id, message)
+                        self.emit("changed", message.get("group") or peer.id, message)
             if got != message["size"]:
                 raise ValueError("не тот размер")
             target = bridge.free_path(self.folder, message["name"])
@@ -1101,7 +1121,7 @@ class Engine:
             message["progress"] = message["speed"] = None
             if self.stop_flag.is_set():
                 self.drop_part(message)
-            self.emit("changed", peer.id, message)
+            self.emit("changed", message.get("group") or peer.id, message)
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -1144,7 +1164,7 @@ class _Handler(BaseHTTPRequestHandler):
     def give(self, engine, peer, ask):
         fid = str(ask.get("fid"))
         offer = engine.offers.get(fid)
-        if not offer or offer["peer"] != peer.id or not os.path.isfile(offer["path"]):
+        if not offer or peer.id not in offer.get("peers", (offer["peer"],)) or not os.path.isfile(offer["path"]):
             return self.reply(404, {})
         stat = os.stat(offer["path"])
         if offer["stamp"] and offer["stamp"] != (stat.st_size, stat.st_mtime_ns):   # файл поменяли: куски не склеятся

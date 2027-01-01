@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QWidget
 
 from ..haze import puff
 from ..home import draw_thing
-from . import article, marks, picker, spoil, stick, stickers, todo
+from . import article, marks, picker, polls, spoil, stick, stickers, todo
 from . import fmt, links
 from . import reel
 from ..convert import AUDIO_TYPES as AUDIO, VIDEO_TYPES as VIDEO
@@ -30,6 +30,12 @@ CLOSE = .65     # секунд: пауза под дымок и съезжани
 
 def clock(ts):
     return time.strftime("%H:%M", time.localtime(ts))
+
+
+def rect_path(box):
+    path = QPainterPath()
+    path.addRect(box)
+    return path
 
 
 def weight(size):
@@ -74,10 +80,12 @@ def brief(message):
     words = {"text": said.replace("\n", " "), "voice": "Голосовое", "photo": "Фото",
              "sticker": "Стикер",
              "list": "Чек-лист: " + message.get("title", ""),
+             "poll": "Опрос: " + message.get("title", ""),
              "review": f"{about_review(message)} · {len(message.get('items', ()))}",
              "article": "Статья: " + article.parts(said)[0] if kind == "article" else "",
              "file": message.get("name", "Файл"), "tool": message.get("title", "Инструмент")}[kind]
-    return ("Вы: " if message["me"] else "") + words
+    who = "Вы: " if message["me"] else message["who"] + ": " if message.get("who") else ""
+    return who + words
 
 
 def quoted(message):
@@ -93,11 +101,11 @@ def device(name):
     return "lap" if any(w in name.lower() for w in ("book", "laptop", "ноут")) else "desk"
 
 
-def avatar(p, box, name, online, ground):
+def avatar(p, box, name, online, ground, group=False):
     p.setPen(Qt.NoPen)
     p.setBrush(QColor(T["soft"]))
     p.drawRoundedRect(box, 14, 14)
-    icon(p, device(name), square(box.center().x(), box.center().y(), 21), T["fg" if online else "mu"])
+    icon(p, "users" if group else device(name), square(box.center().x(), box.center().y(), 21), T["fg" if online else "mu"])
     if online:
         p.setPen(QPen(QColor(ground), 2.5))
         p.setBrush(QColor(T["ok"]))
@@ -112,7 +120,7 @@ class People(QWidget):
         super().__init__(parent)
         self.setMouseTracking(True)
         self.rows, self.places, self.current, self.over = [], [], None, None
-        self.muted = set()
+        self.muted, self.teams = set(), set()
 
     def show_rows(self, rows, current):
         """rows: ("head", подпись) или ("peer", id, имя, в сети, строка, время, непрочитанные) или ("old", имя)."""
@@ -154,7 +162,7 @@ class People(QWidget):
                 p.setBrush(mix(T["card"], T["soft"], .55))
                 p.drawRoundedRect(box, 15, 15)
             p.setOpacity(1 if online else .55)
-            avatar(p, QRectF(box.x() + 8, box.y() + 7, 40, 40), name, online, T["card"])
+            avatar(p, QRectF(box.x() + 8, box.y() + 7, 40, 40), name, online, T["card"], pid in self.teams)
             wide = box.width() - 108
             text(p, QRectF(box.x() + 58, box.y() + 9, wide - (16 if pid in self.muted else 0), 18), name, 13, T["fg"], 700,
                  align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
@@ -257,6 +265,7 @@ class Talk(QWidget):
         super().__init__(parent)
         self.setMouseTracking(True)
         self.picking = None          # множество выбранных сообщений, пока идёт выбор
+        self.me, self.plain = "", False      # мой номер; в группе без реакций
         self.flying, self.rising = set(), {}      # летит из строки; входящее разворачивается из точек
         self.player = player
         self.log, self.items, self.over, self.wide = [], [], None, 600
@@ -396,7 +405,7 @@ class Talk(QWidget):
     def arrange(self):
         limit = max(240.0, self.wide * .66)
         font = face(13, 500)
-        y, self.items, side = 44.0, [], None
+        y, self.items, side, last = 44.0, [], None, None
         passed = []
         for message in self.log:
             kind, me = message["kind"], message["me"]
@@ -456,6 +465,8 @@ class Talk(QWidget):
                 width, height = reel.measure(self, item, message)
             elif kind == "list":
                 width, height = todo.measure(item, message)
+            elif kind == "poll":
+                width, height = polls.measure(item, message)
             elif kind == "voice":
                 width, height = 268.0, 66.0
                 if message.get("heard"):                      # под волной — расшифровка и «Оставить правки»
@@ -477,6 +488,8 @@ class Talk(QWidget):
                 need = QFontMetricsF(face(13, 700)).horizontalAdvance(name) + 118
                 width = min(max(240.0, need), max(240.0, limit))
                 height = 78.0
+                if not me and message.get("progress") is not None:
+                    width, height = max(width, min(270.0, limit)), 90.0
                 if not me and not message.get("path") and message.get("progress") is None:
                     height += 36
                 elif message.get("path") and name.lower().endswith(VIDEO + AUDIO):
@@ -492,6 +505,11 @@ class Talk(QWidget):
                 width = max(width, min(need, 260.0))
                 height += 44
                 item["quote"] = (origin, who, words)
+            author = message.get("from")
+            if author and author != last:          # в группе: имя над первым пузырём человека
+                item["who"] = y
+                y += 17
+            last = author
             box = QRectF(self.wide - width - 14 if me else 14, y, width, height)
             item["box"] = box
             y += height + 3 + (14 if message.get("mine") or message.get("theirs") else 0)
@@ -530,19 +548,24 @@ class Talk(QWidget):
                 self.bubble(p, item)
         if self.typing:
             y = self.height() - 44
-            box = QRectF(14, y, 54, 30)
+            box = QRectF(14, y, 58, 34)
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(T["soft"]))
-            p.drawRoundedRect(box, 15, 15)
-            for i in range(3):
-                hop = max(0.0, math.sin(time.monotonic() * 7 - i * .8)) * 4
-                p.setBrush(QColor(T["ac" if hop > 2 else "mu"]))
-                p.drawEllipse(square(box.x() + 17 + 10 * i, box.center().y() - hop, 6))
+            p.drawRoundedRect(box, 17, 17)
+            for i in range(3):             # «Волна»: точки по очереди подпрыгивают и вспыхивают
+                turn = (time.monotonic() - i * .15) % 1.0
+                lift = math.sin(math.pi * turn / .6) if turn < .6 else 0.0
+                p.setBrush(mix(T["mu"], T["ac"], lift))
+                p.drawEllipse(square(box.x() + 17 + 12 * i, box.center().y() + 2 - 6 * lift, 7))
+        for item in self.items:
+            if "who" in item:
+                text(p, QRectF(24, item["who"], self.width() - 48, 15), item["m"]["who"], 11, T["ac"], 800,
+                     align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
         over = next((i for i in self.items if i["m"]["id"] == self.over and i["m"]["kind"] != "notice"), None)
         if self.picking is not None:
             self.hits = []                          # пока выбирают, внутри пузырей ничего не нажимается
             self.ticks(p, seen)
-        elif over:
+        elif over and not self.plain:
             self.picker(p, over)
 
     def landed(self, mid):
@@ -643,6 +666,8 @@ class Talk(QWidget):
             reel.paint(self, p, item, box)
         elif kind == "list":
             todo.paint(self, p, item, box)
+        elif kind == "poll":
+            polls.paint(self, p, item, box)
         elif "marked" in item:
             marks.paint(self, p, item, box)
         elif "picture" in item:
@@ -961,8 +986,40 @@ class Talk(QWidget):
         self.pill(p, button, "Открыть" if known else "Обновить LOVI", "ac", "on")
         self.hits.append((button, "tool" if known else "update", mid, key))
 
+    def coming(self, p, message, box):
+        """«Карточка»: файл собеседника ещё в пути — название, вес, скорость и остаток."""
+        share, size = message["progress"], message["size"]
+        p.setBrush(QColor(T["card"]))
+        pen = QPen(mix(T["card"], T["ac"], .6), 1.5, Qt.CustomDashLine)
+        pen.setDashPattern([4, 3])
+        p.setPen(pen)
+        p.drawRoundedRect(box.adjusted(.75, .75, -.75, -.75), 17, 17)
+        badge = QRectF(box.x() + 11, box.y() + 11, 42, 50)
+        shape = QPainterPath()
+        shape.addRoundedRect(badge, 11, 11)
+        p.fillPath(shape, QColor(T["soft"]))
+        p.fillPath(shape.intersected(rect_path(QRectF(badge.x(), badge.bottom() - 50 * share, 42, 50 * share))),
+                   mix(T["soft"], T["ac"], .4))
+        text(p, badge, os.path.splitext(message["name"])[1].lstrip(".").upper()[:4] or "ФАЙЛ", 10, T["fg"], 800)
+        x, wide = box.x() + 63, box.width() - 74
+        speed = message.get("speed")
+        rows = ((message["name"], 13, T["fg"], 700), (f"{weight(size * share)} из {weight(size)}", 11, T["mu"], 600),
+                (f"{weight(speed)}/с · ещё {left(size * (1 - share) / speed)}".replace("ещё ещё", "ещё")
+                 if speed else "Начинаем…", 11, T["mu"], 500))
+        for n, (words, points, ink, bold) in enumerate(rows):
+            text(p, QRectF(x, box.y() + (10, 29, 44)[n], wide, 17), words, points, ink, bold,
+                 align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
+        track = QRectF(box.x() + 11, box.y() + 69, box.width() - 22, 5)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["soft"]))
+        p.drawRoundedRect(track, 2.5, 2.5)
+        p.setBrush(QColor(T["ac"]))
+        p.drawRoundedRect(QRectF(track.x(), track.y(), max(5.0, track.width() * share), 5), 2.5, 2.5)
+
     def file(self, p, message, box):
         mid, me = message["id"], message["me"]
+        if not me and message.get("progress") is not None:
+            return self.coming(p, message, box)
         badge = QRectF(box.x() + 11, box.y() + 11, 44, 44)
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["bg"]))
@@ -1087,7 +1144,7 @@ class Talk(QWidget):
         mid = self.under(event.position())
         if self.picking is not None:
             return self.mousePressEvent(event)
-        if mid and not self.hit(event.position()):
+        if mid and not self.plain and not self.hit(event.position()):
             self.act.emit("react", mid, REACTIONS[0])
 
     def contextMenuEvent(self, event):

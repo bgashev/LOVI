@@ -5,9 +5,12 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QTransform
 from PySide6.QtWidgets import QWidget
 
+from ..studio import text
+from .draw import square
+from .draw import icon
 from ..toolparts import painter
 from ..widgets import T
-from . import stickers
+from . import emoji, stickers
 
 SIDE = 150          # стикер в переписке
 PLAY = 1.35         # сколько длится наклеивание
@@ -120,17 +123,23 @@ def paint(p, sid, box, since, clock):
     p.restore()
 
 
+FOOT, SMALL = 38, 36
+
+
 class Panel(QWidget):
     """Наборы стикеров: сверху персонажи, под ними 16 стикеров."""
     picked = Signal(str)
     turned = Signal(str)          # открыли другой набор
     veiled = Signal(str)          # правой кнопкой — под спойлером
+    typed = Signal(str)           # выбрали эмодзи
+    switched = Signal(str)        # переключили «Эмодзи» и «Стикеры»
 
     def __init__(self, parent):
         super().__init__(parent)
         self.setMouseTracking(True)
         self.side = CELL
-        self.setFixedSize(8 * CELL + 16, 2 * CELL + 58)
+        self.setFixedSize(8 * CELL + 16, 2 * CELL + 58 + FOOT)
+        self.mode, self.group, self.scroll, self.recent = "stickers", 1, 0.0, []
         self.pack, self.over, self.began = "cat", None, 0.0
         self.clock = QTimer(self)
         self.clock.setInterval(80)
@@ -142,7 +151,7 @@ class Panel(QWidget):
         side = max(44, min(CELL, (int(room) - 16) // 8))
         if side != self.side:
             self.side = side
-            self.setFixedSize(8 * side + 16, 2 * side + 58)
+            self.setFixedSize(8 * side + 16, 2 * side + 58 + FOOT)
             self.update()
 
     def beat(self):
@@ -156,7 +165,44 @@ class Panel(QWidget):
         step = (self.width() - 16) / len(stickers.PACKS)
         return QRectF(8 + i * step + (step - 38) / 2, 7, 38, 38)
 
+    def switch(self, i):
+        left = self.width() / 2 - 116
+        return QRectF(left + i * 118, self.height() - FOOT, 114, FOOT - 7)
+
+    def group_tab(self, i):
+        left = (self.width() - len(emoji.GROUPS) * 40) / 2
+        return QRectF(left + i * 40, 7, 36, 36)
+
+    def grid(self):
+        return QRectF(8, 48, self.width() - 16, self.height() - 48 - FOOT - 3)
+
+    def shown(self):
+        """[(квадрат, эмодзи)] — что сейчас в окошке."""
+        area, found = self.grid(), emoji.listed(self.group, self.recent)
+        columns = max(1, int(area.width() // SMALL))
+        left = area.x() + (area.width() - columns * SMALL) / 2
+        return [(QRectF(left + n % columns * SMALL, area.y() + n // columns * SMALL - self.scroll, SMALL, SMALL), mark)
+                for n, mark in enumerate(found)]
+
+    def wheelEvent(self, event):
+        if self.mode != "emoji":
+            return
+        area, cells = self.grid(), self.shown()
+        most = max(0.0, cells[-1][0].bottom() + self.scroll - area.bottom()) if cells else 0.0
+        self.scroll = min(most, max(0.0, self.scroll - event.angleDelta().y() / 2))
+        self.update()
+
     def at(self, point):
+        for i, mode in enumerate(("emoji", "stickers")):
+            if self.switch(i).contains(point):
+                return "mode", mode
+        if self.mode == "emoji":
+            for i in range(len(emoji.GROUPS)):
+                if self.group_tab(i).contains(point):
+                    return "group", i
+            if self.grid().contains(point):
+                return next((("emoji", mark) for box, mark in self.shown() if box.contains(point)), None)
+            return None
         for i, pack in enumerate(stickers.PACKS):
             if self.tab(i).contains(point):
                 return "tab", pack
@@ -170,7 +216,8 @@ class Panel(QWidget):
         if found != self.over:
             self.over, self.began = found, 0.0
             self.setCursor(Qt.PointingHandCursor if found else Qt.ArrowCursor)
-            self.setToolTip("" if not found else stickers.title(found[1]) if found[0] == "tab" else stickers.name(found[1]))
+            self.setToolTip("" if not found or found[0] in ("mode", "emoji") else emoji.GROUPS[found[1]][1] if found[0] == "group"
+                            else stickers.title(found[1]) if found[0] == "tab" else stickers.name(found[1]))
             self.update()
 
     def leaveEvent(self, _):
@@ -183,7 +230,16 @@ class Panel(QWidget):
             return self.veiled.emit(found[1])
         if not found or event.button() != Qt.LeftButton:
             return
-        if found[0] == "tab":
+        if found[0] == "mode":
+            self.mode = found[1]
+            self.switched.emit(self.mode)
+            self.update()
+        elif found[0] == "group":
+            self.group, self.scroll = found[1], 0.0
+            self.update()
+        elif found[0] == "emoji":
+            self.typed.emit(found[1])
+        elif found[0] == "tab":
             self.pack = found[1]
             self.turned.emit(self.pack)
             self.update()
@@ -204,7 +260,17 @@ class Panel(QWidget):
         p.setPen(QPen(QColor(T["line"]), 1))
         p.setBrush(QColor(T["soft"]))
         p.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 18, 18)
+        for i, (mode, words, glyph) in enumerate((("emoji", "Эмодзи", "smile"), ("stickers", "Стикеры", "sticker"))):
+            box, on = self.switch(i), self.mode == mode
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(T["ac"] if on else T["bg"]))
+            p.drawRoundedRect(box, box.height() / 2, box.height() / 2)
+            icon(p, glyph, square(box.x() + 25, box.center().y(), 15), T["on" if on else "fg"])
+            text(p, box.adjusted(38, 0, -6, 0), words, 12, T["on" if on else "fg"], 800,
+                 align=Qt.AlignLeft | Qt.AlignVCenter)
         p.setPen(Qt.NoPen)
+        if self.mode == "emoji":
+            return self.paint_emoji(p)
         for i, pack in enumerate(stickers.PACKS):
             box = self.tab(i)
             if pack == self.pack or self.over == ("tab", pack):
@@ -220,6 +286,26 @@ class Panel(QWidget):
                 p.drawRoundedRect(box.adjusted(1, 1, -1, -1), 14, 14)
             index = int(self.began * stickers.FPS) if hot else stickers.frames(sid) // 3
             p.drawImage(box.adjusted(1, 1, -1, -1), stickers.frame(sid, index, int(self.side * ratio)))
+
+
+    def paint_emoji(self, p):
+        for i, (mark, _, _) in enumerate(emoji.GROUPS):
+            box = self.group_tab(i)
+            if i == self.group or self.over == ("group", i):
+                p.setBrush(QColor(T["bg"]))
+                p.setPen(Qt.NoPen)
+                p.drawRoundedRect(box, 11, 11)
+            text(p, box, mark, 17, T["fg"], 500)
+        p.setClipRect(self.grid())
+        cells = self.shown()
+        for box, mark in cells:
+            if self.over == ("emoji", mark):
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(T["bg"]))
+                p.drawRoundedRect(box.adjusted(1, 1, -1, -1), 10, 10)
+            text(p, box, mark, 20, T["fg"], 500)
+        if not cells:
+            text(p, self.grid(), "Здесь появятся выбранные эмодзи", 12, T["mu"], 600)
 
 
 class Hints(QWidget):

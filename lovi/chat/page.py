@@ -14,7 +14,7 @@ from ..studio import TOP, FullPage, face, menu, text
 from ..toolparts import painter
 from ..voiceparts import header, place_header
 from ..widgets import T
-from . import extras, pins, links, marks, prefs, service, spoil, stickers, walls
+from . import extras, pins, links, marks, polls, prefs, service, spoil, stickers, walls
 from ..convert import AUDIO_TYPES as AUDIO, VIDEO_TYPES as VIDEO
 from .bench import Bench, heavy
 from .board import Board
@@ -23,7 +23,7 @@ from .todo import Maker
 from .heard import Transcriber
 from .article import LONG, Composer, Reader
 from .dictation import Dictation
-from .draw import Round, appear, sign, signed, square
+from .draw import Round, appear, sign, signed
 from .find import Finder
 from .effects import Stage, knock_sound
 from .engine import BURNS, REACTIONS
@@ -34,40 +34,12 @@ from .space import Space
 from .seek import Seek
 from .stick import Hints, Panel
 from .styler import KEYS, Styler
+from .recbar import Lift, Trim, Wave
 from .sound import Player, Recorder
 from .view import People, Talk, avatar, brief, clock, quoted
 
 SIDE, LEFT, GAP, HEAD_H, BAR = 22, 250, 10, 64, 60
 NARROW, BROAD, TALK = 210, 360, 440      # список уже и шире не бывает; переписке не меньше TALK
-
-
-class Wave(QWidget):
-    """Живая волна во время записи."""
-
-    def __init__(self, parent):
-        super().__init__(parent)
-        self.levels, self.began = [], 0.0
-
-    def paintEvent(self, _):
-        p = painter(self)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["soft"]))
-        p.drawRoundedRect(QRectF(self.rect()), 20, 20)
-        seconds = int(time.monotonic() - self.began)
-        p.setBrush(QColor(T["ac"]))
-        pulse = 7 + 2 * (int(time.monotonic() * 2) % 2)
-        p.drawEllipse(square(18, self.height() / 2, pulse))
-        text(p, QRectF(32, 0, 40, self.height()), f"{seconds // 60}:{seconds % 60:02d}", 13, T["fg"], 700,
-             align=Qt.AlignLeft | Qt.AlignVCenter)
-        room = int((self.width() - 92) / 5)
-        shown = self.levels[-room:]
-        x = self.width() - 16 - len(shown) * 5
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["ac"]))
-        for level in shown:
-            high = 4 + level * 22
-            p.drawRoundedRect(QRectF(x, self.height() / 2 - high / 2, 3, high), 1.5, 1.5)
-            x += 5
 
 
 class ChatPage(FullPage):
@@ -91,8 +63,8 @@ class ChatPage(FullPage):
         self.player = Player(self)
         self.recorder = Recorder(self)
         self.find = QLineEdit(self)
-        self.find.setPlaceholderText("Найти компьютер")
-        self.find.setAccessibleName("Найти компьютер")
+        self.find.setPlaceholderText("Поиск")
+        self.find.setAccessibleName("Поиск")
         self.find.textChanged.connect(lambda _: self.reload())
         self.people = People()
         self.people.picked.connect(self.pick)
@@ -104,6 +76,7 @@ class ChatPage(FullPage):
         self.flow = self.scroller(self.talk)
         self.glides = [extras.Glide(self.flow), extras.Glide(self.list)]
         self.player.moved.connect(self.talk.update)
+        self.player.moved.connect(self.take_moved)
         self.lock = Round(self, "lock", "Сквозное шифрование", self.check, 30, label="Сверить значки")
         self.clip = Round(self, "plus", "Прикрепить", self.attach_menu, 40)
         self.field = QLineEdit(self)
@@ -115,8 +88,17 @@ class ChatPage(FullPage):
         self.field.textEdited.connect(self.typed)
         self.field.returnPressed.connect(self.send)
         self.send_btn = Round(self, "mic", "Записать голосовое или отправить", self.primary, 40, "ac", "on")
+        self.send_btn.installEventFilter(self)
         self.cancel = Round(self, "x", "Отменить запись", self.drop_record, 40)
         self.wave = Wave(self)
+        self.pause_btn = Round(self, "pause", "Пауза", self.pause_record, 34, "soft", "fg")
+        self.cut_btn = Round(self, "scissors", "Остановить и обрезать", self.review_record, 34, "soft", "fg")
+        self.take_play = Round(self, "play", "Прослушать", self.play_take, 34, "soft", "ac")
+        self.trim = Trim(self)
+        self.lift = Lift(self)
+        self.held = None                    # держат микрофон: (точка, время)
+        for item in (self.pause_btn, self.cut_btn, self.take_play):
+            item.hide()
         self.burn = Round(self, "timer", "Исчезающие сообщения", self.burn_menu, 30)
         self.more_btn = Round(self, "more", "Ещё", self.head_menu, 30)        # остальное из шапки — здесь
         self.seek_btn = Round(self, "search", "Найти в переписке · Ctrl+F", lambda: self.seek.present(), 30)
@@ -160,11 +142,18 @@ class ChatPage(FullPage):
         self.tray = extras.Tray(self, self.add)
         self.papers = extras.Wallpapers(self, self.wall, self.set_wall, self.wall_seen, self.set_wall_seen)
         self.flyer = extras.Flyer(self)
+        self.talk.me = self.engine.id
+        self.team_btn = Round(self, "users", "Новая группа", self.new_group, 38)
+        self.team_maker = polls.NewGroup(self, self.make_group)
+        self.poll_maker = polls.NewPoll(self, self.make_poll)
         self.talk.fresh.connect(lambda mid: QTimer.singleShot(0, lambda: self.fly(mid)))
         self.picker = Picker(self)
         self.picker.picked.connect(self.send_tool)
-        self.smile = Round(self, "sticker", "Стикеры", self.toggle_stickers, 32)
+        self.smile = Round(self, "smile", "Эмодзи и стикеры", self.toggle_stickers, 32)
         self.panel = Panel(self)
+        self.panel.mode = self.box.host.settings.get("chat_panel", "stickers")
+        self.panel.typed.connect(self.add_emoji)
+        self.panel.switched.connect(lambda mode: self.box.host.set_option("chat_panel", mode))
         self.panel.pack = next(iter(r.partition(":")[0] for r in self.recent() if stickers.spec(r)), "cat")
         self.panel.picked.connect(self.send_sticker)
         self.panel.veiled.connect(lambda sid: (self.set_veil(True), self.send_sticker(sid)))
@@ -277,7 +266,8 @@ class ChatPage(FullPage):
         place_header(self, TOP, SIDE)
         left, right = self.boxes()
         wide = int(left.width())
-        self.find.setGeometry(int(left.x()), int(left.y()), wide - 46, 38)
+        self.find.setGeometry(int(left.x()), int(left.y()), wide - 92, 38)
+        self.team_btn.move(int(left.x()) + wide - 84, int(left.y()))
         self.gear.move(int(left.x()) + wide - 38, int(left.y()))
         self.options.setGeometry(self.rect())
         self.finder.setGeometry(self.rect())
@@ -298,11 +288,18 @@ class ChatPage(FullPage):
         self.clip.move(x + 12, row)
         self.field.setGeometry(x + 60, row + 1, w - 120, 38)
         self.cancel.move(x + 12, row)
-        self.wave.setGeometry(x + 60, row, w - 60 - 60, 40)
+        self.wave.setGeometry(x + 60, row, w - 60 - 60 - 80, 40)
+        self.pause_btn.move(x + w - 136, row + 3)
+        self.cut_btn.move(x + w - 96, row + 3)
+        self.take_play.move(x + 58, row + 3)
+        self.trim.setGeometry(x + 100, row, w - 160, 40)
+        self.lift.move(x + w - 52, row - 86)
         self.send_btn.move(x + w - 52, row)
         self.chosen_bar.setGeometry(x + 2, bottom - BAR + 1, w - 4, BAR - 3)
         self.tray.setGeometry(self.rect())
         self.papers.setGeometry(self.rect())
+        self.team_maker.setGeometry(self.rect())
+        self.poll_maker.setGeometry(self.rect())
         self.sheet.setGeometry(self.rect())
         self.lost.move(int(right.center().x() - self.lost.width() / 2), int(right.bottom()) - 72)
         self.picker.setGeometry(self.rect())
@@ -313,7 +310,10 @@ class ChatPage(FullPage):
 
     # --- кто и что на экране ---
     def peer(self):
-        return self.engine.peers.get(self.current)
+        return self.engine.chat(self.current)
+
+    def group(self):
+        return self.engine.groups.get(self.current)
 
     def old_ones(self):
         """Компьютеры со старой LOVI: Drop их видит, а чата у них ещё нет."""
@@ -330,6 +330,11 @@ class ChatPage(FullPage):
         query = self.find.text().strip().lower()
         everyone = self.engine.contacts()
         rows = []
+        teams = [g for g in self.engine.groups.values() if query in g.name.lower()]
+        if teams:
+            rows.append(("head", "Группы"))
+            rows += [("peer", g.id, g.name, g.online, self.line_of(g), clock(g.log[-1]["ts"]) if g.log else "", g.unread)
+                     for g in teams]
         for online, title in ((True, "Сейчас в сети"), (False, "Не в сети")):
             group = [p for p in everyone if p.online == online and query in p.name.lower()]
             if group:
@@ -342,7 +347,8 @@ class ChatPage(FullPage):
             rows += [("old", name) for name in old]
         if not rows:
             rows = [("head", "Пока никого рядом" if not query else "Никого не нашлось")]
-        self.people.muted = self.muted()
+        self.people.muted, self.people.teams = self.muted(), set(self.engine.groups)
+        self.talk.plain = bool(self.group())
         self.people.show_rows(rows, self.current)
         peer = self.peer()
         self.sonar.show_peers([(p.id, p.name) for p in everyone if p.online], self.engine.name)
@@ -358,24 +364,29 @@ class ChatPage(FullPage):
         recording = self.recorder.source is not None
         if not ready or recording:
             self.dictate.cancel()
-        if recording and not ready:
+        if not ready and (recording or self.trim.data):
             self.drop_record()
             recording = False
+        review = bool(self.trim.data)
         for item in (self.clip, self.field):
-            item.setVisible(bool(peer) and not recording)
+            item.setVisible(bool(peer) and not recording and not review)
         self.clip.setEnabled(ready)
-        self.field.setEnabled(bool(peer))                  # офлайн можно писать впрок
+        self.field.setEnabled(bool(peer) and (ready or not self.group()))     # офлайн можно писать впрок
         if not ready or recording:
             self.panel.hide()
             self.hints.offer([])
         self.field.setPlaceholderText("Сообщение" if ready else "Не в сети — отправлю позже")
         self.send_btn.setVisible(ready or bool(peer and self.field.text().strip()))
-        self.cancel.setVisible(recording)
+        self.cancel.setVisible(recording or review)
         self.wave.setVisible(recording)
-        self.send_btn.glyph = "up" if recording or self.field.text().strip() else "mic"
+        self.pause_btn.setVisible(recording)
+        self.cut_btn.setVisible(recording)
+        self.take_play.setVisible(review)
+        self.trim.setVisible(review)
+        self.send_btn.glyph = "up" if recording or review or self.field.text().strip() else "mic"
         self.send_btn.update()
         self.fit_field()
-        self.lock.setVisible(bool(peer))
+        self.lock.setVisible(bool(peer) and not self.group())
         self.burn.setVisible(False)
         self.more_btn.setVisible(bool(peer))
         self.seek_btn.setVisible(bool(peer))
@@ -476,7 +487,7 @@ class ChatPage(FullPage):
             self.morphing.start()
         self.place_tools(self.morph)
         tips = live and peer and prefs.on(self.box.host.settings, "suggest")
-        found = stickers.suggest(typed, self.recent(), min(8, (w - 30) // 68)) if tips else []
+        found = stickers.suggest(typed, self.recent(), min(8, (w - 30) // 68)) if tips and not self.panel.isVisible() else []
         if found != self.hints.found:
             self.hints.offer(found)
         if found:
@@ -678,11 +689,18 @@ class ChatPage(FullPage):
         peer = self.peer()
         if not peer or not peer.online:
             return
-        if "sticker" not in peer.can:                  # у него не откроются: приглашаем обновиться
-            self.engine.too_old(peer, "sticker", "стикер")
-            return self.reload()
+        if "sticker" not in peer.can:                  # стикеры у него не откроются, эмодзи — обычный текст
+            self.panel.mode = "emoji"
+        self.panel.recent = self.box.host.settings.get("chat_emoji") or []
         self.panel.setVisible(not self.panel.isVisible())
         self.fit_field()
+
+    def add_emoji(self, mark):
+        self.field.insert(mark)
+        recent = self.box.host.settings.get("chat_emoji") or []
+        self.box.host.set_option("chat_emoji", ([mark] + [m for m in recent if m != mark])[:32])
+        self.panel.recent = self.box.host.settings.get("chat_emoji") or []
+        self.field.setFocus()
 
     def send_sticker(self, sid):
         self.panel.hide()
@@ -713,7 +731,7 @@ class ChatPage(FullPage):
             return self.reload()
         if len(words) > LONG:
             return self.compose_article(words)
-        if words.strip() and peer and not peer.online:
+        if words.strip() and peer and not peer.online and not self.group():
             self.engine.queue_text(peer.id, words)
             self.field.clear()
             return self.reload()
@@ -726,8 +744,12 @@ class ChatPage(FullPage):
     def primary(self):
         if self.dictate.listening:
             return self.dictate.toggle()
-        if self.recorder.source is not None:
-            wav, seconds = self.recorder.stop()
+        if self.recorder.source is not None or self.trim.data:
+            if self.trim.data:
+                wav, seconds = self.trim.result()
+                self.clear_take()
+            else:
+                wav, seconds = self.recorder.stop()
             if wav and self.current:
                 if self.engine.send_voice(self.current, wav, seconds):
                     self.set_veil(False)
@@ -742,8 +764,78 @@ class ChatPage(FullPage):
         problem = self.recorder.start()
         if problem:
             return self.say(problem)
-        self.wave.levels, self.wave.began = [], time.monotonic()
+        self.wave.levels, self.wave.began, self.wave.stopped = [], time.monotonic(), None
+        self.pause_btn.glyph = "pause"
         self.reload()
+
+    def pause_record(self):
+        if self.recorder.source is None:
+            return
+        self.recorder.paused = not self.recorder.paused
+        self.wave.hold(self.recorder.paused)
+        self.pause_btn.glyph = "mic" if self.recorder.paused else "pause"
+        self.pause_btn.setToolTip("Продолжить" if self.recorder.paused else "Пауза")
+        self.pause_btn.update()
+
+    def review_record(self):
+        """Остановить и показать обрезку: отправка отдельной кнопкой."""
+        wav, _ = self.recorder.stop()
+        if wav:
+            self.trim.load(wav)
+        self.reload()
+
+    def play_take(self):
+        if self.player.playing == "take":
+            self.player.stop()
+        elif self.trim.data:
+            problem = self.player.toggle("take", self.trim.result()[0])
+            if problem:
+                self.say(problem)
+
+    def take_moved(self):
+        playing = self.player.playing == "take"
+        self.trim.share = self.player.share if playing else None
+        self.take_play.glyph = "pause" if playing else "play"
+        self.take_play.update()
+        self.trim.update()
+
+    def clear_take(self):
+        if self.player.playing == "take":
+            self.player.stop()
+        self.trim.data, self.trim.share = b"", None
+        self.trim.hide()
+
+    def holding(self, event):
+        """Микрофон можно держать: отпустил — отправил; потянул вверх — пишет без рук. Короткое нажатие тоже без рук."""
+        kind = event.type()
+        if (kind == QEvent.MouseButtonPress and event.button() == Qt.LeftButton and self.send_btn.glyph == "mic"
+                and self.recorder.source is None and not self.dictate.listening):
+            start, at = event.globalPosition(), time.monotonic()
+            self.primary()
+            if self.recorder.source is not None:
+                self.held = (start, at)
+                self.lift.share = 0.0
+                self.lift.show()
+                self.lift.raise_()
+            return True
+        if self.held is None:
+            return False
+        if kind == QEvent.MouseMove:
+            self.lift.share = min(1.0, max(0.0, (self.held[0].y() - event.globalPosition().y()) / 60))
+            self.lift.update()
+            if self.lift.share >= 1:                    # дотянул: дальше пишем сами
+                self.held = None
+                self.lift.hide()
+                self.say("Запись идёт — можно отпустить")
+            return True
+        if kind == QEvent.MouseButtonRelease:
+            long = time.monotonic() - self.held[1] >= .6
+            self.held = None
+            self.lift.hide()
+            if long:
+                self.primary()
+            return True
+        return False
 
     # --- начитка ---
     def voice_of(self, pid, mid, words):
@@ -826,6 +918,10 @@ class ChatPage(FullPage):
         if not peer:
             return
         quiet = peer.id in self.muted()
+        if self.group():
+            return self.drop_menu([("Включить уведомления" if quiet else "Выключить уведомления",
+                                    lambda: self.toggle_mute(peer.id)), ("Обои чата", self.papers.present),
+                                   ("Выйти из группы", lambda: self.leave(peer.id))])
         entries = [("Тук-тук", self.knock), ("Исчезающие сообщения", self.burn_menu)] if peer.online else []
         entries.append(("Включить уведомления" if quiet else "Выключить уведомления", lambda: self.toggle_mute(peer.id)))
         entries.append(("Обои чата", self.papers.present))
@@ -849,6 +945,8 @@ class ChatPage(FullPage):
 
     # --- статья ---
     def eventFilter(self, item, event):
+        if item is getattr(self, "send_btn", None) and self.holding(event):
+            return True
         """Вставили длинное или в несколько строк — это статья, одна строка ввода его бы склеила."""
         if (item is getattr(self, "field", None) and event.type() == QEvent.KeyPress
                 and event.modifiers() & Qt.ControlModifier and not event.modifiers() & Qt.AltModifier):
@@ -920,12 +1018,17 @@ class ChatPage(FullPage):
         self.stage.burst(emoji, self.flow.geometry().center(), home)
 
     def hear(self, level):
+        self.lift.update()
         self.wave.levels = (self.wave.levels + [level])[-200:]
         self.wave.update()
 
     def drop_record(self):
-        if self.recorder.source is not None:
-            self.recorder.stop()
+        self.held = None
+        self.lift.hide()
+        if self.recorder.source is not None or self.trim.data:
+            if self.recorder.source is not None:
+                self.recorder.stop()
+            self.clear_take()
             QTimer.singleShot(0, self.reload)
 
     def attach_menu(self):
@@ -933,6 +1036,9 @@ class ChatPage(FullPage):
         entries.append(("Убрать спойлер" if self.veil else "Спойлер", lambda: self.set_veil(not self.veil)))
         if self.can_speak():
             entries.append(("Отправить голосом", self.speak_send))
+        if self.group():
+            entries = [e for e in entries if e[0] not in ("Видео или звук с правками", "Чек-лист", "Тихо или с таймером")]
+            entries.insert(0, ("Опрос", self.poll_maker.present))
         box = menu(self.window(), signed(entries))
         box.popup(self.clip.mapToGlobal(self.clip.rect().topLeft()) - QPoint(0, box.sizeHint().height() + 6))
 
@@ -995,6 +1101,10 @@ class ChatPage(FullPage):
         self.reload()
 
     def act(self, what, mid, extra):
+        if what == "vote":
+            if not self.engine.vote(self.current, mid, int(extra)):
+                self.say("Голосовать можно, когда участники в сети")
+            return self.reload()
         if what == "chosen":
             return self.chosen_bar.show_count(len(self.talk.picking or ()))
         if what == "link_load":
@@ -1213,6 +1323,27 @@ class ChatPage(FullPage):
         entry = "Включить уведомления" if quiet else "Выключить уведомления"
         menu(self.window(), signed([(entry, lambda: self.toggle_mute(pid))])).popup(point)
 
+    # --- группы ---
+    def new_group(self):
+        self.team_maker.present([(p.id, p.name) for p in self.engine.contacts() if p.online and "group" in p.can])
+
+    def make_group(self, name, members):
+        gid = self.engine.new_group(name, members)
+        if gid:
+            self.pick(gid)
+
+    def make_poll(self, question, options):
+        sent = self.engine.send_poll(self.current, question, options)
+        self.reload()
+        return sent
+
+    def leave(self, gid):
+        self.engine.leave_group(gid)
+        self.current = None
+        self.field.clear()
+        self.drafts.pop(gid, None)
+        self.reload()
+
     # --- обои и полёт сообщения ---
     def wall(self):
         return walls.clean(self.box.host.settings.get("chat_wall"))
@@ -1299,9 +1430,9 @@ class ChatPage(FullPage):
         if message.get("path") and not self.talk.hides(message):
             entries.append(("Показать в папке", lambda: self.act("folder", mid, "")))
         if (message["me"] and message["kind"] == "text" and not self.talk.hides(message)
-                and (peer.online or message["state"] == "queued")):
+                and (peer.online or message["state"] == "queued") and not self.group()):
             entries.insert(0, ("Изменить", lambda: self.start_edit(mid)))
-        if message["kind"] != "review" and not self.talk.hides(message):
+        if message["kind"] not in ("review", "poll") and not self.talk.hides(message):
             entries.append(("Переслать", lambda: self.forward({mid})))
         entries.append(("Выбрать", lambda: self.start_choose(mid)))
         if peer.online:
@@ -1314,13 +1445,14 @@ class ChatPage(FullPage):
                                else ("Закрепить у обоих", lambda: self.pin(mid, True, True)))
         else:
             entries.append(("Закрепить у себя", lambda: self.pin(mid, True)))
-            if peer.online:
+            if peer.online and not self.group():
                 entries.append(("Закрепить у обоих", lambda: self.pin(mid, True, True)))
         entries.append(("Удалить у себя", lambda: self.remove(mid, False)))
-        if message["me"] and peer.online:
+        if message["me"] and peer.online and not self.group():
             entries.append(("Удалить у обоих", lambda: self.remove(mid, True)))
         box = menu(self.window(), signed(entries))
-        self.faces(box, mid, message.get("mine"))
+        if not self.group():
+            self.faces(box, mid, message.get("mine"))
         box.popup(point)
 
     def faces(self, box, mid, mine):
@@ -1502,8 +1634,17 @@ class ChatPage(FullPage):
         super().leaveEvent(event)
 
     def head_state(self, peer):
+        if peer.id in self.engine.groups:
+            people = len(peer.members) + 1
+            state = f"участников: {people} · в сети {len(peer.here()) + 1}"
+            return state + (" · без звука" if peer.id in self.muted() else "")
         odd = self.engine.suspect(peer)
         state = ("в сети" if peer.online else "не в сети") + (" · новый ключ!" if odd else "")
+        if peer.online and not odd:
+            if any(not m["me"] and m.get("progress") is not None for m in peer.log):
+                return "отправляет файл…"
+            if time.monotonic() - peer.typing_at < 4:
+                return "печатает…"
         if peer.burn:
             state += f" · исчезают {BURNS[peer.burn]}"
         if peer.id in self.muted():
@@ -1550,7 +1691,7 @@ class ChatPage(FullPage):
                  align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
             text(p, QRectF(plate.x() + 24, plate.y() + 21, plate.width() - 70, 15), quoted(origin), 11, T["mu"], 500,
                  align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
-        avatar(p, QRectF(right.x() + 14, right.y() + 12, 40, 40), peer.name, peer.online, T["card"])
+        avatar(p, QRectF(right.x() + 14, right.y() + 12, 40, 40), peer.name, peer.online, T["card"], bool(self.group()))
         wide = right.width() - 66 - 96
         text(p, QRectF(right.x() + 66, right.y() + 13, wide - self.lock.width() - 6, 20), peer.name, 14, T["fg"], 700,
              align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
