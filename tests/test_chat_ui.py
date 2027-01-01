@@ -1,7 +1,7 @@
 """«Рядом»: окно открывается, переписка и реакции рисуются и нажимаются."""
 import os
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -218,3 +218,35 @@ def test_stickers(tmp_path, monkeypatch):
     assert not page.panel.isVisible() and mine.peers[other.id].log[-1]["kind"] == "notice"
     mine.stop()
     other.stop()
+
+
+def test_side_can_be_dragged(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOVI_DATA", str(tmp_path / "data"))
+    app = QApplication.instance() or QApplication([])
+    window = ui.Window()
+    window.show()
+    window.open_start()
+    window.skip_intro()
+    mine = net.Engine("Мой", str(tmp_path / "in"), tmp_path / "me.key", port=0)
+    window.chat_hub = service.Hub(window, mine)
+    mine.start()
+    window.settings["chat_told"] = True
+    window.tools.open("chat")
+    page = window.tools.screen("chat")
+    assert page.side() == 250
+    start = page.grip().center().toPoint()
+    QTest.mousePress(page, Qt.LeftButton, pos=start)
+    QTest.mouseMove(page, start + QPoint(60, 0))
+    QTest.mouseRelease(page, Qt.LeftButton, pos=start + QPoint(60, 0))
+    wide = page.side()
+    assert 260 < wide <= 310 and wide == window.settings["chat_side"] == page.find.width()
+    assert page.boxes()[1].width() >= 440
+    QTest.mousePress(page, Qt.LeftButton, pos=page.grip().center().toPoint())
+    QTest.mouseMove(page, QPoint(5, start.y()))
+    QTest.mouseRelease(page, Qt.LeftButton, pos=QPoint(5, start.y()))
+    assert page.side() == 210
+    if os.environ.get("SHOTS"):
+        window.grab().save(f"{os.environ['SHOTS']}/side.png")
+    QTest.mouseDClick(page, Qt.LeftButton, pos=page.grip().center().toPoint())
+    assert page.side() == 250
+    mine.stop()

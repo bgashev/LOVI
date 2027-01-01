@@ -128,6 +128,7 @@ class Panel(QWidget):
     def __init__(self, parent):
         super().__init__(parent)
         self.setMouseTracking(True)
+        self.side = CELL
         self.setFixedSize(8 * CELL + 16, 2 * CELL + 58)
         self.pack, self.over, self.began = "cat", None, 0.0
         self.clock = QTimer(self)
@@ -135,12 +136,20 @@ class Panel(QWidget):
         self.clock.timeout.connect(self.beat)
         self.hide()
 
+    def fit(self, room):
+        """Панель не шире переписки: клетки мельчают вместе с ней."""
+        side = max(44, min(CELL, (int(room) - 16) // 8))
+        if side != self.side:
+            self.side = side
+            self.setFixedSize(8 * side + 16, 2 * side + 58)
+            self.update()
+
     def beat(self):
         self.began += .08
         self.update()
 
     def cell(self, i):
-        return QRectF(8 + i % 8 * CELL, 50 + i // 8 * CELL, CELL, CELL)
+        return QRectF(8 + i % 8 * self.side, 50 + i // 8 * self.side, self.side, self.side)
 
     def tab(self, i):
         step = (self.width() - 16) / len(stickers.PACKS)
@@ -207,7 +216,7 @@ class Panel(QWidget):
                 p.setPen(Qt.NoPen)
                 p.drawRoundedRect(box.adjusted(1, 1, -1, -1), 14, 14)
             index = int(self.began * stickers.FPS) if hot else stickers.frames(sid) // 3
-            p.drawImage(box.adjusted(1, 1, -1, -1), stickers.frame(sid, index, int(CELL * ratio)))
+            p.drawImage(box.adjusted(1, 1, -1, -1), stickers.frame(sid, index, int(self.side * ratio)))
 
 
 class Hints(QWidget):

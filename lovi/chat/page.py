@@ -25,6 +25,7 @@ from .sound import Player, Recorder
 from .view import People, Talk, avatar, brief, clock, quoted
 
 SIDE, LEFT, GAP, HEAD_H, BAR = 22, 250, 10, 64, 60
+NARROW, BROAD, TALK = 210, 360, 440      # список уже и шире не бывает; переписке не меньше TALK
 
 
 class Wave(QWidget):
@@ -68,6 +69,10 @@ class ChatPage(FullPage):
         self.hub = hub or service.shared(box.host)
         self.engine = self.hub.engine
         self.current = None
+        self.wanted = int(self.box.host.settings.get("chat_side") or LEFT)   # какую ширину списка выбрал человек
+        self.drag = None                   # тянут границу: смещение мыши от края списка
+        self.grip_hot = False
+        self.setMouseTracking(True)
         self.message, self.said = "", 0.0
         self.updating_wish = 0.0
         self.player = Player(self)
@@ -165,9 +170,17 @@ class ChatPage(FullPage):
         self.style_fields()
 
     # --- раскладка ---
+    def side(self):
+        room = self.width() - 2 * SIDE - GAP - TALK
+        return int(max(NARROW, min(self.wanted, BROAD, max(LEFT, room))))
+
+    def grip(self):
+        left = self.boxes()[0]
+        return QRectF(left.right() - 4, left.y(), GAP + 8, left.height())
+
     def boxes(self):
         top = TOP + 62
-        left = QRectF(SIDE, top, LEFT, self.height() - top - 18)
+        left = QRectF(SIDE, top, self.side(), self.height() - top - 18)
         right = QRectF(left.right() + GAP, TOP + 4, self.width() - left.right() - GAP - SIDE,
                        self.height() - TOP - 22)
         return left, right
@@ -177,9 +190,11 @@ class ChatPage(FullPage):
             return
         place_header(self, TOP, SIDE)
         left, right = self.boxes()
-        self.find.setGeometry(int(left.x()), int(left.y()), LEFT, 38)
-        self.list.setGeometry(int(left.x()) + 6, int(left.y()) + 54, LEFT - 12, int(left.height()) - 54 - 72)
-        self.people.setFixedWidth(LEFT - 12)
+        wide = int(left.width())
+        self.find.setGeometry(int(left.x()), int(left.y()), wide, 38)
+        self.list.setGeometry(int(left.x()) + 6, int(left.y()) + 54, wide - 12, int(left.height()) - 54 - 72)
+        self.people.setFixedWidth(wide - 12)
+        self.lock.move(int(right.right()) - self.lock.width() - 14, int(right.y()) + 17)
         x, y, w = int(right.x()), int(right.y()), int(right.width())
         bottom = int(right.bottom())
         self.flow.setGeometry(x + 2, y + HEAD_H, w - 4, bottom - y - HEAD_H - BAR)
@@ -319,6 +334,7 @@ class ChatPage(FullPage):
             self.panel.hide()
             self.hints.move(max(x + 8, x + w - 12 - self.hints.width()), row - self.hints.height() - 8 - lift)
             self.hints.raise_()
+        self.panel.fit(w - 24)
         if self.panel.isVisible():
             self.panel.move(x + w - 12 - self.panel.width(), row - self.panel.height() - 8 - lift)
             self.panel.raise_()
@@ -806,26 +822,68 @@ class ChatPage(FullPage):
 
     def mousePressEvent(self, event):
         left = self.boxes()[0]
-        if QRectF(left.x(), left.bottom() - 58, LEFT, 58).contains(event.position()):   # «Этот компьютер» — назад к радару
+        if event.button() == Qt.LeftButton and self.grip().contains(event.position()):
+            self.drag = event.position().x() - left.right()
+            return
+        if QRectF(left.x(), left.bottom() - 58, left.width(), 58).contains(event.position()):   # «Этот компьютер» — назад к радару
             self.drop_record()
             self.current = None
             return self.reload()
         super().mousePressEvent(event)
 
+    # --- граница списка и переписки ---
+    def mouseMoveEvent(self, event):
+        if self.drag is not None:
+            self.wanted = int(max(NARROW, min(BROAD, event.position().x() - self.drag - SIDE)))
+            self.wanted = self.side()              # запоминаем то, что реально поместилось
+            self.arrange()
+            return self.update()
+        hot = self.grip().contains(event.position())
+        if hot != self.grip_hot:
+            self.grip_hot = hot
+            self.setCursor(Qt.SplitHCursor) if hot else self.unsetCursor()
+            self.update()
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if self.drag is not None:
+            self.drag = None
+            self.box.host.set_option("chat_side", self.wanted)
+            return self.update()
+        super().mouseReleaseEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        if self.grip().contains(event.position()):             # двойной щелчок — как было
+            self.wanted, self.drag = LEFT, None
+            self.box.host.set_option("chat_side", LEFT)
+            self.arrange()
+            return self.update()
+        super().mouseDoubleClickEvent(event)
+
+    def leaveEvent(self, event):
+        if self.drag is None and self.grip_hot:
+            self.grip_hot = False
+            self.unsetCursor()
+            self.update()
+        super().leaveEvent(event)
+
     def paintEvent(self, _):
         p = painter(self)
-        header(p, self.title, self.status(), TOP, SIDE, LEFT - 52)
+        header(p, self.title, self.status(), TOP, SIDE, self.side() - 52)
         left, right = self.boxes()
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["card"]))
         p.drawRoundedRect(left.adjusted(0, 48, 0, -66), 20, 20)
-        me = QRectF(left.x(), left.bottom() - 58, LEFT, 58)
+        me = QRectF(left.x(), left.bottom() - 58, left.width(), 58)
         p.drawRoundedRect(me, 20, 20)
         p.drawRoundedRect(right, 20, 20)
+        busy = self.grip_hot or self.drag is not None       # ручка: видна всегда чуть-чуть, под мышью — ярче
+        p.setBrush(QColor(T["ac" if busy else "line"]))
+        p.drawRoundedRect(QRectF(left.right() + GAP / 2 - 2, left.center().y() - 22, 4, 44), 2, 2)
         avatar(p, QRectF(me.x() + 12, me.y() + 9, 40, 40), self.engine.name, True, T["card"])
-        text(p, QRectF(me.x() + 62, me.y() + 12, LEFT - 72, 18), "Этот компьютер", 13, T["fg"], 700,
+        text(p, QRectF(me.x() + 62, me.y() + 12, left.width() - 72, 18), "Этот компьютер", 13, T["fg"], 700,
              align=Qt.AlignLeft | Qt.AlignVCenter)
-        text(p, QRectF(me.x() + 62, me.y() + 31, LEFT - 72, 16),
+        text(p, QRectF(me.x() + 62, me.y() + 31, left.width() - 72, 16),
              "виден в сети" if self.engine.running else "сеть не открылась", 11, T["mu"], 500,
              align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
         peer = self.peer()
