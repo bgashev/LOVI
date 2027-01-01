@@ -34,10 +34,10 @@ CHUNK = 256 * 1024
 KINDS = ("text", "file", "photo", "voice", "tool", "article", "sticker", "list", "review")
 REACTIONS = ("❤️", "👍", "😂", "🔥", "😮", "👌")
 # что умеет эта версия; новую функцию добавляем сюда и в LABELS, старым соседям придёт карточка «обнови»
-FEATURES = ("text", "file", "photo", "voice", "react", "burn", "resume", "tool", "delete", "article", "nudge", "sticker", "reply", "spoiler", "marks", "list", "review", "format", "pin", "quiet")
+FEATURES = ("text", "file", "photo", "voice", "react", "burn", "resume", "tool", "delete", "article", "nudge", "sticker", "reply", "spoiler", "marks", "list", "review", "format", "pin", "quiet", "edit")
 LABELS = {"text": "сообщения", "file": "файлы", "photo": "фото", "voice": "голосовые", "react": "реакции",
           "burn": "исчезающие сообщения", "resume": "докачку", "tool": "инструмент LOVI", "delete": "удаление сообщений",
-          "article": "статью", "nudge": "тук-тук", "sticker": "стикер", "reply": "ответы на сообщения", "spoiler": "спойлер", "marks": "правки на фото", "list": "чек-листы", "review": "правки по видео и звуку", "format": "оформление текста", "pin": "закреплённые сообщения", "quiet": "сообщения без звука"}
+          "article": "статью", "nudge": "тук-тук", "sticker": "стикер", "reply": "ответы на сообщения", "spoiler": "спойлер", "marks": "правки на фото", "list": "чек-листы", "review": "правки по видео и звуку", "format": "оформление текста", "pin": "закреплённые сообщения", "quiet": "сообщения без звука", "edit": "исправление сообщений"}
 BURNS = {0: "выключены", 10: "через 10 секунд", 60: "через минуту", 3600: "через час", 86400: "через сутки"}
 PICTURES = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".heic", ".tif", ".tiff")
 
@@ -83,6 +83,7 @@ class Engine:
         self.replying = {}      # собеседник → на какое сообщение отвечаем следующим
         self.extra = {}          # pid -> {"quiet": да, "burn": секунды} для следующей отправки
         self.veiled = set()      # кому сейчас шлём под спойлером
+        self.forwarding = False
         self.peers = {}
         self.offers = {}         # fid → {path, key, peer}: что мы предложили скачать
         self.server = self.radio = None
@@ -217,6 +218,7 @@ class Engine:
             self.emit("people", peer.id, None)
             for mid in list(peer.wipe):                     # связь пропадала: досылаем удаление
                 self.post(peer, {"type": "delete", "id": mid})
+            self.flush(peer)
             for message in [m for m in peer.log if m.get("stalled")]:   # вернулся: докачиваем сами
                 self.fetch(peer.id, message["id"])
 
@@ -399,6 +401,8 @@ class Engine:
             message["burn"] = extra.get("burn") or peer.burn
         if extra:
             extra["used"] = True      # окно снимет выбор, когда уйдёт вся пачка файлов
+        if self.forwarding:
+            message["fwd"] = True
         self.add(peer, message)
         if "reply" in message and "reply" not in peer.can:
             self.too_old(peer, "reply", LABELS["reply"])
@@ -535,6 +539,92 @@ class Engine:
         text = text.strip()[:MAX_TEXT]
         return self.send(pid, self.compose("text", text=text)) if text else None
 
+    def queue_text(self, pid, text):
+        """Он не в сети: держим у себя и отправим, как только появится (пока открыта LOVI)."""
+        peer = self.peers.get(pid)
+        text = text.strip()[:MAX_TEXT]
+        if not peer or not text:
+            return None
+        if peer.online:
+            return self.send_text(pid, text)
+        message = self.compose("text", text=text)
+        message["state"] = "queued"
+        self.add(peer, message)
+        self.emit("changed", pid, message)
+        return message
+
+    def flush(self, peer):
+        for message in [m for m in peer.log if m["state"] == "queued"]:
+            if "format" not in peer.can:
+                if spoil.secret(message["text"]) and "spoiler" not in peer.can:
+                    message["state"] = "failed"
+                    self.too_old(peer, "spoiler", LABELS["spoiler"])
+                    continue
+                message["text"] = fmt.bare(message["text"])
+            message["state"] = "sending"
+            self.post(peer, {"type": "msg", "item": self.wire(peer, message)}, message)
+            self.emit("changed", peer.id, message)
+
+    def edit(self, pid, mid, text):
+        """Исправить своё текстовое сообщение — у обоих."""
+        peer = self.peers.get(pid)
+        message = peer and peer.find(mid)
+        text = text.strip()[:MAX_TEXT]
+        if not message or not text or not message["me"] or message["kind"] != "text":
+            return False
+        if text == message["text"]:
+            return True
+        waiting = message["state"] == "queued"
+        if not waiting:
+            if not peer.online:
+                return False
+            if "edit" not in peer.can:
+                self.too_old(peer, "edit", LABELS["edit"])
+                return False
+        with self.lock:
+            message["text"] = text
+            if not waiting:
+                message["edited"] = True
+        if not waiting:
+            self.post(peer, {"type": "edit", "id": mid, "text": text})
+        self.emit("changed", pid, message)
+        return True
+
+    def forward(self, pid, message):
+        """Переслать то, что есть у нас, другому соседу. Цитата и тихий режим сюда не переезжают."""
+        kind = message["kind"]
+        path = message.get("path")
+        if kind in ("file", "photo") and not (path and os.path.isfile(path)):
+            return None
+        saved = self.replying.pop(pid, None), self.extra.pop(pid, None), set(self.veiled)
+        self.forwarding = True
+        self.veiled = {pid} if message.get("spoiler") else set()
+        try:
+            if kind == "text":
+                return self.send_text(pid, message["text"])
+            if kind == "article":
+                return self.send_article(pid, message["text"])
+            if kind == "sticker":
+                return self.send_sticker(pid, message["sticker"])
+            if kind == "tool":
+                return self.send_tool(pid, message["tool"], message["title"])
+            if kind == "voice":
+                return self.send_voice(pid, message["data"], message["secs"])
+            if kind == "list":
+                return self.send_list(pid, message["title"], [row["t"] for row in message["items"]])
+            if kind == "photo" and message.get("marks"):
+                return self.send_marks(pid, path, message["marks"])
+            if kind in ("file", "photo"):
+                return self.send_file(pid, path)
+            return None
+        finally:
+            self.forwarding = False
+            self.veiled = saved[2]
+            if saved[0]:
+                self.replying[pid] = saved[0]
+            if saved[1]:
+                self.extra[pid] = saved[1]
+
     def send_file(self, pid, path):
         if not os.path.isfile(path):
             return None
@@ -646,7 +736,7 @@ class Engine:
     def wire(self, peer, message):
         """Сообщение так, как его увидит сеть: без путей на этом компьютере."""
         item = {k: message[k] for k in ("id", "kind", "ts", "me", "mine", "theirs", "text", "sticker", "reply", "spoiler", "marks", "title", "items", "ref", "name",
-                                         "size", "fid", "fkey", "secs", "burn", "quiet", "tool", "title") if k in message}
+                                         "size", "fid", "fkey", "secs", "burn", "quiet", "fwd", "edited", "tool", "title") if k in message}
         if message.get("pin") == "both":
             item["pin"] = "both"
         if message.get("dies"):
@@ -663,7 +753,7 @@ class Engine:
         items, weight = [], 0
         with self.lock:
             for message in reversed(peer.log):
-                if message["kind"] == "notice" or message.get("hidden_there"):
+                if message["kind"] == "notice" or message.get("hidden_there") or message["state"] == "queued":
                     continue
                 weight += len(message.get("data", b"")) * 4 // 3 + len(message.get("text", "")) * 6 + 400
                 weight += sum(len(m["t"]) * 6 + 80 for m in (*message.get("marks", ()), *message.get("items", ())))
@@ -731,6 +821,9 @@ class Engine:
             message["spoiler"] = True
         if item.get("quiet"):
             message["quiet"] = True
+        for flag in ("fwd", "edited"):
+            if item.get(flag):
+                message[flag] = True
         if item.get("reply"):
             message["reply"] = str(item["reply"])[:32]
         if kind == "text":
@@ -781,6 +874,15 @@ class Engine:
             if message.get("fid") and self.autofile and peer.id in self.verified:   # от проверенного берём сразу
                 self.fetch(peer.id, message["id"])
             self.emit("message", peer.id, message)
+        elif kind == "edit":
+            with self.lock:
+                message = peer.find(str(value.get("id")))
+                words = str(value.get("text", ""))[:MAX_TEXT]
+                ok = bool(message and not message["me"] and message["kind"] == "text" and words)
+                if ok:
+                    message.update(text=words, edited=True)
+            if ok:
+                self.emit("changed", peer.id, message)
         elif kind == "sync":
             self.merge(peer, value.get("items") or [])
         elif kind == "react":

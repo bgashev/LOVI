@@ -69,7 +69,7 @@ class Hub(QObject):
 
     def notify(self, pid, message):
         peer = self.engine.peers.get(pid)
-        if not peer or not on(self.host.settings, "notify"):
+        if not peer or not on(self.host.settings, "notify") or pid in (self.host.settings.get("chat_muted") or ()):
             return
         from .toast import Toast
         from .view import brief

@@ -1290,3 +1290,123 @@ def test_quiet_and_timer(tmp_path, monkeypatch):
         window.grab().save(f"{os.environ['SHOTS']}/how_sent.png")
     mine.stop()
     other.stop()
+
+
+def test_compact_head(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOVI_DATA", str(tmp_path / "data"))
+    app = QApplication.instance() or QApplication([])
+    window = ui.Window()
+    window.show()
+    window.open_start()
+    window.skip_intro()
+    other = make(tmp_path, "Марат", [])
+    mine = net.Engine("Мой", str(tmp_path / "in"), tmp_path / "me.key", port=0)
+    window.chat_hub = service.Hub(window, mine)
+    mine.start()
+    meet(mine, other)
+    window.settings["chat_told"] = True
+    window.tools.open("chat")
+    page = window.tools.screen("chat")
+    page.pick(other.id)
+    QTest.qWait(900)
+    shot = lambda name: window.grab().save(f"{os.environ['SHOTS']}/{name}.png") if os.environ.get("SHOTS") else None
+    assert page.lock.label == "Сверить" and page.more_btn.isVisible() and not page.knock_btn.isVisible()
+    shot("head_new")
+    mine.trust(other.id, True)
+    mine.set_burn(other.id, 10)
+    page.toggle_mute(other.id)
+    page.reload()
+    assert page.lock.label == "" and other.id in page.muted()
+    QTest.qWait(200)
+    shot("head_safe")
+    page.burn_menu()
+    page.head_menu()
+    mine.stop()
+    other.stop()
+
+
+def test_second_set(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOVI_DATA", str(tmp_path / "data"))
+    app = QApplication.instance() or QApplication([])
+    window = ui.Window()
+    window.show()
+    window.open_start()
+    window.skip_intro()
+    other = make(tmp_path, "Марат", [])
+    third = make(tmp_path / "t", "Аня", [])
+    mine = net.Engine("Мой", str(tmp_path / "in"), tmp_path / "me.key", port=0)
+    window.chat_hub = service.Hub(window, mine)
+    mine.start()
+    meet(mine, other)
+    meet(mine, third)
+    window.settings["chat_told"] = True
+    window.tools.open("chat")
+    page = window.tools.screen("chat")
+    page.pick(other.id)
+    shot = lambda name: window.grab().save(f"{os.environ['SHOTS']}/{name}.png") if os.environ.get("SHOTS") else None
+    theirs = lambda: other.peers[mine.id].log
+    # раскладка
+    QTest.keyClicks(page.field, "ghbdtn ")
+    assert page.field.text() == "привет "
+    # черновик
+    page.pick(third.id)
+    assert page.field.text() == "" and page.line_of(mine.peers[other.id]).startswith("Черновик")
+    page.pick(other.id)
+    assert page.field.text() == "привет "
+    page.send()
+    assert pump(lambda: len(theirs()) == 1)
+    mid = mine.peers[other.id].log[-1]["id"]
+    # правка
+    QTest.qWait(900)
+    page.start_edit(mid)
+    page.field.setText("привет, Марат")
+    QTest.qWait(300)
+    shot("set_edit")
+    page.send()
+    assert pump(lambda: theirs()[0]["text"] == "привет, Марат" and theirs()[0].get("edited"))
+    assert page.editing is None and page.field.text() == ""
+    # ролик
+    page.field.setText("https://youtu.be/dQw4w9WgXcQ")
+    page.send()
+    QTest.qWait(1200)
+    assert any(h[1] == "link_load" for h in page.talk.hits)
+    shot("set_link")
+    # пересылка
+    assert mine.forward(third.id, mine.peers[other.id].log[0])
+    assert pump(lambda: third.peers[mine.id].log and third.peers[mine.id].log[-1].get("fwd"))
+    # выбор пачкой
+    page.start_choose(mid)
+    QTest.qWait(500)
+    shot("set_choose")
+    page.end_choose()
+    # без звука
+    page.toggle_mute(third.id)
+    page.reload()
+    QTest.qWait(200)
+    shot("set_muted")
+    # превью перед отправкой
+    pictures = []
+    for n in range(6):
+        pictures.append(str(tmp_path / f"макет обложки {n}.txt"))
+        open(pictures[-1], "w").write("x" * 3000)
+    page.dropped(pictures)
+    QTest.qWait(600)
+    shot("set_tray")
+    assert page.tray.isVisible()
+    page.tray.hide()
+    # офлайн
+    peer = mine.peers[other.id]
+    peer.at = 0.0
+    assert not peer.online
+    page.reload()
+    page.field.setText("напишу впрок")
+    page.typed(page.field.text())
+    page.send()
+    assert peer.log[-1]["state"] == "queued" and len(theirs()) == 2
+    QTest.qWait(900)
+    shot("set_queued")
+    mine.flush(peer)
+    assert pump(lambda: len(theirs()) == 3)
+    mine.stop()
+    other.stop()
+    third.stop()

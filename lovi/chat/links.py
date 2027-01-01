@@ -24,6 +24,12 @@ def full(link):
     return link if "://" in link else "https://" + link
 
 
+def video(link):
+    """Это ролик с площадки, которую умеет загрузчик."""
+    from ..engine import PLATFORMS, platform_of
+    return platform_of(full(link)) in PLATFORMS.values()
+
+
 def about(link):
     """→ (сервис, цвет, значок, что это, домен, хвост адреса)."""
     url = QUrl(full(link))
@@ -114,17 +120,22 @@ def paint(talk, p, mid, link, box):
     text(p, QRectF(left, box.y() + 33, room, 16), where, 11, T["mu"], 500, align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
     p.setPen(QPen(mix(T["card"], T["mu"], .22), 1))
     p.drawLine(QPointF(box.x() + 1, box.y() + 62.5), QPointF(box.right() - 1, box.y() + 62.5))
-    p.drawLine(QPointF(box.center().x(), box.y() + 63), QPointF(box.center().x(), box.bottom() - 1))
-    for n, (what, glyph, words) in enumerate((("link_open", "out", "Открыть"), ("link_copy", "copy", "Копировать"))):
-        half = QRectF(box.x() + n * box.width() / 2, box.y() + 63, box.width() / 2, box.height() - 63)
+    buttons = [("link_open", "out", "Открыть"), ("link_copy", "copy", "Копировать")]
+    if video(link):                               # ролик можно сразу отдать загрузчику
+        buttons = [("link_load", "down", "Скачать"), buttons[0], ("link_copy", "copy", "Копия")]
+    part = box.width() / len(buttons)
+    for n in range(1, len(buttons)):
+        p.setPen(QPen(mix(T["card"], T["mu"], .22), 1))
+        p.drawLine(QPointF(box.x() + n * part, box.y() + 63), QPointF(box.x() + n * part, box.bottom() - 1))
+    for n, (what, glyph, words) in enumerate(buttons):
+        half = QRectF(box.x() + n * part, box.y() + 63, part, box.height() - 63)
         hot = half.contains(talk.mouse)
         if hot:
             p.setPen(Qt.NoPen)
             p.setBrush(mix(T["card"], T["ac"], .10))
             p.drawRoundedRect(half.adjusted(2, 2, -2, -2), 6, 6)
-        ink = T["ac"] if hot else T["fg"]
-        font = face(11, 800)
-        p.setFont(font)
+        ink = T["ac"] if hot or what == "link_load" else T["fg"]
+        p.setFont(face(11, 800))
         wide = p.fontMetrics().horizontalAdvance(words) + 20
         x = half.center().x() - wide / 2
         icon(p, glyph, square(x + 7, half.center().y(), 13), ink, 2.0)

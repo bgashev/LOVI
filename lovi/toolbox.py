@@ -4327,7 +4327,7 @@ class Toolbox(QWidget):
             fit = self.fits(paths)
             if fit:
                 if not self.page.work.running or self.page.key == "llm":
-                    self.page.add(fit)
+                    getattr(self.page, "dropped", self.page.add)(fit)      # чат сначала покажет превью
                 else:
                     self.say("Дождись, пока закончу")
                 return

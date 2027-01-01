@@ -106,11 +106,13 @@ def avatar(p, box, name, online, ground):
 
 class People(QWidget):
     picked = Signal(str)
+    asked = Signal(str, object)          # правая кнопка по собеседнику
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setMouseTracking(True)
         self.rows, self.places, self.current, self.over = [], [], None, None
+        self.muted = set()
 
     def show_rows(self, rows, current):
         """rows: ("head", подпись) или ("peer", id, имя, в сети, строка, время, непрочитанные) или ("old", имя)."""
@@ -154,8 +156,11 @@ class People(QWidget):
             p.setOpacity(1 if online else .55)
             avatar(p, QRectF(box.x() + 8, box.y() + 7, 40, 40), name, online, T["card"])
             wide = box.width() - 108
-            text(p, QRectF(box.x() + 58, box.y() + 9, wide, 18), name, 13, T["fg"], 700,
+            text(p, QRectF(box.x() + 58, box.y() + 9, wide - (16 if pid in self.muted else 0), 18), name, 13, T["fg"], 700,
                  align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
+            if pid in self.muted:
+                gap = min(wide - 12, QFontMetricsF(face(13, 700)).horizontalAdvance(name) + 5)
+                icon(p, "mute", QRectF(box.x() + 58 + gap, box.y() + 12, 12, 12), T["mu"], 2.2)
             text(p, QRectF(box.x() + 58, box.y() + 28, wide, 16), line, 11, T["mu"], 500,
                  align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
             text(p, QRectF(box.right() - 50, box.y() + 10, 42, 16), when, 10, T["mu"], 500,
@@ -185,6 +190,8 @@ class People(QWidget):
         pid = self.at(event.position())
         if pid and event.button() == Qt.LeftButton:
             self.picked.emit(pid)
+        elif pid and event.button() == Qt.RightButton:
+            self.asked.emit(pid, event.globalPosition().toPoint())
 
 
 def looks(part, before, spans):
@@ -248,6 +255,7 @@ class Talk(QWidget):
     def __init__(self, player, parent=None):
         super().__init__(parent)
         self.setMouseTracking(True)
+        self.picking = None          # множество выбранных сообщений, пока идёт выбор
         self.player = player
         self.log, self.items, self.over, self.wide = [], [], None, 600
         self.born, self.seen, self.who = {}, set(), None
@@ -413,7 +421,7 @@ class Talk(QWidget):
                 y += 8
             side = me
             stamp = QFontMetricsF(face(10, 500)).horizontalAdvance(clock(message["ts"])) + (20 if me else 0)
-            stamp += 14 * (bool(message.get("quiet")) + bool(message.get("burn")))
+            stamp += 14 * sum(bool(message.get(k)) for k in ("quiet", "burn", "edited", "fwd"))
             item["stamp"] = stamp
             noted = bool(message.get("marks")) and not (message.get("spoiler") and message["id"] not in self.opened)
             picture = not noted and kind == "photo" and message.get("path") and self.thumb(message["path"])
@@ -515,8 +523,30 @@ class Talk(QWidget):
                 p.setBrush(QColor(T["ac" if hop > 2 else "mu"]))
                 p.drawEllipse(square(box.x() + 17 + 10 * i, box.center().y() - hop, 6))
         over = next((i for i in self.items if i["m"]["id"] == self.over and i["m"]["kind"] != "notice"), None)
-        if over:
+        if self.picking is not None:
+            self.hits = []                          # пока выбирают, внутри пузырей ничего не нажимается
+            self.ticks(p, seen)
+        elif over:
             self.picker(p, over)
+
+    def ticks(self, p, seen):
+        for item in self.items:
+            if item["m"]["kind"] == "notice" or not item["box"].intersects(seen.adjusted(0, -40, 0, 40)):
+                continue
+            box, on = item["box"], item["m"]["id"] in self.picking
+            if on:
+                wash = QColor(T["ac"])
+                wash.setAlphaF(.10)
+                p.setPen(Qt.NoPen)
+                p.setBrush(wash)
+                p.drawRoundedRect(QRectF(6, box.y() - 3, self.width() - 12, box.height() + 6), 12, 12)
+            x = box.x() - 20 if item["m"]["me"] else box.right() + 20
+            mark = square(x, box.center().y(), 20)
+            p.setPen(Qt.NoPen if on else QPen(mix(T["card"], T["mu"], .6), 1.6))
+            p.setBrush(QColor(T["ac"] if on else T["card"]))
+            p.drawEllipse(mark)
+            if on:
+                icon(p, "check", square(x, box.center().y(), 12), T["on"], 2.6)
 
     def bubble(self, p, item):
         message, box = item["m"], item["box"]
@@ -644,7 +674,7 @@ class Talk(QWidget):
         colour = T["mu"]
         if me:
             state = message["state"]
-            mark = {"sent": "checks", "read": "checks", "failed": "x", "sending": "check"}.get(state, "check")
+            mark = {"sent": "checks", "read": "checks", "failed": "x", "sending": "check", "queued": "timer"}.get(state, "check")
             ink = T["ok"] if state == "read" else T["bad"] if state == "failed" else T["mu"]
             icon(p, mark, QRectF(right - 13, stamp_y + 1, 13, 13), ink)
             if state == "failed":
@@ -653,7 +683,7 @@ class Talk(QWidget):
         text(p, QRectF(right - 60, stamp_y, 60, 15), clock(message["ts"]), 10, colour, 500,
              align=Qt.AlignRight | Qt.AlignVCenter)
         mark_x = right - QFontMetricsF(face(10, 500)).horizontalAdvance(clock(message["ts"])) - 15
-        for flag, glyph in (("burn", "timer"), ("quiet", "mute")):     # значки у времени: исчезнет, тихое
+        for flag, glyph in (("burn", "timer"), ("quiet", "mute"), ("edited", "pencil"), ("fwd", "out")):   # значки у времени
             if message.get(flag):
                 icon(p, glyph, QRectF(mark_x, stamp_y + 2, 11, 11), colour, 2.2)
                 mark_x -= 14
@@ -991,16 +1021,25 @@ class Talk(QWidget):
         self.update()
 
     def mousePressEvent(self, event):
+        if self.picking is not None:
+            mid = self.under(event.position())
+            if mid and event.button() == Qt.LeftButton and any(m["id"] == mid and m["kind"] != "notice" for m in self.log):
+                self.picking ^= {mid}
+                self.act.emit("chosen", mid, "")
+                self.update()
+            return
         found = self.hit(event.position())
         if event.button() == Qt.LeftButton and found:
             self.act.emit(found[1], found[2], found[3])
 
     def mouseDoubleClickEvent(self, event):
         mid = self.under(event.position())
+        if self.picking is not None:
+            return self.mousePressEvent(event)
         if mid and not self.hit(event.position()):
             self.act.emit("react", mid, REACTIONS[0])
 
     def contextMenuEvent(self, event):
         mid = self.under(QPointF(event.pos()))
-        if mid:
+        if mid and self.picking is None:
             self.menu.emit(mid, event.globalPos())
