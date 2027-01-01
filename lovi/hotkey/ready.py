@@ -110,7 +110,7 @@ def when_text(when):
     if kind == "file":
         return f"{when['mask']} в «{os.path.basename(os.path.expanduser(when['folder']).rstrip('/')) or when['folder'] or 'папке'}»"
     if kind == "app":
-        return f"Открылся {nodes.Step_name(when['app'])}" if when["app"] else "Программа не выбрана"
+        return f"Открылся {nodes.Step_name(when['app'])}" if when["app"] else "Не выбрано, что ждать"
     if kind == "words":
         return "Фразой в LOVI AI"
     found = keys.custom(when["combo"])

@@ -544,7 +544,7 @@ class Board(QWidget):
         note = {"keys": "нажатие клавиш", "time": "по часам", "file": "новый файл в папке", "app": "программа открылась", "words": "скажи название"}[when["kind"]] if n == 0 else kind.note(step)
         self.paint_word(p, box, self.word(n), n < 2 or self.word(n) != "Потом")
         if n == 0 and (when["kind"] == "keys" and not when["combo"] or when["kind"] == "app" and not when["app"]):
-            head, note = ("Выбери, когда", "клавиши, время, программа") if when["kind"] == "keys" else ("Открылась программа", "выбери какая")
+            head, note = ("Выбери, когда", "клавиши, время, программа") if when["kind"] == "keys" else ("Программа или игра", "выбери какая")
         if n and step["do"] == "waitapp" and step.get("what") == "close":
             who = step.get("app") or when.get("app") or ""
             head, note = "Закроется " + (nodes.Step_name(who.replace("\\", "/")) or "программа"), "жду, сколько понадобится"

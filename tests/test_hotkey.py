@@ -480,7 +480,7 @@ class Chain(unittest.TestCase):
             self.assertEqual(view.now["when"]["app"], "C:/Steam.exe")
             self.until(lambda: view.findChild(programs.Picker) is None, 1)
             view.pick(0)
-            button = next(b for b in view.panel.findChildren(QAbstractButton) if b.text() == "Выбрать программы")
+            button = next(b for b in view.panel.findChildren(QAbstractButton) if b.text() == "Выбрать программы и игры")
             button.click()
             pick = view.findChildren(programs.Picker)[-1]
             self.until(lambda: pick.t == 1.0, 1)
