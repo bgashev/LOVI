@@ -6,14 +6,14 @@ import time
 
 from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QRectF, Qt, QTimer, QUrl, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication, QKeySequence, QPen, QShortcut
-from PySide6.QtWidgets import QFileDialog, QFrame, QHBoxLayout, QLineEdit, QScrollArea, QToolButton, QWidget, QWidgetAction
+from PySide6.QtWidgets import QApplication, QFileDialog, QFrame, QHBoxLayout, QLineEdit, QScrollArea, QToolButton, QWidget, QWidgetAction
 
 from .. import appupdate, bridge
 from ..studio import TOP, FullPage, face, menu, text
 from ..toolparts import painter
 from ..voiceparts import header, place_header
 from ..widgets import T
-from . import marks, prefs, service, spoil, stickers
+from . import links, marks, prefs, service, spoil, stickers
 from ..convert import VIDEO_TYPES as VIDEO
 from .bench import Bench, heavy
 from .board import Board
@@ -875,6 +875,11 @@ class ChatPage(FullPage):
         self.reload()
 
     def act(self, what, mid, extra):
+        if what == "link_open":
+            return links.go(extra)
+        if what == "link_copy":
+            QApplication.clipboard().setText(links.full(extra))
+            return self.say("Ссылка скопирована")
         if what == "info":
             return self.about()
         if what == "check":

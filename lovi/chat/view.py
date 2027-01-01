@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QWidget
 from ..haze import puff
 from ..home import draw_thing
 from . import article, marks, picker, spoil, stick, stickers, todo
-from . import fmt
+from . import fmt, links
 from . import reel
 from ..convert import VIDEO_TYPES as VIDEO
 from ..studio import face, text
@@ -61,6 +61,9 @@ def brief(message):
     if message.get("spoiler"):
         return ("Вы: " if message["me"] else "") + "Спойлер"
     said = spoil.mask(message.get("text", ""))
+    site = kind == "text" and links.only(message.get("text", ""))
+    if site:
+        return ("Вы: " if message["me"] else "") + f"Ссылка · {site}"
     if message.get("marks"):
         return ("Вы: " if message["me"] else "") + f"Правки на фото · {len(message['marks'])}"
     words = {"text": said.replace("\n", " "), "voice": "Голосовое", "photo": "Фото",
@@ -414,6 +417,7 @@ class Talk(QWidget):
                 width, height = stick.SIDE, stick.SIDE + 2
             elif kind == "text":
                 plain, spans = fmt.parse(message["text"])
+                plain, spans, item["links"] = links.cut(plain, spans)
                 hidden = fmt.merge(spans["spoil"])
                 item["plain"], item["hidden"] = plain, hidden
                 layouts, wide, high, last = lines(plain, font, limit - 26, spans)
@@ -421,6 +425,10 @@ class Talk(QWidget):
                 inline = last + stamp + 10 <= limit - 26
                 width = max(wide, last + stamp + 10 if inline else stamp) + 26
                 height = high + 16 + (0 if inline else 15)
+                if item["links"]:
+                    item["high"] = high if plain else -6.0            # только ссылка: карточка сразу сверху
+                    width = max(width if plain else 0.0, links.WIDE + 16)
+                    height = 8 + item["high"] + 6 + len(item["links"]) * (links.HIGH + links.GAP) + 18
             elif picture:
                 width, height = 248.0, 148 + 8 + 20
                 item["picture"] = picture
@@ -596,6 +604,9 @@ class Talk(QWidget):
                 spoil.dust(p, spot, "text", T["fg"], time.monotonic(), since, self.opened.get(mid, (0, None))[1])
             if hidden and since is None:
                 self.hits += [(spot, "reveal", mid, "") for spot in hidden]
+            for n, link in enumerate(item.get("links") or ()):
+                links.paint(self, p, mid, link, QRectF(box.x() + 8, box.y() + 14 + item["high"] + n * (links.HIGH + links.GAP),
+                                                       box.width() - 16, links.HIGH))
             stamp_y = box.bottom() - 21
         elif kind == "voice":
             self.voice(p, message, box)

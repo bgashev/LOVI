@@ -1075,3 +1075,52 @@ def test_search_chat(tmp_path, monkeypatch):
     assert not page.seek.isVisible()
     mine.stop()
     other.stop()
+
+
+def test_link_cards(tmp_path, monkeypatch):
+    from lovi.chat import fmt, links
+    from lovi.chat.view import brief
+    line = "Глянь https://figma.com/design/k/Banner-6x3?x=1 срочно"
+    plain, spans = fmt.parse(fmt.toggle(line, line.index("срочно"), len(line), "bold")[0])
+    rest, moved, found = links.cut(plain, spans)
+    assert found == ["https://figma.com/design/k/Banner-6x3?x=1"] and rest == "Глянь срочно"
+    assert rest[slice(*moved["bold"][0])] == "срочно"
+    assert links.about(found[0])[3] == "Макет «Banner 6x3»"
+    assert links.about("www.youtube.com/shorts/abc")[3:5] == ("Shorts", "youtube.com")
+    assert links.about("https://\u0430pple.com/x")[4].startswith("xn--")          # подделка под чужой домен видна
+    assert links.cut(*fmt.parse("||https://secret.kz/a||"))[2] == []               # под спойлером карточки нет
+    assert links.cut(*fmt.parse("смотри (https://a.kz/b)."))[2] == ["https://a.kz/b"]
+    monkeypatch.setenv("LOVI_DATA", str(tmp_path / "data"))
+    app = QApplication.instance() or QApplication([])
+    window = ui.Window()
+    window.show()
+    window.open_start()
+    window.skip_intro()
+    other = make(tmp_path, "Марат", [])
+    mine = net.Engine("Мой", str(tmp_path / "in"), tmp_path / "me.key", port=0)
+    window.chat_hub = service.Hub(window, mine)
+    mine.start()
+    meet(mine, other)
+    mine.trust(other.id, True)
+    window.settings["chat_told"] = True
+    window.tools.open("chat")
+    page = window.tools.screen("chat")
+    page.pick(other.id)
+    shot = lambda name: window.grab().save(f"{os.environ['SHOTS']}/{name}.png") if os.environ.get("SHOTS") else None
+    mine.send_text(other.id, "Макет тут https://www.figma.com/design/8sKq2LmPz4/Banner-6x3?node-id=12-440")
+    mine.send_text(other.id, "https://drive.google.com/drive/folders/1aB9xQeRtYuIoP7sDfGhJkLzXcVbNm?usp=sharing")
+    mine.send_text(other.id, "https://youtu.be/dQw4w9WgXcQ")
+    assert brief(mine.peers[other.id].log[-1]) == "Вы: Ссылка · youtu.be"
+    page.reload()
+    QTest.qWait(900)
+    page.flow.verticalScrollBar().setValue(page.flow.verticalScrollBar().maximum())
+    page.talk.grab()
+    hits = [h for h in page.talk.hits if h[1] == "link_copy"]
+    assert len(hits) == 3
+    page.act("link_copy", hits[-1][2], hits[-1][3])
+    assert QApplication.clipboard().text() == "https://youtu.be/dQw4w9WgXcQ"
+    assert links.go("file:///etc/passwd") is False
+    QTest.qWait(3000)
+    shot("links")
+    mine.stop()
+    other.stop()
