@@ -27,6 +27,13 @@ PATHS = {
     "reply": '<path d="M9 7L4 12l5 5M4 12h9a7 7 0 017 7v1"/>',
     "eyeoff": '<path d="M3 3l18 18M10.6 5.2A10 10 0 0121 12a13 13 0 01-2.4 3.2M6.5 6.6A13 13 0 003 12s3.2 7 9 7a9 9 0 003.8-.8M9.9 10a3 3 0 004.1 4.1"/>',
     "tune": '<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2.2"/><circle cx="10" cy="17" r="2.2"/>',
+    "user": '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0116 0"/>',
+    "eye": '<path d="M3 12s3.2-7 9-7 9 7 9 7-3.2 7-9 7-9-7-9-7z"/><circle cx="12" cy="12" r="2.6"/>',
+    "dots": '<path d="M21 12a8 8 0 01-11.5 7.2L4 20l1-4.6A8 8 0 1121 12z"/><path d="M8.5 12h.01M12.5 12h.01M16.5 12h.01"/>',
+    "trash": '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/>',
+    "copy": '<rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M15 9V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7a2 2 0 002 2h3"/>',
+    "doc": '<path d="M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6"/>',
+    "grid": '<rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/>',
     "wifi": '<path d="M4 9a12 12 0 0116 0M7 13a7.5 7.5 0 0110 0M10 17a3 3 0 014 0"/>',
     "redo": '<path d="M20 11a8 8 0 10-2.3 6.3M20 5v6h-6"/>',
     "moon": '<path d="M20 14.5A8.5 8.5 0 019.5 4 8.5 8.5 0 1020 14.5z"/>',
@@ -70,6 +77,21 @@ def mix(first, second, share):
     a, b = QColor(first), QColor(second)
     return QColor(*(round(x + (y - x) * share) for x, y in
                     ((a.red(), b.red()), (a.green(), b.green()), (a.blue(), b.blue()))))
+
+
+# значки строк в меню «Рядом»: по названию
+MENU = {"Файл с компьютера": "clip", "Статья": "doc", "Инструмент LOVI": "grid", "Ответить": "reply",
+        "Показать спойлер": "eye", "Читать": "doc", "Копировать": "copy", "Прослушать": "speak", "Остановить": "x",
+        "Показать в папке": "folder", "Удалить у себя": "trash", "Удалить у обоих": "trash"}
+
+
+def sign(name):
+    return lambda p, box, colour: icon(p, name, box, colour)
+
+
+def signed(entries, other="timer"):
+    """Пункты меню со значками: у меню программы третьим идёт рисунок."""
+    return [entry if len(entry) > 2 else (*entry, sign(MENU.get(entry[0], other))) for entry in entries]
 
 
 class Round(QAbstractButton):

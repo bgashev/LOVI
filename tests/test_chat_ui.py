@@ -401,3 +401,11 @@ def test_settings(tmp_path, monkeypatch):
     assert not mine.peers[other.id].log and other.peers[mine.id].log
     mine.stop()
     other.stop()
+
+
+def test_icons_everywhere():
+    from lovi.chat import draw, prefs
+    rows = [row for _, group in prefs.TABS for row in group]
+    assert all(row[1] in draw.PATHS for row in rows) and all(m in draw.PATHS for m in prefs.MARKS)
+    assert all(name in draw.PATHS for name in draw.MENU.values())
+    assert all(len(e) == 3 for e in draw.signed([("Ответить", None), ("через час", None)]))

@@ -6,23 +6,24 @@ from PySide6.QtWidgets import QLineEdit, QWidget
 from ..studio import face, text
 from ..toolparts import painter
 from ..widgets import T
-from .draw import Round
+from .draw import Round, icon, square
 
+MARKS = ("bell", "lock", "sticker", "tune")      # значки вкладок
 TABS = (
-    ("Уведомления", (("notify", "Уведомления", "Всплывают, когда переписка не на экране"),
-                     ("preview", "Текст в уведомлении", "Иначе только «Новое сообщение»"),
-                     ("sound", "Звук тук-тука", "Когда тебя зовут"))),
-    ("Приватность", (("receipts", "Отчёты о прочтении", "Цветные галочки у собеседника"),
-                     ("typing", "Показывать «печатает…»", "Собеседник видит, что ты пишешь"),
-                     ("autofile", "Файлы сами от проверенных", "Иначе скачиваются по нажатию"),
-                     ("!wipe", "Вся переписка у себя", "Стереть|Точно стереть?"))),
-    ("Стикеры", (("peel", "Анимация наклеивания", "Новый стикер «приклеивается»"),
-                 ("suggest", "Подсказки по эмодзи", "Ввёл эмодзи — видишь стикеры"),
-                 ("!recent", "Недавние стикеры", "Очистить"))),
-    ("Разное", (("!folder", "Принятые файлы", "Открыть папку"),
-                ("!ips", "Адреса, вписанные по IP", "Забыть"))),
+    ("Уведомления", (("notify", "bell", "Уведомления", "Всплывают, когда переписка не на экране"),
+                     ("preview", "eye", "Текст в уведомлении", "Иначе только «Новое сообщение»"),
+                     ("sound", "speak", "Звук тук-тука", "Когда тебя зовут"))),
+    ("Приватность", (("receipts", "checks", "Отчёты о прочтении", "Цветные галочки у собеседника"),
+                     ("typing", "dots", "Показывать «печатает…»", "Собеседник видит, что ты пишешь"),
+                     ("autofile", "clip", "Файлы сами от проверенных", "Иначе скачиваются по нажатию"),
+                     ("!wipe", "trash", "Вся переписка у себя", "Стереть|Точно стереть?"))),
+    ("Стикеры", (("peel", "sticker", "Анимация наклеивания", "Новый стикер «приклеивается»"),
+                 ("suggest", "bolt", "Подсказки по эмодзи", "Ввёл эмодзи — видишь стикеры"),
+                 ("!recent", "timer", "Недавние стикеры", "Очистить"))),
+    ("Разное", (("!folder", "folder", "Принятые файлы", "Открыть папку"),
+                ("!ips", "wifi", "Адреса, вписанные по IP", "Забыть"))),
 )
-WIDE, HIGH, ROW = 440, 400, 52
+WIDE, HIGH, ROW = 500, 400, 52
 
 
 def on(settings, key):
@@ -87,8 +88,8 @@ class Prefs(QWidget):
     def card(self):
         return QRectF((self.width() - WIDE) / 2, (self.height() - HIGH) / 2, WIDE, HIGH)
 
-    def pill(self, words, slot, main, height=30):
-        button = Round(self, "", words, slot, height, "ac" if main else "soft", "on" if main else "fg", words)
+    def pill(self, words, slot, main, glyph="", height=30):
+        button = Round(self, glyph, words, slot, height, "ac" if main else "soft", "on" if main else "fg", words)
         self.made.append(button)
         button.show()
         return button
@@ -99,18 +100,19 @@ class Prefs(QWidget):
             old.deleteLater()
         self.made, self.tab, self.sure = [], tab, False
         card = self.card()
-        tabs = [self.pill(title, lambda n=n: self.build(n), n == tab) for n, (title, _) in enumerate(TABS)]
+        tabs = [self.pill(title, lambda n=n: self.build(n), n == tab, MARKS[n]) for n, (title, _) in enumerate(TABS)]
         x = card.center().x() - (sum(b.width() for b in tabs) + 6 * (len(tabs) - 1)) / 2
         for button in tabs:
             button.move(int(x), int(card.y()) + 52)
             x += button.width() + 6
         self.name.setVisible(tab == 3)
         y = self.first()
-        for key, title, extra in TABS[tab][1]:
+        for key, mark, title, extra in TABS[tab][1]:
             right, middle = int(card.right()) - 24, int(y + ROW / 2)
             if key.startswith("!"):
                 if key != "!ips" or self.page.box.host.settings.get("chat_ips"):
-                    button = self.pill(extra.split("|")[0], lambda key=key: self.act(key), False)
+                    glyph = {"!folder": "folder", "!ips": "x", "!recent": "x", "!wipe": "trash"}[key]
+                    button = self.pill(extra.split("|")[0], lambda key=key: self.act(key), False, glyph)
                     button.setProperty("key", key)
                     button.move(right - button.width(), middle - 15)
             else:
@@ -126,7 +128,7 @@ class Prefs(QWidget):
                                     f"color: {T['fg']}; padding: 0 14px; }} QLineEdit:focus {{ border: 1px solid {T['line']}; }}")
             self.name.setText(self.page.engine.name)
             self.name.setGeometry(int(card.right()) - 24 - 200, int(y) + 9, 200, 34)
-        done = self.pill("Готово", self.close_, True, 34)
+        done = self.pill("Готово", self.close_, True, "check", 34)
         done.move(int(card.center().x() - done.width() / 2), int(card.bottom()) - 50)
         self.update()
 
@@ -139,7 +141,7 @@ class Prefs(QWidget):
             self.sure = True
             right, y = button.x() + button.width(), button.y()
             button.hide()
-            fresh = self.pill("Точно стереть?", lambda: self.act(key), True)
+            fresh = self.pill("Точно стереть?", lambda: self.act(key), True, "trash")
             fresh.setProperty("key", key)
             button.setProperty("key", "")
             return fresh.move(right - fresh.width(), y)
@@ -169,12 +171,23 @@ class Prefs(QWidget):
         p.drawRoundedRect(card, 26, 26)
         text(p, QRectF(card.x(), card.y() + 18, card.width(), 24), "Настройки «Рядом»", 16, T["fg"], 800)
         y = self.first()
-        for key, title, extra in TABS[self.tab][1]:
+        for key, mark, title, extra in TABS[self.tab][1]:
+            self.badge(p, card, y, mark)
             hint = "" if key.startswith("!") else extra
-            text(p, QRectF(card.x() + 24, y + (8 if hint else 17), 280, 18), title, 13, T["fg"], 700,
+            if key == "!ips" and not self.page.box.host.settings.get("chat_ips"):
+                hint = "Пока ни одного"
+            text(p, QRectF(card.x() + 68, y + (8 if hint else 17), 280, 18), title, 13, T["fg"], 700,
                  align=Qt.AlignLeft | Qt.AlignVCenter)
             if hint:
-                text(p, QRectF(card.x() + 24, y + 27, 290, 16), hint, 11, T["mu"], 500, align=Qt.AlignLeft | Qt.AlignVCenter)
+                text(p, QRectF(card.x() + 68, y + 27, 300, 16), hint, 11, T["mu"], 500, align=Qt.AlignLeft | Qt.AlignVCenter)
             y += ROW
         if self.tab == 3:
-            text(p, QRectF(card.x() + 24, y + 17, 160, 18), "Имя в сети", 13, T["fg"], 700, align=Qt.AlignLeft | Qt.AlignVCenter)
+            self.badge(p, card, y, "user")
+            text(p, QRectF(card.x() + 68, y + 17, 160, 18), "Имя в сети", 13, T["fg"], 700, align=Qt.AlignLeft | Qt.AlignVCenter)
+
+    def badge(self, p, card, y, mark):
+        """Значок строки в мягком квадрате."""
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["soft"]))
+        p.drawRoundedRect(QRectF(card.x() + 24, y + 10, 32, 32), 11, 11)
+        icon(p, mark, square(card.x() + 40, y + 26, 17), T["ac"])

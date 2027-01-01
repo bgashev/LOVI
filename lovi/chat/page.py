@@ -15,7 +15,7 @@ from ..voiceparts import header, place_header
 from ..widgets import T
 from . import prefs, service, spoil, stickers
 from .article import LONG, Composer, Reader
-from .draw import Round, square
+from .draw import Round, signed, square
 from .effects import Stage, knock_sound
 from .engine import BURNS, REACTIONS
 from .picker import Picker, about as about_tool
@@ -665,7 +665,7 @@ class ChatPage(FullPage):
                  86400: "Через сутки после прочтения"}
         entries = [(("✓  " if peer.burn == secs else "     ") + names[secs],
                     lambda secs=secs: self.choose_burn(secs)) for secs in BURNS]
-        menu(self.window(), entries).popup(self.burn.mapToGlobal(self.burn.rect().bottomLeft()))
+        menu(self.window(), signed(entries)).popup(self.burn.mapToGlobal(self.burn.rect().bottomLeft()))
 
     def choose_burn(self, seconds):
         self.engine.set_burn(self.current, seconds)
@@ -742,7 +742,7 @@ class ChatPage(FullPage):
 
     def attach_menu(self):
         entries = [("Файл с компьютера", lambda: self.choose(False)), ("Статья", lambda: self.compose_article(self.field.text())), ("Инструмент LOVI", self.picker.present)]
-        box = menu(self.window(), entries)
+        box = menu(self.window(), signed(entries))
         box.popup(self.clip.mapToGlobal(self.clip.rect().topLeft()) - QPoint(0, box.sizeHint().height() + 6))
 
     def send_tool(self, key):
@@ -829,7 +829,7 @@ class ChatPage(FullPage):
         if not message:
             return
         if message["kind"] == "notice":
-            return menu(self.window(), [("Удалить у себя", lambda: self.remove(mid, False))]).popup(point)
+            return menu(self.window(), signed([("Удалить у себя", lambda: self.remove(mid, False))])).popup(point)
         entries = []
         if self.talk.hides(message):                        # пока скрыто, ни читать, ни открывать
             entries.append(("Показать спойлер", lambda: self.talk.reveal(mid)))
@@ -844,11 +844,13 @@ class ChatPage(FullPage):
             entries.append(("Показать в папке", lambda: self.act("folder", mid, "")))
         if peer.online:
             entries.insert(0, ("Ответить", lambda: self.start_answer(mid)))
-        entries += [(f"{emoji}  Реакция", lambda emoji=emoji: self.act("react", mid, emoji)) for emoji in REACTIONS]
+        entries += [("Реакция", lambda emoji=emoji: self.act("react", mid, emoji),
+                     lambda p, box, colour, emoji=emoji: text(p, box.adjusted(-4, -4, 4, 4), emoji, 13, colour))
+                    for emoji in REACTIONS]
         entries.append(("Удалить у себя", lambda: self.remove(mid, False)))
         if message["me"] and peer.online:
             entries.append(("Удалить у обоих", lambda: self.remove(mid, True)))
-        menu(self.window(), entries).popup(point)
+        menu(self.window(), signed(entries)).popup(point)
 
     def remove(self, mid, both):
         peer = self.peer()
