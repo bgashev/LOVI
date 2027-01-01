@@ -1026,3 +1026,52 @@ def test_one_photo_button(tmp_path, monkeypatch):
     assert mine.peers[other.id].log[-1]["marks"][0]["t"] == "вот тут"
     mine.stop()
     other.stop()
+
+
+def test_search_chat(tmp_path, monkeypatch):
+    from lovi.chat import seek
+    monkeypatch.setenv("LOVI_DATA", str(tmp_path / "data"))
+    app = QApplication.instance() or QApplication([])
+    window = ui.Window()
+    window.show()
+    window.open_start()
+    window.skip_intro()
+    other = make(tmp_path, "Марат", [])
+    mine = net.Engine("Мой", str(tmp_path / "in"), tmp_path / "me.key", port=0)
+    window.chat_hub = service.Hub(window, mine)
+    mine.start()
+    meet(mine, other)
+    mine.trust(other.id, True)
+    window.settings["chat_told"] = True
+    window.tools.open("chat")
+    page = window.tools.screen("chat")
+    page.pick(other.id)
+    shot = lambda name: window.grab().save(f"{os.environ['SHOTS']}/{name}.png") if os.environ.get("SHOTS") else None
+    (tmp_path / "макет баннера.cdr").write_bytes(b"0" * 900)
+    mine.send_text(other.id, "Скинь макет баннера, пожалуйста")
+    mine.send_file(other.id, str(tmp_path / "макет баннера.cdr"))
+    mine.send_text(other.id, "Вот папка https://drive.google.com/drive/folders/abc")
+    mine.send_text(other.id, "Код ||макет 4815||")
+    mine.send_list(other.id, "Правки по макету", ["Логотип крупнее"])
+    log = mine.peers[other.id].log
+    assert [m["kind"] for m, _ in seek.found(log, "МАКЕТ")] == ["list", "file", "text"]      # под спойлером не ищем
+    assert len(seek.found(log, "", 4)) == 1 and len(seek.found(log, "", 3)) == 1
+    assert seek.found(log, "", 0, "Сегодня") and not seek.found(log, "", 0, "Вчера")
+    page.reload()
+    QTest.qWait(900)
+    QTest.mouseClick(page.seek_btn, Qt.LeftButton)
+    assert page.seek.isVisible()
+    QTest.keyClicks(page.seek.field, "maket")
+    assert not page.seek.rows_
+    page.seek.field.setText("макет")
+    assert len(page.seek.rows_) == 3
+    QTest.qWait(400)
+    shot("seek")
+    page.seek.pick_tab(3)
+    assert len(page.seek.rows_) == 1
+    page.seek.pick_tab(0)
+    QTest.keyClick(page.seek.field, Qt.Key_Down)
+    QTest.keyClick(page.seek.field, Qt.Key_Return)
+    assert not page.seek.isVisible()
+    mine.stop()
+    other.stop()

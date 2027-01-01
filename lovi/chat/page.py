@@ -5,7 +5,7 @@ import threading
 import time
 
 from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QRectF, Qt, QTimer, QUrl, QVariantAnimation, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication, QKeySequence, QPen
+from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication, QKeySequence, QPen, QShortcut
 from PySide6.QtWidgets import QFileDialog, QFrame, QHBoxLayout, QLineEdit, QScrollArea, QToolButton, QWidget, QWidgetAction
 
 from .. import appupdate, bridge
@@ -30,6 +30,7 @@ from .picker import Picker, about as about_tool
 from .sheets import Sheet
 from .sonar import Sonar
 from .space import Space
+from .seek import Seek
 from .stick import Hints, Panel
 from .styler import KEYS, Styler
 from .sound import Player, Recorder
@@ -112,6 +113,9 @@ class ChatPage(FullPage):
         self.cancel = Round(self, "x", "Отменить запись", self.drop_record, 40)
         self.wave = Wave(self)
         self.burn = Round(self, "timer", "Исчезающие сообщения", self.burn_menu, 30)
+        self.seek_btn = Round(self, "search", "Найти в переписке · Ctrl+F", lambda: self.seek.present(), 30)
+        self.find_key = QShortcut(QKeySequence.Find, self, lambda: self.seek.present())
+        self.find_key.setContext(Qt.WidgetWithChildrenShortcut)
         self.morph, self.morphing = 0.0, QVariantAnimation(self)    # 0: пусто, 1: набирают текст
         self.morphing.setDuration(180)
         self.morphing.setEasingCurve(QEasingCurve.OutCubic)
@@ -136,6 +140,7 @@ class ChatPage(FullPage):
         self.bench = Bench(self)
         self.maker = Maker(self)
         self.reel = Reel(self)
+        self.seek = Seek(self)
         self.space = Space(self)
         self.scribe = Transcriber(self)
         self.talk.peel = prefs.on(box.host.settings, "peel")
@@ -255,6 +260,7 @@ class ChatPage(FullPage):
         self.bench.fill()
         self.maker.fill()
         self.reel.fill()
+        self.seek.fill()
         self.space.fill()
         self.list.setGeometry(int(left.x()) + 6, int(left.y()) + 54, wide - 12, int(left.height()) - 54 - 72)
         self.people.setFixedWidth(wide - 12)
@@ -315,7 +321,7 @@ class ChatPage(FullPage):
         self.sonar.setVisible(peer is None)
         self.lost.setVisible(peer is None)
         self.lost.raise_()
-        for cover in (self.composer, self.reader, self.sheet, self.picker, self.options, self.finder, self.board, self.bench, self.maker, self.reel, self.space, self.styler, self.stage):
+        for cover in (self.composer, self.reader, self.sheet, self.picker, self.options, self.finder, self.board, self.bench, self.maker, self.reel, self.space, self.seek, self.styler, self.stage):
             if cover.isVisible():
                 cover.raise_()
         self.knock_btn.setVisible(bool(peer))
@@ -342,6 +348,7 @@ class ChatPage(FullPage):
         self.fit_field()
         self.lock.setVisible(bool(peer))
         self.burn.setVisible(bool(peer))
+        self.seek_btn.setVisible(bool(peer))
         self.burn.setEnabled(ready)
         if peer:
             label = "Зашифровано" if peer.id in self.engine.verified else "Сверить значки"
@@ -358,6 +365,7 @@ class ChatPage(FullPage):
                 self.burn.setFixedWidth(QFontMetrics(face(12, 700)).horizontalAdvance(short) + 44 if short else 30)
             self.burn.move(self.lock.x() - self.burn.width() - 8, self.lock.y())
             self.knock_btn.move(self.burn.x() - 38, self.lock.y())
+            self.seek_btn.move(self.knock_btn.x() - 38, self.lock.y())
         bar = self.flow.verticalScrollBar()
         stuck = bar.value() >= bar.maximum() - 40 or self.talk.who != self.current
         typing = bool(peer) and time.monotonic() - peer.typing_at < 4
@@ -427,6 +435,7 @@ class ChatPage(FullPage):
 
     def pick(self, pid):
         if self.current != pid:
+            self.seek.hide()
             if self.reel.isVisible():
                 self.reel.close_()
             if self.board.isVisible():
@@ -1192,7 +1201,7 @@ class ChatPage(FullPage):
             text(p, QRectF(plate.x() + 24, plate.y() + 21, plate.width() - 70, 15), quoted(origin), 11, T["mu"], 500,
                  align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
         avatar(p, QRectF(right.x() + 14, right.y() + 12, 40, 40), peer.name, peer.online, T["card"])
-        wide = right.width() - 70 - self.lock.width() - self.burn.width() - 76
+        wide = right.width() - 70 - self.lock.width() - self.burn.width() - 114
         text(p, QRectF(right.x() + 66, right.y() + 13, wide, 20), peer.name, 14, T["fg"], 700,
              align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
         odd = self.engine.suspect(peer)
