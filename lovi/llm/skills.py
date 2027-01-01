@@ -1971,6 +1971,16 @@ def _scan_args(text, files):
     return {"view": view} if view else {}
 
 
+# «выключи qwerty», «запусти clicker»: это про инструмент LOVI, а не про компьютер
+SWITCHED = (("qwerty", r"qwerty|кверти|автопереключени\w* раскладк\w*"), ("visor", r"visor|визор\w*"), ("locker", r"locker|локер\w*|замок на (?:папк|файл)\w*"),
+            ("clicker", r"(?:авто)?кликер\w*|(?:auto)?clicker"), ("dock", r"dock|док(?:[ -]панель)?(?![а-я])"), ("widget", r"виджет\w*|widget\w*"))
+SWITCH = r"\s*(?:(?:ну|а|и|теперь|пожалуйста|бро)\s+)*(?:включи|выключи|отключи|запусти|открой|останови|убери|спрячь|покажи)(?:те)?\s+(?:(?:мне|мой|мои|этот|эти|все)\s+)?(?:{})[\s.!]*$"
+
+
+def _switched(text):
+    return next((key for key, names in SWITCHED if re.match(SWITCH.format(names), text)), "")
+
+
 def understand(question, files=()):
     """[(действие, настройки)] по простым правилам. Пустой список — пусть думает модель.
 
@@ -1979,6 +1989,9 @@ def understand(question, files=()):
     control = _control(text)
     if control:
         return [("card_control", control)]
+    tool = "" if files else _switched(text)
+    if tool:
+        return [("open_tool", {"tool": tool})]
     if re.search(r"(что (там )?(сейчас )?(кача(ется|ются|ет)|с торрент|с раздач)|мои (торрент|раздач)|"
                                r"(как там|покажи|статус) (мои )?(торрент|раздач))", text):
         return [("torrent_status", {})]

@@ -29,6 +29,7 @@ from ..toolwork import Cancelled, Failed
 from ..widgets import T, button, reduced_motion
 from . import retire, beforeafter, chain, chips, catalog, listen, device, engine, guides, lens, media, parts, plaque, skills, store
 from . import ears, glasscard, hear, memos, metrocard, modelpop, nocode, persona, squeeze, sure, tunercard, speechask
+from . import ready as warmup
 from .ask import Card
 from .. import photo
 from . import cards
@@ -2902,8 +2903,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         guide = memos.context(question)
         # Начало у всех вопросов одинаковое: прочитав его раз, модель дальше берёт готовое. Всё, что
         # зависит от вопроса (памятки, вид документа), едет вместе с последней репликой.
-        system = "\n\n".join(filter(None, (
-            self.system_prompt(), skills.ABOUT, skills.IN_CHAT if tools else "", TABLES)))
+        prompt, called = self.system_prompt(), skills.IN_CHAT if tools else ""
+        system = "\n\n".join(filter(None, (prompt, skills.ABOUT, called, TABLES)))
         ending = docs.instruction(document[0]).strip() if document else ""
         extra = "\n\n".join(filter(None, (memo, guide, ending)))
         # процессору полные указания — минуты чтения: даём выжимку, каталог только к вопросу о LOVI
@@ -2935,15 +2936,22 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                     raise Cancelled()
             progress(1.0, reading_words(0))
             note = recap.note(chat)
+            lean = not server.slow and warmup.tight(getattr(server, "ctx", engine.CONTEXT * 2))
             given = brief if server.slow else system
+            if lean:    # памяти мало: характер тот же, каталог короткий, действия только подходящие
+                given = "\n\n".join(filter(None, (prompt, skills.BRIEF, called, TABLES)))
             server.reading = lambda share: progress(1.0, reading_words(share))
             history = [{"role": "system", "content": given + ("\n\n" + note if note else "")}] \
                 + with_help(spoken(chat["messages"][recap.start(chat):]),
                             "\n\n".join(filter(None, (about if server.slow else "", extra))))
             if tools:
-                result = server.chat(history, think, emit, cancelled,
-                                     tools=[skills.SKILLS[key].schema() for key in kit] or None
-                                     if server.slow else tools)
+                offer = tools
+                if server.slow:
+                    offer = [skills.SKILLS[key].schema() for key in kit] or None
+                elif lean and tools:    # «открыть инструмент» есть всегда: им чат дотянется до любого
+                    names = route.kit(question, beside, kit, most=12)
+                    offer = [skills.SKILLS[key].schema() for key in names] + [skills.OPEN.schema()]
+                result = server.chat(history, think, emit, cancelled, tools=offer)
             else:
                 result = server.chat(history, think, emit, cancelled)
             if cancelled():

@@ -269,6 +269,17 @@ def _group_suits(n, files):
     return True
 
 
+# действие без файла по одному сходству слов не запускаем: нужно слово по делу, иначе «выключи свет» выключало компьютер
+NEEDS = {"timer": r"комп|ноут|пк\b|спать|засып|сон|сна\b|перезагруз|ребут|таймер|через|\bчас|минут|ноч",
+         "disk_usage": r"диск|мест[оа]|памят|дубл|одинаков|повтор|копи|занима|забит|освобод|файл|папк",
+         "record_screen": r"^(?!.*(скриншот|снимок экрана))",
+         "voice_style": r"^(?!.*(добав|налож|подлож)\w* музык)"}
+
+
+def allowed(key, question):
+    return key not in NEEDS or bool(re.search(NEEDS[key], question.lower().replace("ё", "е")))
+
+
 def rank(question, files=()):
     """([(похожесть 0…1, номер строки EXAMPLES)], похожесть на разговор): лучшее первым, у действия одна строка."""
     rows, rare = _index()
@@ -308,6 +319,7 @@ def guess(question, files=()):
     if talk(question) or len(question) > 140:
         return "", []
     found, chat = rank(question, files)
+    found = [row for row in found if allowed(EXAMPLES[row[1]][0], question)]
     if not found or found[0][0] < NEAR or chat >= found[0][0] - .04:
         return "", []
     (top, first), rest = found[0], found[1:]

@@ -415,7 +415,7 @@ class Server:
                 return False
             self.wire = wire
         self.primed = process.pid
-        body = {"messages": [{"role": "system", "content": self.opening(self.slow)}, {"role": "user", "content": "Привет"}], "stream": False, "temperature": 0,
+        body = {"messages": [{"role": "system", "content": self.opening(self.slow, self.ctx)}, {"role": "user", "content": "Привет"}], "stream": False, "temperature": 0,
                 "max_tokens": 1, "cache_prompt": True, "chat_template_kwargs": {"enable_thinking": False}}
         try:
             wire.request("POST", "/v1/chat/completions", json.dumps(body).encode("utf-8"), {"Content-Type": "application/json", "Authorization": f"Bearer {self.key}"})

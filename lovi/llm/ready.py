@@ -29,10 +29,25 @@ def holds(ram, gb):
     return ram >= STRONG and 0 < gb <= ram * .52
 
 
-def opening(slow=False):
+HISTORY = 6000      # столько токенов должно оставаться разговору, когда модели отданы полный каталог и все действия
+
+
+def tight(ctx):
+    """Полные подсказки не оставят разговору места (или не влезут вовсе): даём выжимку и только подходящие действия."""
+    import json
+
+    from . import engine, page, skills
+    full = engine.tokens("\n\n".join((page.SYSTEM, skills.ABOUT, skills.IN_CHAT, page.TABLES)))
+    return ctx - engine.ANSWER - full - engine.tokens(json.dumps(skills.schemas(), ensure_ascii=False)) < HISTORY
+
+
+def opening(slow=False, ctx=None):
     """Начало любого разговора слово в слово: по нему движок узнаёт, что уже читал."""
     from . import page, persona, skills
-    return persona.BRIEF if slow else "\n\n".join((page.SYSTEM, skills.ABOUT, page.TABLES))
+    if slow:
+        return persona.BRIEF
+    about = skills.BRIEF if ctx and tight(ctx) else skills.ABOUT
+    return "\n\n".join((page.SYSTEM, about, page.TABLES))
 
 
 def fits_cache(ram, gb):

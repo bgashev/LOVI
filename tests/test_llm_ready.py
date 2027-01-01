@@ -74,7 +74,8 @@ class Prime(unittest.TestCase):
         self.assertFalse(server.prime())                                  # второй раз незачем
         from lovi.llm import page, skills
         first = seen[0]["messages"][0]["content"]
-        self.assertEqual(first, "\n\n".join((page.SYSTEM, skills.ABOUT, page.TABLES)))      # слово в слово с настоящим разговором
+        self.assertEqual(first, "\n\n".join((page.SYSTEM, skills.BRIEF, page.TABLES)))      # слово в слово с настоящим разговором
+        self.assertEqual(ready.opening(False, 32768), "\n\n".join((page.SYSTEM, skills.ABOUT, page.TABLES)))
         self.assertEqual((len(seen), seen[0]["max_tokens"]), (1, 1))
         hold.clear()
         server.process, got = mock.Mock(pid=8), []
@@ -91,6 +92,21 @@ class Prime(unittest.TestCase):
         self.assertFalse(server.prime(gentle=True))                       # слабый ПК тихим прогревом не мучаем
         hold.set()
         web.shutdown()
+
+
+class Room(unittest.TestCase):
+    def test_prompts_leave_room_for_talk(self):
+        """Где полные подсказки не помещаются, выжимка с подходящими действиями оставляет место разговору."""
+        import json
+
+        from lovi.llm import page, persona, route, skills
+        self.assertTrue(ready.tight(16384))
+        self.assertTrue(ready.tight(24576))
+        self.assertFalse(ready.tight(32768))
+        tools = [skills.SKILLS[k].schema() for k in route.kit("слишком тихо", ["a.mp3"], most=12)] + [skills.OPEN.schema()]
+        used = engine.tokens("\n\n".join((persona.PERSONA, skills.BRIEF, skills.IN_CHAT, page.TABLES))) \
+            + engine.tokens(json.dumps(tools, ensure_ascii=False))
+        self.assertGreater(16384 - engine.ANSWER - used, 4000)
 
 
 class Warm(unittest.TestCase):
