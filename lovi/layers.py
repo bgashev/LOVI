@@ -11,6 +11,7 @@ from PySide6.QtGui import (QColor, QFontMetricsF, QImage, QLinearGradient, QPain
                            QRadialGradient, QTransform)
 
 from .widgets import T, reduced_motion
+from . import journal
 
 LAND, RISE, FOLD, GO = 1.45, 1.1, .6, .95           # лёг на стёкла, слои поднялись, слои сошлись, улетел в ленту; секунд
 LEAST, HURRY = 1.8, 1.25                            # читаем на виду не меньше стольких секунд; если ждёт следующий лист — меньше
@@ -62,7 +63,7 @@ class Split:
         try:
             self.cut(picture)
         except Exception:
-            pass                        # без слоёв лист просто полежит целым
+            journal.note()                        # без слоёв лист просто полежит целым
         self.ready = hasattr(self, "ink")
 
     def cut(self, picture):
@@ -227,7 +228,7 @@ class Flow:
                 one["wide"] = stamp, wide.scaledToHeight(1500, Qt.SmoothTransformation)
             one["shot"] = shot
         except Exception:
-            pass                        # обойдёмся тем, что есть: посчитается по ходу
+            journal.note()                        # обойдёмся тем, что есть: посчитается по ходу
         one["set"] = True
 
     def holds(self, page):

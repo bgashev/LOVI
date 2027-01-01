@@ -13,6 +13,7 @@ from ..smart import halt
 from ..studio import SIDE, TOP, FullPage, drop_menu, face, menu, text
 from ..toolparts import painter
 from ..voiceparts import cool
+from ..voiceparts import Marked
 from ..widgets import T, animate, button, raised, reduced_motion
 from . import art, custom, engine as eng, sound
 from .faceid import FaceID
@@ -530,12 +531,11 @@ class Bar(QWidget):
             return
         for i, (words, slider) in enumerate((("Плавность", self.smooth), ("Скорость", self.speed))):
             x = left + i * (half + 14)
-            named = half >= 150
-            if named:
-                self.labels.append((QRectF(x, 0, 74, BAR), words))
+            named = half >= 150                # тесно — подпись над ползунком, а не пропадает
+            self.labels.append((QRectF(x, 0, 74, BAR) if named else QRectF(x, 3, half, 15), words))
             used = 76 if named else 0
             slider.setToolTip(words)
-            slider.setGeometry(int(x + used), 12, int(min(half - used, 150)), 24)
+            slider.setGeometry(int(x + used), 12 if named else int(BAR) - 27, int(min(half - used, 150)), 24)
 
     def paintEvent(self, _):
         p = painter(self)
@@ -860,8 +860,8 @@ class VisorPage(FullPage):
         self.consent.hide()
         self.engine = eng.shared(box.host)
         self.overlay = Overlay(self.engine, self.come_back)
-        self.tab = GlassSegmented((("cam", "Камера"), ("ges", "Жесты"), ("face", "Лицо"), ("set", "Настройки")), "cam",
-                                  104, 34)
+        self.tab = Marked((("cam", "Камера", "eyeon"), ("ges", "Жесты", "wand"), ("face", "Лицо", "person"),
+                           ("set", "Настройки", "gear")), "cam", 104, 34)
         self.tab.setParent(self)
         self.tab.changed.connect(self.show_tab)
         self.keep = Keep(self)

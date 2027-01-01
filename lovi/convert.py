@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from PIL import Image, ImageCms, ImageOps
 
 from . import engine, pdfmaker
+from . import journal
 
 VIDEO_TYPES = (".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".wmv", ".flv", ".mpg", ".mpeg",
                ".ts", ".mts", ".m2ts", ".3gp")
@@ -95,7 +96,7 @@ def _rgb_from_cmyk(image):
             return ImageCms.profileToProfile(image, ImageCms.ImageCmsProfile(io.BytesIO(profile)),
                                              ImageCms.createProfile("sRGB"), outputMode="RGB")
         except Exception:
-            pass
+            journal.note()
     result = image.convert("RGB")
     result.info.pop("icc_profile", None)
     return result

@@ -8,6 +8,7 @@ import threading
 import numpy as np
 
 from .. import toolwork
+from .. import journal
 
 _AT = "https://huggingface.co/ossia-music/copisteria-onnx/resolve/0f614f7bb5b629b44f85c9079d4c1050c7ce0d9f/"
 FILES = (("copista-28m-trunk.onnx", 106113024, "28a60e3d85b15679ebc2cbd854db289a5525887ad2e843ed52f1cd624f238f92"),
@@ -116,7 +117,7 @@ def numbers(image, rd):
         finally:
             api.End()
     except Exception:
-        pass            # без номеров просто не сверим
+        journal.note()            # без номеров просто не сверим
     return out
 
 
@@ -240,7 +241,7 @@ def heading(image, rd):
                 out["author"] = max(right, key=lambda one: one[0])[2]
                 out["author"] = spelled(out["author"])[:90]
     except Exception:
-        pass            # заголовок — приятная мелочь: без него ноты не хуже
+        journal.note()            # заголовок — приятная мелочь: без него ноты не хуже
     return out
 
 

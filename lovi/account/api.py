@@ -4,6 +4,7 @@ import ssl
 import urllib.error
 import urllib.parse
 import urllib.request
+from .. import journal
 
 URL = "https://nszndchtspjtlravojda.supabase.co"
 KEY = "sb_publishable_vFF6GL8gdKPUewkIgUV8Zg_5EejLV1g"  # публичный ключ, секрета в нём нет
@@ -42,7 +43,7 @@ def _context():
         import certifi
         context.load_verify_locations(certifi.where())
     except Exception:
-        pass
+        journal.note()
     return context
 
 

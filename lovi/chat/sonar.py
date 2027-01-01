@@ -6,6 +6,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QConicalGradient, QPen
 from PySide6.QtWidgets import QWidget
 
+from .. import pace
 from ..studio import text
 from ..toolparts import painter
 from ..widgets import T
@@ -25,7 +26,7 @@ class Sonar(QWidget):
         self.setMouseTracking(True)
         self.clock = QTimer(self)
         self.clock.setInterval(33)
-        self.clock.timeout.connect(self.update)
+        self.clock.timeout.connect(lambda: pace.rest(self.clock, 250) or self.update())
 
     def show_peers(self, peers, me):
         """peers: [(id, имя)] — только те, кто сейчас в сети."""

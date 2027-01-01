@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QWidget
 
 from . import pace
 from .widgets import T
+from . import journal
 
 # сначала то, что читается дольше всего и открывается чаще
 ORDER = ("scanner", "qr", "audio", "lphoto", "viewpdf", "analysis", "video", "record", "hotkey", "qwerty", "clicker", "visor", "locker", "widget", "dock",
@@ -42,7 +43,7 @@ def read(key):
         try:
             importlib.import_module(module_of(key))
         except Exception:
-            pass
+            journal.note()
     done.set()
 
 
@@ -60,7 +61,7 @@ def start():
             desk.PAPER.clear(screen)
             desk.PAPER.under(screen)
         except Exception:
-            pass
+            journal.note()
 
     def work():
         paper()

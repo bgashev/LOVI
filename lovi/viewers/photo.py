@@ -20,6 +20,7 @@ from ..widgets import T, reduced_motion, round_menu
 from . import sheet
 from .base import TOP, ViewerWindow
 from .capsule import Capsule, Dot, Gap, Quiet, Word
+from .. import journal
 
 SOFT_LIMIT = 8192  # длиннее этой стороны на экране не нужно: бережём память
 KEEP = 5           # столько снимков держим готовыми
@@ -473,7 +474,7 @@ class Strip(QWidget):
             image = image.scaled(QSize(96, 96), Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
             self.made.emit(path, image.copy((image.width() - 96) // 2, (image.height() - 96) // 2, 96, 96))
         except Exception:       # не открылась миниатюра — останется пустая плитка
-            pass
+            journal.note()
 
     def keep(self, path, image):
         self.asked.discard(path)

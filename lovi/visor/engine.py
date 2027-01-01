@@ -18,6 +18,7 @@ from PySide6.QtGui import QImage
 
 from . import custom, enroll, face, facemesh, gestures, mouse, owner, sound, watch, youtube, window
 from .mover import Mover
+from .. import journal
 
 WIDE = 640                 # ширина кадра для сетей
 SHOW = 1280                # ширина кадра для окна: картинку не режем до размера сетей
@@ -779,7 +780,7 @@ class Engine(QObject):
             from ..hotkey import system
             system.lock() if system.WINDOWS else system.screen_off()
         except Exception:               # система не дала: не роняем Visor
-            pass
+            journal.note()
 
     # --- включить и выключить ---
     def start(self):

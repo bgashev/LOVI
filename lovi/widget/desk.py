@@ -18,6 +18,7 @@ from .kinds import KINDS, Look
 from .pad import LIMIT, WORDS as PADS, Pad
 from .stretch import Rim, Sizes, Stretch
 from .styles import inks
+from .. import journal
 
 WINDOWS, MAC = sys.platform == "win32", sys.platform == "darwin"
 ROUND = 28
@@ -40,7 +41,7 @@ def desktop_level(widget):
         user.SetWindowLongPtrW(own, -8, user.FindWindowW("Progman", None))        # GWLP_HWNDPARENT
         user.SetWindowPos(own, wintypes.HWND(1), 0, 0, 0, 0, 0x0013)               # вниз, не двигая и не забирая фокус
     except Exception:
-        pass
+        journal.note()
 
 
 class Paper:

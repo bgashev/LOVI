@@ -43,6 +43,7 @@ from .voiceparts import Empty, Icons, Segments, Track, capsule
 from .cutoutparts import (BACK_NAMES, Backs, Choice, Drop, Film, Glass, Go, Hero, Layer, Menu, Note, Onward as GlassOnward,
                           Option, Slide, Soft, Stage, Tools, Where)
 from .widgets import T, WINDOW, Segmented, animate, button, restyle, window_shape
+from . import journal
 
 TOP, BOTTOM, SIDE = 52, 78, 28
 SWITCH_CELL, SWITCH_COUNT = 116, 3   # переключатель режимов «Photo»: ширина ячейки и число режимов
@@ -905,7 +906,7 @@ class Trimmer(Page):
                 else:
                     loader.wave.emit(visit, toolwork.waveform(path, info["duration"], 400, stale))
             except Exception:
-                pass  # без картинки дорожка тоже работает
+                journal.note()  # без картинки дорожка тоже работает
 
         self.refresh()
         threading.Thread(target=load, daemon=True).start()
@@ -1119,7 +1120,7 @@ class VideoTrim(Trimmer):
                 try:
                     loader.edge.emit(visit, end, toolwork.frame_at(path, second, 480))
                 except Exception:
-                    pass
+                    journal.note()
 
         threading.Thread(target=load, daemon=True).start()
 

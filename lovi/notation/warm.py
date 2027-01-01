@@ -12,6 +12,7 @@ from .. import pace
 from ..studio import text
 from ..toolparts import painter
 from ..widgets import T
+from .. import journal
 
 done = threading.Event()
 work = None
@@ -28,7 +29,7 @@ def load():
             kit.loadData("X:1\nK:C\nCDEF|")         # первая раскладка дочитывает шрифты
             kit.renderToSVG(1)
     except Exception:
-        pass                                      # не вышло здесь — страница скажет сама
+        journal.note()                                      # не вышло здесь — страница скажет сама
     done.set()
 
 

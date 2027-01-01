@@ -68,6 +68,32 @@ def tune(timer):
     return timer
 
 
+def away() -> bool:
+    """LOVI не на переднем плане: человек сидит в другой программе."""
+    return QGuiApplication.applicationState() != Qt.ApplicationActive
+
+
+def rest(timer, ms=200) -> bool:
+    """Украшениям незачем крутиться, пока на них не смотрят. True — этот кадр пропустить.
+
+    Только для окна самой LOVI: виджеты и Dock на рабочем столе живут, когда программа не активна."""
+    if away():
+        if not timer.property("resting"):
+            timer.setProperty("resting", timer.interval())
+        timer.setInterval(ms)
+        return True
+    was = timer.property("resting")
+    if was:
+        timer.setProperty("resting", 0)
+        beat = timer.findChild(_Beat)
+        if beat is not None:              # отдых — не нагрузка: замер темпа начинаем заново
+            beat.gap, beat.last = 0.0, 0.0
+            beat.aim()
+        else:
+            timer.setInterval(int(was))
+    return False
+
+
 def steady(timer):
     """Ровно 60: для движения, где шаг считается на кадр."""
     timer.setTimerType(Qt.PreciseTimer)

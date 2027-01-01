@@ -18,6 +18,7 @@ from ..widgets import T, animate, reduced_motion
 from . import faces, life, redraw, shelf, wild, win
 from .extra import FLAGS, Fan, Ghost, Preview, float_
 from .row import THIN, Row, drop, ease, hop, squish
+from .. import journal
 
 TAKES = {"hop": .9, "drop": .82, "ring": 1.0, "echo": 1.15}
 
@@ -215,7 +216,7 @@ class Bar(QWidget):
             except RuntimeError:
                 return
             except Exception:
-                pass
+                journal.note()
             waited = 0.0
             while self.alive and waited < (3.0 if self.dozing else .8):   # проснулся — ждать долгую паузу незачем
                 time.sleep(.2)

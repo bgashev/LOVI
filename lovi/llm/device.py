@@ -10,6 +10,7 @@ import time
 
 from .. import __version__
 from . import store
+from .. import journal
 
 DAYS = ("понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье")
 MONTHS = ("января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября",
@@ -45,7 +46,7 @@ def machine():
         if memory:
             parts.append(f"оперативной памяти: {round(memory)} ГБ")
     except Exception:
-        pass
+        journal.note()
     return ", ".join(parts)
 
 

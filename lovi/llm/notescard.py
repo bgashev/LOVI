@@ -15,6 +15,7 @@ from ..analysis import songnet
 from ..widgets import T
 from . import lens, notesjob, glasscard, trust
 from .ask import SHADOW, WIDE, Card
+from .. import journal
 
 
 def rows(made):
@@ -309,7 +310,7 @@ class ResultCard(QWidget):
             try:
                 self.heard.emit((chord, notesjob.chord_wave(chord, folder)))
             except Exception:
-                pass
+                journal.note()
 
         threading.Thread(target=make, daemon=True).start()
 

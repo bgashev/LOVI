@@ -5,6 +5,7 @@ import time
 import wave
 
 import numpy as np
+from .. import journal
 
 RATE = 48000
 BLOCK = 4800  # 0,1 с
@@ -65,7 +66,7 @@ class Tap:
                 while not self.stop_flag.is_set():
                     player.play(quiet)
         except Exception:
-            pass
+            journal.note()
 
     def record(self):
         try:

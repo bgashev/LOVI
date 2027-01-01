@@ -14,6 +14,7 @@ from .. import background, store, toolwork
 from ..dictate import keys, typer
 from . import ready, short, steps as nodes, system, undo
 from .system import Trouble
+from .. import journal
 
 UNFINISHED = (".crdownload", ".part", ".partial", ".tmp", ".download", ".ytdl", ".!ut")
 TONES = {"expand": "Expand the text with useful detail, about twice as long. Keep its language, facts and meaning; do not invent facts, names or numbers.",
@@ -708,7 +709,7 @@ class Service(QObject):
         try:
             context.give_back()
         except Exception:
-            pass
+            journal.note()
         self.journal.add(one["name"], context.acts, context.lost)
         if not self.over.is_set():              # остановили сами: будить уже некого. Закрыли LOVI — разбудим после запуска
             nodes.forget(one["id"])

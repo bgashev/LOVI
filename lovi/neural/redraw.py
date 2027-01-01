@@ -14,6 +14,7 @@ from ..lazynp import np
 
 from .. import cores, modelload, store, toolwork
 from . import device
+from .. import journal
 
 _SD = "https://huggingface.co/sd2-community/stable-diffusion-2-1-base/resolve/main/"
 UNET = ("sd21-unet.safetensors", _SD + "unet/diffusion_pytorch_model.fp16.safetensors?download=true", 1731904736,
@@ -194,7 +195,7 @@ class Net:
                     device.last["where"] = "gpu"
                     return made
             except Exception:
-                pass
+                journal.note()
             Net.broken = True
         if self.session is None or self.gpu:
             self.open(False)

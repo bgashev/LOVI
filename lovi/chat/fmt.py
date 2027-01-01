@@ -2,6 +2,7 @@
 
 Метки — символы из «частной» области Юникода: их не набрать случайно, а в поле ввода они не видны."""
 import re
+from functools import lru_cache
 
 KINDS = ("bold", "italic", "under", "strike", "spoil")
 OPEN = {kind: chr(0xE000 + 2 * n) for n, kind in enumerate(KINDS)}
@@ -16,6 +17,12 @@ VOWELS = "аеёиоуыэюяәіөұүaeiouy"
 
 def parse(words):
     """→ (чистый текст, {вид: [(начало, конец)]}, где в чистом тексте каждый символ исходного)."""
+    plain, spans = _parse(words)
+    return plain, {kind: list(found) for kind, found in spans.items()}     # копия: вызывающие меняют списки
+
+
+@lru_cache(maxsize=4096)                 # переписка перечитывается на каждое событие — разбираем один раз
+def _parse(words):
     words = TYPED.sub(lambda m: OPEN["spoil"] + m.group(1) + SHUT["spoil"], words)
     plain, starts, spans = [], {}, {kind: [] for kind in KINDS}
     for char in words:

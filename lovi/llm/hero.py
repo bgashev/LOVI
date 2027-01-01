@@ -145,6 +145,8 @@ class Chooser(QWidget):
             self.closed.emit()
 
     def step(self):
+        if pace.rest(self.clock) and not self.closing:
+            return
         self.centre.advance("idle")
         for _, _, cloud in self.samples:
             cloud.advance("idle")

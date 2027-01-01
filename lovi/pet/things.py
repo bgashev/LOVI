@@ -3,6 +3,7 @@ import ctypes
 import re
 import subprocess
 import sys
+from .. import journal
 
 WINDOWS, MAC = sys.platform == "win32", sys.platform == "darwin"
 MOST = 200                      # больше значков всё равно не обойти
@@ -159,7 +160,7 @@ def size_of(row, count):
             from ..hotkey import system
             return heavy(system.script(WEIGHTS), row, count)
     except Exception:
-        pass
+        journal.note()
     return None
 
 
@@ -179,7 +180,7 @@ def pressed():
                 _mac.append(lib)
             return bool(_mac[0].CGEventSourceButtonState(0, 0))
     except Exception:
-        pass
+        journal.note()
     return False
 
 
@@ -201,7 +202,7 @@ def glassy(widget, on):
             from PySide6.QtCore import Qt
             widget.windowHandle().setFlag(Qt.WindowTransparentForInput, on)
     except Exception:
-        pass
+        journal.note()
 
 
 def cut(shot, wall):
@@ -253,7 +254,7 @@ def icons():
         if MAC:
             return mac_icons()
     except Exception:
-        pass
+        journal.note()
     return []
 
 

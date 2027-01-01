@@ -21,6 +21,7 @@ from .. import __version__, nearby, store
 from ..account import api, later, session
 from . import catalog
 from .wire import Line, Seal
+from .. import journal
 
 HOUR = 3600_000
 ALONE, HOPING, SEVERAL = 12 * HOUR, HOUR, 2 * HOUR      # как часто отмечаемся: один; один, но ждёт гостей; несколько
@@ -47,7 +48,7 @@ def laptop():
             import subprocess
             return b"Book" in subprocess.run(["sysctl", "-n", "hw.model"], capture_output=True, timeout=5).stdout
     except Exception:
-        pass
+        journal.note()
     return False
 
 

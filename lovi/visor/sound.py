@@ -2,6 +2,7 @@
 сам включить музыку. Только Windows: измеритель уровня Core Audio, ничего не записывается."""
 import ctypes
 import sys
+from .. import journal
 
 AVAILABLE = sys.platform == "win32"
 HEARD = .002            # тише этого считаем тишиной
@@ -44,7 +45,7 @@ class Loud:
             if self.level() > HEARD:
                 self.heard = now
         except Exception:               # динамиков нет: значит, и ставить на паузу нечего
-            pass
+            journal.note()
 
     def playing(self, now):
         return now - self.heard < RECENT

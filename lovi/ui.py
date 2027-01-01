@@ -92,6 +92,7 @@ from .zoom import Zoom
 from .widgets import (is_full, FAMILIES, MAC, T, THEMES, WINDOW, Elided, Pill, Segmented, animate, button, label,
                       style, window_shape)
 from .viewers import sheet
+from . import journal
 
 PHRASES = ["Корми меня ссылками", "Что ловим сегодня?", "Вставляй. Я не осуждаю",
            "Мемы без очереди", "Капля камень точит. И качает", "Ссылка есть? Давай сюда"]
@@ -779,6 +780,7 @@ class Window(QWidget):
     def tick(self):
         if not self.isVisible():
             return  # в трее рисовать нечего
+        pace.rest(self.timer)            # в фоне прогресс обновляется 5 раз в секунду, а не 60
         self.sync_catcher()
         running = [t.progress for t in self.tasks if t.status == "run"]
         if running:
@@ -1839,7 +1841,7 @@ class Window(QWidget):
                 size = int(compress.size_at(compress.load(path), k))
                 receipt.guessed.emit(key, size)
             except Exception:  # прикидка не обязательна: плитка останется без цифры
-                pass
+                journal.note()
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -5308,7 +5310,7 @@ def title_bar(window, dark):
         ctypes.windll.dwmapi.DwmSetWindowAttribute(
             ctypes.c_void_p(int(window.winId())), 20, ctypes.byref(value), ctypes.sizeof(value))
     except Exception:
-        pass
+        journal.note()
 
 
 def versions():

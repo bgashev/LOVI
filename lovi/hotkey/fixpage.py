@@ -473,11 +473,11 @@ class FixPage(QWidget):
         self.switch = Big(service.guarding, self.flip)
         self.switch.setParent(self)
         self.try_ = SmoothLine(self, 200)
-        self.try_.setPlaceholderText("Попробуй: набери ghbdtn и нажми пробел")
+        self.try_.setPlaceholderText("Набери ghbdtn и пробел")
         self.try_.typed.connect(self.tried)
         self.try_.installEventFilter(self)
         self.word = SmoothLine(self, 40)
-        self.word.setPlaceholderText("Слово, которое не трогать")
+        self.word.setPlaceholderText("Своё слово")
         self.word.returnPressed.connect(self.add)
         self.plus = Flat("Добавить", "plus", True, self.add, 46)
         self.plus.setParent(self)
@@ -506,7 +506,7 @@ class FixPage(QWidget):
         self.lists.changed.connect(self.swap)
         from ..dock.page import Line
         self.typos = Line("fix:typo", "Чинить опечатки", "«првиет» и «прверка» исправятся сами", self.service.smart("typos"), lambda on: self.service.set_smart("typos", on))
-        self.learn = Line("fix:learn", "Учиться на тебе", "Частые имена и бренды сами встают в белый список", bool(self.service.smart("learn")), lambda on: self.service.set_smart("learn", on))
+        self.learn = Line("fix:learn", "Учиться на тебе", "Запомню твои имена и бренды", bool(self.service.smart("learn")), lambda on: self.service.set_smart("learn", on))
         self.keys = Marked(FLIPS, self.service.smart("flip"), 114)
         self.keys.changed.connect(lambda key: self.service.set_smart("flip", key))
         for item in (self.typos, self.learn, self.keys):
@@ -545,10 +545,19 @@ class FixPage(QWidget):
         wide = round(smart.width()) - 2 * PAD
         for n, item in enumerate((self.typos, self.learn)):
             item.setGeometry(PAD, round(smart.top()) + 12 + n * 62, wide, 58)
+        # слова на клавишах — только если рядом остаётся место для подписи, иначе значки с подсказкой
+        worded = smart.width() >= 2 * PAD + 46 + 160 + 3 * 104
+        self.keys.set_cell(104 if worded else 42)
+        for item, (_, name, _) in zip(self.keys.buttons, FLIPS):
+            item.setText("     " + name if worded else "")
+            item.setAccessibleName(name)
+            item.setToolTip("" if worded else name)
+        self.keys.marks = [(name if worded else "", mark) for _, name, mark in FLIPS]
         self.keys.move(round(smart.right()) - PAD - self.keys.width(), round(smart.top()) + 154)
         x, wide = round(white.left()) + 22, round(white.width()) - 44
         low = self.tidy_room()
-        self.lists.move(x, round(white.top()) + 18)
+        self.lists.set_cell(min(116, (round(white.width()) - 28) // 3))      # узкая колонка — вкладки не режутся
+        self.lists.move(round(white.left()) + 14, round(white.top()) + 18)
         y = round(white.top()) + 104
         self.plus.move(x + wide - self.plus.width(), y)
         self.word.setGeometry(x, y, wide - self.plus.width() - 8, 46)
@@ -707,10 +716,10 @@ class FixPage(QWidget):
         main = cards["main"]
         room = main.width() - 2 * PAD
         text(p, QRectF(PAD, 24, room - 90, 32), "Чинить раскладку", 23, T["fg"], 800, True, LEFT)
-        text(p, QRectF(PAD, 58, room - 90, 20), "Слово исправится само: на пробеле или перед Enter" if system.WINDOWS or not system.MAC else "Пока работает только на Windows", 13, T["mu"], 500, align=LEFT, elide=True)
+        text(p, QRectF(PAD, 58, room - 90, 20), "Чинит на пробеле или перед Enter" if system.WINDOWS or not system.MAC else "Пока работает только на Windows", 13, T["mu"], 500, align=LEFT, elide=True)
         y = main.bottom() - 42
         art.sign(p, "undo", QRectF(PAD + 6, y + 2, 16, 16), T["mu"])
-        text(p, QRectF(PAD + 30, y, room - 30, 20), "Исправил зря? Backspace вернёт слово, а со второго раза запомнит", 12.5, T["mu"], 500, align=LEFT, elide=True)
+        text(p, QRectF(PAD + 30, y, room - 30, 20), "Зря исправил? Backspace вернёт", 12.5, T["mu"], 500, align=LEFT, elide=True)
         box = cards["smart"]
         plate = QRectF(PAD, box.top() + 156, 34, 34)
         p.setPen(Qt.NoPen)
@@ -719,7 +728,7 @@ class FixPage(QWidget):
         art.sign(p, "fix:flip", plate.adjusted(8.5, 8.5, -8.5, -8.5), T["ac"] if self.service.smart("flip") else T["mu"], 2)
         free = self.keys.x() - PAD - 46 - 12
         text(p, QRectF(PAD + 46, plate.top() - 3, free, 21), "Перевернуть слово", 14, T["fg"], 600, align=LEFT, elide=True)
-        text(p, QRectF(PAD + 46, plate.top() + 18, free, 18), "Ещё раз: вся фраза", 12, T["mu"], 500, align=LEFT, elide=True)
+        text(p, QRectF(PAD + 46, plate.top() + 18, free, 18), ({"shift": "Два Shift", "pause": "Pause"}.get(self.service.smart("flip"), "Выключено")), 12, T["mu"], 500, align=LEFT, elide=True)
         box = cards["count"]
         day, whole = self.service.counted()
         size = QFontMetricsF(face(34, 800, True))
@@ -734,19 +743,22 @@ class FixPage(QWidget):
         mine = {"words": self.white.words, "apps": self.apps.words, "show": []}[self.where]
         if mine and self.lists.geometry().right() < box.right() - 70:
             text(p, QRectF(box.right() - 82, box.top() + 23, 60, 28), str(len(mine)), 15, T["mu"], 700, align=Qt.AlignRight | Qt.AlignVCenter)
-        text(p, QRectF(box.left() + 22, box.top() + 70, box.width() - 44, 19), {"words": "Белый список: эти слова не трогаю, как бы они ни выглядели", "apps": "Молчу там, где скажешь, или правлю только явное",
-                                                                                 "show": "Слово меняется прямо в строке. Не выйдет, покажу каплю"}[self.where], 12.5, T["mu"], 500, align=LEFT, elide=True)
+        text(p, QRectF(box.left() + 22, box.top() + 70, box.width() - 44, 19), {"words": "Эти слова не трогаю никогда", "apps": "Где молчать или чинить только явное",
+                                                                                 "show": "Как меняется слово в строке"}[self.where], 12.5, T["mu"], 500, align=LEFT, elide=True)
         box = cards["quiet"]
         text(p, QRectF(box.left() + 22, box.top() + 13, box.width() - 44, 18), "Здесь всегда молчу", 12.5, T["mu"], 600, align=LEFT)
         x, size = box.left() + 22, QFontMetricsF(face(12.5, 600))
         spare = box.width() - 44 - sum(size.horizontalAdvance(w) + 44 for _, w in QUIET) - 14
         tight = 44 if spare >= 0 else 34
+        if spare < 0:                   # тесно — шрифт чуть меньше, зато значок не липнет к слову
+            size, tight = QFontMetricsF(face(11.5, 600)), 38
         for icon, words in QUIET:
             wide = size.horizontalAdvance(words) + tight
             pill = QRectF(x, box.top() + 42, wide, 36)
             p.setPen(Qt.NoPen)
             p.setBrush(cool())
             p.drawRoundedRect(pill, 18, 18)
-            art.sign(p, icon, QRectF(x + (tight - 34) / 2 + 9, pill.center().y() - 7.5, 15, 15), T["mu"])
-            text(p, QRectF(x + tight - 13, pill.top(), wide - tight + 6, 36), words, 12.5, T["fg"], 600, align=LEFT)
+            left = x + (tight - 38) / 2 + 9 if tight >= 38 else x + 8
+            art.sign(p, icon, QRectF(left, pill.center().y() - 7, 14, 14), T["mu"])
+            text(p, QRectF(left + 19, pill.top(), wide - (left - x) - 16, 36), words, 12.5 if spare >= 0 else 11.5, T["fg"], 600, align=LEFT)
             x += wide + 7

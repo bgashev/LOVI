@@ -15,6 +15,7 @@ from PIL import Image, ImageFile, ImageOps
 
 from . import convert, pdfmaker
 from .convert import Failed, NO_WINDOW
+from . import journal
 
 ANCHORS = (0.0, .25, .5, .75, 1.0)
 PDF_DPI = (60, 96, 144, 200, 300)
@@ -384,7 +385,7 @@ def _shrink_mask(mask, size):
             mask.write(data, filter=pikepdf.Name.FlateDecode)
             mask.Width, mask.Height = size
     except Exception:
-        pass
+        journal.note()
 
 
 # то, что нужно только редакторам: на страницах этого не видно
@@ -545,7 +546,7 @@ def _load_pdf(source, cancelled):
         try:
             source.data["signed"] = bool(int(pdf.Root.AcroForm.get("/SigFlags", 0)) & 1)
         except Exception:
-            pass
+            journal.note()
     word = "страниц" if 11 <= count % 100 <= 14 else {1: "страница", 2: "страницы", 3: "страницы",
                                                       4: "страницы"}.get(count % 10, "страниц")
     source.note = f"{count} {word}"
@@ -579,7 +580,7 @@ def _write_pdf(source, k, target, progress, cancelled):
         try:
             pdf.remove_unreferenced_resources()
         except Exception:
-            pass
+            journal.note()
         pdf.save(target, compress_streams=True, recompress_flate=True,
                  object_stream_mode=pikepdf.ObjectStreamMode.generate)
 

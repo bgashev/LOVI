@@ -27,6 +27,7 @@ from .score import arrange, bows, edit, engrave, musicxml, piano, strings, style
 from .stems import StemPlayer
 from .score.timing import Timing
 from .stage import Fall, NoteCard, Side, SongMap
+from .. import journal
 
 RATES = (1.0, .85, .7, .5)
 LOCK = threading.Lock()     # разбор меняет одна работа за раз
@@ -1265,7 +1266,7 @@ class ScoreView(QWidget):
                     os.replace(part, target)
                 self.toned.emit(target)
             except Exception:       # без звука правка всё равно работает
-                pass
+                journal.note()
         threading.Thread(target=work, daemon=True).start()
 
     def on_tone(self, path):

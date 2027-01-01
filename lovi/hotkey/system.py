@@ -10,6 +10,7 @@ import tempfile
 import time
 
 from .. import roles
+from .. import journal
 
 WINDOWS, MAC = sys.platform == "win32", sys.platform == "darwin"
 HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -818,7 +819,7 @@ def _extra(found):
         for title, exe in games.installed():
             add(title, exe, True)
     except Exception:      # noqa: BLE001 — из-за странной библиотеки список программ пропасть не должен
-        pass
+        journal.note()
 
 
 def installed():

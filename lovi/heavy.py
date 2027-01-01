@@ -8,6 +8,7 @@ import os
 from .lazynp import np
 
 from .analysis import apart
+from . import journal
 
 
 def _never(*_):
@@ -87,7 +88,7 @@ def wake_eraser():
         try:
             apart.run("wake", {}, stay=True)
         except Exception:
-            pass                    # не вышло заранее — откроется при работе
+            journal.note()                    # не вышло заранее — откроется при работе
     threading.Thread(target=work, daemon=True).start()
 
 

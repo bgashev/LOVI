@@ -12,6 +12,7 @@ import time
 from PySide6.QtCore import QObject, QTimer
 
 from . import __version__, appupdate
+from . import journal
 
 KEY = "autoupdate"
 TRIED = "autoupdate_tried"      # «откуда>куда» уже ставили тихо и не вышло: второй раз только по кнопке
@@ -58,7 +59,7 @@ def idle_seconds() -> float:
             since.restype, since.argtypes = ctypes.c_double, [ctypes.c_int32, ctypes.c_uint32]
             return since(0, 0xFFFFFFFF)     # вся сессия, любое событие
     except Exception:
-        pass
+        journal.note()
     return 0.0
 
 
@@ -155,7 +156,7 @@ class Light(QObject):
             if release and may_try(self.life.host.settings, release["version"]):
                 self.found = (release["version"], str(appupdate.download(release)))
         except Exception:
-            pass                        # нет сети: попробуем через час
+            journal.note()                        # нет сети: попробуем через час
         finally:
             self.working = False
 

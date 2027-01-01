@@ -1,6 +1,7 @@
 """Название, исполнитель и обложка из файла. Без Qt."""
 import base64
 import os
+from .. import journal
 
 FOLDER_ART = ("cover.jpg", "cover.png", "folder.jpg", "folder.png", "front.jpg", "albumart.jpg")
 
@@ -49,7 +50,7 @@ def read(path):
             out["length"] = float(getattr(file.info, "length", 0) or 0)
             out["cover"] = _cover(file)
     except Exception:  # битые теги не должны мешать слушать
-        pass
+        journal.note()
     if not out["cover"]:
         folder = os.path.dirname(os.path.abspath(path))
         try:

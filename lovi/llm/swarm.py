@@ -309,6 +309,8 @@ class Swarm(QWidget):
         self.clock.stop()
 
     def step(self):
+        if pace.rest(self.clock):     # программа не на переднем плане: сфера замирает
+            return
         self.cloud.sign = self.sign()
         self.cloud.advance(self.mood())
         if not pace.stretching():   # окно тянут: оно и так рисуется целиком на каждый размер

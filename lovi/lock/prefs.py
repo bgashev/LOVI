@@ -207,7 +207,7 @@ class Ritual(QWidget):
         self.words, self.bad = "", False
         self.t = 0.0
         self.pad = self.copy = self.ready = None
-        self.cancel = Soft("", "Отмена", self.close_)
+        self.cancel = Soft("x", "Отмена", self.close_)
         self.cancel.setParent(self)
         self.setFocusPolicy(Qt.StrongFocus)
         host.installEventFilter(self)

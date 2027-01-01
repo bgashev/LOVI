@@ -8,6 +8,7 @@ import time
 from PySide6.QtCore import QObject, Signal
 
 from . import eye, steps as made
+from .. import journal
 
 WINDOWS, MAC = sys.platform == "win32", sys.platform == "darwin"
 TWICE = .42             # с: два нажатия рядом быстрее этого — двойной клик
@@ -195,7 +196,7 @@ class Watcher(QObject):
             try:
                 self.shoot()
             except Exception:
-                pass
+                journal.note()
             time.sleep(max(.25, min(1.2, (time.monotonic() - began) * 5)))     # не больше пятой части одного ядра
 
     def shoot(self, where=None):

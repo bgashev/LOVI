@@ -66,7 +66,7 @@ class Bar(QWidget):
         if self.t < 1:
             p.setOpacity(1 - self.t)
             text(p, QRectF(2, 2, self.width() - 4, 20), "Потяни на ленту", 13.5, T["fg"], 700, align=LEFT, elide=True)
-            text(p, QRectF(2, 21, self.width() - 4, 17), "Рамкой можно выбрать несколько", 11.5, T["mu"], 500, align=LEFT, elide=True)
+            text(p, QRectF(2, 21, self.width() - 4, 17), "Или выдели рамкой", 11.5, T["mu"], 500, align=LEFT, elide=True)
         if self.t > 0:
             p.setOpacity(self.t)
             cells = self.cells()

@@ -24,10 +24,11 @@ from .playback import Engine
 from .ribbon import Ribbon, ghost, tall_time
 from .side import Grid, Props, Shelf, scenery
 from .view import View
+from .. import journal
 
 SIDE, GAP = 22, 10
 MODES = (("table", "Стол", "cut:grid"), ("film", "Лента", "cut:film"), ("reel", "Рилс", "cut:phone"))
-ABOUT = {"table": "Материалы, просмотр, свойства и дорожки", "film": "Почти весь экран занимает кадр", "reel": "Вертикальный кадр во всю высоту"}
+ABOUT = {"table": "Всё на одном столе", "film": "Крупный кадр", "reel": "Кадр во всю высоту"}
 FRAMES = (("9:16", "Вертикальный", "Reels, TikTok, Shorts"), ("16:9", "Широкий", "YouTube, кино"), ("1:1", "Квадрат", "Лента и карусели"), ("led", "LED-экран", "Экраны в городе"))
 SIZES = {"table": {"l": 250, "r": 262, "h": 232}, "film": {"l": 270, "r": 262, "h": 184}, "reel": {"l": 250, "r": 262, "h": 220}}
 LIMITS = {"l": (190, 420), "r": (210, 420), "h": (150, 420)}
@@ -49,12 +50,13 @@ class Bar(QWidget):
         super().__init__(page)
         self.items, self.hot = items, None
         self.setFixedHeight(high)
+        self.slim = False               # тесная строка: кнопки-значки чуть уже
         self.setMouseTracking(True)
 
     def cells(self):
         out, x, size = [], 3.0, QFontMetricsF(face(12.5, 600))
         for key, icon, words, tip, on, live in self.items():
-            wide = 34 if not words else size.horizontalAdvance(words) + 46
+            wide = (30 if self.slim else 34) if not words else size.horizontalAdvance(words) + 46
             out.append((QRectF(x, 3, wide, self.height() - 6), key, icon, words, tip, on, live))
             x += wide + 2
         return out
@@ -424,8 +426,11 @@ class CutPage(FullPage):
         if start:
             return
         size, top, low = self.sizes[self.mode], TOP + 54, h - 18
-        for bar in (self.play_bar, self.edit_bar, self.smart_bar, self.look_bar):
+        tools_bars = (self.edit_bar, self.smart_bar, self.look_bar)
+        for bar in (self.play_bar, *tools_bars):
+            bar.slim = False
             bar.fit()
+        need = sum(bar.width() for bar in tools_bars) + 18
         most = max(LIMITS["h"][0], h - top - 330)
         ribbon = min(size["h"], most)
         self.ribbon.side = 16 if self.mode == "film" else 44
@@ -436,6 +441,11 @@ class CutPage(FullPage):
         if mode == "reel":                                  # кадр справа во всю высоту
             tall = low - top
             wide = min(round(tall * self.project.size[0] / self.project.size[1]), round(w * .42))
+            if need > w - 2 * SIDE - GAP - wide:            # ряд кнопок не влезает рядом с кадром — сжимаем, а не наезжаем
+                for bar in tools_bars:
+                    bar.slim = True
+                    bar.fit()
+                wide = min(wide, w - 2 * SIDE - GAP - sum(bar.width() for bar in tools_bars) - 8)
             self.view.setGeometry(w - SIDE - wide, top, wide, tall)
             right = w - SIDE - wide - GAP
         else:
@@ -451,7 +461,7 @@ class CutPage(FullPage):
             self.props.setGeometry(w - SIDE - r, top, r, floor - top)
             left, wide = SIDE + l + GAP, w - 2 * SIDE - l - r - 2 * GAP
             self.view.setGeometry(left, top, wide, floor - top - 46)
-            self.play_bar.move(left + (wide - self.play_bar.width()) // 2, floor - 40)
+            self.play_bar.move(self.clear_of_clock(left + (wide - self.play_bar.width()) // 2, left + 4, left + wide), floor - 40)
             self.clock_at = QRectF(left + 4, floor - 40, 150, 40)
             self.smart_bar.move(SIDE + (right - SIDE - self.smart_bar.width()) // 2, tools)
             self.grips["l"].setGeometry(SIDE + l - 1, top + 30, GAP + 2, floor - top - 60)
@@ -469,7 +479,7 @@ class CutPage(FullPage):
             floor, l = tools - 48, min(size["l"], (right - SIDE) // 2)
             self.shelf.setGeometry(SIDE, top, l, floor - top)
             self.props.setGeometry(SIDE + l + GAP, top, right - SIDE - l - GAP, floor - top)
-            self.play_bar.move(SIDE + (right - SIDE - self.play_bar.width()) // 2, floor + 5)
+            self.play_bar.move(self.clear_of_clock(SIDE + (right - SIDE - self.play_bar.width()) // 2, SIDE + 4, right), floor + 5)
             self.clock_at = QRectF(SIDE + 4, floor + 5, 150, 40)
             self.smart_bar.move(self.edit_bar.geometry().right() + 9, tools)
             self.grips["l"].setGeometry(SIDE + l - 1, top + 30, GAP + 2, floor - top - 60)
@@ -482,6 +492,12 @@ class CutPage(FullPage):
             self.shelf.raise_()
             self.props.raise_()
         self.update()
+
+    def clear_of_clock(self, middle, clock, right):
+        """Кнопки плеера стоят по центру, но не наезжают на «0:00 из 0:00» слева."""
+        wide = QFontMetricsF(face(16, 800, True)).horizontalAdvance("00:00,0") + 9 \
+            + QFontMetricsF(face(12, 500)).horizontalAdvance("из 00:00,0")
+        return int(min(max(middle, clock + wide + 8), right - self.play_bar.width()))
 
     def paintEvent(self, _):
         p = painter(self)
@@ -502,7 +518,8 @@ class CutPage(FullPage):
             return f"{words}, {round(share * 100)}%"
         if self.starting:
             return "Проекты сохраняются сами"
-        return f"{self.one['name'] or shelfstore.title(self.one)}, {FORMATS[self.project.fmt][0]}×{FORMATS[self.project.fmt][1]}, {self.project.fps} к/с, сохранено"
+        words = f"{self.one['name'] or shelfstore.title(self.one)}, {FORMATS[self.project.fmt][0]}×{FORMATS[self.project.fmt][1]}"
+        return words if self.width() < 960 else f"{words}, {self.project.fps} к/с, сохранено"
 
     def say(self, words):
         self.message = words
@@ -702,7 +719,7 @@ class CutPage(FullPage):
                 if info["sound"] or info["kind"] == "audio":
                     wave = media.peaks(path)
             except Exception:
-                pass                                            # без миниатюры клип всё равно работает
+                journal.note()                                            # без миниатюры клип всё равно работает
             try:
                 self.signals.art.emit(path, thumbs, wave)
             except RuntimeError:
@@ -1631,7 +1648,7 @@ class CutPage(FullPage):
                     try:
                         found.append((other, media.probe(beside, cache)))
                     except Exception:
-                        pass                                    # этот найдёт руками
+                        journal.note()                                    # этот найдёт руками
             return found
 
         def ready(found):

@@ -13,6 +13,7 @@ import threading
 import numpy as np
 
 from . import hear
+from .. import journal
 
 HEAD = struct.Struct("<Bi")         # вид ответа, длина
 READY, TEXT, TROUBLE = range(3)
@@ -96,7 +97,7 @@ class Far:
         try:
             self.close()
         except Exception:
-            pass
+            journal.note()
 
 
 def opened(folder):

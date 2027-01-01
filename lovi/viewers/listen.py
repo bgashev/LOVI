@@ -8,6 +8,7 @@ from bisect import bisect_right
 
 from .. import convert
 from ..store import data_dir
+from .. import journal
 
 STAMP = re.compile(r"\[(\d+):(\d{1,2})(?:[.:](\d{1,3}))?\]")
 INNER = re.compile(r"<(\d+):(\d{1,2})(?:[.:](\d{1,3}))?>")
@@ -191,7 +192,7 @@ def lyrics(path):
             if found:
                 return found
     except Exception:       # битые теги не должны мешать слушать
-        pass
+        journal.note()
     return None
 
 

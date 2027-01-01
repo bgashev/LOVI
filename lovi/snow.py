@@ -327,6 +327,8 @@ class Snowfall(QWidget):
     def tick(self):
         now = time.monotonic()
         gap, self.last = min(.1, now - self.last), now
+        if pace.rest(self.clock):
+            return
         covered = self.on is not None and not self.on()
         key = festive()
         if key and not covered:

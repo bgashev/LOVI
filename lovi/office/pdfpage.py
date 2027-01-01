@@ -25,6 +25,7 @@ from . import ai as officeai, glyphs, ribbon
 from .details import Capsule, Pill, ZoomGlass
 from .pdfrender import Renderer
 from .ribbon import Ribbon
+from .. import journal
 
 SIDE = 22
 MODES = (("read", "Читать"), ("sheets", "Листы"), ("mark", "Пометки"), ("sign", "Подпись"), ("guard", "Защита"),
@@ -930,7 +931,7 @@ class PdfPage(FullPage):
                         for rect in link.rectangles():
                             self.hits.append((link.page(), rect.boundingRect()))
                 except Exception:
-                    pass
+                    journal.note()
                 self.open_mode("read") if self.mode == "sheets" else None
                 self.go_to(i)
                 self.canvas.update()

@@ -7,6 +7,7 @@ from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtWidgets import QApplication
 
 from . import hear, hearing
+from .. import journal
 
 KINDS = {"UInt8": (np.uint8, 128, 128.0), "Int16": (np.int16, 0, 32768.0),
          "Int32": (np.int32, 0, 2147483648.0), "Float": (np.float32, 0, 1.0)}
@@ -89,7 +90,7 @@ class Ears(QObject):
                     if self.recognizer is None:
                         self.recognizer = hearing.opened(folder)
             except Exception:
-                pass
+                journal.note()
             finally:
                 Ears.warming = False
 

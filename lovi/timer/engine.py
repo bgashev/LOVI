@@ -11,6 +11,7 @@ import time
 from PySide6.QtCore import QObject, QTimer, Signal
 
 from .. import after
+from .. import journal
 
 ACTS = {"off": ("Выключить", "выключу", "Выключу", "Выключаю компьютер"),
         "sleep": ("Сон", "усыплю", "Усыплю", "Усыпляю компьютер"),
@@ -75,12 +76,12 @@ class Keeper:
                 import ctypes
                 ctypes.windll.kernel32.SetThreadExecutionState(0x80000000)
             except Exception:
-                pass
+                journal.note()
         if self.proc is not None:
             try:
                 self.proc.terminate()
             except Exception:
-                pass
+                journal.note()
         self.proc, self.on = None, False
 
 
@@ -317,7 +318,7 @@ def show(window):
         window.wake()
         window.open_target("timer")
     except Exception:
-        pass
+        journal.note()
 
 
 def restore(timer, settings):

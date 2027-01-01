@@ -433,6 +433,15 @@ class WidgetPage(FullPage):
         # одна строка: слева стиль, посередине вкладки, справа подложка и тема
         ready, line = self.where == "ready", TOP + 56
         self.styles.setVisible(ready)
+        # узко — стили значками с подсказкой, иначе вкладки накрывают выбор подложки
+        room = w - 2 * SIDE - self.tabs.width() - self.looks.width() - self.tone.width() - 28
+        worded = room >= 3 * 104
+        self.styles.set_cell(min(110, room // 3) if worded else 40)
+        for item, (_, name) in zip(self.styles.buttons, shelf.STYLES):
+            item.setText("     " + name if worded else "")
+            item.setAccessibleName(name)
+            item.setToolTip("" if worded else name)
+        self.styles.marks = [(name if worded else "", "shelf:" + key) for key, name in shelf.STYLES]
         self.styles.move(SIDE, line)      # вкладки стоят на одном месте во всех разделах, даже если соседей сейчас нет
         self.looks.setVisible(self.where != "pet")
         self.tone.setVisible(self.where != "pet")
@@ -464,7 +473,7 @@ class WidgetPage(FullPage):
         header(p, self.title, self.status(), TOP, SIDE, alone.room(self, self.width() - 2 * SIDE - 70))
         if self.quiet():
             return
-        text(p, QRectF(SIDE + 180, self.height() - 50, self.width() - 2 * SIDE - 330, 34), self.note or ("На столе его можно взять мышью и кинуть. Правый клик откроет меню" if self.where == "pet" else "На столе виджет можно таскать. Наведи мышь, чтобы поменять размер или убрать"), 12, T["ac"] if self.note else T["mu"], 500,
+        text(p, QRectF(SIDE + 180, self.height() - 50, self.width() - 2 * SIDE - 330, 34), self.note or ("Бери мышью и кидай. Правый клик: меню" if self.where == "pet" else "Таскай по столу. Наведи: размер и «убрать»"), 12, T["ac"] if self.note else T["mu"], 500,
              align=LEFT, elide=True)
 
     def status(self):

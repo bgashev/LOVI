@@ -227,8 +227,25 @@ def looks(part, before, spans):
     return found
 
 
+LAID = 3000          # столько разложенных текстов держим в памяти
+_laid = {}
+
+
 def lines(words, font, wide, spans=None):
-    """Разложить текст по ширине: ([QTextLayout], ширина, высота, ширина последней строки)."""
+    """Разложить текст по ширине: ([QTextLayout], ширина, высота, ширина последней строки).
+
+    Раскладка — самое дорогое в переписке, а меняется редко: помним уже посчитанное."""
+    key = (words, font.key(), round(wide, 1),
+           tuple((kind, tuple(found)) for kind, found in spans.items() if found) if spans else None)
+    made = _laid.get(key)
+    if made is None:
+        if len(_laid) >= LAID:
+            _laid.clear()
+        made = _laid[key] = lay(words, font, wide, spans)
+    return made
+
+
+def lay(words, font, wide, spans):
     layouts, width, height, last = [], 0.0, 0.0, 0.0
     option = QTextOption()
     option.setWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)

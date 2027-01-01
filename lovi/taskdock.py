@@ -380,7 +380,12 @@ class Strip(QWidget):
         alive = self.at > 0 and self.room >= self.least()
         if alive == self.isHidden():
             self.setVisible(alive)
-        self.update()
+        # шапка зовёт сюда на каждом кадре окна: без перемен перерисовываемся не чаще пяти раз в секунду
+        now, seen = time.monotonic(), (wide, self.width(), self.room, self.at, self.told, self.more,
+                                       tuple((b.entry.key, b.at) for b in self.beads))
+        if seen != getattr(self, "seen", None) or now - getattr(self, "painted", 0.0) >= .2:
+            self.seen, self.painted = seen, now
+            self.update()
 
     def moving(self):
         return self.at != self.goal or any(b.at != b.goal for b in self.beads) or self.told != (1.0 if self.words else 0.0)

@@ -23,6 +23,7 @@ from ..widgets import T, reduced_motion
 from . import blank, listen
 from .capsule import plate
 from .stage import Fader, alpha, link
+from .. import journal
 
 FADE_OUT = 20.0         # столько секунд таймер сна плавно убирает звук
 FOLLOW = 4.0            # крутил слова сам — столько секунд не возвращаем к поющейся строке
@@ -396,7 +397,7 @@ class Frames:
                 if data:
                     image.loadFromData(data)
             except Exception:       # кадр под мышью — удобство: не вышел, значит просто время
-                pass
+                journal.note()
             self.kept[key] = image
             while len(self.kept) > 160:
                 self.kept.popitem(last=False)

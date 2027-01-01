@@ -124,6 +124,8 @@ class Gate(QWidget):
         super().hideEvent(event)
 
     def step(self):
+        if pace.rest(self.clock) and self.share is None and not self.opening:
+            return                          # идёт скачивание — ход показываем и в фоне, только реже
         now = time.monotonic()
         gap, self.last = min(.1, now - self.last), now
         fast = self.share is not None

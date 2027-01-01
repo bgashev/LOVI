@@ -9,6 +9,7 @@ import sys
 import threading
 
 from . import engine, roles
+from . import journal
 
 MARK = "@@LOVI@@"
 _lock = threading.Lock()
@@ -80,7 +81,7 @@ def serve() -> int:
         import yt_dlp.extractor
         yt_dlp.extractor.gen_extractor_classes()
     except Exception:
-        pass
+        journal.note()
     line = sys.stdin.readline() if sys.stdin else ""
     if not line.strip():
         return 0

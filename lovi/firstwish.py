@@ -9,6 +9,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 
 from . import store
 from .toolwork import Cancelled
+from . import journal
 
 NAMES = {"cutout": "Убрать фон с фото", "upscale": "Увеличить фото", "erase": "Стереть лишнее", "voice": "Отделить голос", "notes": "Распознать ноты",
          "analysis": "Разобрать песню", "speech": "Речь в текст", "llm": "LOVI AI"}
@@ -107,7 +108,7 @@ class Wish(QObject):
         except Cancelled:
             pass
         except Exception:                   # интернет пропал или место кончилось: попробуем позже, человеку не мешаем
-            pass
+            journal.note()
         try:
             self.ended.emit(key, good)
         except RuntimeError:

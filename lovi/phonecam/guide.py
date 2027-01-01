@@ -34,7 +34,7 @@ class Shot(QWidget):
     def __init__(self, number):
         super().__init__()
         self.number, self.kind, self.system, self.ip = number, "warn", "ios", ""
-        self.setMinimumSize(*SCREEN)
+        self.setMinimumSize(SCREEN[0] * 5 // 8, SCREEN[1] * 5 // 8)    # телефон ужимается, подписи под ним — нет
 
     def show_step(self, kind, system, ip):
         self.kind, self.system, self.ip = kind, system, ip
@@ -193,6 +193,7 @@ class Guide(QFrame):
             cell = QVBoxLayout()
             cell.setSpacing(5)
             shot, head, note = Shot(number), self.words("", "head"), self.words("", "note")
+            head.setMinimumHeight(36)            # две строки: длинная подпись не залезает под телефон
             for item in (head, note):
                 item.setAlignment(Qt.AlignHCenter | Qt.AlignTop)
             note.setFixedHeight(50)

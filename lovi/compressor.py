@@ -29,6 +29,7 @@ from .cutoutparts import Choice as Glass, Go, Key, Soft, face, icon
 from .cutoutparts import ICONS
 from .showcase import glass_lens
 from .voiceparts import fill, flat
+from . import journal
 
 TOP, BOTTOM, SIDE = 52, 78, 24
 ZOOMS = (2, 3, 4, 6, 8, 12)
@@ -118,7 +119,7 @@ class Player:
                                                 stdout=subprocess.DEVNULL,
                                                 stderr=subprocess.DEVNULL)
         except Exception:
-            pass
+            journal.note()
 
     def stop(self):
         try:
@@ -128,7 +129,7 @@ class Player:
             elif self.process and self.process.poll() is None:
                 self.process.kill()
         except Exception:
-            pass
+            journal.note()
 
 
 # ---------------------------------------------------------------- виджеты

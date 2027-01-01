@@ -17,6 +17,8 @@ from test_chat_net import make, meet, wait
 def test_page_shows_and_answers(tmp_path, monkeypatch):
     monkeypatch.setenv("LOVI_DATA", str(tmp_path / "data"))
     app = QApplication.instance() or QApplication([])
+    for left in app.topLevelWidgets():      # чужое окно из прошлых тестов перехватывает мышь
+        left.hide()
     window = ui.Window()
     window.show()
     window.open_start()

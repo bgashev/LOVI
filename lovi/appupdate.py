@@ -14,6 +14,7 @@ import urllib.request
 
 from . import __version__
 from .store import data_dir
+from . import journal
 
 REPO = "bgashev/LOVI"
 MAC = sys.platform == "darwin"
@@ -33,7 +34,7 @@ def certificates():
         import certifi
         context.load_verify_locations(certifi.where())  # и запасной набор
     except Exception:
-        pass
+        journal.note()
     return context
 
 
