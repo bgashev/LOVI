@@ -152,6 +152,36 @@ def badge(p, key, box):
     p.restore()
 
 
+# правый клик рисуется скелетом: эмодзи «большой + средний» не бывает, а щепоть сбоку никто не понимал
+_W = (110, 188)
+PINCH_IDLE = ((_W, (80, 120), (75, 91), (70, 63), (66, 36)), (_W, (124, 118), (129, 90), (133, 64), (138, 38)),
+              (_W, (141, 130), (152, 108), (161, 89), (170, 72)), ((80, 120), (102, 114), (124, 118), (141, 130)))
+PINCH_LIVE = ((_W, (102, 114), (101, 88), (72, 94), (58, 123)), (_W, (82, 168), (54, 165), (38, 142), (58, 123)))
+
+
+def pinch_hand(p, size, t=None):
+    """Рука правого клика: (0, 0) — середина низа квадрата со стороной size."""
+    unit = size / 180
+    spot = lambda q: QPointF((q[0] - 104) * unit, (q[1] - 203) * unit)
+    live = QColor(T["ac"])
+    for chains, colour, alpha in ((PINCH_IDLE, QColor(T["mu"]), .75), (PINCH_LIVE, live, 1.0)):
+        colour.setAlphaF(alpha)
+        p.setPen(QPen(colour, max(1.4, 6 * unit), Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setBrush(Qt.NoBrush)
+        for chain in chains:
+            p.drawPolyline([spot(q) for q in chain])
+        p.setPen(Qt.NoPen)
+        p.setBrush(colour)
+        for point in {q for chain in chains for q in chain}:
+            p.drawEllipse(spot(point), 6.5 * unit, 6.5 * unit)
+    wave = .45 if t is None else (t % 1.2) / 1.2             # кольцо расходится в точке касания
+    ring = QColor(T["ac"])
+    ring.setAlphaF(1.0 if t is None else 1 - wave)
+    p.setPen(QPen(ring, max(1.2, 5 * unit)))
+    p.setBrush(Qt.NoBrush)
+    p.drawEllipse(spot((58, 123)), (9 + 18 * wave) * unit, (9 + 18 * wave) * unit)
+
+
 def hand(p, key, box, t=None, with_badge=True):
     """Рука жеста в квадрате box; t — время для движения."""
     picture = hand_pixmap(key)
@@ -162,7 +192,10 @@ def hand(p, key, box, t=None, with_badge=True):
     p.translate(box.center().x() + dx * size, box.bottom() + dy * size)
     p.rotate(turn)
     p.scale(scale, scale)
-    p.drawPixmap(QRectF(-size / 2, -size, size, size), picture, QRectF(picture.rect()))
+    if key == "right":
+        pinch_hand(p, size, t)
+    else:
+        p.drawPixmap(QRectF(-size / 2, -size, size, size), picture, QRectF(picture.rect()))
     p.restore()
     if with_badge:
         side = max(16, size * .42)
