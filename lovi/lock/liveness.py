@@ -118,6 +118,7 @@ class Check:
         self.known, self.views = known, views or []
         rng = random.SystemRandom()
         self.tasks = rng.sample(TASKS, ASKED) if extra == "random" else list(extra or ())
+        self.total = 1 + len(self.tasks)     # моргание и задания: доли кольца на экране
         self.asked = None                    # когда задали, с какого положения головы и кадр
         self.back = True
         self.near = []                       # похожие, но не узнанные виды: на случай входа по PIN
@@ -151,7 +152,8 @@ class Check:
             if self.stage == "act" and self.shut is not None:
                 hint = "open"                   # увидел закрытые глаза: говорим открыть
         action = "" if self.stage != "act" else self.tasks[0] if self.asked else "blink"
-        return {"stage": self.stage, "action": action, "near": list(self.near), "hint": hint,
+        passed = self.total if self.stage == "done" else int(self.blinked) + self.total - 1 - len(self.tasks)
+        return {"stage": self.stage, "action": action, "progress": passed / self.total, "near": list(self.near), "hint": hint,
                 "reason": self.reason, "box": faces[0]["box"] if faces else None, "depth": self.deep}
 
     def _step(self, faces, points, now, numbers, live, gloss):

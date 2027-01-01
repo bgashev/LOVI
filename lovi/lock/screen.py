@@ -24,7 +24,7 @@ from .pad import PinPad
 
 CHIME = .35                 # столько глаза должны быть закрыты, чтобы прозвучал сигнал «открывай»
 RING = 200                  # диаметр круга с камерой
-TICKS = 48
+TICKS = 60                  # кольцо из штрихов; в строгой проверке каждое действие зажигает свою треть
 COLUMN = 320
 CAMERA_REST = 20.0          # секунд без лица — камеру гасим
 WORDS = {"blink": ("Моргни разок", "Или прикрой глаза до сигнала"),
@@ -67,6 +67,7 @@ class LockScreen(QWidget):
         self.stage, self.action, self.hint = "off", "", ""      # что говорит Face ID
         self.reason = ""
         self.ring_done, self.ticked, self.born = 0.0, time.monotonic(), time.monotonic()
+        self.progress = 0.0
         self.crop = None
         self.light = glow.Light()        # подсветка экраном в темноте
         self.veil = glow.Veil(self.light)    # рисуется по краям всего монитора
@@ -134,6 +135,7 @@ class LockScreen(QWidget):
         known, views = core.face()
         self.stage, self.action, self.hint, self.reason = "find", "", "", ""
         self.ring_done, self.seen_at, self.crop = 0.0, time.monotonic(), None
+        self.progress = 0.0
         self.again.hide()
         self.eye.verify(known, views)
 
@@ -149,7 +151,7 @@ class LockScreen(QWidget):
         now = time.monotonic()
         dt, self.ticked = min(now - self.ticked, .1), now
         ease = 1 - math.exp(-dt * 10)
-        goal = {"done": 1.0, "act": .6}.get(self.stage, 0.0)
+        goal = 1.0 if self.stage == "done" else self.progress if self.stage == "act" else 0.0
         self.ring_done += (goal - self.ring_done) * ease
         looking = self.eye.on and self.panel is None and not self.leaving
         self.light.step(dt, looking)
@@ -186,6 +188,7 @@ class LockScreen(QWidget):
         begun = self.stage == "act"            # лицо уже узнал, ждал моргания
         heard = self.hint
         self.stage, self.action, self.hint = got["stage"], got["action"], got["hint"]
+        self.progress = got.get("progress", 0.0)
         if self.hint == "open" and heard != "open":
             QTimer.singleShot(int(CHIME * 1000), self.chime)
         image, box = shot.get("image"), got["box"]
@@ -468,7 +471,7 @@ class LockScreen(QWidget):
     def ring(self, p, drop):
         idle = QColor(T["mu"])
         idle.setAlpha(80)
-        tone = QColor(T["bad" if self.stage == "failed" else "ok"])
+        tone = QColor(T["bad" if self.stage == "failed" else "ok" if self.stage == "done" else "ac"])
         now = time.monotonic()
         busy = self.stage == "find" and not reduced_motion()
         for i in range(TICKS):
@@ -480,7 +483,7 @@ class LockScreen(QWidget):
             if wave > .05:
                 colour = QColor(T["ac"])
                 colour.setAlphaF(.35 + .65 * wave)
-            length = 8 + 6 * wave + (4 if lit else 0)
+            length = 8 + 6 * wave + (7 if lit else 0)
             p.setPen(QPen(colour, 3, Qt.SolidLine, Qt.RoundCap))
             at, out = drop.edge(angle, 9)
             p.drawLine(at, at + out * length)

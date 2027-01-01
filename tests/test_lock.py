@@ -405,3 +405,22 @@ def test_intruders_are_kept_and_wiped(tmp_path, monkeypatch):
     assert len(found) == intruders.KEEP and found[0][1:] == ("pin", None) and found[1][2].width() == 320
     intruders.clear()
     assert not intruders.entries()
+
+
+def test_ring_fills_by_thirds():
+    seen = []
+    check = liveness.Check(ME, [], 0.0, ["left", "mouth"])
+    state, now, since, action = {"stage": "find", "action": ""}, 0.0, 0.0, ""
+    while now < 30 and state["stage"] not in ("done", "failed"):
+        now += 1 / 20
+        if state["action"] != action:
+            action, since = state["action"], now
+        late = now - since > .4
+        if action in ("left", "mouth"):
+            faces, points = head(yaw=-30 if late and action == "left" else 0, mouth=1.0 if late and action == "mouth" else 0)
+        else:
+            faces, points = blinking(state, now) if action != "straight" else head()
+        state = check.update(faces, points, now, lambda marks: ME)
+        if state.get("progress") is not None and state["progress"] not in seen:
+            seen.append(state["progress"])
+    assert state["stage"] == "done" and [round(v, 2) for v in seen] == [0, .33, .67, 1.0], seen
