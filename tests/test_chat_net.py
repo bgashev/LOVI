@@ -175,3 +175,16 @@ def test_delete_for_me_and_both(tmp_path):
     assert wait(lambda: theirs.log[0].get("hidden_there"))
     assert not ours.log and len(theirs.log) == 1 and not other.pack(theirs)
     mine.stop(), other.stop()
+
+
+def test_article_and_knock(tmp_path):
+    events = []
+    mine, other = make(tmp_path, "А", []), make(tmp_path, "Б", events)
+    meet(mine, other)
+    mine.send_article(other.id, "## Смета\n\n" + "строка сметы " * 900)
+    assert wait(lambda: other.peers.get(mine.id) and other.peers[mine.id].log)
+    got = other.peers[mine.id].log[0]
+    assert got["kind"] == "article" and len(got["text"]) > net.MAX_TEXT
+    assert mine.nudge(other.id) and not mine.nudge(other.id)
+    assert wait(lambda: any(e[0] == "nudge" for e in events))
+    mine.stop(), other.stop()

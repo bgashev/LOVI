@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QWidget
 
 from ..haze import puff
 from ..home import draw_thing
-from . import picker
+from . import article, picker
 from ..studio import face, text
 from ..toolparts import painter
 from ..widgets import T
@@ -55,6 +55,7 @@ def brief(message):
         return f"Исчезают {message['text']}" if message["side"] == "burn" and message["text"] != "выключены" else (
             "Больше не исчезают" if message["side"] == "burn" else "Нужно обновление")
     words = {"text": message.get("text", "").replace("\n", " "), "voice": "Голосовое", "photo": "Фото",
+             "article": "Статья: " + article.parts(message.get("text", ""))[0] if kind == "article" else "",
              "file": message.get("name", "Файл"), "tool": message.get("title", "Инструмент")}[kind]
     return ("Вы: " if message["me"] else "") + words
 
@@ -301,6 +302,13 @@ class Talk(QWidget):
                 width, height = 268.0, 66.0
             elif kind == "tool":
                 width, height = 262.0, 112.0
+            elif kind == "article":
+                title, lead, minutes = article.parts(message["text"])
+                width = min(300.0, limit)
+                head = lines(title, face(14, 800), width - 28)
+                body = lines(lead, face(12, 500), width - 28)
+                item["article"] = (head, body, minutes)
+                height = 34 + min(head[2], 40) + (min(body[2], 34) + 4 if lead else 0) + 46
             else:
                 name = message.get("name", "")
                 need = QFontMetricsF(face(13, 700)).horizontalAdvance(name) + 118
@@ -406,6 +414,8 @@ class Talk(QWidget):
             self.voice(p, message, box)
         elif kind == "tool":
             self.tool(p, message, box)
+        elif kind == "article":
+            self.article(p, item)
         else:
             self.file(p, message, box)
         # время и пометки о доставке
@@ -452,6 +462,24 @@ class Talk(QWidget):
         text(p, QRectF(box.right() - 44, box.y() + 18, 34, 16),
              f"{message['secs'] // 60}:{message['secs'] % 60:02d}", 11, T["mu"], 600, align=Qt.AlignRight | Qt.AlignVCenter)
         self.hits.append((button, "play", mid, ""))
+
+    def article(self, p, item):
+        message, box = item["m"], item["box"]
+        head, body, minutes = item["article"]
+        text(p, QRectF(box.x() + 14, box.y() + 10, box.width() - 28, 14), f"СТАТЬЯ · {minutes} МИН", 10, T["ac"], 800,
+             align=Qt.AlignLeft | Qt.AlignVCenter)
+        y = box.y() + 30
+        for (layouts, _, high, _), colour, room in ((head, T["fg"], 40), (body, T["mu"], 34)):
+            p.save()
+            p.setClipRect(QRectF(box.x(), y, box.width(), min(high, room)))
+            p.setPen(QColor(colour))
+            for layout, top in layouts:
+                layout.draw(p, QPointF(box.x() + 14, y + top))
+            p.restore()
+            y += min(high, room) + 4
+        button = QRectF(box.x() + 14, box.bottom() - 38, 88, 28)
+        self.pill(p, button, "Читать", "ac", "on")
+        self.hits.append((QRectF(box.x(), box.y(), box.width(), box.height() - 4), "read", message["id"], ""))
 
     def tool(self, p, message, box):
         """Карточка инструмента: значок, имя и маленькая кнопка."""

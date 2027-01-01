@@ -26,15 +26,18 @@ PORT = 47655
 BEAT, FORGET = 2.0, 7.0
 MAX_BODY = 14 * 1024 * 1024
 MAX_TEXT = 8000
+MAX_ARTICLE = 40000
+KNOCK_EVERY = 4.0
 MAX_VOICE = 5 * 1024 * 1024
 MAX_LOG, MAX_PEERS = 2000, 64
 CHUNK = 256 * 1024
-KINDS = ("text", "file", "photo", "voice", "tool")
+KINDS = ("text", "file", "photo", "voice", "tool", "article")
 REACTIONS = ("❤️", "👍", "😂", "🔥", "😮", "👌")
 # что умеет эта версия; новую функцию добавляем сюда и в LABELS, старым соседям придёт карточка «обнови»
-FEATURES = ("text", "file", "photo", "voice", "react", "burn", "resume", "tool", "delete")
+FEATURES = ("text", "file", "photo", "voice", "react", "burn", "resume", "tool", "delete", "article", "nudge")
 LABELS = {"text": "сообщения", "file": "файлы", "photo": "фото", "voice": "голосовые", "react": "реакции",
-          "burn": "исчезающие сообщения", "resume": "докачку", "tool": "инструмент LOVI", "delete": "удаление сообщений"}
+          "burn": "исчезающие сообщения", "resume": "докачку", "tool": "инструмент LOVI", "delete": "удаление сообщений",
+          "article": "статью", "nudge": "тук-тук"}
 BURNS = {0: "выключены", 60: "через минуту", 3600: "через час", 86400: "через сутки"}
 PICTURES = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".heic", ".tif", ".tiff")
 
@@ -410,6 +413,24 @@ class Engine:
         return self.send(pid, self.compose(kind, name=name, size=os.path.getsize(path), path=str(path),
                                            fid=secrets.token_hex(12), fkey=secrets.token_hex(32)))
 
+    def send_article(self, pid, words):
+        words = words.strip()[:MAX_ARTICLE]
+        return self.send(pid, self.compose("article", text=words)) if words else None
+
+    def nudge(self, pid):
+        """Постучаться. False — не в сети, не умеет или только что стучали."""
+        peer = self.peers.get(pid)
+        if not peer or not peer.online:
+            return False
+        if "nudge" not in peer.can:
+            self.too_old(peer, "nudge", LABELS["nudge"])
+            return False
+        if time.monotonic() - getattr(peer, "knocked", -KNOCK_EVERY) < KNOCK_EVERY:
+            return False
+        peer.knocked = time.monotonic()
+        self.post(peer, {"type": "nudge"})
+        return True
+
     def send_tool(self, pid, key, title):
         return self.send(pid, self.compose("tool", tool=str(key)[:32], title=str(title)[:60]))
 
@@ -499,6 +520,8 @@ class Engine:
                 message["dies"] = time.time() + min(float(item["left"]), item["burn"])
         if kind == "text":
             message["text"] = str(item["text"])[:MAX_TEXT]
+        elif kind == "article":
+            message["text"] = str(item["text"])[:MAX_ARTICLE]
         elif kind == "tool":
             message["tool"], message["title"] = str(item["tool"])[:32], str(item.get("title", ""))[:60]
         elif kind == "voice":
@@ -541,6 +564,10 @@ class Engine:
         elif kind == "typing":
             peer.typing_at = time.monotonic()
             self.emit("typing", peer.id, None)
+        elif kind == "nudge":
+            if time.monotonic() - getattr(peer, "heard_knock", -KNOCK_EVERY) >= KNOCK_EVERY - 1:   # не дятел
+                peer.heard_knock = time.monotonic()
+                self.emit("nudge", peer.id, None)
         elif kind == "delete":
             message = peer.find(str(value.get("id")))
             if message and not message["me"] and self.forget(peer, message["id"]):   # удалить можно только своё

@@ -31,7 +31,12 @@ def test_page_shows_and_answers(tmp_path, monkeypatch):
     page = window.tools.screen("chat")
     assert isinstance(page, chat_page.ChatPage)
     page.reload()
-    assert page.current == other.id
+    assert page.current is None and page.sonar.isVisible() and page.sonar.peers
+    if os.environ.get("SHOTS"):
+        QTest.qWait(900)
+        window.grab().save(f"{os.environ['SHOTS']}/radar.png")
+    QTest.mouseClick(page.sonar, Qt.LeftButton, pos=page.sonar.seat(0).toPoint())
+    assert page.current == other.id and not page.sonar.isVisible()
     page.field.setText("привет")
     page.primary()
     assert wait(lambda: other.peers.get(mine.id) and other.peers[mine.id].log)
@@ -82,7 +87,39 @@ def test_page_shows_and_answers(tmp_path, monkeypatch):
     assert wait(lambda: not other.peers[mine.id].find(victim))
     QTest.qWait(1200)
     assert not page.talk.gaps
+    page.compose_article("Смета на билборд")
+    page.composer.edit.selectAll()
+    page.composer.edit.setPlainText("Смета на билборд\nПечать баннера, монтаж и дизайн.\nСрок три дня.")
+    cursor = page.composer.edit.textCursor()
+    cursor.movePosition(cursor.MoveOperation.End)
+    page.composer.edit.setTextCursor(cursor)
+    page.composer.listed(__import__("PySide6.QtGui").QtGui.QTextListFormat.ListDisc)
+    assert "- Срок" in page.composer.markdown()
     shots = os.environ.get("SHOTS")
+    if shots:
+        QTest.qWait(100)
+        window.grab().save(f"{shots}/composer.png")
+    page.composer.finish()
+    assert wait(lambda: other.peers[mine.id].log[-1]["kind"] == "article")
+    page.reload()
+    page.talk.grab()
+    assert any(h[1] == "read" for h in page.talk.hits)
+    page.act("read", mine.peers[other.id].log[-1]["id"], "")
+    assert "Смета" in page.reader.page.toPlainText()
+    if shots:
+        QTest.qWait(100)
+        window.grab().save(f"{shots}/reader.png")
+    page.reader.hide()
+    page.knock()
+    page.stage.knock()
+    page.cheer(mine.peers[other.id].log[-1]["id"], "❤️")
+    QTest.qWait(300)
+    if shots:
+        window.grab().save(f"{shots}/fx.png")
+    QTest.qWait(1200)
+    assert not page.stage.isVisible()
+    if shots:
+        window.grab().save(f"{shots}/talk.png")
     if shots:
         window.resize(1040, 680)
         QTest.qWait(500)

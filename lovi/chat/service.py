@@ -36,6 +36,8 @@ class Hub(QObject):
                 self.codes(pid, value)
         elif what == "message" and pid != self.watching:
             self.notify(pid, value)
+        elif what == "nudge" and getattr(getattr(self.host, "tools", None), "pages", {}).get("chat") is None:
+            self.notify(pid, {"kind": "knock"})       # окно чата ещё не открывали
 
     def notify(self, pid, message):
         peer = self.engine.peers.get(pid)
@@ -45,7 +47,7 @@ class Hub(QObject):
         from .view import brief
         if self.toast is None:
             self.toast = Toast()
-        line = f"Обнови LOVI, чтобы открыть «{message['text']}»" if message["kind"] == "notice" else brief(message)
+        line = "Тук-тук! Тебя зовут" if message["kind"] == "knock" else f"Обнови LOVI, чтобы открыть «{message['text']}»" if message["kind"] == "notice" else brief(message)
         self.toast.tell(peer.name, line, lambda: self.open(pid))
 
     def open(self, pid):
