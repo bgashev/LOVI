@@ -5,6 +5,8 @@ import random
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QRadialGradient
 
+from . import fx
+
 MOVES = (("", "Без движения"), ("zoom_in", "Наезд"), ("zoom_out", "Отъезд"), ("pan_left", "Влево"), ("pan_right", "Вправо"),
          ("pan_up", "Вверх"), ("pan_down", "Вниз"), ("pulse", "Пульс"), ("shake", "Тряска"), ("float", "Покачивание"))
 EFFECTS = (("", "Без эффекта"), ("grain", "Зерно"), ("vignette", "Виньетка"), ("vhs", "VHS"), ("old", "Старое кино"),
@@ -72,10 +74,12 @@ def _vignette(p, whole, strength):
     p.fillRect(whole, shade)
 
 
-def dress(image, key, seconds):
-    """Картинка с эффектом. Исходная не меняется."""
+def dress(image, key, seconds, power=1.0):
+    """Картинка с эффектом. Исходная не меняется. power: сила стиля из раздела «Эффекты»."""
     if not key or image.isNull():
         return image
+    if fx.has(key):
+        return fx.look(image, key, seconds, power)
     out = work(image)
     w, h = out.width(), out.height()
     whole = QRectF(0, 0, w, h)

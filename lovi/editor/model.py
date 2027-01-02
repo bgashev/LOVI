@@ -138,6 +138,7 @@ class Clip:
     grade: dict = field(default_factory=dict)  # цветовая студия (grade.py): Log, колёса, кривые, LUT
     motion: str = ""        # движение внутри кадра и эффект картинки (motion.py)
     fx: str = ""
+    fx_power: float = 1.0   # сила стиля из раздела «Эффекты» (fx.py)
     join: str = ""          # переход с прошлого клипа главной дорожки (anim.KEYS) и сколько секунд
     join_dur: float = .5
     opacity: float = 1.0
@@ -341,7 +342,7 @@ VOICES = (("", "Как есть", ""),
           ("water", "Под водой", "lowpass=f=600,vibrato=f=5:d=0.4,volume=1.6"))
 VOICE_KEYS = tuple(row[0] for row in VOICES)
 # что переносится при «скопировать настройки»
-PICTURE = ("bright", "contrast", "sat", "warm", "grade", "motion", "fx", "key", "mask", "mirror", "crop_l", "crop_t", "crop_r", "crop_b")
+PICTURE = ("bright", "contrast", "sat", "warm", "grade", "motion", "fx", "fx_power", "key", "mask", "mirror", "crop_l", "crop_t", "crop_r", "crop_b")
 PLACE = ("scale", "x", "y")
 COMMON = ("opacity", "blend", "anim_in", "anim_in_dur", "anim_out", "anim_out_dur")
 SOUND = ("volume", "fade_in", "fade_out", "denoise", "loud", "voice", "fxv")
@@ -1209,7 +1210,7 @@ class Project:
                     c.track not in TRACKS or not accepts(c.track, c.kind) or not c.dur > 0
                     or c.start < 0 or c.speed not in SPEEDS or c.rotate not in (0, 90, 180, 270)
                     or not isinstance(c.look, dict) or not 0 < c.anim_in_dur <= 10
-                    or not 0 < c.anim_out_dur <= 10 or not 0 < c.join_dur <= 10
+                    or not 0 < c.anim_out_dur <= 10 or not 0 < c.join_dur <= 10 or not 0 <= c.fx_power <= 1
                     or not all(0 <= v <= 4 for v in (c.bright, c.contrast, c.sat)) or not -1 <= c.warm <= 1 for c in clips):
                 raise ValueError
         except (KeyError, TypeError, AttributeError, ValueError):

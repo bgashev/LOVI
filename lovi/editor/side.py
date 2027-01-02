@@ -15,7 +15,7 @@ from ..toolparts import painter
 from .. import voiceparts
 from ..voiceparts import cool
 from ..widgets import T, reduced_motion
-from . import anim, captions, colour, made, matte, motion, extra, glyphs, titles, tunes  # noqa: F401
+from . import anim, captions, colour, fx, made, matte, motion, extra, glyphs, titles, tunes  # noqa: F401
 from .model import BLENDS, VOICES, EDGES, SPEEDS, sort
 from .pick import field
 from .ribbon import tall_time
@@ -23,8 +23,8 @@ from .fader import Fader
 from .stills import still
 from .theme import Flat, Flip, menu, radius, scroller, strict
 
-TABS = (("film", "Материалы", "cut:film"), ("text", "Титры и субтитры", "cut:text"), ("shape", "Фигуры и градиенты", "cut:shape"), ("trans", "Переходы", "cut:trans"), ("fx", "Цвет", "cut:fx"), ("music", "Музыка и ритм", "cut:music"), ("say", "Слова", "cut:word"))
-SHORT = ("Файлы", "Титры", "Фигуры", "Переходы", "Цвет", "Музыка", "Слова")         # подписи под значками разделов
+TABS = (("film", "Материалы", "cut:film"), ("text", "Титры и субтитры", "cut:text"), ("shape", "Фигуры и градиенты", "cut:shape"), ("trans", "Переходы", "cut:trans"), ("style", "Эффекты", "cut:fx"), ("fx", "Цвет", "sun"), ("music", "Музыка и ритм", "cut:music"), ("say", "Слова", "cut:word"))
+SHORT = ("Файлы", "Титры", "Фигуры", "Переходы", "Эффекты", "Цвет", "Музыка", "Слова")         # подписи под значками разделов
 
 
 class Tabs(QWidget):
@@ -164,6 +164,10 @@ class Grid(QWidget):
         super().__init__()
         self.panel, self.rows, self.high, self.least, self.hot, self.pressed, self.clock = panel, rows, high, least, None, None, 0.0
         self.setMouseTracking(True)
+        self.queue, self.builder = [], QTimer(self)      # плитки, чей шейдер ещё собирается
+        self.builder.setSingleShot(True)
+        self.builder.setInterval(1)
+        self.builder.timeout.connect(self.build_next)
         self.ready = {}                     # готовые плитки: при прокрутке только переносим картинку
         self.timer = QTimer(self)
         tune(self.timer)
@@ -239,7 +243,21 @@ class Grid(QWidget):
             if self.hot == n and self.live:                     # под мышью движется: рисуем каждый кадр
                 self.draw_tile(p, box, n, row, self.clock)
                 continue
+            if row.get("fx") and not fx.built(row["fx"]):       # шейдер ещё не собран: окно не ждёт, плитка появится следом
+                self.queue.append(n)
+                self.builder.start()
+                tile(p, box, row, self.hot == n, row.get("on"), row["blank"])
+                continue
             p.drawPixmap(box.topLeft(), self.still(n, row, box))
+
+    def build_next(self):
+        """Собрать один шейдер за раз: между ними окно успевает ответить на мышь."""
+        while self.queue:
+            n = self.queue.pop(0)
+            if n < len(self.rows) and not fx.built(self.rows[n]["fx"]):
+                fx.build(self.rows[n]["fx"])
+                break
+        self.update()
 
     def draw_tile(self, p, box, n, row, clock):
         tile(p, box, row, self.hot == n, row.get("on"), lambda p, pane: row["draw"](p, pane, clock) if "draw" in row else self.cover(p, pane, row["shot"]))
@@ -662,12 +680,36 @@ class Shelf(QWidget):
 
     def tab_trans(self):
         page, target = self.page, self.page.join_target()
-        rows = [{"key": key, "name": name, "on": bool(target and target.join == key), "draw": lambda p, box, t, key=key: passing(p, box, key, t)} for key, name in anim.JOINS]
-        grid = Grid(self, rows, 76, 96, True)
-        grid.picked.connect(lambda row: page.set_join(row["key"]))
-        parts = [Heading("Переход", f"На стык у {tall_time(target.start, True)}" if target else "Нужны хотя бы два клипа на ленте"), grid]
-        if target:
+        def grid(table):
+            made_ = Grid(self, [fxrow({"key": key, "name": name, "on": bool(target and target.join == key), "draw": lambda p, box, t, key=key: passing(p, box, key, t)}) for key, name in table], 76, 96, True)
+            made_.picked.connect(lambda row: page.set_join(row["key"]))
+            return made_
+        parts = [Heading("Переход", f"На стык у {tall_time(target.start, True)}" if target else "Нужны хотя бы два клипа на ленте")]
+        if target:                                          # длина сверху: до конца списка далеко
             parts += [Fader("Длина", 1, 20, round(target.join_dur * 10), lambda v: f"{v / 10:.1f} с".replace(".", ","), lambda v: page.set_join_dur(v / 10)), Flat("На все стыки", "cut:copy", False, page.join_all, 32)]
+            if target.join:
+                parts.append(Flat("Убрать переход", "cut:bin", False, lambda: page.set_join(""), 32))
+        for group, name in fx.GROUPS:
+            parts += [Heading(name), grid(fx.joins(group))]
+        parts += [Heading("Простые"), grid(anim.SIMPLE)]
+        return stack(*parts)
+
+    def tab_style(self):
+        """Готовые стили на клип: один щелчок, сила ползунком."""
+        page, clip = self.page, self.page.style_target()
+        shot = page.sample_of(clip) if clip and clip.kind in ("video", "image") else None
+        now = clip.fx if clip else ""
+
+        def grid(table):
+            made_ = Grid(self, [fxrow({"key": key, "name": name, "on": bool(clip) and now == key, "draw": lambda p, box, t, key=key: styled(p, box, key, t, shot)}) for key, name in table], 82, 96, True)
+            made_.picked.connect(lambda row: page.set_style("" if row["key"] == now else row["key"]))
+            return made_
+        parts = [Heading("Эффекты", ("На выбранный клип. Ещё раз по эффекту — снять" if clip.id == page.ribbon.selected else "На клип у головки. Ещё раз по эффекту — снять") if clip else "Сначала положи клип на ленту")]
+        if fx.style(now):
+            parts += [Fader("Сила", 5, 100, round(clip.fx_power * 100), lambda v: f"{v}%", lambda v: page.tweak(clip.id, "fx_power", v / 100)),
+                      Flat("На все клипы", "cut:copy", False, page.style_all, 32), Flat("Убрать эффект", "cut:bin", False, lambda: page.set_style(""), 32)]
+        for group, name in fx.STYLES:
+            parts += [Heading(name), grid(fx.joins(group))]
         return stack(*parts)
 
     def tab_fx(self):
@@ -749,8 +791,39 @@ def scene_image(box, late):
     return _scenes[key]
 
 
+def fxrow(row):
+    """Плитка эффекта видеокарты: что показать, пока шейдер собирается."""
+    return {**row, "fx": row["key"], "blank": lambda p, box: p.drawImage(box, scene_image(box, False))} if fx.has(row["key"]) else row
+
+
+def styled(p, box, key, t, shot):
+    """Стиль на своём кадре, а без клипа — на примере."""
+    def paint(q, room, seconds=2.4):
+        source = scene_image(room, True)
+        if shot is not None and not shot.isNull():
+            k = max(room.width() / shot.width(), room.height() / shot.height())
+            part = QRectF((shot.width() - room.width() / k) / 2, (shot.height() - room.height() / k) / 2, room.width() / k, room.height() / k)
+            source = source.copy()
+            s = painter(source)
+            s.drawImage(QRectF(source.rect()), shot, part)
+            s.end()
+        q.drawImage(room, fx.look(source, key, seconds))
+    if t is not None:
+        return paint(p, box, 2.4 + t)
+    p.drawImage(box, fx.poster(key, box, p.device().devicePixelRatioF(), shot.cacheKey() if shot is not None else 0, paint))
+
+
 def passing(p, box, key, t):
     """Переход показывает сам себя: под мышью проигрывается, без неё стоит на середине."""
+    if fx.has(key):
+        def paint(q, room, v=None):
+            old = scene_image(room, False)
+            q.drawImage(room, old)
+            if v != 0:
+                anim.draw(q, room, room, scene_image(room, True), key, fx.still(key) if v is None else v, before=old)
+        if t is None:
+            return p.drawImage(box, fx.poster(key, box, p.device().devicePixelRatioF(), "", paint))
+        return paint(p, box, min(1.0, (t % (fx.long(key) + .7)) / fx.long(key)))
     p.drawImage(box, scene_image(box, False))
     v = .5 if t is None else min(1.0, (t % 1.5) / .9)
     if not key:
@@ -1344,6 +1417,7 @@ class Props(QWidget):
             for side, icon, title, now in (("in", "cut:up", "Появление", clip.anim_in), ("out", "cut:down", "Исчезание", clip.anim_out)):
                 rows = [{"key": "", "name": "Нет", "on": not now, "draw": lambda p, box, t: scenery(p, box)}] + [
                     {"key": k, "name": (a, b)[side == "out"], "on": k == now, "draw": lambda p, box, t, k=k, side=side: moving(p, box, k, t, side)} for k, a, b in anim.KINDS]
+                rows = [fxrow(row) for row in rows]
                 grid = Grid(self, rows, 58, 68, True)
                 grid.picked.connect(lambda row, side=side: page.set_anim(ident, side, row["key"]))
                 long = clip.anim_in_dur if side == "in" else clip.anim_out_dur
@@ -1358,7 +1432,7 @@ class Props(QWidget):
             rows = [{"key": k, "name": name, "on": k == now, "draw": lambda p, box, t, k=k, draw=draw: draw(p, box, k, t)} for k, name in table]
             grid = Grid(self, rows, 58, 68, True)
             grid.picked.connect(lambda row, part=part: page.set_look_of(ident, part, row["key"]))
-            out.append(self.fold(part, icon, title, dict(table)[now] if now else "нет", grid))
+            out.append(self.fold(part, icon, title, (fx.name(now) if fx.has(now) else dict(table)[now]) if now else "нет", grid))
         now = next((row for row in motion.LAYOUTS if (clip.scale, clip.x, clip.y, (clip.crop_l, clip.crop_t, clip.crop_r, clip.crop_b)) == (row[2], row[3], row[4], row[5])), None)
         rows = [{"key": row[0], "name": row[1].replace(" половина", ""), "on": now is row, "draw": lambda p, box, t, row=row: placed(p, box, row)} for row in motion.LAYOUTS]
         grid = Grid(self, rows, 58, 68, True)
@@ -1374,6 +1448,13 @@ class Props(QWidget):
 
 def moving(p, box, key, t, side):
     p.fillRect(box, QColor("#1B1917"))
+    if fx.has(key):
+        room = QRectF(box.center().x() - box.width() * .4, box.center().y() - box.height() * .4, box.width() * .8, box.height() * .8)
+        paint = lambda q, area, v=None: (q.fillRect(area, QColor("#1B1917")), anim.draw(q, area, room.translated(area.topLeft() - box.topLeft()), scene_image(room, side == "out"), key, fx.still(key) if v is None else v))
+        if t is None:
+            return p.drawImage(box, fx.poster(key + side, box, p.device().devicePixelRatioF(), "", paint))
+        v = min(1.0, (t % (fx.long(key) + .6)) / fx.long(key))
+        return paint(p, box, v if side == "in" else 1 - v)
     v = .62 if t is None else min(1.0, (t % 1.4) / .8)
     v = v if side == "in" else 1 - v if t is not None else .62
     anim.draw(p, box, box, scene_image(box, side == "out"), key, v)

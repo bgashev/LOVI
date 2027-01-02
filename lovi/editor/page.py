@@ -26,7 +26,7 @@ from ..toolparts import painter
 from ..voiceparts import cool, header, place_header
 from ..widgets import T, animate, reduced_motion
 from .exportpill import ExportPill
-from . import captions, colour, export, extra, glyphs, matte, made, media, motion, newproject, ramp, shelfstore, studio, titles, vocab
+from . import captions, colour, export, extra, fx, glyphs, matte, made, media, motion, newproject, ramp, shelfstore, studio, titles, vocab, zones
 from .bin import Bin
 from .keys import letter
 from .capsview import Captions
@@ -527,6 +527,12 @@ class CutPage(FullPage):
         self.prep.finished.connect(self.reversed_ready)
         self.history = History(self.project)
         self.view, self.ribbon = View(self), Ribbon(self)
+        self.view.zones = zones.clean(self.box.host.settings.get("cut_zones"))
+        self.zones_saver = QTimer(self)                   # пока ведут ползунок, на диск не пишем
+        self.zones_saver.setSingleShot(True)
+        self.zones_saver.setInterval(600)
+        self.zones_saver.timeout.connect(self.remember)
+        fx.ready()
         self.shelf, self.props = Shelf(self), Props(self)
         self.modes = Views(self, self.mode)               # «Вид»: такая же плашка, что у стрелок; слова в подсказке
         self.modes.changed.connect(self.turn_mode)
@@ -539,7 +545,7 @@ class CutPage(FullPage):
         self.cramped = False                             # тесно под кадром: без «в начало» и «в конец», они есть на клавишах
         self.play_bar = Bar(self, lambda: [b for b in [("home", "cut:home", "", "В начало", False, True), ("prev", "cut:prev", "", "Кадр назад, ←", False, True), ("play", "cut:pause" if self.engine.playing else "cut:play", "", "Играть, пробел", False, bool(self.project.clips)),
                                            ("next", "cut:nxt", "", "Кадр вперёд, →", False, True), ("end", "cut:end", "", "В конец", False, True),
-                                           ("full", "cut:full", "", "На весь экран, F11", getattr(self, "stage", None) is not None, bool(self.project.clips))]
+                                           ("zones", "cut:phone", "", "Как в Instagram, TikTok и Shorts, G", self.view.guides, True), ("full", "cut:full", "", "На весь экран, F11", getattr(self, "stage", None) is not None, bool(self.project.clips))]
                                            if not (self.cramped and b[0] in ("home", "end"))], 40)
         chosen = lambda: self.project.get(self.ribbon.selected)
         here = lambda: self.project.at("main", self.engine.t) is not None
@@ -553,7 +559,7 @@ class CutPage(FullPage):
         self.smart_bar = Bar(self, lambda: [("say", "cut:word", "", "Монтаж текстом", self.shelf.key == "say" and (self.mode != "film" or self.drawer), True), ("tight", "cut:tight", "", "Убрать паузы и «эм»", False, True),
                                             ("caps", "cut:caps", "", "Субтитры по словам", captions.state(self.project)["on"], True)], 32)
         self.look_bar = Bar(self, lambda: [("voice", "mic", "", "Озвучить с микрофона", bool(self.voicing), True), ("|", "", "", "", False, False),
-                                           ("magnet", "cut:magnet", "", "Магнит, N", self.magnet, True), ("zones", "cut:zones", "", "Что закроет приложение, G", self.view.guides, True), ("|", "", "", "", False, False),
+                                           ("magnet", "cut:magnet", "", "Магнит, N", self.magnet, True), ("|", "", "", "", False, False),
                                            ("fit", "cut:fit", "", "Весь ролик", False, True), ("zout", "cut:zout", "", "Мельче", False, True)], 32)
         self.stage, self.away = None, False              # окно во весь экран; просмотр уехал на другой монитор
         self.sheet = None                                 # открытое окно экспорта
@@ -1190,7 +1196,7 @@ class CutPage(FullPage):
     def selected(self, ident):
         self.props.build(ident)
         self.props.setVisible(self.mode != "film" or ident is not None)
-        if self.shelf.key in ("fx", "trans"):
+        if self.shelf.key in ("fx", "style", "trans"):
             self.shelf.build()
         self.edit_bar.fit()
         self.view.update()
@@ -1443,8 +1449,23 @@ class CutPage(FullPage):
         self.magnet = not self.magnet
 
     def do_zones(self):
-        self.view.guides = not self.view.guides
+        """Показать чужие кнопки поверх кадра и плашку настройки над кнопкой."""
+        self.show_zones(True)
+        spot = next((c[0] for c in self.play_bar.cells() if c[1] == "zones"), None)
+        if spot is None or not self.play_bar.isVisible():
+            return
+        self.zones_panel = zones.Panel(self, self.view.zones, self.project.size, self.set_zones, lambda: self.show_zones(False))
+        self.zones_panel.rise(self.play_bar.mapToGlobal(QPoint(round(spot.center().x()), 0)))
+
+    def show_zones(self, on):
+        self.view.show_zones(on)
+        self.play_bar.update()
+
+    def set_zones(self, kept):
+        self.view.zones = zones.clean(kept)
         self.view.update()
+        self.box.host.settings["cut_zones"] = self.view.zones
+        self.zones_saver.start()
 
     def do_zin(self):
         self.ribbon.zoom(1.35)
@@ -1689,6 +1710,8 @@ class CutPage(FullPage):
     def set_anim(self, ident, side, key):
         clip = self.project.get(ident)
         setattr(clip, "anim_" + side, key)
+        if fx.has(key):
+            setattr(clip, f"anim_{side}_dur", fx.long(key))
         self.commit(False)
         if key:
             self.engine.seek(max(0.0, clip.start if side == "in" else clip.end - clip.anim_out_dur - .2))
@@ -1759,6 +1782,33 @@ class CutPage(FullPage):
                 clip.bright, clip.contrast, clip.sat, clip.warm = source.bright, source.contrast, source.sat, source.warm
         self.commit(False)
         self.say("Весь ролик в одном цвете")
+
+    def set_style(self, key):
+        """Эффект из раздела «Эффекты» на выбранный клип или на тот, что под головкой."""
+        clip = self.style_target()
+        if clip is None:
+            return self.say("Сначала положи клип на ленту")
+        if self.project.locked(clip):
+            return self.say("Дорожка заперта")
+        clip.fx = key
+        self.commit(False)
+        if key and not self.engine.playing:
+            self.engine.seek(max(clip.start, min(self.engine.t, clip.end - .1)))
+            self.engine.play()
+
+    def style_target(self):
+        clip = self.project.get(self.ribbon.selected)
+        return clip if clip and clip.kind in ("video", "image", "text") else self.project.at("main", self.engine.t)
+
+    def style_all(self):
+        source = self.style_target()
+        if source is None:
+            return self.say("Сначала положи клип на ленту")
+        for clip in self.project.clips:
+            if clip.kind in ("video", "image") and not self.project.locked(clip):
+                clip.fx, clip.fx_power = source.fx, source.fx_power
+        self.commit(False)
+        self.say("Эффект стоит на всех клипах" if source.fx else "Эффекты сняты со всех клипов")
 
     def add_adjust(self):
         """Корректирующий слой от головки: его цвет ложится на всё, что под ним."""
@@ -1944,6 +1994,8 @@ class CutPage(FullPage):
         if self.project.locked(clip):
             return self.say("Дорожка заперта")
         clip.join = key
+        if fx.has(key):
+            clip.join_dur = fx.long(key)                     # сложному переходу нужно время
         if key:
             clip.anim_in = ""
         self.commit(False)

@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Переходы для Cut</title>
+<meta name="claude:search" content="Живой предпросмотр 122 эффектов для видеоредактора Cut: 33 стиля кадра, 55 переходов между клипами и 34 анимации появления и исчезания. Тёмный интерфейс, большой экран с ползунком и сетка плиток. Можно подставить свои два кадра, отметить понравившиеся и скопировать список. Галерея переходов, transitions gallery.">
+<style>
+@font-face{font-family:L;font-weight:400;src:url(data:font/woff2;base64,%REG%)}
+@font-face{font-family:L;font-weight:600;src:url(data:font/woff2;base64,%SEMI%)}
+:root{color-scheme:dark;--bg:#101011;--ink:#E8E8EA;--mu:#98989F;--card:#18181A;--soft:#242427;--line:#2E2E33}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 L,system-ui,sans-serif;overflow-x:clip}
+button,label.b{font:600 14px/1 L,system-ui,sans-serif;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;height:40px;padding:0 14px;display:inline-flex;align-items:center;gap:8px;cursor:pointer;transition:background .18s,border-color .18s,color .18s,transform .12s;white-space:nowrap}
+button:hover,label.b:hover{background:var(--soft);border-color:#55555c}button:active,label.b:active{transform:scale(.97)}
+button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+:focus-visible,label.b:focus-within{outline:2px solid #fff;outline-offset:2px}
+svg{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+h1{font-size:22px;line-height:1.2;margin:0}h2{font-size:22px;line-height:1.2;margin:0}p{margin:0}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+<style>
+main{display:grid;grid-template-columns:minmax(0,1.12fr) minmax(0,1fr);gap:28px;max-width:1560px;margin:auto;padding:20px 24px 96px}
+.st{position:sticky;top:20px;align-self:start;display:grid;gap:14px}
+.top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.scr{background:#000;border:1px solid var(--line);border-radius:10px;overflow:hidden;display:grid;grid-template:100%/100%;height:min(56vh,calc((min(100vw,1560px) - 76px)*.297))}
+.scr canvas{display:block;width:100%;height:100%;object-fit:contain;cursor:pointer}
+.sl{display:grid;grid-template-columns:auto minmax(0,1fr) 52px;gap:14px;align-items:center}
+.sl span:last-child{text-align:right;color:var(--mu);font-variant-numeric:tabular-nums}
+input[type=range]{appearance:none;width:100%;height:28px;background:none;margin:0;cursor:pointer}
+input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:linear-gradient(90deg,var(--ink) var(--v,0%),var(--soft) var(--v,0%))}
+input[type=range]::-moz-range-track{height:6px;border-radius:3px;background:var(--soft)}input[type=range]::-moz-range-progress{height:6px;border-radius:3px;background:var(--ink)}
+input[type=range]::-webkit-slider-thumb{appearance:none;width:20px;height:20px;margin-top:-7px;border-radius:50%;background:#fff;box-shadow:0 0 0 4px var(--bg)}
+input[type=range]::-moz-range-thumb{width:20px;height:20px;border:0;border-radius:50%;background:#fff}
+.inf button{flex:none}.inf{display:flex;justify-content:space-between;gap:16px;align-items:flex-start}.inf p{color:var(--mu);margin-top:4px;min-height:3em;max-width:56ch}
+input[type=file]{position:absolute;opacity:0;width:1px;height:1px}
+</style>
+<main><section class="st">
+<div class="top"><h1>Эффекты и переходы для Cut</h1><div class="row">
+<button id="asp"><svg viewBox="0 0 16 16"><rect x="1.5" y="4" width="13" height="8" rx="1.5"/></svg><span>16:9</span></button>
+<button id="obj"><svg viewBox="0 0 16 16"><path d="M3 4V3h10v1M8 3v10M6 13h4"/></svg><span>Титр</span></button>
+<label class="b"><svg viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M2.5 11l3.5-3.5 3 3 1.5-1.5 3 3"/></svg>Свои кадры<input type="file" id="pic" accept="image/*" multiple></label></div></div>
+<div class="scr"><canvas id="big" width="960" height="540" aria-label="Предпросмотр"></canvas></div>
+<div class="sl"><button id="play" aria-label="Пауза"><svg viewBox="0 0 16 16"></svg></button><input type="range" id="seek" min="0" max="1000" value="0" aria-label="Ход эффекта"><span id="pc">0%</span></div>
+<div class="sl"><span style="color:var(--mu)">Длина</span><input type="range" id="dur" min="3" max="25" value="6" aria-label="Длина эффекта"><span id="dv"></span></div>
+<div class="inf"><div><h2 id="nm"></h2><p id="ds"></p></div><button id="take"></button></div>
+</section>
+<style>
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:16px}.tabs button{height:36px;padding:0 12px}.tabs i{font-style:normal;font-weight:400;opacity:.6}
+.gr{display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:14px 12px}
+.t{position:relative;animation:in .4s both}@keyframes in{from{opacity:0;transform:translateY(8px)}}
+.t>[data-go]{display:block;width:100%;height:auto;padding:0;background:none;border:0;text-align:left;white-space:normal}
+.t canvas{display:block;width:100%;aspect-ratio:16/9;border-radius:8px;background:var(--card);outline:1px solid var(--line);outline-offset:-1px;transition:outline-color .18s}
+.t>[data-go]:hover canvas{outline-color:#77777f}.t.cur canvas{outline:2px solid #fff;outline-offset:-2px}
+.t b{display:block;font:600 14px/1.3 L,system-ui;margin-top:8px}
+.t .ck{position:absolute;top:6px;right:6px;width:32px;height:32px;padding:0;justify-content:center;background:#101011b8;border:1px solid #ffffff38;color:#fff;border-radius:8px}
+.t .ck:hover{background:#101011}.t.got .ck{background:#fff;color:#101011}
+.gr h3{grid-column:1/-1;font:600 17px/1.2 L,system-ui;margin:10px 0 0}.gr h3:first-child{margin-top:0}
+.bar{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);display:flex;gap:8px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:8px 8px 8px 16px;box-shadow:0 12px 40px #000a;max-width:calc(100vw - 24px)}
+.bar span{white-space:nowrap;margin-right:6px}
+@media(max-width:900px){main{display:block;padding:12px 14px 96px}.st{top:0;z-index:2;background:var(--bg);padding:8px 0 12px;gap:10px;margin-bottom:12px}.scr{height:min(34vh,calc((100vw - 28px)*.5625))}.inf p{min-height:0;font-size:14px}.top h1{display:none}.gr{grid-template-columns:repeat(2,minmax(0,1fr))}.st .sl:nth-of-type(4){display:none}}
+@media(max-width:420px){.top .b,.top button{padding:0 10px}.bar{padding-left:12px;gap:6px}.bar span{margin:0;font-size:14px}.bar button{padding:0 10px;font-size:13px;flex:none}}
+</style>
+<section><div class="tabs" id="tabs"></div><div class="gr" id="gr"></div></section></main>
+<div class="bar"><span id="cnt"></span><button id="all">Взять все</button><button id="copy" class="on"><svg viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3v-.5h-8v8H3"/></svg><em style="font-style:normal">Скопировать</em></button></div>
+<script>{
+/*FX*/
+const $=i=>document.getElementById(i),G=[['sty','Эффекты'],['new','Новые переходы'],['all','Все'],['cam','Камера'],['light','Свет'],['mat','Материя'],['vol','Объём'],['dig','Цифра'],['opt','Оптика'],['el','Стихии'],['d3','3D'],['inn','Появление']],SG=[['s_film','Кино'],['s_mood','Настроение'],['s_nat','Природа'],['s_dig','Цифра'],['s_art','Рисунок']],isS=f=>f.g[0]=='s'&&f.g[1]=='_';
+const OK='<svg viewBox="0 0 16 16"><path d="M3 8.5l3.2 3.2L13 4.8"/></svg>',PLUS='<svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg>';
+const calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
+// ── Кадры для примера: рисуются тут же
+const rnd=s=>()=>{s=(s*16807)%2147483647;return s/2147483647};
+const mk=(w,h,f)=>{const c=document.createElement('canvas');c.width=w;c.height=h;f(c.getContext('2d'),w,h);return c};
+const lg=(x,a,b,c,d,s)=>{const g=x.createLinearGradient(a,b,c,d);s.forEach(([o,k])=>g.addColorStop(o,k));return g};
+const rg=(x,a,b,r,s)=>{const g=x.createRadialGradient(a,b,0,a,b,r);s.forEach(([o,k])=>g.addColorStop(o,k));return g};
+function dawn(x,w,h){const r=rnd(77),H=h*.62;x.fillStyle=lg(x,0,0,0,H,[[0,'#27406e'],[.45,'#c0668a'],[.8,'#ff9d6c'],[1,'#ffd79a']]);x.fillRect(0,0,w,h);
+const sx=w*.63,sy=h*.47;x.fillStyle=rg(x,sx,sy,h*.55,[[0,'#fff3cfee'],[.12,'#ffdf9dcc'],[1,'#ff9d6c00']]);x.fillRect(0,0,w,h);x.fillStyle='#fff8e2';x.beginPath();x.arc(sx,sy,h*.055,0,7);x.fill();
+for(let i=0;i<26;i++){const y=h*(.08+r()*.3),X=r()*w,W=h*(.15+r()*.45);x.fillStyle=`rgba(255,${190+r()*50|0},${170+r()*40|0},.13)`;x.beginPath();x.ellipse(X,y,W,h*.012+r()*h*.014,0,0,7);x.fill()}
+[['#a8668d',.47,.13],['#6e4a7c',.53,.1],['#40345f',.58,.07]].forEach(([c,b,a],n)=>{x.fillStyle=c;x.beginPath();x.moveTo(0,H);const s=r()*9;for(let i=0;i<=w;i+=3){const u=i/h*(1.6+n);x.lineTo(i,h*(b-a*(.5*Math.sin(u*1.7+s)+.3*Math.abs(Math.sin(u*3.9+s*2))+.13*Math.sin(u*11+s)+.05*Math.sin(u*31))))}x.lineTo(w,H);x.fill()});
+x.save();x.beginPath();x.rect(0,H,w,h-H);x.clip();x.translate(0,2*H);x.scale(1,-1);x.globalAlpha=.8;x.drawImage(x.canvas,0,0);x.restore();x.fillStyle=lg(x,0,H,0,h,[[0,'#3a305a33'],[1,'#141430dd']]);x.fillRect(0,H,w,h-H);
+for(let i=0;i<150;i++){const y=H+Math.pow(r(),1.4)*(h-H),k=(y-H)/(h-H);x.fillStyle=`rgba(255,${200+r()*40|0},170,${.25*(1-k)+.06})`;const q=w*.035+h*.16*k;x.fillRect(sx+(r()-.5)*q*3.4,y,q*r()+8,1+k*3)}
+x.fillStyle='#171329';for(let i=0;i<44;i++){const X=i<30?r()*w*.34:w-r()*w*.16,t=h*(.13+r()*.25),b=h*1.02;x.beginPath();x.moveTo(X,b-t);for(let j=1;j<7;j++){const y=b-t+t*j/6;x.lineTo(X+t*.045*j,y);x.lineTo(X+t*.025*j,y)}x.lineTo(X,b);for(let j=6;j>0;j--){const y=b-t+t*j/6;x.lineTo(X-t*.025*j,y);x.lineTo(X-t*.045*j,y)}x.fill()}}
+function city(x,w,h){const r=rnd(4242),H=h*.64,N=['#ff3d81','#27e0ff','#ffc247','#9b6bff','#ff6a3d'];x.fillStyle=lg(x,0,0,0,H,[[0,'#070a1e'],[.7,'#1c2358'],[1,'#5b2f79']]);x.fillRect(0,0,w,h);
+for(let i=0;i<90;i++){x.fillStyle=`rgba(255,255,255,${r()*.7})`;x.fillRect(r()*w,r()*h*.4,1.6,1.6)}
+x.fillStyle=rg(x,w*.3,h*.22,h*.3,[[0,'#dfe8ffcc'],[.16,'#c9d6ff66'],[1,'#c9d6ff00']]);x.fillRect(0,0,w,h);x.fillStyle='#f1f4ff';x.beginPath();x.arc(w*.3,h*.22,h*.05,0,7);x.fill();
+[['#2a2c66',.34,.1],['#171a42',.45,.12],['#0c0e28',.5,.15]].forEach(([c,m,bw],n)=>{let X=-10;while(X<w){const W=h*bw*(.6+r()*.7),T=h*(.1+r()*m);x.fillStyle=c;x.fillRect(X,H-T,W,T);if(r()<.3)x.fillRect(X+W/2-1.5,H-T-h*.05,3,h*.05);const s=h*(.011+n*.004);for(let yy=H-T+s*1.6;yy<H-s*1.5;yy+=s*2.1)for(let xx=X+s*1.2;xx<X+W-s*1.4;xx+=s*1.9)if(r()<.36){x.globalAlpha=.35+r()*.6;x.fillStyle=r()<.8?'#ffd58a':N[r()*5|0];x.fillRect(xx,yy,s,s*1.15)}x.globalAlpha=1;
+if(n==2&&r()<.75){const k=N[r()*5|0],sh=T*.45,q=X+W*.2;x.shadowColor=k;x.shadowBlur=h*.05;x.fillStyle=k;x.fillRect(q,H-T*.8,h*.014,sh);x.fillRect(q,H-T*.8,W*.5,h*.01);x.shadowBlur=0}X+=W+2+r()*h*.02}});
+x.save();x.beginPath();x.rect(0,H,w,h-H);x.clip();x.translate(0,2*H);x.scale(1,-1);x.filter='blur(4px)';x.globalAlpha=.75;x.drawImage(x.canvas,0,0);x.restore();x.fillStyle=lg(x,0,H,0,h,[[0,'#0a0c2455'],[1,'#05061aee']]);x.fillRect(0,H,w,h-H);
+x.globalCompositeOperation='lighter';for(let i=0;i<34;i++){const X=r()*w,k=N[r()*5|0];x.fillStyle=lg(x,0,H,0,H+h*.3,[[0,k+'88'],[1,k+'00']]);x.fillRect(X,H,2+r()*h*.016,h*.3)}
+for(let i=0;i<15;i++){const a=i%2,k=a?'#ff2f4f':'#fff0c8',y=H+h*(.1+r()*.22),X=r()*w,W=h*(.3+r()*.7);x.fillStyle=lg(x,X,0,X+W,0,[[0,k+'00'],[a?.1:.9,k+'dd'],[1,k+'00']]);x.fillRect(X,y,W,1.5+r()*3.5)}x.globalCompositeOperation='source-over'}
+function title(x,w,h){const big=Math.min(w*.155,h*.3);x.textAlign='center';x.textBaseline='middle';x.font=`600 ${big}px L,sans-serif`;x.fillStyle='#fff';const two=h>w;if(two){x.font=`600 ${w*.23}px L,sans-serif`;x.fillText('Новая',w/2,h*.44);x.fillText('глава',w/2,h*.44+w*.24)}else x.fillText('Новая глава',w/2,h*.46);
+const s=big*.25,y=two?h*.44+w*.45:h*.46+big*.86;x.font=`600 ${s}px L,sans-serif`;const t='Павлодар, январь',W=x.measureText(t).width+s*1.6;x.fillStyle='#ff5a3c';x.beginPath();x.roundRect(w/2-W/2,y-s*.85,W,s*1.7,s*.4);x.fill();x.fillStyle='#fff';x.fillText(t,w/2,y+s*.05)}
+// ── Видеокарта: один холст на всё
+const cv=document.createElement('canvas');cv.width=960;cv.height=960;const gl=cv.getContext('webgl2',{alpha:false,antialias:false});
+const own=[null,null];let clipMode=false,sets={};
+function tex(c){const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,c);gl.generateMipmap(gl.TEXTURE_2D);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);for(const s of[gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,s,gl.MIRRORED_REPEAT);return t}
+const cover=m=>(x,w,h)=>{const k=Math.max(w/m.width,h/m.height);x.drawImage(m,(w-m.width*k)/2,(h-m.height*k)/2,m.width*k,m.height*k)};
+function load(){for(const s in sets)sets[s].forEach(t=>gl.deleteTexture(t));for(const[k,w,h]of[['w',1280,720],['t',720,1280]]){const A=mk(w,h,own[0]?cover(own[0]):dawn),B=mk(w,h,own[1]?cover(own[1]):city);
+const O=clipMode?mk(w,h,(x)=>{const m=w*.1,n=h*.1;x.beginPath();x.roundRect(m,n,w-2*m,h-2*n,18);x.clip();x.drawImage(A,m,n,w-2*m,h-2*n)}):mk(w,h,title);sets[k]=[tex(A),tex(B),tex(O)]}}
+let vs;const pr={};
+function prog(f){if(pr[f.k])return pr[f.k];const sh=(t,s)=>{const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);if(!gl.getShaderParameter(o,gl.COMPILE_STATUS))console.error(f.k,gl.getShaderInfoLog(o));return o};
+vs=vs||sh(gl.VERTEX_SHADER,'#version 300 es\nvoid main(){gl_Position=vec4(vec2(gl_VertexID==1?3:-1,gl_VertexID==2?3:-1),0,1);}');const q=gl.createProgram();gl.attachShader(q,vs);gl.attachShader(q,sh(gl.FRAGMENT_SHADER,HEAD+f.c+TAIL));gl.linkProgram(q);if(!gl.getProgramParameter(q,gl.LINK_STATUS))console.error(f.k,gl.getProgramInfoLog(q));
+const u={};for(const n of['A','B','O','P','S','N','R'])u[n]=gl.getUniformLocation(q,n);return pr[f.k]={q,u}}
+function draw(f,p,c,swap){if(!isS(f))p=Math.min(.9995,Math.max(.0005,p));const w=c.width,h=c.height,{q,u}=prog(f),s=sets[h>w?'t':'w'];gl.viewport(0,0,w,h);gl.useProgram(q);[swap?s[1]:s[0],swap?s[0]:s[1],s[2]].forEach((t,i)=>{gl.activeTexture(gl.TEXTURE0+i);gl.bindTexture(gl.TEXTURE_2D,t)});
+gl.uniform1i(u.A,0);gl.uniform1i(u.B,1);gl.uniform1i(u.O,2);gl.uniform1f(u.P,p);gl.uniform1f(u.S,f.s||0);gl.uniform1f(u.N,f.m||1);gl.uniform2f(u.R,w,h);gl.drawArrays(gl.TRIANGLES,0,3);c.getContext('2d').drawImage(cv,0,cv.height-h,w,h,0,0,w,h)}
+// ── Ход: переход A→B, пауза, B→A; появление, пауза, исчезание
+function at(f,t,d){if(isS(f))return[t,t%9>4.5];const w=.7;if(f.g=='inn'){const L=d*2+1.2;t%=L;return t<.15?[0]:t<.15+d?[(t-.15)/d]:t<.95+d?[1]:t<.95+d*2?[1-(t-.95-d)/d]:[0]}t%=2*(d+w);const s=t>d+w;if(s)t-=d+w;return[Math.min(1,Math.max(0,(t-w/2)/d)),s]}
+let cur=FX[0],tab='sty',t0=0,now=0,run=!calm,hot=null,hotT=0,dur=.6;let got=new Set();try{got=new Set(JSON.parse(localStorage.cutfx||'[]').filter(k=>FX.some(f=>f.k==k)))}catch{}
+const inTab=(f,k)=>k=='sty'?isS(f):!isS(f)&&(k=='all'||(k=='new'?!f.old:f.g==k));FX.forEach(f=>f.old&&got.add(f.k));
+const keep=()=>{try{localStorage.cutfx=JSON.stringify([...got])}catch{}};
+const tiles={};
+function poster(f){const c=tiles[f.k];if(c)isS(f)?draw(f,2.4,c,STY.indexOf(f)%2):draw(f,f.p||.45,c,false)}
+function grid(){$('tabs').innerHTML=G.map(([k,n])=>`<button data-t="${k}" class="${k==tab?'on':''}">${n} <i>${FX.filter(f=>inTab(f,k)).length}</i></button>`).join('');
+$('gr').innerHTML=FX.filter(f=>inTab(f,tab)).map((f,i,L)=>`${tab=='sty'&&(!i||L[i-1].g!=f.g)?`<h3>${SG.find(g=>g[0]==f.g)[1]}</h3>`:''}<div class="t" data-k="${f.k}" style="animation-delay:${Math.min(i*18,360)}ms"><button data-go aria-label="${f.n}"><canvas width="320" height="180"></canvas><b>${f.n}</b></button><button class="ck" data-ck></button></div>`).join('');
+for(const k in tiles)delete tiles[k];document.querySelectorAll('.t').forEach(e=>tiles[e.dataset.k]=e.querySelector('canvas'));marks();queue=FX.filter(f=>tiles[f.k])}
+let queue=[];
+function marks(){document.querySelectorAll('.t').forEach(e=>{const k=e.dataset.k,g=got.has(k),c=e.querySelector('.ck');e.classList.toggle('cur',k==cur.k);e.classList.toggle('got',g);c.innerHTML=g?OK:PLUS;c.setAttribute('aria-label',g?'Убрать из выбора':'Взять');c.setAttribute('aria-pressed',g)});
+const g=got.has(cur.k);$('take').className=g?'on':'';$('take').innerHTML=(g?OK:PLUS)+(g?'Взято':'Беру');$('cnt').textContent=`Взято ${got.size} из ${FX.length}`;$('all').textContent=got.size==FX.length?'Сбросить':'Взять все';$('copy').disabled=!got.size;$('copy').style.opacity=got.size?1:.45}
+const fill=e=>e.style.setProperty('--v',(e.value-e.min)/(e.max-e.min)*100+'%');
+function setDur(v){dur=v;$('dur').value=v*10;fill($('dur'));$('dv').textContent=v.toFixed(1).replace('.',',')+' с'}
+function playing(v){run=v;$('play').innerHTML=v?'<svg viewBox="0 0 16 16"><path d="M5.5 3.5v9M10.5 3.5v9"/></svg>':'<svg viewBox="0 0 16 16"><path d="M5 3.2v9.6l7.6-4.8z"/></svg>';$('play').setAttribute('aria-label',v?'Пауза':'Играть')}
+function pick(k){cur=FX.find(f=>f.k==k);setDur(cur.t||1);$('nm').textContent=cur.n;$('ds').textContent=cur.d;$('obj').hidden=cur.g!='inn';now=0;playing(!calm);$('dur').parentElement.hidden=isS(cur);if(calm)hold(isS(cur)?.27:cur.p||.45);marks()}
+let held=0;function hold(p){held=p;playing(false);show(p,false);}
+function show(p,s){if(isS(cur)){if(run)p=p%9/9;draw(cur,p*9,$('big'),p>.5);}else draw(cur,p,$('big'),s);const e=$('seek');e.value=p*1000;fill(e);$('pc').textContent=isS(cur)?(p*9).toFixed(1).replace('.',',')+' с':Math.round(p*100)+'%'}
+function flip(k){got.has(k)?got.delete(k):got.add(k);keep();marks()}
+function loop(t){requestAnimationFrame(loop);const dt=Math.min(.05,(t-t0)/1000);t0=t;if(document.hidden)return;if(queue.length)poster(queue.shift());if(run){now+=dt;const[p,s]=at(cur,now,dur);show(p,!!s)}
+if(hot&&tiles[hot.k]&&!calm){hotT+=dt;const[p,s]=at(hot,hotT+.3,hot.t||1);draw(hot,p,tiles[hot.k],!!s)}}
+$('gr').onclick=e=>{const d=e.target.closest('.t');if(!d)return;e.target.closest('[data-ck]')?flip(d.dataset.k):pick(d.dataset.k)};
+$('gr').onpointerover=e=>{if(e.pointerType!='mouse')return;const d=e.target.closest('.t'),f=d&&FX.find(f=>f.k==d.dataset.k);if(f==hot)return;if(hot)queue.push(hot);hot=f||null;hotT=0};$('gr').onpointerleave=()=>{if(hot)queue.push(hot);hot=null};
+$('tabs').onclick=e=>{const b=e.target.closest('button');if(b){tab=b.dataset.t;grid()}};
+$('take').onclick=()=>flip(cur.k);$('play').onclick=$('big').onclick=()=>{if(run)held=+$('seek').value/1000;if(!run)now=isS(cur)?held*9:now;playing(!run)};
+$('seek').oninput=e=>hold(e.target.value/1000);$('dur').oninput=e=>{setDur(e.target.value/10)};
+$('asp').onclick=()=>{const c=$('big'),v=c.width>c.height;c.width=v?540:960;c.height=v?960:540;$('asp').innerHTML=`<svg viewBox="0 0 16 16"><rect ${v?'x="4" y="1.5" width="8" height="13"':'x="1.5" y="4" width="13" height="8"'} rx="1.5"/></svg><span>${v?'9:16':'16:9'}</span>`;if(!run)show(held,false)};
+const redo=()=>{load();queue=FX.filter(f=>tiles[f.k]);if(!run)show(held,false)};
+$('obj').onclick=()=>{clipMode=!clipMode;$('obj').lastElementChild.textContent=clipMode?'Клип':'Титр';redo()};
+$('pic').onchange=async e=>{const l=[...e.target.files].slice(0,2);for(let i=0;i<l.length;i++)try{own[i]=await createImageBitmap(l[i])}catch{}redo()};
+$('all').onclick=()=>{got=got.size==FX.length?new Set():new Set(FX.map(f=>f.k));keep();marks()};
+$('copy').onclick=async()=>{const s=q=>FX.filter(f=>got.has(f.k)&&!isS(f)&&(f.g=='inn')==q).map(f=>f.n).join(', '),q=FX.filter(f=>got.has(f.k)&&isS(f)).map(f=>f.n).join(', '),a=s(false),b=s(true),t='Беру в Cut. '+(a?'Переходы: '+a+'. ':'')+(b?'Появление: '+b+'. ':'')+(q?'Эффекты: '+q+'.':''),e=$('copy').querySelector('em');try{await navigator.clipboard.writeText(t);e.textContent='Готово'}catch{e.textContent='Не вышло'}setTimeout(()=>e.textContent='Скопировать',1500)};
+addEventListener('keydown',e=>{if(e.code=='Space'&&!/BUTTON|INPUT/.test(e.target.tagName)){e.preventDefault();$('play').click()}});
+if(!gl)$('ds').textContent='Браузер не дал доступ к видеокарте (WebGL 2), эффекты показать нечем.';
+else document.fonts.load('600 40px L','Новая').then(()=>{load();grid();pick('s_cyber');self.__t={FX,draw};requestAnimationFrame(loop)});
+}</script></body></html>

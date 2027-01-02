@@ -10,7 +10,7 @@ from PySide6.QtGui import QColor, QImage, QPainter
 
 from .. import convert, pdfmaker
 from ..convert import Failed
-from . import anim, matte
+from . import anim, fx, matte
 from .model import BACKS, place
 
 
@@ -73,7 +73,8 @@ def render(project, clip, length, source, writer, progress=lambda *_: None,
             if not ground.isNull() and passed < 1:
                 painter.drawImage(canvas_box, ground)          # прошлый клип ещё виден под новым
             painter.setOpacity(now.opacity)
-            anim.enter(painter, canvas_box, box, frame, clip, came, stays, passed if not ground.isNull() else 1.0, t)
+            anim.enter(painter, canvas_box, box, frame, clip, came, stays, passed if not ground.isNull() else 1.0, t,
+                       before=ground if not ground.isNull() else None)
             painter.end()
             # прозрачный холст отдаём с обычной (не умноженной) прозрачностью
             out = canvas if background else canvas.convertToFormat(plain)
@@ -94,6 +95,8 @@ def render(project, clip, length, source, writer, progress=lambda *_: None,
             if process.poll() is None:
                 process.kill()
             process.wait()
+        if not fx.main():                       # поток сохранения кончился: видеокарту вернуть
+            fx.done()
         reader.stdout.close()
         if not encoder.stdin.closed:
             try:

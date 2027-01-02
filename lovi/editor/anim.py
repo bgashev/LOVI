@@ -8,7 +8,7 @@ import random
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPolygonF, QRadialGradient
 
-from . import motion
+from . import fx, motion
 
 # ключ, название появления, название исчезания
 KINDS = (
@@ -41,6 +41,8 @@ KINDS = (
     ("flicker", "Мерцание", "Затухание лампы"),
     ("typing", "Набор", "Стирание"),
 )
+PLAIN = KINDS                                    # рисует процессор; остальные — видеокарта (fx.py)
+KINDS = (*fx.kinds(), *PLAIN)
 KEYS = tuple(k for k, _, _ in KINDS)
 
 
@@ -60,6 +62,8 @@ JOINS = (("", "Без перехода"), ("fade", "Растворение"), ("
          ("spin", "Вихрь"), ("pixel", "Пиксели"),
          ("zoomhit", "Зум-удар"), ("whip", "Смаз"), ("split", "Разрез"), ("doors", "Двери"), ("stripes", "Полосы"), ("blinds", "Жалюзи"), ("flip", "Переворот"), ("diag", "Диагональ"),
          ("clock", "Часы"), ("diamond", "Ромб"), ("tiles", "Плитки"), ("leak", "Засвет"), ("film", "Плёнка"), ("ink", "Капли"), ("zigzag", "Расчёска"))
+SIMPLE = JOINS
+JOINS = (*SIMPLE, *(row for group, _ in fx.GROUPS for row in fx.joins(group)))
 
 
 def joined(clip, t):
@@ -67,16 +71,44 @@ def joined(clip, t):
     return clamp((t - clip.start) / min(clip.join_dur, clip.dur)) if clip.join and clip.track == "main" else 1.0
 
 
-def enter(painter, canvas, box, image, clip, came, stays, passed, t=None):
-    """Клип на кадре: его движение и эффект, потом переход или своё появление и исчезание."""
+def enter(painter, canvas, box, image, clip, came, stays, passed, t=None, before=None):
+    """Клип на кадре: его движение и эффект, потом переход или своё появление и исчезание.
+
+    before: прошлый кадр картинкой во весь canvas, нужен переходам видеокарты. Там движутся оба клипа."""
+    if passed < 1 and fx.has(clip.join):
+        key, p, rest = clip.join, passed, (1.0, stays, 1.0)
+    elif passed >= 1 and came < 1 and fx.has(clip.anim_in):
+        key, p, rest = clip.anim_in, came, (1.0, stays, 1.0)
+    elif stays < 1 and fx.has(clip.anim_out):
+        key, p, rest = clip.anim_out, stays, (came, 1.0, passed)
+    else:
+        key = ""
+    if key:
+        if fx.alone(key):
+            plain = lambda q: _still(q, canvas, box, image, clip, *rest, t)
+        else:
+            strength = painter.opacity()
+
+            def plain(q):
+                if before is not None:
+                    q.drawImage(canvas, before)
+                q.setOpacity(strength)
+                _still(q, canvas, box, image, clip, *rest, t)
+        if (fx.alone(key) or before is not None) and fx.draw(painter, canvas, key, p, plain, before):
+            return None
+    return _still(painter, canvas, box, image, clip, came, stays, passed, t)
+
+
+def _still(painter, canvas, box, image, clip, came, stays, passed, t):
+    """Клип без видеокарточных появлений и переходов."""
     painter.save()
     if clip.motion or clip.fx:
         seconds = (clip.start if t is None else t) - clip.start
         u = seconds / clip.dur if clip.dur else 0.0
         if clip.motion and clip.fx:              # рамка и кинополосы стоят на месте, движется картинка под ними
-            image = motion.dress(motion.inside(image, clip.motion, u, seconds), clip.fx, seconds)
+            image = motion.dress(motion.inside(image, clip.motion, u, seconds), clip.fx, seconds, clip.fx_power)
         else:
-            image = motion.dress(image, clip.fx, seconds)
+            image = motion.dress(image, clip.fx, seconds, clip.fx_power)
             box = motion.move(painter, box, clip.motion, u, seconds)
     _enter(painter, canvas, box, image, clip, came, stays, passed)
     painter.restore()
@@ -173,9 +205,14 @@ def _mask(kind, seen, p):
     return path
 
 
-def draw(painter, canvas, box, image, kind_in="", p_in=1.0, kind_out="", p_out=1.0):
+def draw(painter, canvas, box, image, kind_in="", p_in=1.0, kind_out="", p_out=1.0, before=None):
     """Нарисовать image в прямоугольнике box на кадре canvas с учётом обеих анимаций."""
-    active = [(k, p) for k, p in ((kind_in, p_in), (kind_out, p_out)) if k and p < 1.0]
+    for key, p, rest in ((kind_in, p_in, ("", 1.0, kind_out, p_out)), (kind_out, p_out, (kind_in, p_in, "", 1.0))):
+        if p < 1 and fx.has(key) and (fx.alone(key) or before is not None) \
+                and fx.draw(painter, canvas, key, p, lambda q, rest=rest: draw(q, canvas, box, image, *rest), before):
+            return
+    # видеокарта не взяла эффект: простое растворение вместо пустого места
+    active = [("fade" if fx.has(k) else k, p) for k, p in ((kind_in, p_in), (kind_out, p_out)) if k and p < 1.0]
     painter.save()
     painter.setClipRect(canvas, Qt.IntersectClip)
     painter.setRenderHint(QPainter.SmoothPixmapTransform)

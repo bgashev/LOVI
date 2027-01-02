@@ -5,19 +5,13 @@ from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen, QTransform
 from PySide6.QtWidgets import QWidget
 
-from ..hotkey import art
 from ..studio import text
 from ..toolparts import painter
-from ..widgets import T
-from . import anim, captions, colour, matte
+from ..widgets import T, animate, reduced_motion
+from . import anim, captions, colour, fx, matte, zones
 from .playback import cropped
 from .model import BACKS, LAYERS, place
 from .theme import radius, strict
-
-SAFE = {"top": .11, "bottom": .20, "right": .145, "left": .05}       # что закрывают Reels, TikTok и Shorts, в долях кадра
-HEART, SAY, SEND = "M12 20C5 15.500 3 12 3 8.800A4.600 4.600 0 0 1 12 7a4.600 4.600 0 0 1 9 1.800C21 12 19 15.500 12 20z", "M20 11.500a8 7.500 0 0 1-11.500 6.700L4 20l1.300-4.300A8 7.500 0 1 1 20 11.500z", "M20 4L10 14M20 4l-6 16-4-6-6-4z"
-art.PATHS.update({"cut:heart": HEART, "cut:say": SAY, "cut:send": SEND})
-
 
 MODES = {"screen": QPainter.CompositionMode_Screen, "add": QPainter.CompositionMode_Plus, "lighten": QPainter.CompositionMode_Lighten,
          "multiply": QPainter.CompositionMode_Multiply, "darken": QPainter.CompositionMode_Darken,
@@ -32,7 +26,10 @@ class View(QWidget):
     def __init__(self, page):
         super().__init__(page)
         self.page, self.guides, self.hold, self.radius, self.lines = page, False, None, 22.0, ()
+        self.zones = dict(zones.DEFAULT)    # чьи кнопки показывать поверх кадра и насколько заметно
+        self.ghost = 0.0                    # сколько их видно сейчас: появляются и уходят плавно
         self.clean = False                  # чистый кадр: без ручек выделения и контуров (во весь экран)
+        self.kept = None                    # прошлый клип под переходом
         self.setMouseTracking(True)
         self.setAcceptDrops(False)
         self.setAccessibleName("Просмотр. Щелчок: играть или пауза")
@@ -183,10 +180,13 @@ class View(QWidget):
             passed = anim.joined(clip, t)
             if passed < 1:
                 passed = self.under(p, project, engine, clip, canvas, side, passed)
+                before = self.ground(project, engine, clip, canvas, side) if passed < 1 and fx.has(clip.join) else None
+            else:
+                before = None
             p.setOpacity(clip.pose(t)["opacity"])
             if clip.blend and track in LAYERS:
                 p.setCompositionMode(MODES[clip.blend])
-            anim.enter(p, canvas, self.box(clip, t), image, clip, came, stays, passed, t)
+            anim.enter(p, canvas, self.box(clip, t), image, clip, came, stays, passed, t, before)
             p.setCompositionMode(QPainter.CompositionMode_SourceOver)
             p.setOpacity(1)
         if sheet is not None:
@@ -196,8 +196,8 @@ class View(QWidget):
         captions.paint(p, canvas, project, t)
         if not project.clips:
             text(p, canvas, "Здесь будет твой ролик", 14, "#8D857B", 600)
-        if self.guides:
-            self.paint_guides(p, canvas)
+        if self.ghost > 0 and not self.clean:
+            zones.paint(p, canvas, project.size, self.zones["app"], self.zones["power"] / 100 * self.ghost)
         own = project.get(self.page.ribbon.selected)
         p.setClipping(False)
         if own and own.track in LAYERS and own.kind != "adjust" and own.covers(t) and self.free(own) and not engine.playing and not self.clean:
@@ -238,6 +238,31 @@ class View(QWidget):
         p.end()
         return sheet
 
+    def ground(self, project, engine, clip, canvas, side):
+        """Прошлый клип отдельной картинкой: переход видеокарты двигает и его. На весь переход она одна."""
+        k = min(self.devicePixelRatioF(), fx.LONGEST / max(1.0, canvas.width(), canvas.height()))
+        size = max(2, round(canvas.width() * k)), max(2, round(canvas.height() * k))
+        passed = engine.passed[1].cacheKey() if engine.passed and engine.passed[0] == clip.id else 0
+        mark = clip.id, clip.start, size, passed, project.back
+        if self.kept is None or self.kept[0] != mark:
+            image = QImage(*size, QImage.Format_ARGB32_Premultiplied)
+            image.fill(QColor(BACKS[project.back]))
+            p = self.onto(image, canvas)
+            self.under(p, project, engine, clip, canvas, side, 0.0)
+            p.end()
+            self.kept = mark, image
+        return self.kept[1]
+
+    def show_zones(self, on):
+        self.guides = on
+        if reduced_motion() or not self.isVisible():
+            return self.haunt(float(on))
+        animate(self, self.ghost, float(on), 220, self.haunt)
+
+    def haunt(self, value):
+        self.ghost = float(value)
+        self.update()
+
     def under(self, p, project, engine, clip, canvas, side, passed):
         """Последний кадр прошлого клипа под переходом. Нет кадра — показываем без перехода."""
         before = next((c for c in project.on("main") if abs(c.end - clip.start) < .02), None)
@@ -259,28 +284,6 @@ class View(QWidget):
         p.drawImage(self.box(before, before.end), image)
         p.setOpacity(1)
         return passed
-
-    def paint_guides(self, p, c):
-        w, h = c.width(), c.height()
-        if self.page.project.size[0] * 16 != self.page.project.size[1] * 9:
-            p.setBrush(Qt.NoBrush)
-            p.setPen(QPen(QColor(255, 255, 255, 170), 1, Qt.DashLine))
-            return p.drawRect(c.adjusted(w * .05, h * .05, -w * .05, -h * .05))
-        u = w / 390
-        shade = QColor(0, 0, 0, 70)
-        p.fillRect(QRectF(c.x(), c.bottom() - h * SAFE["bottom"], w, h * SAFE["bottom"]), shade)
-        p.fillRect(QRectF(c.x(), c.y(), w, h * SAFE["top"] * .7), shade)
-        for n, name in enumerate(("cut:heart", "cut:say", "cut:send", "more")):
-            art.sign(p, name, QRectF(c.right() - 46 * u, c.y() + h * .56 + n * 52 * u, 28 * u, 28 * u), "#FFFFFF", 1.8)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(255, 255, 255, 220))
-        p.drawEllipse(QPointF(c.x() + 30 * u, c.bottom() - 82 * u), 15 * u, 15 * u)
-        for x, y, long in ((54, 87, 110), (16, 54, 250), (16, 36, 180)):
-            p.setBrush(QColor(255, 255, 255, 190 if y == 87 else 120))
-            p.drawRoundedRect(QRectF(c.x() + x * u, c.bottom() - y * u, long * u, 9 * u), radius(4 * u), radius(4 * u))
-        p.setBrush(Qt.NoBrush)
-        p.setPen(QPen(QColor(255, 255, 255, 150), 1.2, Qt.DashLine))
-        p.drawRoundedRect(c.adjusted(w * SAFE["left"], h * SAFE["top"], -w * SAFE["right"], -h * SAFE["bottom"]), radius(10), radius(10))
 
 
 strict(View)
