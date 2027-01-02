@@ -102,6 +102,16 @@ def frame(path, second, side=160, hdr=""):
     return run.stdout or None
 
 
+COVER = 720         # ширина обложки проекта: карточка в «Недавних» чёткая и на крупном масштабе экрана
+
+
+def cover(path, second, wide, high, hdr=""):
+    """Кадр для обложки: шириной COVER (у маленького файла — своей), PNG в памяти."""
+    wide, high = max(2, wide), max(2, high)
+    side = round(min(COVER, wide) * high / wide / 2) * 2
+    return frame(path, second, max(2, min(1600, side)), hdr)
+
+
 def freeze(path, second, cache, hdr=""):
     """Кадр в полном размере файлом: из него получается стоп-кадр."""
     os.makedirs(cache, exist_ok=True)

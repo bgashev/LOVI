@@ -173,7 +173,7 @@ def last_frame(video, target):
     return target if os.path.exists(target) else None
 
 
-def final_command(project, base, out, quality="normal", layers=None, subtitles=None, encoder=None):
+def final_command(project, base, out, quality="normal", layers=None, subtitles=None, encoder=None, crf=None, bits=None, kbps=192):
     """Поверх склеенной главной дорожки: наложения и дорожка звука."""
     wide, high = project.size
     total = project.duration()
@@ -234,16 +234,59 @@ def final_command(project, base, out, quality="normal", layers=None, subtitles=N
     return [convert.tool(), "-hide_banner", "-nostdin", "-y", "-v", "error", *inputs,
             "-filter_complex", ";".join(graph), "-map", "[vout]", "-map", "[aout]",
             "-frames:v", str(round(total * fps)),
-            *_encoding(quality, encoder), "-movflags", "+faststart", "-t", f"{total:.6f}",
+            *_encoding(quality, encoder, crf, bits, kbps), "-movflags", "+faststart", "-t", f"{total:.6f}",
             "-progress", "pipe:1", "-nostats", out]
 
 
-def _encoding(quality, encoder):
-    if quality == "hevc":     # тег hvc1: без него айфон и Mac не открывают
-        return ["-c:v", "libx265", "-preset", "medium", "-crf", "25", "-tag:v", "hvc1", "-c:a", "aac", "-b:a", "192k"]
+CRF = {"h264": {"high": 18, "normal": 21, "small": 27}, "hevc": {"high": 22, "normal": 25, "small": 30}}
+
+
+def _limits(encoder, rate):
+    """Свой битрейт вместо CRF: (Мбит/с, постоянный ли)."""
+    mbps, constant = rate
+    value = f"{round(mbps * 1000)}k"
+    peak = value if constant else f"{round(mbps * 1500)}k"
+    out = ["-b:v", value, "-maxrate", peak, "-bufsize", value if constant else f"{round(mbps * 2000)}k"]
+    if encoder == "h264_nvenc":
+        return ["-c:v", encoder, "-preset", "p5", "-rc", "cbr" if constant else "vbr", *out]
+    if encoder == "h264_amf":
+        return ["-c:v", encoder, "-quality", "quality", "-rc", "cbr" if constant else "vbr_peak", *out]
+    if encoder == "h264_qsv":
+        return ["-c:v", encoder, "-preset", "medium", *out]
+    if encoder == "h264_videotoolbox":
+        return ["-c:v", encoder, *out]
+    if encoder == "libx265":
+        return ["-c:v", encoder, "-preset", "medium", *out, "-tag:v", "hvc1"]
+    return ["-c:v", "libx264", "-preset", "medium", *out,
+            *(["-minrate", value, "-x264-params", "nal-hrd=cbr"] if constant else [])]
+
+
+def _encoding(quality, encoder, crf=None, rate=None, audio=192):
+    sound = ["-c:a", "aac", "-b:a", f"{audio}k"]
     if quality == "prores":
         return ["-c:v", "prores_ks", "-profile:v", "3", "-vendor", "apl0", "-c:a", "pcm_s16le"]
-    return [*gpu.video(encoder, QUALITY["normal" if quality == "gif" else quality]), "-c:a", "aac", "-b:a", "192k"]
+    if rate and quality != "gif":
+        return [*_limits("libx265" if quality == "hevc" else encoder or "libx264", rate), *sound]
+    if quality == "hevc":     # тег hvc1: без него айфон и Mac не открывают
+        return ["-c:v", "libx265", "-preset", "medium", "-crf", str(crf or CRF["hevc"]["normal"]), "-tag:v", "hvc1", *sound]
+    return [*gpu.video(encoder, crf or QUALITY["normal" if quality == "gif" else quality]), *sound]
+
+
+def extras(project, video, wanted, at, cancelled):
+    """Что положить рядом с роликом: звук MP3, обложка из кадра, субтитры."""
+    stem = os.path.splitext(video)[0]
+    folder, name = os.path.split(stem)
+    head = [convert.tool(), "-v", "error", "-y"]
+    if "mp3" in wanted and any(c.sound or c.kind == "audio" for c in project.clips):
+        convert.run_ffmpeg([*head, "-progress", "pipe:1", "-i", video, "-vn", "-c:a", "libmp3lame", "-q:a", "2",
+                            convert.free_path(folder, name, "mp3")], project.duration(), lambda _: None, cancelled)
+    if "cover" in wanted:
+        spot = min(max(at, 0.0), max(0.0, project.duration() - 1 / project.fps))
+        convert.run_ffmpeg([*head, "-progress", "pipe:1", "-ss", f"{spot:.3f}", "-i", video, "-frames:v", "1",
+                            convert.free_path(folder, name, "png")], 1, lambda _: None, cancelled)
+    if "srt" in wanted and project.words():
+        with open(convert.free_path(folder, name, "srt"), "w", encoding="utf-8") as file:
+            file.write(captions.srt(project))
 
 
 def gif(video, target, length, progress, cancelled):
@@ -255,7 +298,7 @@ def gif(video, target, length, progress, cancelled):
 
 
 def render(project, target, quality="normal", progress=lambda *_: None,
-           cancelled=lambda: False):
+           cancelled=lambda: False, crf=None, rate=None, audio=192):
     """Собрать ролик в target. Бросает Failed или convert.pdfmaker.Cancelled."""
     if not project.clips:
         raise Failed("на ленте пусто")
@@ -307,16 +350,17 @@ def render(project, target, quality="normal", progress=lambda *_: None,
                               background=False)
         out = os.path.join(work, "out.mov" if quality == "prores" else "out.mp4")
         sheet = captions.sheet(project, work)
+        coding = {"crf": crf, "bits": rate, "kbps": audio}
         encoder = None if quality in ("hevc", "prores") else gpu.pick()
         try:
-            convert.run_ffmpeg(shorten(final_command(project, base, out, quality, layers, sheet, encoder), work), total,
+            convert.run_ffmpeg(shorten(final_command(project, base, out, quality, layers, sheet, encoder, **coding), work), total,
                                report(total), cancelled)
         except Failed:
             if encoder is None:
                 raise
             journal.note()
             gpu.drop(encoder)           # видеокарта отказала: тот же ролик собираем процессором
-            convert.run_ffmpeg(shorten(final_command(project, base, out, quality, layers, sheet), work), total,
+            convert.run_ffmpeg(shorten(final_command(project, base, out, quality, layers, sheet, **coding), work), total,
                                report(total), cancelled)
         if quality == "gif":
             picture = os.path.join(work, "out.gif")

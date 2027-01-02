@@ -1,5 +1,5 @@
 """Боковые панели Cut: слева материалы, титры, переходы, цвет, музыка и слова; справа свойства клипа."""
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPointF, QRectF, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QFontMetricsF, QImage, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QPlainTextEdit, QVBoxLayout, QWidget
 
@@ -10,6 +10,7 @@ from ..llm.edges import Edges
 from ..pace import tune
 from ..studio import face, text
 from ..toolparts import painter
+from .. import voiceparts
 from ..voiceparts import cool
 from ..widgets import T, reduced_motion
 from . import anim, captions, colour, matte, motion, extra, glyphs, titles, tunes  # noqa: F401
@@ -93,7 +94,10 @@ def tile(p, box, row, hot, on, draw):
         p.setBrush(QColor(0, 0, 0, 150))
         p.drawRoundedRect(tag, radius(5), radius(5))
         text(p, tag, row["time"], 10, "#FFFFFF", 700)
-    text(p, QRectF(box.left() + 7, box.bottom() - 21, box.width() - 14, 16), row["name"], 11, T["fg"], 600, elide=True)
+    room, size = box.width() - 6, 11.0                      # длинное имя печатаем мельче, а не обрываем
+    while size > 8.5 and QFontMetricsF(face(size, 600)).horizontalAdvance(row["name"]) > room:
+        size -= .5
+    text(p, QRectF(box.left() + 3, box.bottom() - 21, room, 16), row["name"], size, T["fg"], 600, elide=True)
 
 
 class Grid(QWidget):
@@ -410,7 +414,7 @@ class Shelf(QWidget):
             if self.area:
                 self.area.hide()
             return
-        self.tabs.setGeometry(10, 10, self.width() - 20, 40)
+        self.tabs.setGeometry(10, 10, self.width() - 20, 32)
         if self.area:
             self.area.setGeometry(12, 60, self.width() - 16, self.height() - 66)
             self.area.show()
@@ -453,7 +457,7 @@ class Shelf(QWidget):
         for path, info in reversed(page.library.items()):
             thumbs, _ = page.arts.get(path, (None, None))
             rows.append({"key": path, "name": info.get("title", ""), "tip": info.get("title", ""), "shot": thumbs[0] if thumbs else page.ghost(info["kind"]), "time": tall_time(info["length"]) if info["length"] else ""})
-        add = Flat("Добавить файлы", "cut:plus", True, page.choose_files, 42)
+        add = Flat("Добавить файлы", "cut:plus", True, page.choose_files, 32)
         if not rows:
             return stack(add, Heading("Здесь появятся материалы", "Или перетащи файлы прямо в окно"))
         from .bin import Bar, Bin
@@ -481,7 +485,7 @@ class Shelf(QWidget):
             looks.picked.connect(lambda row: page.set_captions(style=row["key"], on=True))
             parts += [switch, looks, Fader("Высота", -45, 45, round(-kept["y"] * 100), lambda v: "по центру" if not v else f"{'выше' if v > 0 else 'ниже'} на {abs(v)}%", lambda v: page.set_captions(live=True, y=-v / 100))]
         else:
-            parts.append(Flat("Расслышать речь", "mic", True, page.listen, 42))
+            parts.append(Flat("Расслышать речь", "mic", True, page.listen, 32))
         return stack(*parts)
 
     def tab_trans(self):
@@ -491,7 +495,7 @@ class Shelf(QWidget):
         grid.picked.connect(lambda row: page.set_join(row["key"]))
         parts = [Heading("Переход", f"На стык у {tall_time(target.start, True)}" if target else "Нужны хотя бы два клипа на ленте"), grid]
         if target:
-            parts += [Fader("Длина", 1, 20, round(target.join_dur * 10), lambda v: f"{v / 10:.1f} с".replace(".", ","), lambda v: page.set_join_dur(v / 10)), Flat("На все стыки", "cut:copy", False, page.join_all, 40)]
+            parts += [Fader("Длина", 1, 20, round(target.join_dur * 10), lambda v: f"{v / 10:.1f} с".replace(".", ","), lambda v: page.set_join_dur(v / 10)), Flat("На все стыки", "cut:copy", False, page.join_all, 32)]
         return stack(*parts)
 
     def tab_fx(self):
@@ -500,23 +504,23 @@ class Shelf(QWidget):
         rows = [{"key": key, "name": name, "on": bool(clip) and (clip.bright, clip.contrast, clip.sat, clip.warm) == look, "shot": tinted(shot, look)} for key, name, look in colour.MOODS]
         grid = Grid(self, rows, 82, 96)
         grid.picked.connect(lambda row: page.set_mood(row["key"]))
-        return stack(Heading("Цвет", "Точная настройка справа" if clip else "Сначала положи клип на ленту"), Flat("Корректирующий слой", "cut:adjust", False, page.add_adjust, 40), grid, Flat("На все клипы", "cut:copy", False, page.mood_all, 40))
+        return stack(Heading("Цвет", "Точная настройка справа" if clip else "Сначала положи клип на ленту"), Flat("Корректирующий слой", "cut:adjust", False, page.add_adjust, 32), grid, Flat("На все клипы", "cut:copy", False, page.mood_all, 32))
 
     def tab_music(self):
         page = self.page
         from .tunesview import Finder
-        parts = [Flat("Свой файл", "cut:music", True, page.choose_music, 42),
-                 Flat("Закончить запись" if page.voicing else "Озвучить с микрофона", "cut:stop" if page.voicing else "mic", page.voicing, page.voice_toggle, 40)]
+        parts = [Flat("Свой файл", "cut:music", True, page.choose_music, 32),
+                 Flat("Закончить запись" if page.voicing else "Озвучить с микрофона", "cut:stop" if page.voicing else "mic", page.voicing, page.voice_toggle, 32)]
         songs = [c for c in page.project.clips if page.project.music(c) and c.kind == "audio"]
         beats = page.project.beat_times()
         if songs:
             if beats:
-                parts += [Heading("Ритм", f"Долей на ленте: {len(beats)}"), Flip("Доли видны и притягивают", captions.state(page.project)["beat"], lambda on: page.set_captions(beat=on)), Flat("Стыки на доли", "cut:tight", False, page.to_beat, 40)]
+                parts += [Heading("Ритм", f"Долей на ленте: {len(beats)}"), Flip("Доли видны и притягивают", captions.state(page.project)["beat"], lambda on: page.set_captions(beat=on)), Flat("Стыки на доли", "cut:tight", False, page.to_beat, 32)]
             else:
-                parts += [Heading("Ритм", "Клипы встанут под музыку"), Flat("Найти доли", "cut:tight", False, page.find_beats, 40)]
-            parts += [Heading("Тише под голос", "Музыка опустится там, где говорят"), Flat("Приглушить под речью", "vol", False, page.duck, 40)]
+                parts += [Heading("Ритм", "Клипы встанут под музыку"), Flat("Найти доли", "cut:tight", False, page.find_beats, 32)]
+            parts += [Heading("Тише под голос", "Музыка опустится там, где говорят"), Flat("Приглушить под речью", "vol", False, page.duck, 32)]
             if tunes.credits([c.path for c in songs]):
-                parts += [Heading("Подписи авторов", "Вставь их в описание ролика"), Flat("Скопировать подписи", "cut:copy", False, page.copy_credits, 40)]
+                parts += [Heading("Подписи авторов", "Вставь их в описание ролика"), Flat("Скопировать подписи", "cut:copy", False, page.copy_credits, 32)]
         if getattr(page, "finder", None) is None:
             page.finder = Finder(page)
         page.finder.show()
@@ -526,13 +530,13 @@ class Shelf(QWidget):
     def tab_say(self):
         page = self.page
         if not page.project.words():
-            return stack(Heading("Монтаж текстом", "Программа расслышит речь, стёр слово, и его нет в видео"), Flat("Расслышать речь", "mic", True, page.listen, 42),
+            return stack(Heading("Монтаж текстом", "Программа расслышит речь, стёр слово, и его нет в видео"), Flat("Расслышать речь", "mic", True, page.listen, 32),
                          Heading("Всё считается на этом компьютере", "Интернет не нужен"))
         self.script = Script(page)
         self.script.seeked.connect(page.seek)
         self.script.cut.connect(page.cut_words)
-        quick = Flat("Убрать паузы и «эм»", "cut:split", False, page.tighten, 40)
-        gone = Flat("Вырезать выбранное", "cut:bin", False, self.script.remove, 40)
+        quick = Flat("Убрать паузы и «эм»", "cut:split", False, page.tighten, 32)
+        gone = Flat("Вырезать выбранное", "cut:bin", False, self.script.remove, 32)
         gone.setEnabled(False)
         self.script.marked.connect(gone.setEnabled)
         body = stack(quick, gone, self.script)
@@ -606,33 +610,173 @@ def tinted(shot, look):
     return colour.apply(shot, Look)
 
 
+SECTIONS = (("video", "Видео", "cut:film", ("frame", "chroma", "mask", "motion", "fx", "layout", "steady", "crop", "keys")),
+        ("text", "Текст", "cut:text", ("words", "look")), ("sound", "Звук", "vol", ("sound",)), ("speed", "Скорость", "clock", ("speed",)),
+        ("anim", "Анимация", "cut:fx", ("anim_in", "anim_out")), ("colour", "Цвет", "sun", ("tone",)))
+SUBS = (("base", "Основное", ("frame", "motion", "fx", "layout", "steady", "crop", "keys")), ("back", "Фон", ("chroma",)), ("mask", "Маска", ("mask",)))
+
+
+class Sections(QWidget):
+    """Разделы настроек клипа: слова в ряд, под выбранным черта, которая переезжает. sub — подвкладки плашками."""
+    picked = Signal(str)
+
+    def __init__(self, parent, sub=False):
+        super().__init__(parent)
+        self.items, self.now, self.hot, self.sub = [], "", None, sub
+        self.at = QRectF()
+        self.setMouseTracking(True)
+        self.setFixedHeight(28 if sub else 30)
+        self.slide = QVariantAnimation(self)
+        self.slide.setDuration(180)
+        self.slide.setEasingCurve(QEasingCurve.OutCubic)
+        self.slide.valueChanged.connect(self.move_mark)
+
+    def move_mark(self, box):
+        self.at = box
+        self.update()
+
+    def put(self, items, now):
+        self.items, moved = list(items), now != self.now and bool(self.now)
+        self.now = now
+        goal = next((box for key, _, _, box in self.cells() if key == now), QRectF())
+        self.slide.stop()
+        if moved and not self.at.isNull() and not reduced_motion():
+            self.slide.setStartValue(self.at)
+            self.slide.setEndValue(goal)
+            self.slide.start()
+        else:
+            self.move_mark(goal)
+
+    def cells(self):
+        """(ключ, слово, значок, место). Слова не помещаются — остаются значки, имя в подсказке."""
+        if not self.items:
+            return []
+        if self.sub:
+            wide = self.width() / len(self.items)
+            return [(key, name, icon, QRectF(n * wide, 0, wide, self.height())) for n, (key, name, icon) in enumerate(self.items)]
+        for self.size, least in ((12, 10), (11.5, 7), (11, 5), (10.5, 4)):    # в узкой панели слова чуть мельче
+            metrics = QFontMetricsF(face(self.size, 700))
+            words = [metrics.horizontalAdvance(name) for _, name, _ in self.items]
+            short = sum(words) + least * (len(words) - 1) > self.width()
+            if not short:
+                break
+        if short:
+            words = [22] * len(words)
+        gap = min(26.0, (self.width() - sum(words)) / max(1, len(words) - 1))
+        out, x = [], 0.0
+        for (key, name, icon), wide in zip(self.items, words):
+            out.append((key, "" if short else name, icon, QRectF(x, 0, wide, self.height())))
+            x += wide + gap
+        return out
+
+    def resizeEvent(self, _):
+        self.put(self.items, self.now)
+
+    def hit(self, at):
+        return next((key for key, _, _, box in self.cells() if box.adjusted(-5, 0, 5, 0).contains(at)), None)
+
+    def mouseMoveEvent(self, event):
+        hot = self.hit(event.position())
+        if hot != self.hot:
+            self.hot = hot
+            self.setCursor(Qt.PointingHandCursor if hot else Qt.ArrowCursor)
+            self.setToolTip(next((name for key, name, _ in self.items if key == hot), ""))
+            self.update()
+
+    def leaveEvent(self, _):
+        self.hot = None
+        self.update()
+
+    def mousePressEvent(self, event):
+        key = self.hit(event.position())
+        if key and key != self.now:
+            self.picked.emit(key)
+
+    def paintEvent(self, _):
+        p = painter(self)
+        p.setPen(Qt.NoPen)
+        if self.sub:
+            p.setBrush(QColor(T["bg"]))
+            p.drawRoundedRect(QRectF(self.rect()), radius(8), radius(8))
+            p.setBrush(QColor(T["soft"]))
+            p.drawRoundedRect(self.at.adjusted(2, 2, -2, -2), radius(6), radius(6))
+        else:
+            p.fillRect(QRectF(0, self.height() - 1, self.width(), 1), QColor(T["line"]))
+        cells = self.cells()
+        for key, name, icon, box in cells:
+            ink = T["fg"] if key in (self.now, self.hot) else T["mu"]
+            if name:
+                text(p, box.adjusted(-4, 0, 4, -2), name, 12 if self.sub else self.size, ink, 700 if key == self.now else 600)
+            else:
+                art.sign(p, icon, QRectF(box.center().x() - 8, 6, 16, 16), ink, 1.8)
+        if not self.sub and not self.at.isNull():
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(T["ac"]))
+            p.drawRoundedRect(QRectF(self.at.left(), self.height() - 2, self.at.width(), 2), 1, 1)
+
+
 class Fold(QWidget):
     """Раздел свойств: заголовок со значением, внутри то, чем управляют."""
     toggled = Signal(str)
 
+    HEAD = 34
+
     def __init__(self, key, icon, name, value, open_, *items):
         super().__init__()
         self.key, self.icon, self.name, self.value, self.open_ = key, icon, name, value, open_
+        self.tools, self.hot = [], None          # значки справа в заголовке открытого блока: (значок, подсказка, дело, горит)
+        self.setMouseTracking(True)
         rows = QVBoxLayout(self)
-        rows.setContentsMargins(0, 42, 0, 8 if open_ else 0)
-        rows.setSpacing(8)
+        rows.setContentsMargins(0, self.HEAD, 0, 8 if open_ else 0)
+        rows.setSpacing(7)
         for item in flowed(items) if open_ else ():
             rows.addWidget(item)
         self.setCursor(Qt.PointingHandCursor)
         if not open_:
-            self.setFixedHeight(42)                # открытому высоту задаёт содержимое: иначе в низком окне ползунки наезжали на кнопки
+            self.setFixedHeight(self.HEAD)         # открытому высоту задаёт содержимое: иначе в низком окне ползунки наезжали на кнопки
         self.setAccessibleName(name)
 
+    def spots(self):
+        """Где значки заголовка: справа налево."""
+        return [(QRectF(self.width() - 24 * (n + 1), (self.HEAD - 24) / 2, 24, 24), tool) for n, tool in enumerate(reversed(self.tools))] if self.open_ else []
+
+    def hit(self, at):
+        return next((tool for box, tool in self.spots() if box.contains(at)), None)
+
+    def mouseMoveEvent(self, event):
+        tool = self.hit(event.position())
+        hot = tool[0] if tool else None
+        if hot != self.hot:
+            self.hot = hot
+            self.setToolTip(tool[1] if tool else "")
+            self.update()
+
+    def leaveEvent(self, _):
+        self.hot = None
+        self.update()
+
     def mousePressEvent(self, event):
-        if event.position().y() < 42:
+        tool = self.hit(event.position())
+        if tool:
+            return tool[2]()
+        if event.position().y() < self.HEAD:
             self.toggled.emit(self.key)
 
     def paintEvent(self, _):
         p = painter(self)
+        high = self.HEAD
         p.fillRect(QRectF(0, 0, self.width(), 1), QColor(T["line"]))
-        art.sign(p, self.icon, QRectF(2, 13, 16, 16), T["ac"] if self.open_ else T["fg"], 2)
-        text(p, QRectF(28, 0, self.width() - 100, 42), self.name, 13, T["fg"], 700, align=LEFT)
-        text(p, QRectF(self.width() - 104, 0, 100, 42), self.value, 12, T["mu"], 500, align=Qt.AlignRight | Qt.AlignVCenter, elide=True)
+        art.sign(p, self.icon, QRectF(2, high / 2 - 7, 14, 14), T["ac"] if self.open_ else T["fg"], 2)
+        spots = self.spots()
+        used = 24 * len(spots) + (6 if spots else 0)
+        text(p, QRectF(24, 0, self.width() - 90, high), self.name, 12.5, T["fg"], 700, align=LEFT)
+        text(p, QRectF(self.width() - 84 - used, 0, 82, high), self.value, 11.5, T["mu"], 500, align=Qt.AlignRight | Qt.AlignVCenter, elide=True)
+        for box, (icon, _, _, on) in spots:
+            if self.hot == icon:
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(T["soft"]))
+                p.drawRoundedRect(box, radius(5), radius(5))
+            art.sign(p, icon, box.adjusted(5, 5, -5, -5), T["ac"] if on else T["fg" if self.hot == icon else "mu"], 1.8)
 
 
 class Words(QPlainTextEdit):
@@ -689,13 +833,80 @@ class Props(QWidget):
     def __init__(self, page):
         super().__init__(page)
         self.page, self.open_, self.area, self.clip, self.floating = page, "frame", None, None, False
+        self.tab, self.subtab, self.seen_open = "video", "base", "frame"
+        self.bar, self.subs = Sections(self), Sections(self, True)
+        self.bar.picked.connect(self.to_tab)
+        self.subs.picked.connect(self.to_sub)
+        self.bar.hide()
+        self.subs.hide()
 
     def resizeEvent(self, _):
         self.place()
 
     def place(self):
+        self.bar.setGeometry(16, 42, self.width() - 32, self.bar.height())
+        self.subs.setGeometry(16, 80, self.width() - 32, self.subs.height())
+        top = 50 if self.bar.isHidden() else 116 if not self.subs.isHidden() else 78
         if self.area:
-            self.area.setGeometry(16, 50, self.width() - 20, self.height() - 58)
+            self.area.setGeometry(16, top, self.width() - 20, self.height() - top - 8)
+
+    def to_tab(self, key):
+        self.melt()
+        self.tab = key
+        keys = next(t[3] for t in SECTIONS if t[0] == key)
+        if key == "video":
+            keys = next(t[2] for t in SUBS if t[0] == self.subtab)
+        self.open_ = self.seen_open = keys[0]
+        self.build(self.clip)
+        self.page.view.update()
+
+    def to_sub(self, key):
+        self.melt()
+        self.subtab = key
+        self.open_ = self.seen_open = next(t[2] for t in SUBS if t[0] == key)[0]
+        self.build(self.clip)
+        self.page.view.update()
+
+    def melt(self):
+        if self.isVisible() and not reduced_motion():
+            voiceparts.melt(self, 110 if not self.subs.isHidden() else 74)
+
+    def sorted_parts(self, clip):
+        """Блоки выбранного раздела. Остальные ждут под своими вкладками."""
+        items = self.parts(clip)
+        folds = {f.key: f for f in items if isinstance(f, Fold)}
+        have = [t for t in SECTIONS if any(k in folds for k in t[3])]
+        if not have:
+            self.bar.hide()
+            self.subs.hide()
+            return items
+        if self.open_ != self.seen_open:             # блок открыли не щелчком по вкладке (клавишей, кнопкой): идём к нему
+            self.seen_open = self.open_
+            for key, _, _, keys in SECTIONS:
+                if self.open_ in keys:
+                    self.tab = key
+            for key, _, keys in SUBS:
+                if self.open_ in keys:
+                    self.subtab = key
+        if self.tab not in [t[0] for t in have]:
+            self.tab = have[0][0]
+        self.bar.show()
+        self.bar.put([(k, name, icon) for k, name, icon, _ in have], self.tab)
+        keys = next(t[3] for t in SECTIONS if t[0] == self.tab)
+        subs = [t for t in SUBS if any(k in folds for k in t[2])] if self.tab == "video" else []
+        if len(subs) > 1:
+            if self.subtab not in [t[0] for t in subs]:
+                self.subtab = "base"
+            self.subs.show()
+            self.subs.put([(k, name, "") for k, name, _ in subs], self.subtab)
+            keys = next(t[2] for t in SUBS if t[0] == self.subtab)
+        else:
+            self.subs.hide()
+        shown = [folds[k] for k in keys if k in folds]
+        if shown and (self.open_ and self.open_ not in folds or len(shown) == 1 and not shown[0].open_):   # не держим раздел из одних свёрнутых заголовков
+            self.open_ = self.seen_open = shown[0].key
+            return self.sorted_parts(clip)
+        return shown
 
     def paintEvent(self, _):
         p = painter(self)
@@ -730,8 +941,10 @@ class Props(QWidget):
         clip = self.page.project.get(ident)
         self.update()
         if clip is None:
+            self.bar.hide()
+            self.subs.hide()
             return
-        self.area = scroller(stack(*self.parts(clip), gap=0), self)
+        self.area = scroller(stack(*self.sorted_parts(clip), gap=0), self)
         self.area.viewport().setGraphicsEffect(Edges(self.area, 22))
         self.place()
         self.area.show()
@@ -741,6 +954,11 @@ class Props(QWidget):
     def fold(self, key, icon, name, value, *items):
         one = Fold(key, icon, name, value, self.open_ == key, *items)
         one.toggled.connect(self.turn)
+        clip = self.page.project.get(self.clip)
+        if key == "frame" and clip is not None:
+            here = clip.key_near(self.page.engine.t, self.page.project.fps) is not None
+            one.tools = [("cut:undo", "Вернуть как было", lambda: self.page.reset_frame(clip.id), False),
+                         ("cut:key", "Ключевой кадр здесь, D", self.page.do_key, here)]
         return one
 
     def slide(self, name, low, high, value, show, key, turn):
@@ -755,14 +973,14 @@ class Props(QWidget):
         if clip.key:
             tones = Tones(clip.key["color"], matte.KEY_COLOURS)
             tones.picked.connect(lambda c: page.set_part(ident, "key", color=c))
-            key += [tones, Flat("Взять цвет с кадра", "cut:pipette", page.picking == ident, lambda: page.pipette(ident), 36),
-                    Fader("Сколько убирать", 0, 100, round(clip.key["amount"] * 100), pc, part("key", "amount")), Fader("Мягкость края", 0, 100, round(clip.key["soft"] * 100), pc, part("key", "soft")),
+            key += [tones, Flat("Взять цвет с кадра", "cut:pipette", page.picking == ident, lambda: page.pipette(ident), 28),
+                    Fader("Сила", 0, 100, round(clip.key["amount"] * 100), pc, part("key", "amount")), Fader("Растушёвка", 0, 100, round(clip.key["soft"] * 100), pc, part("key", "soft")),
                     Flip("Гасить цветной отсвет", clip.key["spill"], lambda on: page.set_part(ident, "key", spill=on))]
-        mask = [Flat(name, "cut:" + shape, clip.mask.get("shape") == shape, lambda s=shape: page.toggle_mask(ident, s), 36) for shape, name in matte.SHAPES]
+        mask = [Flat(name, "cut:" + shape, clip.mask.get("shape") == shape, lambda s=shape: page.toggle_mask(ident, s), 28) for shape, name in matte.SHAPES]
         if clip.mask:
             mask += [Fader("Ширина", 2, 150, round(clip.mask["w"] * 100), pc, part("mask", "w")), Fader("Высота", 2, 150, round(clip.mask["h"] * 100), pc, part("mask", "h")),
-                     Fader("Влево и вправо", 0, 100, round(clip.mask["x"] * 100), pc, part("mask", "x")), Fader("Вверх и вниз", 0, 100, round(clip.mask["y"] * 100), pc, part("mask", "y")),
-                     Fader("Мягкость края", 0, 100, round(clip.mask["soft"] * 100), pc, part("mask", "soft")),
+                     Fader("Позиция X", 0, 100, round(clip.mask["x"] * 100), pc, part("mask", "x")), Fader("Позиция Y", 0, 100, round(clip.mask["y"] * 100), pc, part("mask", "y")),
+                     Fader("Растушёвка", 0, 100, round(clip.mask["soft"] * 100), pc, part("mask", "soft")),
                      Flip("Вырезать внутри", clip.mask["invert"], lambda on: page.set_part(ident, "mask", invert=on))]
         return [self.fold("chroma", "cut:chroma", "Хромакей", "вкл" if clip.key else "нет", *key),
                 self.fold("mask", "cut:mask", "Маска", dict(matte.SHAPES).get(clip.mask.get("shape"), "нет"), *mask)]
@@ -773,18 +991,18 @@ class Props(QWidget):
         ident = clip.id
         if len(page.ribbon.group) > 1:
             return [Heading("Настройки у каждого свои", "Щёлкни один клип, чтобы менять его"),
-                    Flat("Копировать, Ctrl+C", "cut:copy", False, page.do_clip_copy, 36), Flat("Копии рядом, Ctrl+D", "cut:copy", False, page.do_copy, 36),
-                    Flat("Удалить", "cut:bin", False, page.do_delete, 36)]
+                    Flat("Копировать, Ctrl+C", "cut:copy", False, page.do_clip_copy, 28), Flat("Копии рядом, Ctrl+D", "cut:copy", False, page.do_copy, 28),
+                    Flat("Удалить", "cut:bin", False, page.do_delete, 28)]
         if page.project.locked(clip):
             return [Heading("Дорожка заперта", "Клип не двигается и не меняется"),
-                    Flat("Отпереть дорожку", "cut:lock", False, lambda: page.turn_flag(clip.track, "lock"), 36)]
+                    Flat("Отпереть дорожку", "cut:lock", False, lambda: page.turn_flag(clip.track, "lock"), 28)]
         now = clip.pose(page.engine.t)                      # с ключами цифры берутся под головкой
         if clip.kind == "adjust":
             return [Heading("Корректирующий слой", "Цвет всего, что ниже"),
                     self.slide("Сила", 0, 100, now["opacity"] * 100, pc, "opacity", lambda v: v / 100),
                     self.slide("Яркость", 40, 160, clip.bright * 100, pc, "bright", lambda v: v / 100), self.slide("Контраст", 40, 160, clip.contrast * 100, pc, "contrast", lambda v: v / 100),
                     self.slide("Насыщенность", 0, 200, clip.sat * 100, pc, "sat", lambda v: v / 100), self.slide("Тепло", -100, 100, clip.warm * 100, pc, "warm", lambda v: v / 100),
-                    Flat("Как снято", "cut:undo", False, lambda: page.set_mood("", ident), 36), Flat("Удалить слой", "cut:bin", False, page.do_delete, 36)]
+                    Flat("Как снято", "cut:undo", False, lambda: page.set_mood("", ident), 28), Flat("Удалить слой", "cut:bin", False, page.do_delete, 28)]
         see = self.slide("Прозрачность", 0, 100, (1 - now["opacity"]) * 100, pc, "opacity", lambda v: 1 - v / 100) if clip.kind != "audio" else None
         if clip.kind == "text":
             look = titles.clean(clip.look)
@@ -797,53 +1015,53 @@ class Props(QWidget):
                                  Flip("Прописными", look["upper"], lambda on: page.set_look(ident, upper=on)), Fader("Обводка", 0, 100, round(look["outline"] * 100), pc, lambda v: page.set_look(ident, live=True, outline=v / 100)),
                                  Fader("Тень", 0, 100, round(look["shadow"] * 100), pc, lambda v: page.set_look(ident, live=True, shadow=v / 100))))
         elif clip.kind != "audio":
-            fill = Flat("Вписать целиком" if clip.fill else "Заполнить кадр", "cut:crop", False, lambda: page.toggle(ident, "fill"), 36)
-            turn = Flat("Повернуть", "cut:turn", False, lambda: page.rotate(ident), 36)
-            flip = Flat("Отразить", "cut:flip", False, lambda: page.toggle(ident, "mirror"), 36)
+            fill = Flat("Вписать целиком" if clip.fill else "Заполнить кадр", "cut:crop", False, lambda: page.toggle(ident, "fill"), 28)
+            turn = Flat("Повернуть", "cut:turn", False, lambda: page.rotate(ident), 28)
+            flip = Flat("Отразить", "cut:flip", False, lambda: page.toggle(ident, "mirror"), 28)
             out.append(self.fold("frame", "cut:crop", "Кадр", pc(round(now["scale"] * 100)), self.slide("Масштаб", 10, 300, now["scale"] * 100, pc, "scale", lambda v: v / 100),
-                                 self.slide("Влево и вправо", -100, 100, now["x"] * 100, pc, "x", lambda v: v / 100), self.slide("Вверх и вниз", -100, 100, now["y"] * 100, pc, "y", lambda v: v / 100), see, fill, turn, flip, *([Flip("Лёгкий предпросмотр", page.engine.proxies.enabled, page.set_proxy)] if extra.heavy(clip) else [])))
+                                 self.slide("Позиция X", -100, 100, now["x"] * 100, pc, "x", lambda v: v / 100), self.slide("Позиция Y", -100, 100, now["y"] * 100, pc, "y", lambda v: v / 100), see, fill, turn, flip, *([Flip("Лёгкий предпросмотр", page.engine.proxies.enabled, page.set_proxy)] if extra.heavy(clip) else [])))
             out += self.matte_folds(clip, pc)
             if clip.kind == "video":
-                steady = Flat("Дрожание убрано" if clip.steady else "Убрать дрожание", "cut:steady", clip.steady, lambda: page.steady(ident), 36)
+                steady = Flat("Дрожание убрано" if clip.steady else "Убрать дрожание", "cut:steady", clip.steady, lambda: page.steady(ident), 28)
                 out.append(self.fold("steady", "cut:steady", "Стабилизация", "есть" if clip.steady else "нет", Heading("Рука дрогнула", "Выровняю в готовом ролике"), steady))
             sides = [self.slide(name, 0, 90, getattr(clip, key) * 100, pc, key, lambda v: v / 100) for name, key in (("Слева", "crop_l"), ("Сверху", "crop_t"), ("Справа", "crop_r"), ("Снизу", "crop_b"))]
-            out.append(self.fold("crop", "cut:split", "Обрезка краёв", "есть" if clip.cropped else "нет", *sides, Flat("Вернуть целиком", "cut:undo", False, lambda: page.uncrop(ident), 36)))
+            out.append(self.fold("crop", "cut:split", "Обрезка краёв", "есть" if clip.cropped else "нет", *sides, Flat("Вернуть целиком", "cut:undo", False, lambda: page.uncrop(ident), 28)))
             out.append(self.fold("tone", "sun", "Цвет", "свой" if clip.tinted else "как снято", self.slide("Яркость", 40, 160, clip.bright * 100, pc, "bright", lambda v: v / 100), self.slide("Контраст", 40, 160, clip.contrast * 100, pc, "contrast", lambda v: v / 100),
                                  self.slide("Насыщенность", 0, 200, clip.sat * 100, pc, "sat", lambda v: v / 100), self.slide("Теплота", -100, 100, clip.warm * 100, lambda v: f"{v:+d}" if v else "0", "warm", lambda v: v / 100),
-                                 Flat("Студия", "sun", False, lambda: page.open_studio(ident), 36),
-                                 Flat("Как снято", "cut:undo", False, lambda: page.set_mood("", ident), 36)))
+                                 Flat("Студия", "sun", False, lambda: page.open_studio(ident), 28),
+                                 Flat("Как снято", "cut:undo", False, lambda: page.set_mood("", ident), 28)))
         if clip.kind in ("video", "image"):
             out += self.style_folds(clip)
         if clip.kind != "audio":
             here = clip.key_near(page.engine.t, page.project.fps) is not None
-            moves = [Flat("Убрать ключ здесь, D" if here else "Поставить ключ здесь, D", "cut:key", False, page.do_key, 36)]
+            moves = [Flat("Убрать ключ здесь, D" if here else "Поставить ключ здесь, D", "cut:key", False, page.do_key, 28)]
             if clip.keys:
-                moves += [Flat("Предыдущий ключ", "cut:prev", False, lambda: page.key_jump(-1), 36), Flat("Следующий ключ", "cut:nxt", False, lambda: page.key_jump(1), 36),
-                          Flat("Убрать все ключи", "cut:bin", False, page.key_clear, 36)]
+                moves += [Flat("Предыдущий ключ", "cut:prev", False, lambda: page.key_jump(-1), 28), Flat("Следующий ключ", "cut:nxt", False, lambda: page.key_jump(1), 28),
+                          Flat("Убрать все ключи", "cut:bin", False, page.key_clear, 28)]
             out.append(self.fold("keys", "cut:key", "Ключевые кадры", str(len(clip.keys)) if clip.keys else "нет",
                                  Heading("Движение и проявление", "Ключ, потом сдвинь головку и измени"), *moves))
         if not clip.still:
             speeds = Speeds(clip.speed)
             speeds.picked.connect(lambda s: page.set_speed(ident, s))
-            back = Flat("Обычный ход" if clip.rev else "Задом наперёд", "cut:rewind", bool(clip.rev), lambda: page.reverse(ident), 36)
+            back = Flat("Обычный ход" if clip.rev else "Задом наперёд", "cut:rewind", bool(clip.rev), lambda: page.reverse(ident), 28)
             out.append(self.fold("speed", "clock", "Скорость", f"×{clip.speed:g}" + (" · реверс" if clip.rev else ""), speeds, back))
         if clip.sound or clip.kind == "audio":
             keyed = clip.vkey_near(page.engine.t, page.project.fps) is not None
             items = [self.slide("Громкость", 0, 200, clip.level(page.engine.t) * 100, pc, "volume", lambda v: v / 100),
-                     Flat("Убрать ключ громкости" if keyed else "Ключ громкости здесь", "cut:key", keyed, page.volume_key, 36),
-                     *([Flat("Ровная громкость", "cut:bin", False, page.volume_clear, 36)] if clip.vkeys else []),
+                     Flat("Убрать ключ громкости" if keyed else "Ключ громкости здесь", "cut:key", keyed, page.volume_key, 28),
+                     *([Flat("Ровная громкость", "cut:bin", False, page.volume_clear, 28)] if clip.vkeys else []),
                      self.slide("Нарастает", 0, 50, clip.fade_in * 10, lambda v: f"{v / 10:.1f} с".replace(".", ","), "fade_in", lambda v: v / 10),
                      self.slide("Затихает", 0, 50, clip.fade_out * 10, lambda v: f"{v / 10:.1f} с".replace(".", ","), "fade_out", lambda v: v / 10)]
-            items.append(self.slide("Убрать шум в готовом ролике", 0, 100, clip.denoise * 100, lambda v: f"{v}%" if v else "выкл", "denoise", lambda v: v / 100))
+            items.append(self.slide("Шумодав", 0, 100, clip.denoise * 100, lambda v: f"{v}%" if v else "выкл", "denoise", lambda v: v / 100))
             if clip.kind == "video":
-                items.append(Flat("Отделить звук", "cut:split", False, lambda: page.detach(ident), 36))
+                items.append(Flat("Отделить звук", "cut:split", False, lambda: page.detach(ident), 28))
             out.append(self.fold("sound", "vol", "Звук", f"ключей: {len(clip.vkeys)}" if clip.vkeys else pc(round(clip.volume * 100)), *items))
         if clip.kind != "audio" and kind != "main" or clip.kind != "audio" and not clip.join:
             names = dict((k, (a, b)) for k, a, b in anim.KINDS)
             for side, icon, title, now in (("in", "cut:up", "Появление", clip.anim_in), ("out", "cut:down", "Исчезание", clip.anim_out)):
                 rows = [{"key": "", "name": "Нет", "on": not now, "draw": lambda p, box, t: scenery(p, box)}] + [
                     {"key": k, "name": (a, b)[side == "out"], "on": k == now, "draw": lambda p, box, t, k=k, side=side: moving(p, box, k, t, side)} for k, a, b in anim.KINDS]
-                grid = Grid(self, rows, 66, 78, True)
+                grid = Grid(self, rows, 58, 68, True)
                 grid.picked.connect(lambda row, side=side: page.set_anim(ident, side, row["key"]))
                 long = clip.anim_in_dur if side == "in" else clip.anim_out_dur
                 out.append(self.fold("anim_" + side, icon, title, names[now][side == "out"] if now else "нет", grid, *([self.slide("Длина", 1, 30, long * 10, lambda v: f"{v / 10:.1f} с".replace(".", ","), f"anim_{side}_dur", lambda v: v / 10)] if now else [])))
@@ -855,12 +1073,12 @@ class Props(QWidget):
         for part, icon, title, table, draw in (("motion", "cut:nxt", "Движение", motion.MOVES, drifting), ("fx", "cut:fx", "Эффект", motion.EFFECTS, dressed)):
             now = getattr(clip, part)
             rows = [{"key": k, "name": name, "on": k == now, "draw": lambda p, box, t, k=k, draw=draw: draw(p, box, k, t)} for k, name in table]
-            grid = Grid(self, rows, 66, 78, True)
+            grid = Grid(self, rows, 58, 68, True)
             grid.picked.connect(lambda row, part=part: page.set_look_of(ident, part, row["key"]))
             out.append(self.fold(part, icon, title, dict(table)[now] if now else "нет", grid))
         now = next((row for row in motion.LAYOUTS if (clip.scale, clip.x, clip.y, (clip.crop_l, clip.crop_t, clip.crop_r, clip.crop_b)) == (row[2], row[3], row[4], row[5])), None)
         rows = [{"key": row[0], "name": row[1].replace(" половина", ""), "on": now is row, "draw": lambda p, box, t, row=row: placed(p, box, row)} for row in motion.LAYOUTS]
-        grid = Grid(self, rows, 66, 78, True)
+        grid = Grid(self, rows, 58, 68, True)
         grid.picked.connect(lambda row: page.set_layout(ident, row["key"]))
         out.append(self.fold("layout", "cut:split", "Раскладка", now[1] if now else "своя", Heading("Разделённый экран", "Второе видео положи дорожкой выше"), grid))
         return out
@@ -906,11 +1124,11 @@ class Speeds(QWidget):
         super().__init__()
         self.now, self.hot = now, None
         self.setMouseTracking(True)
-        self.setFixedHeight(76)
+        self.setFixedHeight(56)
 
     def cell(self, n):
-        w = (self.width() - 18) / 4
-        return QRectF(n % 4 * (w + 6), n // 4 * 38, w, 32)
+        w = (self.width() - 12) / 4
+        return QRectF(n % 4 * (w + 4), n // 4 * 30, w, 26)
 
     def mouseMoveEvent(self, event):
         self.hot = next((n for n in range(len(SPEEDS)) if self.cell(n).contains(event.position())), None)
@@ -936,5 +1154,5 @@ class Speeds(QWidget):
             text(p, box, f"×{speed:g}".replace(".", ","), 12, T["on"] if on else T["fg"], 700)
 
 
-strict(Tabs, Grid, Script, Heading, Shelf, Fold, Tones, Props, Speeds)
+strict(Tabs, Grid, Script, Heading, Shelf, Sections, Fold, Tones, Props, Speeds)
 strict(Words)

@@ -528,5 +528,13 @@ class Screen(unittest.TestCase):
         self.assertEqual((page.shelf.key, page.ribbon.selected), ("trans", joint.id))
 
 
+class Sheet(unittest.TestCase):
+    def test_sizes_and_weight(self):
+        from lovi.editor import exportview as view
+        self.assertEqual(view.sized((1080, 1920), 720), (720, 1280))
+        self.assertEqual(view.sized((1920, 1080), "own"), (1920, 1080))
+        self.assertLess(view.weight((1920, 1080), 30, 10, "h264", "small"), view.weight((1920, 1080), 30, 10, "h264", "high"))
+
+
 if __name__ == "__main__":
     unittest.main()

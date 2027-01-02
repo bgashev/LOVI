@@ -296,8 +296,9 @@ class Page(unittest.TestCase):
         QTest.keyClick(page, Qt.Key_O)
         self.assertEqual(project.span(), (3, 9))
         page.export_clicked()
-        self.assertTrue(any("отрезок" in str(a.text()) for a in page.menu.actions()) or page.menu is not None)
-        page.menu.hide()
+        page.sheet.flips["part"].click()
+        self.assertEqual(page.sheet.settings()["part"], (3, 9))
+        page.sheet.leave()
         page.lift(first.id)
         self.assertEqual((first.track, len(first.keys)), ("over", 2))
         other = project.on("main")[0]

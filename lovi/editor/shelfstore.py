@@ -60,7 +60,7 @@ def save(one, shot=None):
         return                                              # пустые проекты не копим
     write(str(place(one["id"])), pack(one))
     if shot is not None and not shot.isNull():
-        shot.save(str(folder() / (one["id"] + ".jpg")), "JPG", 82)
+        shot.save(str(folder() / (one["id"] + ".jpg")), "JPG", 90)
 
 
 def load(ident):

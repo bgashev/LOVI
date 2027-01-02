@@ -1,6 +1,7 @@
 """Cut: монтаж внутри LOVI. Один проект и три режима на выбор: Стол, Лента и Рилс."""
 import math
 import os
+import subprocess
 import threading
 import time
 from dataclasses import replace
@@ -23,7 +24,8 @@ from ..widgets import T, animate, reduced_motion
 from . import captions, colour, export, extra, glyphs, matte, media, motion, newproject, shelfstore, studio, titles
 from .bin import Bin
 from .keys import letter
-from .model import FORMATS, LAYERS, POSE, History, Project, own_size, sort
+from .exportview import Export, sized
+from .model import FORMATS, LAYERS, POSE, History, Project, own_key, own_size, sort
 from .playback import Engine
 from .ribbon import FAST, SLOW, Ribbon, ghost, tall_time
 from .side import Grid, Props, Shelf, scenery
@@ -45,6 +47,38 @@ class Signals(QObject):
     art = Signal(str, object, object)
     task = Signal(str, float, str)           # ход фонового дела: имя, доля, слова
     done = Signal(str, object, str)          # имя, результат, ошибка
+
+
+_covers = {}
+
+
+def sharp_cover(clip):
+    """Чёткий кадр начала проекта. Один файл снимаем один раз за запуск."""
+    second = clip.src + min(clip.dur * clip.speed / 3, 2.0) if not clip.still else 0.0
+    key = clip.path, round(second, 1)
+    if key not in _covers:
+        try:
+            if clip.still:
+                image = QImage(clip.path)
+                if image.width() > media.COVER:
+                    image = image.scaledToWidth(media.COVER, Qt.SmoothTransformation)
+            else:
+                image = QImage.fromData(media.cover(clip.path, second, clip.width, clip.height, clip.hdr) or b"")
+        except (OSError, convert.Failed, subprocess.TimeoutExpired):
+            image = QImage()
+        _covers[key] = image
+    return None if _covers[key].isNull() else _covers[key]
+
+
+def redo_cover(ident, path):
+    try:
+        first = next((c for c in shelfstore.load(ident)["project"].on("main") if os.path.exists(c.path)), None)
+    except (OSError, ValueError):
+        return None
+    image = sharp_cover(first) if first is not None else None
+    if image is not None:
+        image.save(path, "JPG", 90)
+    return image
 
 
 class Bar(QWidget):
@@ -361,6 +395,17 @@ class Start(QWidget):
             p.setBrush(cool())
             p.drawRoundedRect(box, radius(16), radius(16))
         spot, ink = QPointF(box.left() + 32, box.center().y()), T["ac"] if hot else T["fg"]
+        own = key == "s:"                                          # свой размер выделен: пунктир «задай сам», значок на плашке
+        if own:
+            pen = QPen(QColor(T["ac" if hot else "mu"]), 1.2)
+            pen.setDashPattern([4, 4])
+            p.setPen(pen)
+            p.setBrush(Qt.NoBrush if hot else blend(T["card"], T["fg"], .04))
+            p.drawRoundedRect(box.adjusted(4.5, 2.5, -4.5, -2.5), radius(14), radius(14))
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(T["ac"]))
+            p.drawRoundedRect(QRectF(spot.x() - 17, spot.y() - 17, 34, 34), radius(10), radius(10))
+            ink = T["on"]
         if icon:
             art.sign(p, icon, QRectF(spot.x() - 10, spot.y() - 10, 20, 20), ink, 1.9)
         else:
@@ -377,6 +422,8 @@ class Start(QWidget):
         text(p, QRectF(x, box.top() + 9, room, 20), name, 14.5, T["fg"], 700, align=LEFT, elide=True)
         text(p, QRectF(x, box.top() + 29, room, 18), hint, 12.5, T["mu"], 500, align=LEFT, elide=True)
         text(p, QRectF(box.right() - 130, box.top(), 92 if hot else 114, box.height()), tail, 12.5, T["fg" if hot else "mu"], 600, align=Qt.AlignRight | Qt.AlignVCenter)
+        if own and not hot:
+            art.sign(p, "cut:plus", QRectF(box.right() - 30, box.center().y() - 8, 16, 16), T["fg"], 2)
         if hot:
             art.sign(p, "cut:chevron", QRectF(box.right() - 30, box.center().y() - 8, 16, 16), T["ac"], 2.1)
         p.setOpacity(1)
@@ -412,6 +459,8 @@ class Start(QWidget):
             pane = QRectF(box.left() + 6, box.top() + 6, box.width() - 12, 88)
             if ident not in self.shots:
                 self.shots[ident] = QImage(shot)
+                if self.shots[ident].width() < 320:         # обложка старых проектов из крошечной миниатюры: снимаем заново
+                    self.shots[ident] = redo_cover(ident, shot) or self.shots[ident]
             path = QPainterPath()
             path.addRoundedRect(pane, radius(15), radius(15))
             p.save()
@@ -496,6 +545,7 @@ class CutPage(FullPage):
                                            ("magnet", "cut:magnet", "", "Магнит, N", self.magnet, True), ("zones", "cut:zones", "", "Что закроет приложение, G", self.view.guides, True), ("|", "", "", "", False, False),
                                            ("fit", "cut:fit", "", "Весь ролик", False, True), ("zout", "cut:zout", "", "Мельче", False, True)], 32)
         self.stage, self.away = None, False              # окно во весь экран; просмотр уехал на другой монитор
+        self.sheet = None                                 # открытое окно экспорта
         self.zin_bar = Bar(self, lambda: [("zin", "cut:plus", "", "Крупнее", False, True)], 32)
         self.zoomer = Zoom(self)
         for bar in (self.edit_bar, self.smart_bar, self.look_bar, self.zin_bar):
@@ -660,6 +710,9 @@ class CutPage(FullPage):
         if floating:
             self.shelf.raise_()
             self.props.raise_()
+        if getattr(self, "sheet", None) is not None:        # окно экспорта всегда поверх, и ручек панелей тоже
+            self.sheet.setGeometry(self.rect())
+            self.sheet.raise_()
         self.update()
 
     # --- во весь экран и на второй монитор ------------------------------
@@ -866,6 +919,10 @@ class CutPage(FullPage):
     def cover(self):
         """Картинка проекта для «Недавних»."""
         first = next((c for c in self.project.on("main")), None)
+        if first is not None:
+            sharp = sharp_cover(first)
+            if sharp is not None:
+                return sharp
         thumbs = self.arts.get(first.path, (None, None))[0] if first else None
         return thumbs[len(thumbs) // 3] if thumbs else None
 
@@ -1485,6 +1542,15 @@ class CutPage(FullPage):
         clip.crop_t, clip.crop_r, clip.crop_b, clip.crop_l = clip.crop_l, clip.crop_t, clip.crop_r, clip.crop_b
         self.commit(False)
 
+    def reset_frame(self, ident):
+        """Сброс блока «Кадр»: размер, место, прозрачность и подгонка. Ключи не трогаем."""
+        clip = self.project.get(ident)
+        if clip is None or self.project.locked(clip):
+            return
+        clip.scale, clip.x, clip.y, clip.opacity, clip.fill = 1.0, 0.0, 0.0, 1.0, False
+        self.commit()
+        self.props.build(ident)
+
     def uncrop(self, ident):
         clip = self.project.get(ident)
         clip.crop_l = clip.crop_t = clip.crop_r = clip.crop_b = 0.0
@@ -2004,45 +2070,24 @@ class CutPage(FullPage):
             return self.work.cancel()
         if not self.project.clips:
             return self.say("На ленте пусто")
-        sign = lambda name: lambda p, box, ink: art.sign(p, name, box, ink)
-        rows = [("Видео, высокое качество", lambda: self.export("high"), sign("cut:play")), ("Видео, обычное", lambda: self.export("normal"), sign("cut:play")), ("Видео, лёгкий файл", lambda: self.export("small"), sign("cut:export")),
-                ("Во всех форматах разом", lambda: self.export("normal", True), sign("cut:grid")),
-                ("HEVC, вдвое меньше весит", lambda: self.export("hevc"), sign("cut:export")), ("ProRes для монтажа (.mov)", lambda: self.export("prores"), sign("cut:save")),
-                ("GIF без звука", lambda: self.export("gif"), sign("cut:gif"))]
-        span = self.project.span()
-        if span:
-            words = f"{tall_time(span[0], True)}–{tall_time(span[1], True)}"
-            rows += [(f"Только отрезок {words}, высокое", lambda: self.export("high", part=span), sign("cut:split")), (f"Только отрезок {words}, обычное", lambda: self.export("normal", part=span), sign("cut:split"))]
-        rows += [("Начало отрезка у головки, I", self.do_in, sign("cut:home")), ("Конец отрезка у головки, O", self.do_out, sign("cut:end"))]
-        if self.project.in_point is not None or self.project.out_point is not None:
-            rows.append(("Убрать отметки отрезка", self.clear_points, sign("cut:undo")))
-        if self.project.words():
-            rows.append(("Субтитры файлом SRT", self.export_srt, sign("cut:caps")))
-        rows.append(("Проект файлом", self.export_project, sign("cut:save")))
-        self.menu = menu(self, rows)
-        self.menu.popup(self.save.mapToGlobal(QPoint(self.save.width() - self.menu.sizeHint().width(), self.save.height() + 6)))
+        if self.sheet is None:
+            self.engine.pause()
+            self.sheet = Export(self)
+            self.sheet.open()
 
     def file_name(self):
         name = "".join(c for c in (self.one["name"] or shelfstore.title(self.one)) if c.isalnum() or c in " ._-").strip()
         return name or "Ролик"
 
-    def export(self, quality, every=False, part=None):
-        if every:
-            target = QFileDialog.getExistingDirectory(self, "Куда сложить ролики", self.home())
-        else:
-            ext, kind = {"prores": ("mov", "Видео ProRes (*.mov)"), "gif": ("gif", "GIF (*.gif)")}.get(quality, ("mp4", "Видео MP4 (*.mp4)"))
-            target, _ = QFileDialog.getSaveFileName(self, "Куда сохранить ролик", convert.free_path(self.home(), self.file_name(), ext), kind)
-        if target:
-            self.make(target, quality, every, part)
-
-    def make(self, target, quality="normal", every=False, part=None):
+    def make(self, target, quality="normal", every=False, part=None, name=None, size=None, fps=None, extras=(), **coding):
         """Собрать ролик. Пока он собирается, монтировать можно дальше."""
         self.engine.pause()
         self.settle.stop()
         self.commit(False, False)
         self.refresh_titles()
         whole = self.project.slice(*part) if part else self.project
-        snapshot, name, cache = whole.to_json(), self.file_name(), shelfstore.cache()
+        snapshot, name, cache = whole.to_json(), name or self.file_name(), shelfstore.cache()
+        extras, at = set(extras), max(0.0, self.engine.t - (part[0] if part else 0.0))
 
         def run(say, stop):
             made, formats = [], [f for f, _, _ in FRAMES] if every else [None]
@@ -2050,22 +2095,30 @@ class CutPage(FullPage):
                 project = Project.from_json(snapshot)
                 ext = {"prores": ".mov", "gif": ".gif"}.get(quality, ".mp4")
                 out = target if target.lower().endswith(ext) else target + ext
+                if fps:
+                    project.fps = fps
                 if fmt:
                     project.fmt = fmt
+                if size:                                    # другое разрешение: та же форма кадра, другие точки
+                    project.fmt = own_key(*sized(project.size, min(size)))
+                if fmt or size:
                     for clip in project.clips:
                         if clip.kind == "text":
                             info = titles.render(clip.text or " ", clip.look, project.size, cache)
                             clip.path, clip.width, clip.height = info["path"], info["width"], info["height"]
-                        elif clip.track == "main":
+                        elif clip.track == "main" and fmt:
                             clip.fill = True                    # чужой формат: кадр заполняем, полос по краям не будет
-                    out = convert.free_path(target, f"{name} {fmt.replace(':', 'x')}", "mp4")
+                if fmt:
+                    out = convert.free_path(target, f"{name} {fmt.replace(':', 'x')}", ext[1:])
                 try:
-                    export.render(project, out, quality, lambda share: say((n + share) / len(formats), "Собираю ролик"), stop)
+                    export.render(project, out, quality, lambda share: say((n + share) / len(formats), "Собираю ролик"), stop, **coding)
                 except pdfmaker.Cancelled:
                     raise toolwork.Cancelled() from None
                 except convert.Failed as problem:
                     raise toolwork.Failed(str(problem)) from None
                 made.append(out)
+                if not n:
+                    export.extras(project, out, extras, at, stop)
             return made
 
         self.work.start(run)
@@ -2335,6 +2388,9 @@ class CutPage(FullPage):
 
     def escape(self):
         """«Назад» из монтажа — к проектам, оттуда — на витрину."""
+        if getattr(self, "sheet", None) is not None:
+            self.sheet.leave()
+            return True
         if self.starting:
             return False
         if self.stage is not None:
