@@ -21,23 +21,52 @@ from .stills import still
 from .theme import Flat, Flip, radius, scroller, strict
 
 TABS = (("film", "Материалы", "cut:film"), ("text", "Титры и субтитры", "cut:text"), ("trans", "Переходы", "cut:trans"), ("fx", "Цвет", "cut:fx"), ("music", "Музыка и ритм", "cut:music"), ("say", "Слова", "cut:word"))
+SHORT = ("Файлы", "Титры", "Переходы", "Цвет", "Музыка", "Слова")         # подписи под значками разделов
 
 
 class Tabs(QWidget):
-    """Шесть значков: в ряд или столбиком."""
+    """Разделы «как в CapCut»: значок и слово под ним, черта переезжает к открытому. В узкой ленте — столбик значков."""
     picked = Signal(str)
 
     def __init__(self, panel):
         super().__init__(panel)
         self.key, self.hot, self.tall = "film", None, False
+        self.mark, self.shown = None, None                  # где черта сейчас и под каким разделом
+        self.slide = QVariantAnimation(self)
+        self.slide.setDuration(240)
+        self.slide.setEasingCurve(QEasingCurve.OutCubic)
+        self.slide.valueChanged.connect(self.moved)
         self.setMouseTracking(True)
         self.setAccessibleName("Разделы")
+
+    def moved(self, box):
+        self.mark = box
+        self.update()
+
+    def words(self):
+        """Кегль подписей, при котором все влезают в ряд. 0 — не влезают ни в каком, остаются значки."""
+        for size in (10.0, 9.5, 9.0, 8.5):
+            metrics = QFontMetricsF(face(size, 600))
+            if sum(metrics.horizontalAdvance(word) + 5 for word in SHORT) <= self.width():
+                return size
+        return 0
 
     def cell(self, n):
         if self.tall:
             return QRectF(4, 4 + n * 46, self.width() - 8, 42)
-        w = (self.width() - 8) / len(TABS)
-        return QRectF(4 + n * w, 4, w, self.height() - 8)
+        size = self.words()
+        if not size:
+            w = self.width() / len(TABS)
+            return QRectF(n * w, 0, w, self.height())
+        metrics = QFontMetricsF(face(size, 600))
+        needs = [metrics.horizontalAdvance(word) for word in SHORT]
+        spare = (self.width() - sum(needs)) / len(TABS)
+        return QRectF(sum(needs[:n]) + spare * n, 0, needs[n] + spare, self.height())
+
+    def line(self, n):
+        cell = self.cell(n)
+        wide = max(18.0, cell.width() - 10)
+        return QRectF(cell.center().x() - wide / 2, self.height() - 2, wide, 2)
 
     def hit(self, at):
         return next((n for n in range(len(TABS)) if self.cell(n).contains(at)), None)
@@ -54,6 +83,10 @@ class Tabs(QWidget):
         self.hot = None
         self.update()
 
+    def resizeEvent(self, _):
+        self.slide.stop()
+        self.mark = self.shown = None
+
     def mousePressEvent(self, event):
         n = self.hit(event.position())
         if n is not None:
@@ -61,18 +94,37 @@ class Tabs(QWidget):
 
     def paintEvent(self, _):
         p = painter(self)
-        p.setPen(Qt.NoPen)
+        now = next((n for n, row in enumerate(TABS) if row[0] == self.key), 0)
         if not self.tall:
-            p.setBrush(cool())
-            p.drawRoundedRect(QRectF(self.rect()), radius(18), radius(18))
+            goal = self.line(now)
+            if self.shown != self.key:                      # открыли другой раздел: черта едет к нему
+                if self.mark is None or reduced_motion():
+                    self.mark = goal
+                else:
+                    self.slide.stop()
+                    self.slide.setStartValue(self.mark)
+                    self.slide.setEndValue(goal)
+                    self.slide.start()
+                self.shown = self.key
+            p.fillRect(QRectF(0, self.height() - 1, self.width(), 1), blend(cool(), T["fg"], .08))
+        size = 0 if self.tall else self.words()
         for n, (key, _, icon) in enumerate(TABS):
             box, on = self.cell(n), key == self.key
-            if on or self.hot == n:
+            ink = T["fg"] if on or self.hot == n else T["mu"]
+            if self.hot == n or (on and self.tall):
                 p.setPen(Qt.NoPen)
-                p.setBrush(QColor(T["card"]) if on and not self.tall else blend(cool(), T["fg"], .06 if not on else 0))
-                p.drawRoundedRect(box, radius(14), radius(14))
+                p.setBrush(blend(cool(), T["fg"], .06 if not on else 0))
+                p.drawRoundedRect(box if self.tall else box.adjusted(1, 1, -1, -5), radius(14), radius(14))
             c = box.center()
-            art.sign(p, icon, QRectF(c.x() - 8.5, c.y() - 8.5, 17, 17), T["ac"] if on else T["mu"], 2)
+            if size:
+                art.sign(p, icon, QRectF(c.x() - 8.5, 6, 17, 17), ink, 2)
+                text(p, QRectF(box.left() - 3, 26, box.width() + 6, 14), SHORT[n], size, ink, 600)
+            else:
+                art.sign(p, icon, QRectF(c.x() - 8.5, c.y() - 8.5, 17, 17), ink if not (on and self.tall) else T["ac"], 2)
+        if not self.tall:
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(T["fg"]))
+            p.drawRoundedRect(self.mark, 1, 1)
 
 
 def tile(p, box, row, hot, on, draw):
@@ -414,9 +466,9 @@ class Shelf(QWidget):
             if self.area:
                 self.area.hide()
             return
-        self.tabs.setGeometry(10, 10, self.width() - 20, 32)
+        self.tabs.setGeometry(6, 4, self.width() - 12, 46)
         if self.area:
-            self.area.setGeometry(12, 60, self.width() - 16, self.height() - 66)
+            self.area.setGeometry(12, 58, self.width() - 16, self.height() - 64)
             self.area.show()
 
     def paintEvent(self, _):
