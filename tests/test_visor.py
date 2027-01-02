@@ -1209,3 +1209,13 @@ def test_program_sets_override_common():
     assert custom.apps(kept) == ["chrome"]
     many = [gesture(str(i), i, "chrome") for i in range(9)] + [common]
     assert len(custom.trim(many)) == custom.LIMIT + 1
+
+
+def test_top_speed_reaches_far_but_aiming_stays_exact():
+    from lovi.visor import gestures as g
+
+    slow, cruise = g.CREEP, g.CRUISE
+    assert g.speed_gain(1.0, slow) == g.speed_gain(1.0, slow) == (.6 + 1.4) * g.pace_gain(slow)   # прицел прежний
+    assert g.speed_gain(.45, cruise) == .6 + 1.4 * .45                                            # обычная настройка прежняя
+    assert abs(g.speed_gain(1.0, cruise) - 4.5) < 1e-9
+    assert g.leap(1 / 30) == g.LEAP and g.leap(1 / 7) == .4                                       # взмах при редких кадрах не теряется

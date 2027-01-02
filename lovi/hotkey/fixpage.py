@@ -14,7 +14,7 @@ from ..prefs.kit import glass_switch
 from ..studio import face, text
 from ..voiceparts import Marked, cool
 from ..widgets import T, animate, reduced_motion
-from . import art, guard, morph, system
+from . import art, guard, junk, morph, system
 from .board import blend
 from .hud import Drop, ease
 from .panel import LEFT, Flat, scroller
@@ -485,11 +485,9 @@ class FixPage(QWidget):
         self.white.dropped.connect(lambda word: self.service.keep_white([w for w in self.service.white if w != word]))
         self.area = scroller(self.white, self)
         self.area.viewport().setGraphicsEffect(Edges(self.area, 40))
-        self.sweep = Flat("Убрать", "x", True, self.clean, 34)
-        self.stay = Flat("Оставить", "", False, self.forgive, 34)
-        for item in (self.sweep, self.stay):
-            item.setParent(self)
-            item.hide()
+        self.find = junk.Find(self.clean, self.forgive, self)
+        self.find.grown.connect(lambda: self.resizeEvent(None))
+        self.sweep, self.stay = self.find.sweep, self.find.stay
         self.apps = Apps()
         self.apps.dropped.connect(lambda name: self.service.keep_apps({k: v for k, v in self.service.apps.items() if k != name}))
         self.apps.turned.connect(self.turn_app)
@@ -555,7 +553,6 @@ class FixPage(QWidget):
         self.keys.marks = [(name if worded else "", mark) for _, name, mark in FLIPS]
         self.keys.move(round(smart.right()) - PAD - self.keys.width(), round(smart.top()) + 154)
         x, wide = round(white.left()) + 22, round(white.width()) - 44
-        low = self.tidy_room()
         self.lists.set_cell(min(116, (round(white.width()) - 28) // 3))      # узкая колонка — вкладки не режутся
         self.lists.move(round(white.left()) + 14, round(white.top()) + 18)
         y = round(white.top()) + 104
@@ -563,18 +560,19 @@ class FixPage(QWidget):
         self.word.setGeometry(x, y, wide - self.plus.width() - 8, 46)
         self.more.move(x, y)
         self.kind_area.setGeometry(x, y, wide + 12, max(30, round(white.bottom()) - 14 - y))
-        self.stay.move(x + wide - self.stay.width(), y + 58)
-        self.sweep.move(self.stay.x() - 8 - self.sweep.width(), y + 58)
-        for area, more in ((self.area, low), (self.app_area, 0)):
-            area.setGeometry(x, y + 60 + more, wide + 12, max(30, round(white.bottom()) - 14 - y - 60 - more))
-
-    def tidy_room(self):
-        """Сколько места занимает строка «похоже на мусор»."""
-        return 46 if self.white.odd else 0
+        room = round(white.bottom()) - 14 - y - 60
+        most = room - 46                                    # ряд слов под карточкой
+        if most < min(self.find.full(), junk.HEAD + 2 * junk.ROW + junk.FOOT):
+            most = room                                     # тесно: пока не разобрано, карточка занимает всё
+        card = round(max(0, min(self.find.full(), most)) * self.find.t)
+        self.find.setGeometry(x, y + 58, wide, card)
+        for area, more in ((self.area, card + 10 if card else 0), (self.app_area, 0)):
+            area.setGeometry(x, y + 60 + more, wide + 12, max(0, round(white.bottom()) - 14 - y - 60 - more))
 
     def clean(self):
         """Человек нажал «Убрать»: только отмеченные."""
-        self.service.keep_white([w for w in self.service.white if w not in self.white.odd])
+        drop = set(self.find.rows.picked())
+        self.service.keep_white([w for w in self.service.white if w not in drop])
 
     def forgive(self):
         self.service.keep_mine(list(self.white.odd))
@@ -585,8 +583,7 @@ class FixPage(QWidget):
         words = where == "words"
         for item in (self.word, self.plus, self.area):
             item.setVisible(words)
-        for item in (self.sweep, self.stay):
-            item.setVisible(words and bool(self.white.odd))
+        self.find.setVisible(words and (bool(self.white.odd) or self.find.t > 0))
         for item in (self.more, self.app_area):
             item.setVisible(where == "apps")
         self.kind_area.setVisible(where == "show")
@@ -614,10 +611,9 @@ class FixPage(QWidget):
         words, odd = self.service.white, self.service.suspects()
         if odd != self.white.odd:
             self.white.odd = odd
-            self.sweep.setText(f"Убрать {len(odd)}")
-            self.sweep.setFixedWidth(self.sweep.needs(self.sweep.text()))
-            for item in (self.sweep, self.stay):
-                item.setVisible(bool(odd) and getattr(self, "where", "words") == "words")
+            if odd and getattr(self, "where", "words") == "words":
+                self.find.show()
+            self.find.put(odd)
             if self.width() > 0:
                 self.resizeEvent(None)
             self.white.update()
@@ -740,9 +736,6 @@ class FixPage(QWidget):
         text(p, QRectF(x, box.center().y() - 21, box.right() - x - 16, 21), "исправил сегодня", 14, T["fg"], 700, align=LEFT, elide=True)
         text(p, QRectF(x, box.center().y() + 1, box.right() - x - 16, 19), f"За всё время: {whole}", 12.5, T["mu"], 500, align=LEFT, elide=True)
         box = cards["white"]
-        if self.where == "words" and self.white.odd:
-            room = self.sweep.x() - box.left() - 22 - 10
-            text(p, QRectF(box.left() + 22, self.sweep.y(), room, self.sweep.height()), "Похоже на мусор", 13.5, T["fg"], 700, align=LEFT, elide=True)
         mine = {"words": self.white.words, "apps": self.apps.words, "show": []}[self.where]
         if mine and self.lists.geometry().right() < box.right() - 70:
             text(p, QRectF(box.right() - 82, box.top() + 23, 60, 28), str(len(mine)), 15, T["mu"], 700, align=Qt.AlignRight | Qt.AlignVCenter)

@@ -156,6 +156,18 @@ def pace_gain(speed):
     return 1 + (FAR - 1) * ease((speed - CRUISE) / (FLICK - CRUISE))
 
 
+def speed_gain(speed, pace):
+    """Ползунок «Скорость». Верхняя половина добавляет ход только уверенным движениям (на максимуме ×2,25):
+    прицельные остаются такими же точными, как были."""
+    boost = 5.0 * max(speed - .5, 0.0) ** 2
+    return (.6 + 1.4 * speed) * pace_gain(pace) * (1 + boost * ease((pace - CREEP) / (CRUISE - CREEP)))
+
+
+def leap(dt):
+    """Какой сдвиг за один разбор ещё похож на руку. Кадров мало — рука успевает уехать дальше."""
+    return min(max(LEAP, 3.5 * dt), .4)
+
+
 DEFAULTS = {"mode": "pad", "smooth": .55, "speed": .45, "freeze": True, "snipe": True, "nap": True, "shush": True, "magnet": True, "pinch": PINCH_ON}
 
 
@@ -773,11 +785,11 @@ class Brain:
             return []
         d = anchor - self.last
         self.last = anchor
-        if float(np.linalg.norm(d)) > LEAP:
+        if float(np.linalg.norm(d)) > leap(dt):
             return []
         dx, dy = float(d[0]) / PAD[0], float(d[1]) / PAD[1]
         self.pace += Euro._share(5.0, dt) * (math.hypot(dx, dy) / dt - self.pace)      # скорость, а не шаг: не зависит от fps
-        gain = (.6 + 1.4 * speed) * pace_gain(self.pace)
+        gain = speed_gain(speed, self.pace)
         if slow:
             gain *= .25
         gain *= self.grip          # над кнопкой курсор идёт медленнее: в неё легче попасть
