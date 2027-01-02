@@ -128,13 +128,14 @@ def frames_commands(project, clip, length, out, background, deep=False):
     w, h = frames.reading(project, clip)
     fps, rate = project.fps, project.rate
     head = [convert.tool(), "-hide_banner", "-nostdin", "-v", "error"]
+    raw = "rgba64le" if deep else "bgra"
     source = [*head, *_input(clip, length, fps), "-an", "-vf",
-              f"{_picture(clip, fps, (w, h))}scale={w}:{h},setsar=1,format=bgra",
+              f"{_picture(clip, fps, (w, h), deep)}scale={w}:{h},setsar=1,format={raw}",
               "-frames:v", str(round(length * fps)), "-f", "rawvideo", "-"]
     writer = [convert.tool(), "-hide_banner", "-y", "-v", "error", "-f", "rawvideo",
-              "-pix_fmt", "bgra", "-s", f"{wide}x{high}", "-r", str(fps), "-i", "-"]
+              "-pix_fmt", raw, "-s", f"{wide}x{high}", "-r", str(fps), "-i", "-"]
     if not background:
-        return source, [*writer, "-c:v", "qtrle", "-pix_fmt", "argb", out]
+        return source, [*writer, *(["-c:v", "ffv1", "-pix_fmt", "gbrap10le"] if deep else ["-c:v", "qtrle", "-pix_fmt", "argb"]), out]
     if clip.sound:
         writer += [*_input(clip, length, fps), "-filter_complex",
                    f"[1:a:0]{_sound(clip, length, rate)}[a]"]
@@ -198,7 +199,7 @@ def final_command(project, base, out, quality="normal", layers=None, subtitles=N
         if ready:
             left = top = 0
             inputs += ["-i", ready]
-            graph.append(f"[{number}:v]format=rgba,setpts=PTS-STARTPTS+{clip.start:.6f}/TB"
+            graph.append(f"[{number}:v]format={alpha},setpts=PTS-STARTPTS+{clip.start:.6f}/TB"
                          f"[o{number}]")
         else:
             inputs += _input(clip, clip.dur, fps)
@@ -339,7 +340,7 @@ def render(project, target, quality="normal", progress=lambda *_: None,
             if animated(clip):
                 source, writer = frames_commands(project, clip, length, out_part, True, deep)
                 under = last_frame(os.path.join(work, names[-1]), os.path.join(work, "under.png")) if clip.join and names else None
-                frames.render(project, clip, length, source, writer, report(length), cancelled, under=under)
+                frames.render(project, clip, length, source, writer, report(length), cancelled, under=under, deep=deep)
             else:
                 convert.run_ffmpeg(segment_command(project, clip, length, out_part, deep),
                                    length, report(length), cancelled)
@@ -358,10 +359,10 @@ def render(project, target, quality="normal", progress=lambda *_: None,
         layers = {}
         for clip in [c for track in LAYERS for c in project.on(track)]:
             if animated(clip):
-                layers[clip.id] = os.path.join(work, f"layer{clip.id}.mov")
-                source, writer = frames_commands(project, clip, clip.dur, layers[clip.id], False)
+                layers[clip.id] = os.path.join(work, f"layer{clip.id}.{'mkv' if deep else 'mov'}")
+                source, writer = frames_commands(project, clip, clip.dur, layers[clip.id], False, deep)
                 frames.render(project, clip, clip.dur, source, writer, cancelled=cancelled,
-                              background=False)
+                              background=False, deep=deep)
         box = os.path.splitext(target)[1][1:].lower()
         out = os.path.join(work, "out." + ("mov" if quality == "prores" else box if box in ("mkv", "avi") else "mp4"))
         sheet = captions.sheet(project, work)

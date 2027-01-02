@@ -101,7 +101,7 @@ def _soften(image, p, mode):
 
 def _white(image, amount):
     """Залить белым только то, что в картинке непрозрачно."""
-    out = image.convertToFormat(QImage.Format_ARGB32_Premultiplied)
+    out = motion.work(image)
     p = QPainter(out)
     p.setCompositionMode(QPainter.CompositionMode_SourceAtop)
     colour = QColor(255, 255, 255)

@@ -42,7 +42,8 @@ def _keyed(pixels, key):
     """Доля непрозрачности по отличию цвета от фонового; заодно убирает цветной отсвет."""
     colour = QColor(key["color"])
     want = np.array([colour.red(), colour.green(), colour.blue()], np.float32) / 255
-    r, g, b = (pixels[..., n].astype(np.float32) / 255 for n in (2, 1, 0))
+    top = np.iinfo(pixels.dtype).max
+    r, g, b = (pixels[..., n].astype(np.float32) / top for n in (2, 1, 0))
     u, v = _chroma(r, g, b)
     wu, wv = _chroma(*want)
     grey = np.hypot(wu, wv) < .08                          # белый, чёрный, серый фон: смотрим на яркость
@@ -76,16 +77,18 @@ def apply(image, clip):
     """Картинка клипа с дырами там, где хромакей и маска. Исходную не трогает."""
     if not active(clip) or image.isNull():
         return image
-    image = image.convertToFormat(QImage.Format_ARGB32)
+    deep = image.depth() > 32                     # 16 бит на канал: в памяти красный, зелёный, синий
+    shape, kind, size = (QImage.Format_RGBA64, np.uint16, 8) if deep else (QImage.Format_ARGB32, np.uint8, 4)
+    image = image.convertToFormat(shape)
     wide, high = image.width(), image.height()
-    out = np.frombuffer(image.constBits(), np.uint8).reshape(high, image.bytesPerLine() // 4, 4)[:, :wide].copy()
+    out = np.frombuffer(image.constBits(), kind).reshape(high, image.bytesPerLine() // size, 4)[:, :wide].copy()
     alpha = out[..., 3].astype(np.float32)
     if clip.key:
-        alpha *= _keyed(out, clip.key)
+        alpha *= _keyed(out[..., 2::-1] if deep else out, clip.key)       # ему нужен порядок синий, зелёный, красный
     if clip.mask:
         alpha *= _shaped(high, wide, clip.mask)
     out[..., 3] = alpha + .5
-    return QImage(out.tobytes(), wide, high, wide * 4, QImage.Format_ARGB32).copy()
+    return QImage(out.tobytes(), wide, high, wide * size, shape).copy()
 
 
 def backdrop(image):

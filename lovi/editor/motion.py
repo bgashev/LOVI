@@ -41,9 +41,14 @@ def move(painter, box, key, u, seconds):
     return QRectF(box.center().x() - w / 2 + dx * box.width(), box.center().y() - h / 2 + dy * box.height(), w, h)
 
 
+def work(image):
+    """Копия для рисования той же глубины: 16-битную картинку в 8 бит не роняем."""
+    return image.convertToFormat(QImage.Format_RGBA64_Premultiplied if image.depth() > 32 else QImage.Format_ARGB32_Premultiplied)
+
+
 def inside(image, key, u, seconds):
     """Движение внутри самой картинки: размер остаётся прежним."""
-    out = QImage(image.size(), QImage.Format_ARGB32_Premultiplied)
+    out = QImage(image.size(), QImage.Format_RGBA64_Premultiplied if image.depth() > 32 else QImage.Format_ARGB32_Premultiplied)
     out.fill(Qt.transparent)
     p = QPainter(out)
     p.setRenderHint(QPainter.SmoothPixmapTransform)
@@ -71,11 +76,11 @@ def dress(image, key, seconds):
     """Картинка с эффектом. Исходная не меняется."""
     if not key or image.isNull():
         return image
-    out = image.convertToFormat(QImage.Format_ARGB32_Premultiplied)
+    out = work(image)
     w, h = out.width(), out.height()
     whole = QRectF(0, 0, w, h)
     if key in ("mono", "old"):
-        grey = out.convertToFormat(QImage.Format_Grayscale8).convertToFormat(QImage.Format_ARGB32_Premultiplied)
+        grey = work(out.convertToFormat(QImage.Format_Grayscale16 if out.depth() > 32 else QImage.Format_Grayscale8))
         p = QPainter(out)
         p.setCompositionMode(QPainter.CompositionMode_SourceAtop)
         p.drawImage(0, 0, grey)

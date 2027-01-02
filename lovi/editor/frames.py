@@ -37,9 +37,10 @@ def reading(project, clip):
 
 
 def render(project, clip, length, source, writer, progress=lambda *_: None,
-           cancelled=lambda: False, background=True, under=None):
+           cancelled=lambda: False, background=True, under=None, deep=False):
     """source: команда, отдающая кадры клипа bgra в stdout; writer: команда, берущая кадры
-    всего холста bgra из stdin."""
+    всего холста bgra из stdin. deep: то же самое в 16 битах на канал (rgba64le)."""
+    size, plain, mixed = (8, QImage.Format_RGBA64, QImage.Format_RGBA64_Premultiplied) if deep else (4, QImage.Format_ARGB32, QImage.Format_ARGB32_Premultiplied)
     if under and not background:
         under = None
     wide, high = project.size
@@ -50,17 +51,17 @@ def render(project, clip, length, source, writer, progress=lambda *_: None,
     hidden = dict(creationflags=convert.NO_WINDOW, stderr=errors)
     reader = subprocess.Popen(source, stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, **hidden)
     encoder = subprocess.Popen(writer, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, **hidden)
-    canvas = QImage(wide, high, QImage.Format_ARGB32_Premultiplied)
+    canvas = QImage(wide, high, mixed)
     data, ground = None, QImage(under) if under else QImage()
     try:
         for number in range(total):
             if cancelled():
                 raise pdfmaker.Cancelled()
-            fresh = _exactly(reader.stdout, w * h * 4)
+            fresh = _exactly(reader.stdout, w * h * size)
             data = fresh or data  # файл кончился на кадр раньше: держим последний
             if data is None:
                 raise Failed("не прочитать кадры: " + clip.name)
-            frame = matte.apply(QImage(data, w, h, w * 4, QImage.Format_ARGB32), clip)   # хромакей и маска
+            frame = matte.apply(QImage(data, w, h, w * size, plain), clip)   # хромакей и маска
             canvas.fill(QColor(BACKS[project.back]) if background else Qt.transparent)
             t = clip.start + number / project.fps
             came, stays = anim.progress(clip, t)
@@ -75,7 +76,7 @@ def render(project, clip, length, source, writer, progress=lambda *_: None,
             anim.enter(painter, canvas_box, box, frame, clip, came, stays, passed if not ground.isNull() else 1.0, t)
             painter.end()
             # прозрачный холст отдаём с обычной (не умноженной) прозрачностью
-            out = canvas if background else canvas.convertToFormat(QImage.Format_ARGB32)
+            out = canvas if background else canvas.convertToFormat(plain)
             encoder.stdin.write(bytes(out.constBits()))
             if number % 5 == 0:
                 progress((number + 1) / total)
