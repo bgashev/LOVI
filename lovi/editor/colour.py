@@ -43,12 +43,13 @@ def apply(image, clip):
     return QImage(out.tobytes(), wide, high, wide * 4, QImage.Format_ARGB32).copy()
 
 
-def filters(clip):
-    """То же самое для FFmpeg, с запятой на конце."""
+def filters(clip, deep=False):
+    """То же самое для FFmpeg, с запятой на конце. deep: считать в 10 битах."""
     if plain(clip):
         return ""
     m = matrix(clip)
     names = [f"{a}{b}" for a in "rgb" for b in "rgb"]
     mix = ":".join(f"{n}={max(-2.0, min(2.0, v)):.4f}" for n, v in zip(names, m.flatten()))
-    curve = f"'clip(((val-128)*{clip.contrast:.4f}+128)*{clip.bright:.4f},0,255)'"
-    return f"format=gbrap,colorchannelmixer={mix},lutrgb=r={curve}:g={curve}:b={curve},"
+    mid, top, space = ("512", "1023", "gbrap10le") if deep else ("128", "255", "gbrap")
+    curve = f"'clip(((val-{mid})*{clip.contrast:.4f}+{mid})*{clip.bright:.4f},0,{top})'"
+    return f"format={space},colorchannelmixer={mix},lutrgb=r={curve}:g={curve}:b={curve},"

@@ -156,7 +156,8 @@ class Export(QWidget):
         super().__init__(page)
         self.page, self.show_at = page, 0.0
         project = page.project
-        self.choice = {"kind": "h264", "side": "own", "fps": project.fps, "look": "normal", "mbps": 16.0, "cbr": False, "audio": 192, "part": False, "every": False, "srt": False, "mp3": False, "cover": False}
+        self.choice = {"kind": "h264", "side": "own", "fps": project.fps, "look": "normal", "mbps": 16.0, "cbr": False, "audio": 192,
+                       "deep": any((c.grade or {}).get("cam") or c.hdr for c in project.clips), "part": False, "every": False, "srt": False, "mp3": False, "cover": False}
         self.folder = page.home()
         self.setFocusPolicy(Qt.StrongFocus)
         with dark():
@@ -245,9 +246,9 @@ class Export(QWidget):
         grid.setHorizontalSpacing(14)
         grid.setVerticalSpacing(0)
         offers = [("part", "Только отрезок", bool(span)), ("every", "Все форматы разом", True), ("mp3", "Звук отдельно, MP3", True),
-                  ("cover", "Обложка из кадра", True), ("srt", "Субтитры SRT", bool(project.words()))]
+                  ("cover", "Обложка из кадра", True), ("deep", "10 бит 4:2:2", True), ("srt", "Субтитры SRT", bool(project.words()))]
         for n, (key, words, can) in enumerate(o for o in offers if o[2] or o[0] == "part"):
-            flip = Flip(words, False, lambda on, key=key: self.put(key, on))
+            flip = Flip(words, bool(self.choice.get(key)), lambda on, key=key: self.put(key, on))
             flip.setEnabled(can)
             self.flips[key] = flip
             grid.addWidget(flip, n // 2, n % 2)
@@ -335,13 +336,17 @@ class Export(QWidget):
         for head, row in (self.fps_rows,):
             head.setVisible(kind != "gif")
             row.setVisible(kind != "gif")
-        self.about.put(ABOUT[kind])
+        self.flips["deep"].setVisible(kind == "hevc")                  # у ProRes 10 бит всегда, у H.264 их не открыть телефоном
+        rich = any((c.grade or {}).get("cam") or c.hdr for c in project.clips)
+        self.about.put("Есть Log или HDR: вся детализация только в HEVC и ProRes" if rich and kind in ("h264", "gif") else ABOUT[kind])
         marks = project.span()
         self.span_words.put(f"Отрезок {tall_time(marks[0], True)}–{tall_time(marks[1], True)}" if marks else "Отрезок не отмечен. Клавиши I и O тоже работают")
         wide, high = self.size()
         many = 3 if c["every"] else 1
         number = weight((wide, high), 15 if kind == "gif" else c["fps"], seconds, kind, c["look"] if c["look"] in BITS else "normal",
                         rate[0] if rate else None, c["audio"]) * many
+        if kind == "hevc" and c["deep"] and not rate:
+            number *= 1.3
         self.total.put(f"≈ {heft(number)}, {tall_time(seconds, True)}" + (f", файлов {many}" if many > 1 else ""))
         self.poster.words = f"{wide}×{high}" if not c["every"] else "Все форматы"
         self.poster.update()
@@ -379,7 +384,7 @@ class Export(QWidget):
                 "fps": c["fps"] if c["kind"] != "gif" and c["fps"] != self.page.project.fps else None,
                 "extras": {key for key in ("mp3", "cover", "srt") if c.get(key) and key in self.flips},
                 "crf": CRF[c["kind"]][look] if c["kind"] in CRF and not self.rate() else None,
-                "rate": self.rate(), "audio": c["audio"]}
+                "rate": self.rate(), "audio": c["audio"], "deep": c["kind"] == "prores" or c["kind"] == "hevc" and c["deep"]}
 
     def start(self):
         s = self.settings()

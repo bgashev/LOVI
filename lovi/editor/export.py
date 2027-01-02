@@ -91,10 +91,11 @@ def _sound(clip, length, rate):
     return ",".join(chain)
 
 
-def _picture(clip, fps, size=None):
+def _picture(clip, fps, size=None, deep=False):
     """Начало видеоцепочки клипа: скорость, ровные кадры, HDR, дрожание, поворот и зеркало."""
     chain = f"setpts=(PTS-STARTPTS)/{clip.speed:.4f}," if clip.speed != 1 else ""
-    chain += f"fps={fps},{'' if clip.grade.get('cam') else tonemap(clip.hdr)}"
+    hdr = "" if clip.grade.get("cam") else tonemap(clip.hdr)
+    chain += f"fps={fps},{hdr.replace('format=yuv420p,', 'format=yuv420p10le,') if deep else hdr}"
     window = size and grade.windowed(clip.grade)          # окно считается по видимому кадру: после поворота и обрезки
     if not window:
         chain += grade.filters(clip.grade)
@@ -107,19 +108,19 @@ def _picture(clip, fps, size=None):
                   f":iw*{clip.crop_l:.4f}:ih*{clip.crop_t:.4f},")
     if window:
         chain += grade.filters(clip.grade, size, clip.id)
-    return chain + colour.filters(clip)
+    return chain + colour.filters(clip, deep)
 
 
-def _faded(clip):
+def _faded(clip, deep=False):
     """Прозрачность клипа, с запятой в начале."""
-    return "" if clip.opacity >= 1 else f",format=rgba,colorchannelmixer=aa={clip.opacity:.4f}"
+    return "" if clip.opacity >= 1 else f",format={'gbrap10le' if deep else 'rgba'},colorchannelmixer=aa={clip.opacity:.4f}"
 
 
 def animated(clip):
     return clip is not None and bool(clip.anim_in or clip.anim_out or clip.motion or clip.fx or clip.keys or clip.join and clip.track == "main" or matte.active(clip))
 
 
-def frames_commands(project, clip, length, out, background):
+def frames_commands(project, clip, length, out, background, deep=False):
     """Две команды для анимированного клипа: читать его кадры и записать готовый холст.
 
     background: клип главной дорожки (чёрный фон и звук), иначе прозрачный слой без звука."""
@@ -140,29 +141,30 @@ def frames_commands(project, clip, length, out, background):
     else:
         writer += ["-filter_complex", f"anullsrc=r={rate}:cl=stereo,atrim=0:{length:.6f}[a]"]
     return source, [*writer, "-map", "0:v", "-map", "[a]", "-c:v", "libx264", "-preset",
-                    "veryfast", "-crf", "12", "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le",
+                    "veryfast", "-crf", "12", "-pix_fmt", "yuv422p10le" if deep else "yuv420p", "-c:a", "pcm_s16le",
                     "-t", f"{length:.6f}", out]
 
 
-def segment_command(project, clip, length, out):
+def segment_command(project, clip, length, out, deep=False):
     wide, high = project.size
     fps, rate = project.fps, project.rate
     silence = f"anullsrc=r={rate}:cl=stereo,atrim=0:{length:.6f}[a]"
+    pixels, over = ("yuv422p10le", ":format=yuv422p10") if deep else ("yuv420p", "")
     black = f"color=c=0x{BACKS[project.back][1:]}:s={wide}x{high}:r={fps}:d={length + 1:.6f}[bg]"
     inputs, graph = [], [black]
     if clip is None:
-        graph += ["[bg]format=yuv420p[v]", silence]
+        graph += [f"[bg]format={pixels}[v]", silence]
     else:
         w, h, left, top = place(clip, wide, high)
         inputs = _input(clip, length, fps)
-        graph.append(f"[0:v]{_picture(clip, fps, (w, h))}scale={w}:{h},setsar=1{_faded(clip)},"
+        graph.append(f"[0:v]{_picture(clip, fps, (w, h), deep)}scale={w}:{h},setsar=1{_faded(clip, deep)},"
                      f"setpts=PTS-STARTPTS[pic]")
-        graph.append(f"[bg][pic]overlay={left}:{top}:eof_action=repeat,format=yuv420p[v]")
+        graph.append(f"[bg][pic]overlay={left}:{top}:eof_action=repeat{over},format={pixels}[v]")
         graph.append(f"[0:a:0]{_sound(clip, length, rate)}[a]" if clip.sound else silence)
     return [convert.tool(), "-hide_banner", "-nostdin", "-y", "-v", "error", *inputs,
             "-filter_complex", ";".join(graph), "-map", "[v]", "-map", "[a]",
             "-frames:v", str(round(length * fps)), "-r", str(fps),
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "12", "-c:a", "pcm_s16le",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "8" if deep else "12", "-c:a", "pcm_s16le",
             "-t", f"{length:.6f}", "-progress", "pipe:1", "-nostats", out]
 
 
@@ -173,20 +175,22 @@ def last_frame(video, target):
     return target if os.path.exists(target) else None
 
 
-def final_command(project, base, out, quality="normal", layers=None, subtitles=None, encoder=None, crf=None, bits=None, kbps=192):
+def final_command(project, base, out, quality="normal", layers=None, subtitles=None, encoder=None, crf=None, bits=None, kbps=192, deep=False):
     """Поверх склеенной главной дорожки: наложения и дорожка звука."""
     wide, high = project.size
     total = project.duration()
     fps, rate = project.fps, project.rate
     inputs, graph = ["-i", base], []
+    over = ":format=yuv422p10" if deep else ""                 # без этого overlay молча роняет картинку в 8 бит
+    alpha = "gbrap10le" if deep else "rgba"
     video, mix, number = "0:v", ["[0:a]"], 1
     for clip in [c for track in LAYERS for c in project.on(track)]:  # надписи поверх всего
         if clip.kind == "adjust":                                    # красит всё, что уже лежит ниже
-            chain = grade.filters(clip.grade) + colour.filters(clip)
+            chain = grade.filters(clip.grade) + colour.filters(clip, deep)
             if chain:
                 graph.append(f"[{video}]split[under{clip.id}][pick{clip.id}]")
-                graph.append(f"[pick{clip.id}]{chain}format=rgba,colorchannelmixer=aa={clip.opacity:.4f}[tone{clip.id}]")
-                graph.append(f"[under{clip.id}][tone{clip.id}]overlay=0:0:enable='between(t,{clip.start - .5 / fps:.6f},{clip.end - .5 / fps:.6f})'[adj{clip.id}]")
+                graph.append(f"[pick{clip.id}]{chain}format={alpha},colorchannelmixer=aa={clip.opacity:.4f}[tone{clip.id}]")
+                graph.append(f"[under{clip.id}][tone{clip.id}]overlay=0:0{over}:enable='between(t,{clip.start - .5 / fps:.6f},{clip.end - .5 / fps:.6f})'[adj{clip.id}]")
                 video = f"adj{clip.id}"
             continue
         w, h, left, top = place(clip, wide, high)
@@ -198,10 +202,10 @@ def final_command(project, base, out, quality="normal", layers=None, subtitles=N
                          f"[o{number}]")
         else:
             inputs += _input(clip, clip.dur, fps)
-            graph.append(f"[{number}:v]{_picture(clip, fps, (w, h))}format=rgba,scale={w}:{h},"
-                         f"setsar=1{_faded(clip)},trim=0:{clip.dur:.6f},setpts=PTS-STARTPTS+{clip.start:.6f}/TB"
+            graph.append(f"[{number}:v]{_picture(clip, fps, (w, h), deep)}format={alpha},scale={w}:{h},"
+                         f"setsar=1{_faded(clip, deep)},trim=0:{clip.dur:.6f},setpts=PTS-STARTPTS+{clip.start:.6f}/TB"
                          f"[o{number}]")
-        graph.append(f"[{video}][o{number}]overlay={left}:{top}:eof_action=pass:"
+        graph.append(f"[{video}][o{number}]overlay={left}:{top}:eof_action=pass{over}:"
                      f"enable='between(t,{clip.start - .5 / fps:.6f},"
                      f"{clip.end - .5 / fps:.6f})'[v{number}]")
         video = f"v{number}"
@@ -216,7 +220,7 @@ def final_command(project, base, out, quality="normal", layers=None, subtitles=N
     if subtitles:
         inputs += ["-f", "concat", "-safe", "0", "-i", subtitles]
         graph.append(f"[{number}:v]fps={fps},format=rgba,setpts=PTS-STARTPTS[caps]")
-        graph.append(f"[{video}][caps]overlay=0:0:eof_action=pass[vcaps]")
+        graph.append(f"[{video}][caps]overlay=0:0:eof_action=pass{over}[vcaps]")
         video = "vcaps"
         number += 1
     for clip in [*project.on("sound"), *project.on("sound2")]:
@@ -225,7 +229,7 @@ def final_command(project, base, out, quality="normal", layers=None, subtitles=N
                      f"adelay={round(clip.start * 1000)}:all=1[a{number}]")
         mix.append(f"[a{number}]")
         number += 1
-    graph.append(f"[{video}]format={'yuv422p10le' if quality == 'prores' else 'yuv420p'}[vout]")
+    graph.append(f"[{video}]format={'yuv422p10le' if deep or quality == 'prores' else 'yuv420p'}[vout]")
     if len(mix) > 1:
         graph.append(f"{''.join(mix)}amix=inputs={len(mix)}:duration=first:normalize=0,"
                      f"alimiter=limit=0.97:level=disabled[aout]")
@@ -238,7 +242,7 @@ def final_command(project, base, out, quality="normal", layers=None, subtitles=N
             "-progress", "pipe:1", "-nostats", out]
 
 
-CRF = {"h264": {"high": 18, "normal": 21, "small": 27}, "hevc": {"high": 22, "normal": 25, "small": 30}}
+CRF = {"h264": {"high": 18, "normal": 21, "small": 27}, "hevc": {"high": 18, "normal": 23, "small": 28}}
 
 
 def _limits(encoder, rate):
@@ -298,11 +302,12 @@ def gif(video, target, length, progress, cancelled):
 
 
 def render(project, target, quality="normal", progress=lambda *_: None,
-           cancelled=lambda: False, crf=None, rate=None, audio=192):
+           cancelled=lambda: False, crf=None, rate=None, audio=192, deep=False):
     """Собрать ролик в target. Бросает Failed или convert.pdfmaker.Cancelled."""
     if not project.clips:
         raise Failed("на ленте пусто")
     project = project.ready()  # скрытые и выключенные дорожки
+    deep = deep and quality in ("hevc", "prores") or quality == "prores"       # ProRes всегда 10 бит
     gone = project.missing()
     if gone:
         raise Failed("пропал файл: " + os.path.basename(gone[0]))
@@ -323,11 +328,11 @@ def render(project, target, quality="normal", progress=lambda *_: None,
             name = f"s{number:05d}.mkv"
             out_part = os.path.join(work, name)
             if animated(clip):
-                source, writer = frames_commands(project, clip, length, out_part, True)
+                source, writer = frames_commands(project, clip, length, out_part, True, deep)
                 under = last_frame(os.path.join(work, names[-1]), os.path.join(work, "under.png")) if clip.join and names else None
                 frames.render(project, clip, length, source, writer, report(length), cancelled, under=under)
             else:
-                convert.run_ffmpeg(segment_command(project, clip, length, out_part),
+                convert.run_ffmpeg(segment_command(project, clip, length, out_part, deep),
                                    length, report(length), cancelled)
             names.append(name)
             done += length
@@ -350,7 +355,7 @@ def render(project, target, quality="normal", progress=lambda *_: None,
                               background=False)
         out = os.path.join(work, "out.mov" if quality == "prores" else "out.mp4")
         sheet = captions.sheet(project, work)
-        coding = {"crf": crf, "bits": rate, "kbps": audio}
+        coding = {"crf": crf, "bits": rate, "kbps": audio, "deep": deep}
         encoder = None if quality in ("hevc", "prores") else gpu.pick()
         try:
             convert.run_ffmpeg(shorten(final_command(project, base, out, quality, layers, sheet, encoder, **coding), work), total,
