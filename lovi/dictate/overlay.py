@@ -3,7 +3,7 @@ import math
 import random
 import time
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
+from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (QColor, QCursor, QGuiApplication, QLinearGradient,
                            QPainter, QPen, QRadialGradient)
 from PySide6.QtWidgets import QWidget
@@ -15,7 +15,8 @@ from ..parts import font
 APPEARS = (("swarm", "Рой"), ("fog", "Туман"), ("ribbon", "Лента"), ("circle", "Круг в капсулу"),
            ("sparks", "Искры"))
 VIEWS = (("plaque", "Плашка"), ("edges", "Края экрана"), ("aurora", "Аврора сверху"))
-CAPSULE = (260, 54)
+CAPSULE = (296, 54)
+CROSS = 30                    # крестик «отменить» справа в плашке
 
 
 def ease(x):
@@ -33,7 +34,40 @@ def tint(colour, alpha):
     return colour
 
 
+class Cross(QWidget):
+    """Окошко под крестиком: сама плашка пропускает мышь насквозь, а отменить надо уметь щелчком.
+    Фокус не забирает: курсор остаётся в чужом поле."""
+
+    def __init__(self, owner):
+        super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
+                         | Qt.WindowDoesNotAcceptFocus | Qt.NoDropShadowWindowHint)
+        self.owner = owner
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.setFixedSize(CROSS + 6, CROSS + 6)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip("Отменить диктовку")
+        self.setAccessibleName("Отменить диктовку")
+
+    def enterEvent(self, _):
+        self.owner.over = True
+
+    def leaveEvent(self, _):
+        self.owner.over = False
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.owner.over = False
+            self.owner.cancelled.emit()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor(0, 0, 0, 1))        # совсем прозрачное окно Windows мышь не ловит
+
+
 class Overlay(QWidget):
+    cancelled = Signal()        # щёлкнули крестик
+
     def __init__(self, parent=None):
         """Без parent — окно поверх всего экрана; с parent — то же внутри страницы настроек."""
         self.embedded = parent is not None
@@ -55,6 +89,7 @@ class Overlay(QWidget):
         self.seeds = [(random.random() * 6.28, .6 + random.random() * .4, random.random())
                       for _ in range(80)]
         self.note, self.note_until, self.warn, self.note_share = "", 0.0, False, 0.0
+        self.cross, self.over = None, False
         self.clock = QTimer(self)
         pace.tune(self.clock)
         self.clock.setTimerType(Qt.PreciseTimer)
@@ -104,6 +139,40 @@ class Overlay(QWidget):
         size = self.size()
         return QPointF(size.width() / 2, size.height() - 96 + CAPSULE[1] / 2)
 
+    def cross_at(self):
+        """Середина крестика в координатах окна: в плашке справа, в остальных видах — одна внизу экрана."""
+        cx, cy = self.width() / 2, self.height() - 96 + CAPSULE[1] / 2
+        return QPointF(cx + CAPSULE[0] / 2 - 27, cy) if self.view == "plaque" else QPointF(cx, cy)
+
+    def place_cross(self):
+        wanted = not self.embedded and self.mode in ("listen", "work") and self.goal and time.monotonic() - self.born > .6
+        if not wanted:
+            self.over = False
+            if self.cross is not None:
+                self.cross.hide()
+            return
+        if self.cross is None:
+            self.cross = Cross(self)
+        at = self.mapToGlobal(self.cross_at().toPoint()) - QPoint(self.cross.width() // 2, self.cross.height() // 2)
+        if self.cross.pos() != at:
+            self.cross.move(at)
+        if not self.cross.isVisible():
+            self.cross.show()
+            self.cross.raise_()
+
+    def hideEvent(self, event):
+        if self.cross is not None:
+            self.cross.hide()
+        super().hideEvent(event)
+
+    def paint_cross(self, p, at):
+        p.setPen(Qt.NoPen)
+        p.setBrush(tint("#FFFFFF", .17 if self.over else .08))
+        p.drawEllipse(at, CROSS / 2, CROSS / 2)
+        p.setPen(QPen(QColor("#F5F1EA" if self.over else "#BFB7AB"), 1.8, Qt.SolidLine, Qt.RoundCap))
+        for dx in (-4.5, 4.5):
+            p.drawLine(at + QPointF(-dx, -4.5), at + QPointF(dx, 4.5))
+
     # --- кадр ---------------------------------------------------------------------------
     def tick(self):
         now = time.monotonic()
@@ -118,6 +187,7 @@ class Overlay(QWidget):
             self.clock.stop()
             self.hide()
             return
+        self.place_cross()
         self.update()
 
     def paintEvent(self, _):
@@ -134,6 +204,14 @@ class Overlay(QWidget):
                 self.paint_edges(p, light, main, near, strength)
             else:
                 self.paint_aurora(p, light, main, near, strength, now)
+            if self.view != "plaque" and self.mode in ("listen", "work"):
+                at = self.cross_at()
+                p.setOpacity(self.shown)
+                p.setPen(QPen(tint(main, .55), 1.2))
+                p.setBrush(QColor("#1D1B18"))
+                p.drawEllipse(at, 21, 21)
+                self.paint_cross(p, at)
+                p.setOpacity(1.0)
         if self.note_share > .01:
             self.paint_note(p)
         p.end()
@@ -217,7 +295,9 @@ class Overlay(QWidget):
                 if self.mode == "listen" else 4 + 2 * (i % 2)
             p.setPen(Qt.NoPen)
             p.setBrush(main if i % 2 else light)
-            p.drawRoundedRect(QRectF(rect.right() - 76 + i * 9, -bar / 2, 4, bar), 2, 2)
+            p.drawRoundedRect(QRectF(rect.right() - 112 + i * 9, -bar / 2, 4, bar), 2, 2)
+        if self.mode in ("listen", "work"):
+            self.paint_cross(p, QPointF(rect.right() - 27, 0))
         p.restore()
 
     def paint_note(self, p):

@@ -93,6 +93,7 @@ class Service(QObject):
     def overlay(self):
         if self.screen is None:
             self.screen = overlay.Overlay()
+            self.screen.cancelled.connect(self.cancel)      # крестик в плашке «Слушаю»
         return self.screen
 
     # --- капсула «что не так» -------------------------------------------------------------
