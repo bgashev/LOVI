@@ -279,6 +279,7 @@ class Tray(Base):
         self.assertEqual(ended, [1])
 
 
+@unittest.skipIf(sys.platform == "darwin", "на Mac нашего Dock нет")
 class Toggle(Base):
     """Капсула в шапке и настройки за ней."""
 
@@ -316,6 +317,7 @@ class Toggle(Base):
         page.desk.pet_set.assert_called_once_with(on=True)
 
 
+@unittest.skipIf(sys.platform == "darwin", "на Mac нашего Dock нет")
 class TrayMenu(Base):
     def test_every_row_has_a_sign_and_switches(self):
         life = background.Life.__new__(background.Life)

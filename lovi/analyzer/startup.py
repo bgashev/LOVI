@@ -200,7 +200,7 @@ def launchctl(*args):
 
 
 def domain():
-    return f"gui/{os.getuid()}"
+    return f"gui/{getattr(os, 'getuid', lambda: 0)()}"      # на Windows его нет, а тесты разбора идут и там
 
 
 def switched_off(listing):

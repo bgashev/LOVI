@@ -17,11 +17,11 @@ def test_retry_once():
 
         def chat(self, history, *a, tools=None):
             self.asked += 1
-            self.calls = [("switch", {"tool": "dock", "on": "off"})]
+            self.calls = [("switch", {"tool": "widget", "on": "off"})]
 
     server = Server()
-    made = callcheck.ask(server, [], [("switch", {"tool": "док", "on": "off"})], False, None, lambda: False, [])
-    assert made == [("switch", {"tool": "dock", "on": "off"})] and server.asked == 1
+    made = callcheck.ask(server, [], [("switch", {"tool": "виджеты", "on": "off"})], False, None, lambda: False, [])
+    assert made == [("switch", {"tool": "widget", "on": "off"})] and server.asked == 1
 
 
 def test_miss_and_state(tmp_path, monkeypatch):

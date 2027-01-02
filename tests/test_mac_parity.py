@@ -11,7 +11,7 @@ def test_startup_lists_agents_and_marks_the_switched_off(tmp_path):
                            ("com.apple.thing", "/usr/bin/x")):
         with open(tmp_path / f"{label}.plist", "wb") as file:
             plistlib.dump({"Label": label, "ProgramArguments": [program]}, file)
-    (tmp_path / "broken.plist").write_text("не plist")
+    (tmp_path / "broken.plist").write_bytes("не plist".encode())
     said = '\tdisabled services = {\n\t\t"org.other.helper" => disabled\n\t\t"com.maker.sync" => enabled\n\t}'
     found = {item.key: item for item in startup.agents([str(tmp_path)], lambda *a: (0, said))}
     assert set(found) == {"com.maker.sync", "org.other.helper"}

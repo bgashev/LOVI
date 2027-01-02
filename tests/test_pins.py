@@ -1,4 +1,5 @@
 """Шторка выбора нижних кнопок."""
+import sys
 import os
 import unittest
 
@@ -17,7 +18,8 @@ class Pins(unittest.TestCase):
     def test_every_tool_has_one_place(self):
         keys = [k for _, group in pinsheet.GROUPS for k in group]
         self.assertEqual(len(keys), len(set(keys)))
-        self.assertEqual(set(keys), {t[0] for t in (*SECTIONS, *TOOLS)})
+        want = {t[0] for t in (*SECTIONS, *TOOLS)}
+        self.assertEqual(set(keys), want - {"dock"} if sys.platform == "darwin" else want)       # на Mac нашего Dock нет
         self.assertTrue(set(keys) <= set(SHORT))
         self.assertTrue(all(len(group) <= 7 for _, group in pinsheet.GROUPS))
 
