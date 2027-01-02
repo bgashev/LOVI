@@ -14,7 +14,7 @@ from .. import voiceparts
 from ..voiceparts import cool
 from ..widgets import T, reduced_motion
 from . import anim, captions, colour, made, matte, motion, extra, glyphs, titles, tunes  # noqa: F401
-from .model import EDGES, SPEEDS, sort
+from .model import BLENDS, EDGES, SPEEDS, sort
 from .pick import field
 from .ribbon import tall_time
 from .fader import Fader
@@ -1059,7 +1059,7 @@ class Props(QWidget):
         if not have:
             self.bar.hide()
             self.subs.hide()
-            return items
+            return items + self.carry(clip)
         if self.open_ != self.seen_open:             # блок открыли не щелчком по вкладке (клавишей, кнопкой): идём к нему
             self.seen_open = self.open_
             for key, _, _, keys in SECTIONS:
@@ -1086,7 +1086,23 @@ class Props(QWidget):
         if shown and (self.open_ and self.open_ not in folds or len(shown) == 1 and not shown[0].open_):   # не держим раздел из одних свёрнутых заголовков
             self.open_ = self.seen_open = shown[0].key
             return self.sorted_parts(clip)
-        return shown
+        return shown + self.carry(clip)
+
+    def carry(self, clip):
+        """Две кнопки внизу панели: перенести настройки с клипа на клип."""
+        page = self.page
+        take = Flat("Копия", "cut:copy", False, lambda: page.copy_settings(clip.id), 28)
+        give = Flat("Вставить", "cut:ok", False, lambda: page.paste_settings(clip.id), 28)
+        take.setToolTip("Скопировать настройки клипа")
+        give.setToolTip("Вставить настройки: на этот клип или на все выбранные")
+        give.setEnabled(page.copied is not None)
+        return [take, give]
+
+    def mixing(self, clip):
+        """Выпадающий выбор режима смешивания для наложений."""
+        one = Flat(next(row[1] for row in BLENDS if row[0] == clip.blend).split(" (")[0], "cut:down", False, lambda: None, 28)
+        one.clicked.connect(lambda: menu(one, [(name, lambda key=key: self.page.set_blend(clip.id, key)) for key, name, _, _ in BLENDS]).popup(one.mapToGlobal(one.rect().bottomLeft())))
+        return [Heading("Смешивание"), one]
 
     def paintEvent(self, _):
         p = painter(self)
@@ -1166,7 +1182,7 @@ class Props(QWidget):
         parts += [Heading("Текстура"), chips("texture", made.TEXTURES)]
         if spec["texture"] != "none":
             parts += [slide("grain", "Сила"), slide("cell", "Крупность")]
-        parts += [see, Flat("На весь ролик", "cut:fit", False, lambda: page.make_everywhere(ident), 28), Flat("Удалить", "cut:bin", False, page.do_delete, 28)]
+        parts += [see, *(self.mixing(clip) if clip.track in ("over", "over2") else []), Flat("На весь ролик", "cut:fit", False, lambda: page.make_everywhere(ident), 28), Flat("Удалить", "cut:bin", False, page.do_delete, 28)]
         return self.fold("make", "cut:shape", "Градиент" if grad else "Фигура", "", *parts)
 
     def fold(self, key, icon, name, value, *items):
@@ -1239,7 +1255,7 @@ class Props(QWidget):
             turn = Flat("Повернуть", "cut:turn", False, lambda: page.rotate(ident), 28)
             flip = Flat("Отразить", "cut:flip", False, lambda: page.toggle(ident, "mirror"), 28)
             out.append(self.fold("frame", "cut:crop", "Кадр", pc(round(now["scale"] * 100)), self.slide("Масштаб", 10, 300, now["scale"] * 100, pc, "scale", lambda v: v / 100),
-                                 self.slide("Позиция X", -100, 100, now["x"] * 100, pc, "x", lambda v: v / 100), self.slide("Позиция Y", -100, 100, now["y"] * 100, pc, "y", lambda v: v / 100), see, fill, turn, flip, *([Flip("Лёгкий предпросмотр", page.engine.proxies.enabled, page.set_proxy)] if extra.heavy(clip) else [])))
+                                 self.slide("Позиция X", -100, 100, now["x"] * 100, pc, "x", lambda v: v / 100), self.slide("Позиция Y", -100, 100, now["y"] * 100, pc, "y", lambda v: v / 100), see, *(self.mixing(clip) if clip.track in ("over", "over2") else []), fill, turn, flip, *([Flip("Лёгкий предпросмотр", page.engine.proxies.enabled, page.set_proxy)] if extra.heavy(clip) else [])))
             out += self.matte_folds(clip, pc)
             if clip.kind == "video":
                 steady = Flat("Дрожание убрано" if clip.steady else "Убрать дрожание", "cut:steady", clip.steady, lambda: page.steady(ident), 28)
@@ -1273,6 +1289,9 @@ class Props(QWidget):
                      self.slide("Нарастает", 0, 50, clip.fade_in * 10, lambda v: f"{v / 10:.1f} с".replace(".", ","), "fade_in", lambda v: v / 10),
                      self.slide("Затихает", 0, 50, clip.fade_out * 10, lambda v: f"{v / 10:.1f} с".replace(".", ","), "fade_out", lambda v: v / 10)]
             items.append(self.slide("Шумодав", 0, 100, clip.denoise * 100, lambda v: f"{v}%" if v else "выкл", "denoise", lambda v: v / 100))
+            items += [Flip("Выровнять громкость", clip.loud, lambda on: page.toggle(ident, "loud")),
+                      Flip("Улучшить голос", clip.voice, lambda on: page.toggle(ident, "voice")),
+                      Heading("", "Эти два слышно в готовом ролике.")]
             if clip.kind == "video":
                 items.append(Flat("Отделить звук", "cut:split", False, lambda: page.detach(ident), 28))
             out.append(self.fold("sound", "vol", "Звук", f"ключей: {len(clip.vkeys)}" if clip.vkeys else pc(round(clip.volume * 100)), *items))

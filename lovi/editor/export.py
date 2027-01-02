@@ -14,7 +14,7 @@ from .. import convert, journal
 from ..convert import Failed
 from . import captions, colour, matte, grade, frames, gpu
 from .media import tonemap
-from .model import BACKS, LAYERS, place, q
+from .model import BLENDS, BACKS, LAYERS, place, q
 
 QUALITY = {"high": 18, "normal": 21, "small": 27}
 LONG = 8000  # Windows не берёт команду длиннее 32 тысяч знаков: большой граф идёт файлом
@@ -73,9 +73,15 @@ def _volume(clip):
 def _sound(clip, length, rate):
     """Цепочка фильтров звука клипа: ровно length секунд."""
     chain = [f"aresample={rate}:async=1:first_pts=0",
-             "aformat=sample_fmts=fltp:channel_layouts=stereo", _volume(clip)]
+             "aformat=sample_fmts=fltp:channel_layouts=stereo"]
     if clip.denoise:          # гул и шипение: срезаем низ и вычитаем ровный шум
         chain += ["highpass=f=70", f"afftdn=nr={6 + clip.denoise * 30:.1f}:nf=-30:tn=1"]
+    if clip.voice:            # речь разборчивее: убрать гул и «коробку», поднять присутствие, подровнять
+        chain += ["highpass=f=80", "equalizer=f=280:t=q:w=1:g=-3", "equalizer=f=3200:t=q:w=1:g=3",
+                  "acompressor=threshold=0.125:ratio=3:attack=8:release=150:makeup=2"]
+    if clip.loud:             # ровная громкость; ползунок громкости действует уже после
+        chain += ["loudnorm=I=-16:TP=-1.5:LRA=11", f"aresample={rate}"]
+    chain.append(_volume(clip))
     speed = clip.speed
     while speed < .5 - 1e-9:  # меньше половины atempo за один раз не умеет
         chain.append("atempo=0.5")
@@ -206,9 +212,17 @@ def final_command(project, base, out, quality="normal", layers=None, subtitles=N
             graph.append(f"[{number}:v]{_picture(clip, fps, (w, h), deep)}format={alpha},scale={w}:{h},"
                          f"setsar=1{_faded(clip, deep)},trim=0:{clip.dur:.6f},setpts=PTS-STARTPTS+{clip.start:.6f}/TB"
                          f"[o{number}]")
-        graph.append(f"[{video}][o{number}]overlay={left}:{top}:eof_action=pass{over}:"
-                     f"enable='between(t,{clip.start - .5 / fps:.6f},"
-                     f"{clip.end - .5 / fps:.6f})'[v{number}]")
+        shown = f"enable='between(t,{clip.start - .5 / fps:.6f},{clip.end - .5 / fps:.6f})'"
+        if clip.blend:
+            # слой кладём на холст из «ничего не меняющего» цвета и смешиваем весь холст с кадром в RGB
+            mode, neutral = next(row[2:] for row in BLENDS if row[0] == clip.blend)
+            planes = "gbrp10le" if deep else "gbrp"
+            graph.append(f"color=c={neutral}:s={wide}x{high}:r={fps}:d={total:.6f},format={planes}[back{number}]")
+            graph.append(f"[back{number}][o{number}]overlay={left}:{top}:eof_action=pass:format={planes if deep else 'gbrp'},format={planes}[top{number}]")
+            graph.append(f"[{video}]format={planes}[low{number}]")
+            graph.append(f"[low{number}][top{number}]blend=all_mode={mode}:eof_action=repeat:{shown}[v{number}]")
+        else:
+            graph.append(f"[{video}][o{number}]overlay={left}:{top}:eof_action=pass{over}:{shown}[v{number}]")
         video = f"v{number}"
         if clip.sound:
             if ready:  # у нарисованного слоя звука нет: берём из исходника

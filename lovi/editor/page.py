@@ -1,5 +1,6 @@
 """Cut: монтаж внутри LOVI. Один проект и три режима на выбор: Стол, Лента и Рилс."""
 import math
+import copy
 import os
 import subprocess
 import threading
@@ -26,7 +27,7 @@ from .bin import Bin
 from .keys import letter
 from .capsview import Captions
 from .exportview import Export, sized
-from .model import core, swap, FORMATS, LAYERS, POSE, History, Project, own_key, own_size, sort
+from .model import transfer, core, swap, FORMATS, LAYERS, POSE, History, Project, own_key, own_size, sort
 from .playback import Engine
 from .ribbon import FAST, SLOW, Ribbon, ghost, tall_time
 from .side import Grid, Props, Shelf, scenery
@@ -486,6 +487,7 @@ def ago(when):
 
 
 class CutPage(FullPage):
+    copied = None                           # клип, чьи настройки скопированы
     key, title, empty = "editor", "Cut", ""
     want, least = (1240, 820), (980, 680)
     many = True
@@ -1478,6 +1480,11 @@ class CutPage(FullPage):
         self.ribbon.update()
         self.settle.start()
 
+    def set_blend(self, ident, key):
+        clip = self.project.get(ident)
+        clip.blend = key
+        self.commit(False)
+
     def toggle(self, ident, key):
         clip = self.project.get(ident)
         setattr(clip, key, not getattr(clip, key))
@@ -1855,6 +1862,30 @@ class CutPage(FullPage):
         self.say("Переход стоит на всех стыках")
 
     # --- титры ------------------------------------------------------------------------------------
+    # --- настройки с клипа на клип -------------------------------------------------------------------
+    def copy_settings(self, ident):
+        clip = self.project.get(ident)
+        if clip:
+            self.copied = copy.deepcopy(clip)
+            self.props.build(ident)                          # кнопка «Вставить» оживает
+            self.say("Настройки скопировал")
+
+    def paste_settings(self, ident):
+        """Вставить на выбранный клип, а если выбрано несколько — на все."""
+        if self.copied is None:
+            return
+        wanted = self.ribbon.group if len(self.ribbon.group) > 1 else [ident]
+        done = 0
+        for clip in [self.project.get(i) for i in wanted]:
+            if clip and not self.project.flag(clip.track, "lock") and transfer(self.copied, clip):
+                if clip.kind == "text":
+                    self.redraw_title(clip)
+                done += 1
+        if not done:
+            return self.say("Эти настройки сюда не подходят")
+        self.commit()
+        self.say("Вставил" if done == 1 else f"Вставил на клипов: {done}")
+
     def redraw_title(self, clip):
         info = titles.render(clip.text or " ", clip.look, self.project.size, shelfstore.cache())
         clip.path, clip.width, clip.height = info["path"], info["width"], info["height"]

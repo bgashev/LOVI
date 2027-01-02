@@ -3,6 +3,7 @@
 Здесь нет ни Qt, ни FFmpeg. Исходные файлы не трогаются: клип только помнит,
 какой кусок файла показывать и где он стоит на ленте. Все времена кратны кадру,
 поэтому после сотни разрезов не набегают щели в тысячные доли секунды."""
+import copy
 import json
 import os
 from dataclasses import asdict, dataclass, field, fields, replace
@@ -139,6 +140,9 @@ class Clip:
     join: str = ""          # переход с прошлого клипа главной дорожки (anim.KEYS) и сколько секунд
     join_dur: float = .5
     opacity: float = 1.0
+    blend: str = ""         # режим смешивания наложения с тем, что под ним (BLENDS)
+    loud: bool = False      # выровнять громкость до привычной для соцсетей
+    voice: bool = False     # сделать речь разборчивее
     crop_l: float = 0.0     # сколько отрезано от краёв кадра, в долях стороны (после поворота и отражения)
     crop_t: float = 0.0
     crop_r: float = 0.0
@@ -311,6 +315,39 @@ def place(clip, wide, high):
         (max if clip.fill else min)(wide / sw, high / sh) * clip.scale
     w, h = max(2, round(sw * fit / 2) * 2), max(2, round(sh * fit / 2) * 2)
     return w, h, round((wide - w) / 2 + clip.x * wide), round((high - h) / 2 + clip.y * high)
+
+
+# ключ, слово, режим FFmpeg, цвет «ничего не меняет»
+BLENDS = (("", "Обычное", "", ""), ("screen", "Экран (светлое поверх)", "screen", "black"), ("add", "Сложение (ярче)", "addition", "black"),
+          ("lighten", "Замена светлым", "lighten", "black"), ("multiply", "Умножение (тени)", "multiply", "white"),
+          ("darken", "Замена тёмным", "darken", "white"), ("overlay", "Перекрытие (контраст)", "overlay", "0x808080"),
+          ("softlight", "Мягкий свет", "softlight", "0x808080"))
+BLEND_KEYS = tuple(row[0] for row in BLENDS)
+# что переносится при «скопировать настройки»
+PICTURE = ("bright", "contrast", "sat", "warm", "grade", "motion", "fx", "key", "mask", "mirror", "crop_l", "crop_t", "crop_r", "crop_b")
+PLACE = ("scale", "x", "y")
+COMMON = ("opacity", "blend", "anim_in", "anim_in_dur", "anim_out", "anim_out_dur")
+SOUND = ("volume", "fade_in", "fade_out", "denoise", "loud", "voice")
+
+
+def transfer(source, target):
+    """Перенести настройки с клипа на клип: только то, что подходит по виду."""
+    def family(c):
+        return "text" if c.kind == "text" else "made" if c.look.get("made") else "sound" if c.kind == "audio" else "adjust" if c.kind == "adjust" else "film"
+    a, b, names = family(source), family(target), []
+    if a != "sound" and b not in ("sound", "adjust"):
+        names += COMMON
+    if a == b == "film":
+        names += PICTURE + PLACE
+    elif a == b and a in ("text", "made"):
+        names += PLACE + (("look",) if a == "text" else ())
+    elif a == b == "adjust":
+        names += ("bright", "contrast", "sat", "warm", "grade", "opacity")
+    if (source.sound or a == "sound") and (target.sound or b == "sound"):
+        names += SOUND
+    for name in names:
+        setattr(target, name, copy.deepcopy(getattr(source, name)))
+    return bool(names)
 
 
 @dataclass
@@ -831,7 +868,7 @@ class Project:
             return None
         self.last_id += 1
         sound = Clip(self.last_id, "sound", clip.path, "audio", clip.start, clip.dur, clip.src, clip.length, sound=True, volume=clip.volume,
-                     fade_in=clip.fade_in, fade_out=clip.fade_out, speed=clip.speed, vkeys=[list(k) for k in clip.vkeys], denoise=clip.denoise)
+                     fade_in=clip.fade_in, fade_out=clip.fade_out, speed=clip.speed, vkeys=[list(k) for k in clip.vkeys], denoise=clip.denoise, loud=clip.loud, voice=clip.voice)
         clip.sound, clip.volume, clip.fade_in, clip.fade_out, clip.vkeys = False, 0.0, 0.0, 0.0, []
         self.clips.append(sound)
         return sound
@@ -1088,7 +1125,7 @@ class Project:
                 c.grade = grade.clean(c.grade)
                 c.key, c.mask = matte.clean_key(c.key), matte.clean_mask(c.mask)
                 if not isinstance(c.rev, dict) or c.rev and not {"path", "src", "span", "length", "hdr"} <= c.rev.keys() \
-                        or not 0 <= c.denoise <= 1:
+                        or not 0 <= c.denoise <= 1 or c.blend not in BLEND_KEYS:
                     raise ValueError
             if project.fps not in RATES or project.rate not in SOUNDS or project.back not in BACKS:
                 raise ValueError

@@ -19,6 +19,10 @@ HEART, SAY, SEND = "M12 20C5 15.500 3 12 3 8.800A4.600 4.600 0 0 1 12 7a4.600 4.
 art.PATHS.update({"cut:heart": HEART, "cut:say": SAY, "cut:send": SEND})
 
 
+MODES = {"screen": QPainter.CompositionMode_Screen, "add": QPainter.CompositionMode_Plus, "lighten": QPainter.CompositionMode_Lighten,
+         "multiply": QPainter.CompositionMode_Multiply, "darken": QPainter.CompositionMode_Darken,
+         "overlay": QPainter.CompositionMode_Overlay, "softlight": QPainter.CompositionMode_SoftLight}
+
 class View(QWidget):
     clicked = Signal()
     picked = Signal(int)
@@ -180,7 +184,10 @@ class View(QWidget):
             if passed < 1:
                 passed = self.under(p, project, engine, clip, canvas, side, passed)
             p.setOpacity(clip.pose(t)["opacity"])
+            if clip.blend and track in LAYERS:
+                p.setCompositionMode(MODES[clip.blend])
             anim.enter(p, canvas, self.box(clip, t), image, clip, came, stays, passed, t)
+            p.setCompositionMode(QPainter.CompositionMode_SourceOver)
             p.setOpacity(1)
         if sheet is not None:
             p.end()
