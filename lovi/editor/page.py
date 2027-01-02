@@ -21,7 +21,7 @@ from ..toolbox import Work
 from ..toolparts import painter
 from ..voiceparts import cool, header, place_header
 from ..widgets import T, animate, reduced_motion
-from . import captions, colour, export, extra, glyphs, matte, media, motion, newproject, shelfstore, studio, titles, vocab
+from . import captions, colour, export, extra, glyphs, matte, made, media, motion, newproject, shelfstore, studio, titles, vocab
 from .bin import Bin
 from .keys import letter
 from .capsview import Captions
@@ -938,6 +938,10 @@ class CutPage(FullPage):
     def title_of(self, clip):
         if clip.kind == "text":
             return clip.text.split("\n")[0] or "Титр"
+        if clip.look.get("made") == "grad":
+            return "Градиент"
+        if clip.look.get("made"):
+            return next(name for key, name in made.FORMS if key == made.clean(clip.look)["form"])
         info = self.library.get(clip.path)
         return os.path.splitext(info["title"] if info else clip.name)[0]
 
@@ -1858,12 +1862,60 @@ class CutPage(FullPage):
     def refresh_titles(self):
         """Картинки надписей под нынешний кадр: их могли почистить из кэша."""
         for clip in self.project.clips:
-            if clip.kind == "text":
+            if clip.kind == "text" or clip.look.get("made"):
                 try:
-                    self.redraw_title(clip)
+                    (self.redraw_made if clip.look.get("made") else self.redraw_title)(clip)
                 except OSError:
                     self.say("Титры не рисуются: проверь место на диске")
         self.history.now = self.project.to_json() if not self.history.past and not self.history.future else self.history.now
+
+    # --- градиенты и фигуры ------------------------------------------------------------------------
+    def add_made(self, spec, x=0.0, y=0.0):
+        """Градиент или фигура у головки: на верхней свободной дорожке, под титрами и субтитрами."""
+        self.engine.pause()
+        try:
+            info = made.render(spec, self.project.size, shelfstore.cache())
+        except OSError as error:
+            return self.say(str(error))
+        t = self.project.q(min(self.engine.t, max(0.0, self.project.duration() - .5)))
+        open_ = [name for name in ("over", "over2") if not self.project.flag(name, "lock")]
+        if not open_:
+            return self.say("Верхние дорожки заперты")
+        track = next((name for name in open_ if self.project.free_start(name, t, 4.0) == t), open_[0])
+        clip = self.project.add(info, track, t, dur=4.0)
+        clip.look, clip.x, clip.y = made.clean(spec), x, y
+        clip.scale = 1.0 if spec["made"] == "grad" else made.native(info["width"], info["height"], self.project.size)
+        clip.anim_in, clip.anim_out, clip.anim_in_dur, clip.anim_out_dur = "fade", "fade", .35, .35
+        self.ribbon.selected, self.props.open_ = clip.id, "make"
+        self.commit()
+        self.selected(clip.id)
+        self.engine.seek(clip.start + .6)
+
+    def redraw_made(self, clip):
+        info = made.render(clip.look, self.project.size, shelfstore.cache())
+        if clip.look.get("made") == "shape" and clip.width and info["width"] != clip.width or info["height"] != clip.height:
+            if clip.look.get("made") == "shape" and clip.width:      # растянутое рукой остаётся растянутым
+                clip.scale *= made.native(info["width"], info["height"], self.project.size) / made.native(clip.width, clip.height, self.project.size)
+        clip.path, clip.width, clip.height = info["path"], info["width"], info["height"]
+
+    def set_make(self, ident, live=False, **changes):
+        clip = self.project.get(ident)
+        clip.look = made.clean({**clip.look, **changes})
+        self.redraw_made(clip)
+        if live:
+            self.touched()
+            return self.settle.start()
+        QTimer.singleShot(0, self, lambda: self.commit(False))
+
+    def make_everywhere(self, ident):
+        """Растянуть градиент или фигуру на весь ролик."""
+        clip = self.project.get(ident)
+        others = [c for c in self.project.on(clip.track) if c.id != clip.id]
+        end = max((c.end for c in self.project.on("main")), default=self.project.duration())
+        if others:
+            return self.say("На этой дорожке есть другие клипы: растяни за край вручную")
+        clip.start, clip.dur = 0.0, self.project.q(end)
+        self.commit()
 
     def add_title(self, preset="title"):
         self.engine.pause()
@@ -2137,6 +2189,11 @@ class CutPage(FullPage):
                         if clip.kind == "text":
                             info = titles.render(clip.text or " ", clip.look, project.size, cache)
                             clip.path, clip.width, clip.height = info["path"], info["width"], info["height"]
+                        elif clip.look.get("made"):
+                            info = made.render(clip.look, project.size, cache)
+                            clip.path, clip.width, clip.height = info["path"], info["width"], info["height"]
+                            if clip.look["made"] == "grad":
+                                clip.scale = 1.0
                         elif clip.track == "main" and fmt:
                             clip.fill = True                    # чужой формат: кадр заполняем, полос по краям не будет
                 if fmt:

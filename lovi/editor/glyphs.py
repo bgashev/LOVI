@@ -33,6 +33,7 @@ art.PATHS.update({
     "cut:marker": "M7 5h10v14l-5-4-5 4z",
     "cut:snow": "M5 5h14v14H5zM10 9.500v5M14 9.500v5",
     # слова, паузы, субтитры
+    "cut:shape": "M4 13h7v7H4zM17 12.500a4 4 0 1 0 0 8 4 4 0 1 0 0-8M8 4l4.500 6.500h-9z",
     "cut:word": "M5 7h14M5 12h14M5 17h8",
     "cut:tight": "M4 10v4M8 6v12M16 6v12M20 10v4",
     "cut:caps": "M4 6h16v12H4zM8 14h8",

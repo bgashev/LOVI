@@ -13,16 +13,16 @@ from ..toolparts import painter
 from .. import voiceparts
 from ..voiceparts import cool
 from ..widgets import T, reduced_motion
-from . import anim, captions, colour, matte, motion, extra, glyphs, titles, tunes  # noqa: F401
+from . import anim, captions, colour, made, matte, motion, extra, glyphs, titles, tunes  # noqa: F401
 from .model import EDGES, SPEEDS, sort
 from .pick import field
 from .ribbon import tall_time
 from .fader import Fader
 from .stills import still
-from .theme import Flat, Flip, radius, scroller, strict
+from .theme import Flat, Flip, menu, radius, scroller, strict
 
-TABS = (("film", "Материалы", "cut:film"), ("text", "Титры и субтитры", "cut:text"), ("trans", "Переходы", "cut:trans"), ("fx", "Цвет", "cut:fx"), ("music", "Музыка и ритм", "cut:music"), ("say", "Слова", "cut:word"))
-SHORT = ("Файлы", "Титры", "Переходы", "Цвет", "Музыка", "Слова")         # подписи под значками разделов
+TABS = (("film", "Материалы", "cut:film"), ("text", "Титры и субтитры", "cut:text"), ("shape", "Фигуры и градиенты", "cut:shape"), ("trans", "Переходы", "cut:trans"), ("fx", "Цвет", "cut:fx"), ("music", "Музыка и ритм", "cut:music"), ("say", "Слова", "cut:word"))
+SHORT = ("Файлы", "Титры", "Фигуры", "Переходы", "Цвет", "Музыка", "Слова")         # подписи под значками разделов
 
 
 class Tabs(QWidget):
@@ -626,6 +626,14 @@ class Shelf(QWidget):
             parts.append(Flat("Расслышать речь", "mic", True, page.listen, 32))
         return stack(*parts)
 
+    def tab_shape(self):
+        page = self.page
+        grads = Grid(self, [{"key": n, "name": name, "draw": lambda p, box, t, own=own: graded(p, box, own)} for n, (name, own) in enumerate(made.GRADS)], 70, 104)
+        grads.picked.connect(lambda row: page.add_made({**made.GRAD, **made.GRADS[row["key"]][1]}))
+        forms = Grid(self, [{"key": n, "name": name, "draw": lambda p, box, t, own=own: shaped(p, box, own)} for n, (name, own, _) in enumerate(made.SHAPES)], 70, 104)
+        forms.picked.connect(lambda row: page.add_made({**made.SHAPE, **made.SHAPES[row["key"]][1]}, *made.SHAPES[row["key"]][2]))
+        return stack(Heading("Градиент-подложка", "Чтобы текст читался или притемнить край"), grads, Heading("Фигуры и плашки", "Нажми: появится у головки"), forms)
+
     def tab_trans(self):
         page, target = self.page, self.page.join_target()
         rows = [{"key": key, "name": name, "on": bool(target and target.join == key), "draw": lambda p, box, t, key=key: passing(p, box, key, t)} for key, name in anim.JOINS]
@@ -740,6 +748,35 @@ def sample(p, box, name, preset, t):
     anim.draw(p, box, QRectF(box.center().x() - w / 2, box.center().y() - h / 2, w, h), image, came, min(1.0, (t % 1.8) / (1.1 if came == "typing" else .6)))
 
 
+_TILES = {}
+
+
+def _tile(spec):
+    """Картинка для плитки: считается один раз."""
+    key = tuple(sorted(spec.items()))
+    if key not in _TILES:
+        _TILES[key] = made.picture(spec, (320, 180))
+    return _TILES[key]
+
+
+def graded(p, box, own):
+    p.fillRect(box, QColor("#B9B4AC"))                          # на светлом кадре градиент виден лучше всего
+    p.drawImage(box, _tile({**made.GRAD, **own}))
+
+
+def shaped(p, box, own):
+    p.fillRect(box, QColor("#3A3733"))
+    spec = {**made.SHAPE, **own}
+    big = max(spec["wide"] / 100 * 320 / (box.width() * .8), spec["high"] / 100 * 180 / (box.height() * .72))
+    image = _tile(spec)
+    k = min(1 / max(big, 1e-3), 2.2 * box.width() / 320)
+    wide, high = image.width() * k, image.height() * k
+    p.save()
+    p.setRenderHint(QPainter.SmoothPixmapTransform)
+    p.drawImage(QRectF(box.center().x() - wide / 2, box.center().y() - high / 2, wide, high), image)
+    p.restore()
+
+
 def spoken(p, box, style, t):
     scenery(p, box)
     big = QRectF(box.left() - box.width() * .75, box.top() - box.height() * 1.3, box.width() * 2.5, box.height() * 3.6)
@@ -753,10 +790,10 @@ def tinted(shot, look):
     return colour.apply(shot, Look)
 
 
-SECTIONS = (("video", "Видео", "cut:film", ("frame", "chroma", "mask", "motion", "fx", "layout", "steady", "crop", "keys")),
+SECTIONS = (("video", "Видео", "cut:film", ("make", "frame", "chroma", "mask", "motion", "fx", "layout", "steady", "crop", "keys")),
         ("text", "Текст", "cut:text", ("words", "look")), ("sound", "Звук", "vol", ("sound",)), ("speed", "Скорость", "clock", ("speed",)),
         ("anim", "Анимация", "cut:fx", ("anim_in", "anim_out")), ("colour", "Цвет", "sun", ("tone",)))
-SUBS = (("base", "Основное", ("frame", "motion", "fx", "layout", "steady", "crop", "keys")), ("back", "Фон", ("chroma",)), ("mask", "Маска", ("mask",)))
+SUBS = (("base", "Основное", ("make", "frame", "motion", "fx", "layout", "steady", "crop", "keys")), ("back", "Фон", ("chroma",)), ("mask", "Маска", ("mask",)))
 
 
 class Sections(QWidget):
@@ -1094,6 +1131,44 @@ class Props(QWidget):
         if same:
             stay(self.area, at)
 
+    def make_fold(self, clip, see, pc):
+        """Всё про градиент или фигуру."""
+        page, ident, spec = self.page, clip.id, made.clean(clip.look)
+        grad = spec["made"] == "grad"
+
+        def slide(key, name, shows=pc):
+            low, high = made.RANGES[key]
+            return Fader(name, low, high, spec[key], shows, lambda v: page.set_make(ident, live=True, **{key: v}))
+
+        def tones(key, colours, **extra):
+            one = Tones(spec[key] or "#", colours)
+            one.picked.connect(lambda c: page.set_make(ident, **{key: c}, **extra))
+            return one
+
+        def chips(key, rows):
+            one = Flat(next(n for k, n in rows if k == spec[key]), "cut:down", False, lambda: None, 28)
+            one.clicked.connect(lambda: menu(one, [(n, lambda k=k: page.set_make(ident, **{key: k})) for k, n in rows]).popup(one.mapToGlobal(one.rect().bottomLeft())))
+            return one
+        colours = ("#000000", "#FFFFFF", "#FF5C39", "#FFD43B", "#3FD0A8", "#4DA3FF", "#6A4BFF")
+        parts = []
+        if grad:
+            parts += [Heading("Откуда"), chips("side", made.SIDES), slide("size", "Докуда"), slide("solid", "Сплошная часть"), slide("curve", "Мягкость"), slide("alpha", "Плотность")]
+            if spec["side"] == "angle":
+                parts.append(slide("angle", "Угол", lambda v: f"{v}°"))
+        else:
+            parts += [Heading("Форма"), chips("form", made.FORMS), slide("wide", "Ширина"), slide("high", "Высота"), slide("round", "Скругление"),
+                      slide("tilt", "Поворот", lambda v: f"{v}°"), slide("alpha", "Плотность"), slide("line", "Обводка"), slide("shadow", "Тень")]
+        parts += [Heading("Цвет"), tones("color", colours), Flip("Переход во второй цвет", bool(spec["second"]), lambda on: page.set_make(ident, second="#6A4BFF" if on else ""))]
+        if spec["second"]:
+            parts += [tones("second", colours)] + ([] if grad else [slide("angle", "Угол перехода", lambda v: f"{v}°")])
+        if not grad and spec["line"]:
+            parts += [Heading("Цвет обводки"), tones("line_color", colours)]
+        parts += [Heading("Текстура"), chips("texture", made.TEXTURES)]
+        if spec["texture"] != "none":
+            parts += [slide("grain", "Сила"), slide("cell", "Крупность")]
+        parts += [see, Flat("На весь ролик", "cut:fit", False, lambda: page.make_everywhere(ident), 28), Flat("Удалить", "cut:bin", False, page.do_delete, 28)]
+        return self.fold("make", "cut:shape", "Градиент" if grad else "Фигура", "", *parts)
+
     def fold(self, key, icon, name, value, *items):
         one = Fold(key, icon, name, value, self.open_ == key, *items)
         one.toggled.connect(self.turn)
@@ -1147,6 +1222,8 @@ class Props(QWidget):
                     self.slide("Насыщенность", 0, 200, clip.sat * 100, pc, "sat", lambda v: v / 100), self.slide("Тепло", -100, 100, clip.warm * 100, pc, "warm", lambda v: v / 100),
                     Flat("Как снято", "cut:undo", False, lambda: page.set_mood("", ident), 28), Flat("Удалить слой", "cut:bin", False, page.do_delete, 28)]
         see = self.slide("Прозрачность", 0, 100, (1 - now["opacity"]) * 100, pc, "opacity", lambda v: 1 - v / 100) if clip.kind != "audio" else None
+        if clip.look.get("made"):
+            out.append(self.make_fold(clip, see, pc))
         if clip.kind == "text":
             look = titles.clean(clip.look)
             out.append(self.fold("words", "cut:text", "Текст", "", Words(clip.text, lambda words: page.typed(ident, words)), self.presets(clip),
