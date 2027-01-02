@@ -29,7 +29,8 @@ class Captions(unittest.TestCase):
     def test_size_is_the_same_for_short_and_long_phrases(self):
         box = QRectF(0, 0, 1080, 1920)
         kept = {**captions.USUAL, "style": "pop"}
-        sizes = {captions.layout(box, words, kept)[2] for words in LONG[:2]}
+        # самое длинное слово берём с запасом: на Mac тот же шрифт шире, а не влезающее по правилу уменьшается
+        sizes = {captions.layout(box, words, kept)[2] for words in (LONG[0], ["Вкусный", "энергетический", "напиток"])}
         self.assertEqual(len(sizes), 1)
 
     def test_preposition_moves_to_next_line(self):
