@@ -9,6 +9,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QFontMetricsF, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
 from PySide6.QtWidgets import QAbstractButton
 
+from . import pace
 from .brand import NAME
 from .parts import font
 from .toolparts import heading
@@ -21,8 +22,8 @@ BUTTON = {"offer": "Скачать обновление", "load": "Качаю…
           "install": "Обновляю…", "error": "Повторить обновление"}
 HEADS = {"offer": "Вышла", "load": "Качаю обновление", "ready": "Всё скачано",
          "install": "Перезапускаюсь", "error": "Не получилось"}
-ROLL, PROUD = .9, 2.4       # сколько крутятся цифры и сколько держится зелёная галочка
-SWAP = .42                  # за сколько сменяются значок и строка
+ROLL, PROUD = .65, 2.4      # сколько крутятся цифры и сколько держится зелёная галочка
+SWAP = .3                   # за сколько сменяются значок и строка
 HOME = QPointF(WIDE - 56, LOW / 2)      # где лежит свет, когда мыши на карточке нет
 TAB = 104                               # длина плашки, что выдвигается из-за кнопки
 WORDS = {"offer": "Скачать", "ready": "Обновить"}
@@ -69,6 +70,7 @@ class VersionCard(QAbstractButton):
         self.frames = QTimer(self)
         self.frames.setTimerType(Qt.PreciseTimer)
         self.frames.timeout.connect(self.tick)
+        pace.tune(self.frames)              # на быстром мониторе — 120 кадров
         self.name_it()
 
     def name_it(self):
@@ -147,18 +149,18 @@ class VersionCard(QAbstractButton):
     def settle(self, dt):
         """Один шаг к цели. True — ещё не доехали."""
         now, still = time.monotonic(), reduced_motion()
-        k = 1.0 if still else 1 - math.exp(-dt * 12)
+        k = 1.0 if still else 1 - math.exp(-dt * 20)
         moving = False
         for name, goal in self.goals(now).items():
             have = getattr(self, name)
             left = goal - have
-            step = k if name != "tab" or still else 1 - math.exp(-dt * 6)      # плашка выезжает не спеша
+            step = k if name != "tab" or still else 1 - math.exp(-dt * 11)     # плашка выезжает чуть мягче остального
             setattr(self, name, goal if abs(left) < .004 else have + left * step)
             moving |= abs(left) >= .004
         self.fit()
         gap = self.near - self.light
         if gap.manhattanLength() > .5:
-            self.light += gap * (1.0 if still else 1 - math.exp(-dt * 9))
+            self.light += gap * (1.0 if still else 1 - math.exp(-dt * 20))
             moving = True
         else:
             self.light = QPointF(self.near)

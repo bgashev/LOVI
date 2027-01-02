@@ -533,6 +533,7 @@ class Window(QWidget):
         self.late_done = False
         QTimer.singleShot(1500, self.start_late)
         QTimer.singleShot(9000, movemodels.tidy)
+        QTimer.singleShot(12000, self.check_signin_copy)
         self.reveal = Reveal(self)
         self.build_drawer()
         self.sheet = prefs.PrefsWindow(self, self.settings_closed)
@@ -4884,6 +4885,17 @@ class Window(QWidget):
     def dismiss_update(self):
         self.dismissed = self.release["version"]
         self.head.want(self.update_line, False)
+
+    def check_signin_copy(self):
+        """После обновления экран входа по лицу остаётся старым, пока его не обновят с разрешения Windows."""
+        from .signin import store as signin
+        if not signin.stale():
+            return
+        text = "Вход по лицу ещё старый: Настройки → Блокировка → «Обновить экран входа»"
+        if self.tray and (not self.isVisible() or self.gate):
+            self.tray.icon.showMessage(NAME, text, self.tray.icon.icon(), 8000)
+        else:
+            self.notice(text)
 
     def tray_update(self):
         """Один щелчок в трее: скачать и поставить. Вход в аккаунт для этого не нужен."""

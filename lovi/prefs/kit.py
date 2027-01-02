@@ -63,6 +63,22 @@ def _user():
     return path
 
 
+def _lock_face():
+    """Замок с лицом: раздел «Блокировка», где и PIN, и Face ID."""
+    p = QPainterPath()
+    p.addRoundedRect(QRectF(4, 10, 16, 11.5), 4, 4)
+    p.moveTo(7.8, 10)
+    p.lineTo(7.8, 7)
+    p.arcTo(QRectF(7.8, 2.8, 8.4, 8.4), 180, -180)
+    p.lineTo(16.2, 10)
+    for x in (9.2, 14.8):
+        p.moveTo(x, 13.6)
+        p.lineTo(x, 14.4)
+    p.moveTo(9.4, 17.4)
+    p.cubicTo(10.8, 18.9, 13.2, 18.9, 14.6, 17.4)
+    return p
+
+
 def _face():
     """Лицо: круг, глаза-чёрточки и улыбка одной плавной дугой."""
     path = QPainterPath(QPointF(8.2, 14.2))
@@ -140,6 +156,7 @@ ICONS = {
                  ((6.5, 3, 11, 18, 2.5),)),
     "lock": _path((((8, 11), (8, 8), (9.2, 5.6), (12, 4.6), (14.8, 5.6), (16, 8), (16, 11)),), (), ((5.5, 11, 13, 9, 2.5),)),
     "face": _face(),
+    "lockface": _lock_face(),
     "eye": _path((((2.5, 12), (5.5, 8), (9, 6.2), (12, 5.8), (15, 6.2), (18.5, 8), (21.5, 12), (18.5, 16), (15, 17.8),
                    (12, 18.2), (9, 17.8), (5.5, 16), (2.5, 12)),), ((12, 12, 3),)),
     "pause": _path((((9.5, 8.5), (9.5, 15.5)), ((14.5, 8.5), (14.5, 15.5))), ((12, 12, 9),)),
@@ -201,7 +218,7 @@ for _key in ICONS:
     voiceparts.EXTRA["pref:" + _key] = _badge_sign  # свои имена: значки инструментов не меняются
 
 # тон шара у бейджа раздела; None — цвет программы
-TONES = {"user": None, "lock": "#EF5F76", "theme": "#B26CE5", "folder": "#F6AA28", "drop": "#20BFDF",
+TONES = {"user": None, "lock": "#EF5F76", "lockface": "#EF5F76", "theme": "#B26CE5", "folder": "#F6AA28", "drop": "#20BFDF",
          "tray": "#5184EC", "box": "#7D67E9", "system": "#35B675"}
 
 

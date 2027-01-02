@@ -119,3 +119,37 @@ def test_lock_settings_open_on_windows(tmp_path, monkeypatch):
     page = QWidget()
     section = prefs.Section(window, QVBoxLayout(page))
     assert section.signin is not None and app is not None
+
+
+def test_easy_blink_without_bulging_eyes():
+    def frame(k):
+        points = np.zeros((468, 2))
+        for a, b, top, low in (gestures.RIGHT_EYE, gestures.LEFT_EYE):
+            points[a], points[b] = (0, 0), (36, 0)
+            points[top], points[low] = (18, -6 * k), (18, 6 * k)
+        return points
+    steps = gestures.Steps()
+    for k in [1.4] * 3 + [1.0] * 20 + [.65, .7, .97]:
+        steps.update(frame(k))
+    assert steps.stage == "mouth"
+
+
+def test_old_copy_on_the_windows_screen_is_noticed(monkeypatch):
+    import sys
+
+    from lovi import __version__
+    from lovi.signin import store
+    monkeypatch.setattr(store, "enabled", lambda: True)
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(store, "copy_version", lambda: "")
+    assert store.stale()
+    monkeypatch.setattr(store, "copy_version", lambda: __version__)
+    assert not store.stale()
+
+
+def test_setup_waits_for_the_answer_even_after_the_process_is_gone(tmp_path):
+    import threading
+    answer = tmp_path / "result.txt"
+    threading.Timer(.3, lambda: answer.write_text("OK", encoding="utf-8")).start()
+    assert setup._result(answer, lambda: 0, 10, patience=5, step=.05) == ""
+    assert "код 1" in setup._result(tmp_path / "none", lambda: 1, 10, step=.05)

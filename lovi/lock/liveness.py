@@ -16,12 +16,15 @@ from ..visor import owner, watch
 WIDE = 90                      # лицо уже этого слишком далеко (кадр 640 точек)
 MATCH = .40                    # похожесть прямо: строже, чем у Visor, здесь это вход
 STRICT = .03                   # насколько строже сравниваем с образцами, где голова повёрнута
-SHUT, OPENED = .68, .82        # доля от своего обычного раскрытия глаз: прикрыты / открыты
-LID = .07                      # на столько веко сдвинулось само, в долях ширины глаза
+SHUT, OPENED = .76, .82        # доля от своего обычного раскрытия глаз: прикрыты / открыты
+WINK = .62                     # подмигнул: один глаз закрыт сильнее этого
+RECENT = 2.0                   # веко сравниваем с самым открытым кадром за столько секунд
+LID = .045                     # на столько веко сдвинулось само, в долях ширины глаза
 BLINK_WITHIN = 3.0             # закрыл и открыл за столько секунд: можно прикрыть глаза и подольше
 SOFT = .86                     # сетка «недожимает» веки: тогда хватит этого, если и картинка глаз изменилась
 GLOSS = .72                    # доля от обычной контрастности глаз: зрачок спрятался под веком
 SOFT_LID = .035
+SURE_SHUT, SURE_WINK, SURE_OPEN = .25, .15, .6     # что думает о глазе сеть из eyes: «открыт» от 0 до 1
 CALM = .12                     # в миг моргания голова почти не повернулась
 TURN, DEPTH = .17, .030        # повернулся настолько: нос обязан «отстать» от плоскости не меньше
 FLAT_FRAMES = 6                # столько таких кадров без глубины — это картинка
@@ -59,6 +62,24 @@ def eyes_open(points):
     """Насколько раскрыты глаза: высота к ширине, в среднем по двум."""
     return sum(_gap(points, top, low) / max(_gap(points, a, b), 1e-6)
                for a, b, top, low in (RIGHT_EYE, LEFT_EYE)) / 2
+
+
+def each_eye(points):
+    return tuple(_gap(points, top, low) / max(_gap(points, a, b), 1e-6) for a, b, top, low in (RIGHT_EYE, LEFT_EYE))
+
+
+def reopened(value, low):
+    """Открыл обратно: вернулась большая часть того, на что закрывал. Таращиться не нужно."""
+    return value >= min(OPENED, low + .55 * (1 - low)) and value >= low + .08
+
+
+def closed_by_net(net):
+    """Какие глаза закрыты по мнению сети: () — никакие или сеть молчит."""
+    if net is None:
+        return ()
+    if max(net) < SURE_SHUT:
+        return (0, 1)
+    return tuple(i for i in (0, 1) if net[i] < SURE_WINK and net[1 - i] > SURE_OPEN)
 
 
 def eye_gloss(gray, points):
@@ -107,9 +128,9 @@ def depth(before, after):
 
 
 def lids(before, after):
-    """Насколько верхние веки сдвинулись сами по себе (меньшее из двух), в долях ширины глаза."""
+    """Насколько каждое верхнее веко сдвинулось само по себе, в долях ширины глаза."""
     wide = (_gap(after, 33, 133) + _gap(after, 362, 263)) / 2
-    return float(_off(before, after, (RIGHT_EYE[2], LEFT_EYE[2])).min()) / max(wide, 1e-6)
+    return [float(v) / max(wide, 1e-6) for v in _off(before, after, (RIGHT_EYE[2], LEFT_EYE[2]))]
 
 
 class Check:
@@ -126,12 +147,13 @@ class Check:
         self.stage, self.since = "find", now
         self.reason = ""
         self.matched, self.strangers, self.sampled, self.confirmed = 0, 0, 0.0, False
-        self.usual = 0.0                        # обычное раскрытие глаз этого человека
-        self.opens = deque(maxlen=40)           # недавние кадры с открытыми глазами
+        self.opens = deque(maxlen=45)           # раскрытие каждого глаза в последних кадрах
         self.shines = deque(maxlen=40)          # и контрастность глаз в них
-        self.opened, self.open_yaw = None, 0.0  # последний кадр с открытыми глазами
+        self.recent = deque(maxlen=45)          # (когда, раскрытие, поворот, сетка) открытых кадров
         self.first = None                       # (поворот, сетка) для проверки объёма
         self.shut, self.blinked = None, False
+        self.which, self.low, self.soft = (0, 1), 1.0, False      # что закрыто и как это увидели
+        self.by_net, self.net = False, None
         self.flat, self.deep = 0, 0.0
         self.seen, self.centre, self.last = now, None, now
         self.lives, self.lived, self.dim = deque(maxlen=JUDGE), 0.0, False
@@ -142,10 +164,11 @@ class Check:
     def fail(self, reason):
         self.stage, self.reason = "failed", reason
 
-    def update(self, faces, points, now, numbers, live=None, gloss=None):
+    def update(self, faces, points, now, numbers, live=None, gloss=None, net=None):
         """faces — лица кадра, крупные первыми; points — сетка (468, 2) главного лица или None;
-        numbers(пять точек) → 128 чисел; live(рамка) → (оценка «живое лицо», темно ли).
+        numbers(пять точек) → 128 чисел; live(рамка) → (оценка «живое лицо», темно ли); net — открыты ли глаза по сети.
         Возвращает состояние для экрана."""
+        self.net = net
         hint = ""
         if self.stage not in ("done", "failed"):
             hint = self._step(faces, points, now, numbers, live, gloss) or ""
@@ -184,21 +207,20 @@ class Check:
             self.lived = now
             score, self.dim = live(main["box"])
             self.lives.append(score)
-        eyes = eyes_open(points)
-        # «обычное» раскрытие — по открытым кадрам, один выпученный кадр его не задирает
-        if not self.opens or eyes >= .85 * self.usual:
-            self.opens.append(eyes)
-        self.usual = float(np.percentile(self.opens, 70))
-        ratio = eyes / max(self.usual, .15)
+        eyes = each_eye(points)
+        self.opens.append(eyes)
+        usual = np.percentile(self.opens, 70, axis=0)
+        ratios = [n / max(float(u), .15) for n, u in zip(eyes, usual)]
+        ratio = sum(ratios) / 2
         shine = 1.0
         if gloss is not None:
             if ratio >= OPENED and self.shut is None:
                 self.shines.append(gloss)
             if len(self.shines) >= 3:
                 shine = gloss / max(float(np.median(self.shines)), 1e-6)
-        self._blink(points, ratio, shine, yaw, now)
+        self._blink(points, ratios, shine, yaw, now)
         if ratio >= OPENED and self.shut is None:
-            self.opened, self.open_yaw = points.copy(), yaw
+            self.recent.append((now, ratio, yaw, points.copy()))
             if self.first is None:
                 self.first = (yaw, points.copy())
             elif abs(yaw - self.first[0]) >= TURN:          # сам повернул голову: заодно проверим объём
@@ -269,16 +291,46 @@ class Check:
             return self.fail("stranger" if self.strangers else "nobody")
         return hint
 
-    def _blink(self, points, ratio, shine, yaw, now):
+    def _blink(self, points, ratios, shine, yaw, now):
         """Веко опустилось само, а не вместе со всей картинкой, и снова поднялось."""
-        if self.blinked or self.opened is None:
+        if self.blinked or not self.recent:
             return
         if self.shut is not None and now - self.shut > BLINK_WITHIN:
             self.shut = None
-        soft = ratio < SOFT and shine < GLOSS
-        if ratio < SHUT or soft:
-            if (self.shut is None and abs(yaw - self.open_yaw) < CALM
-                    and lids(self.opened, points) >= (LID if ratio < SHUT else SOFT_LID)):
-                self.shut = now
-        elif ratio >= OPENED and shine >= GLOSS and self.shut is not None:
-            self.blinked, self.shut = True, None
+        if self.shut is not None:
+            value = sum(ratios[i] for i in self.which) / len(self.which)
+            self.low = min(self.low, value)
+            seen_open = self.net is not None and min(self.net[i] for i in self.which) > SURE_OPEN
+            if self.by_net:
+                back = seen_open
+            else:
+                back = (reopened(value, self.low) or seen_open and value >= self.low + .04) \
+                    and (not self.soft or shine >= GLOSS)
+            if back:
+                self.blinked, self.shut = True, None
+            return
+        mean, eye = sum(ratios) / 2, ratios.index(min(ratios))
+        soft = mean < SOFT and shine < GLOSS
+        net = closed_by_net(self.net)
+        if not (net or mean < SHUT or soft or ratios[eye] < WINK):
+            return
+        fresh = [f for f in self.recent if now - f[0] <= RECENT]
+        if not fresh:
+            return
+        _when, _ratio, was_yaw, before = max(fresh, key=lambda f: f[1])
+        if abs(yaw - was_yaw) >= CALM:
+            return
+        moved = lids(before, points)
+        self.by_net = False
+        if mean < SHUT and min(moved) >= LID:
+            self.which, self.low, self.soft = (0, 1), mean, False
+        elif ratios[eye] < WINK and moved[eye] >= LID:
+            self.which, self.low, self.soft = (eye,), ratios[eye], False
+        elif soft and min(moved) >= SOFT_LID:
+            self.which, self.low, self.soft = (0, 1), mean, True
+        # сеть видит закрытый глаз, а веко хоть немного опустилось само: фото так не умеет
+        elif net and min(moved[i] for i in net) >= SOFT_LID:
+            self.which, self.low, self.soft, self.by_net = net, sum(ratios[i] for i in net) / len(net), False, True
+        else:
+            return
+        self.shut = now

@@ -7,8 +7,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
+from .. import __version__
 from . import store
 
 CLSID = "{7C1B6A52-3E0D-4B8E-9C4A-1F6C2D7A9E31}"
@@ -76,25 +78,56 @@ def elevate(job: dict, wait: float = 300.0) -> str:
     params = ["--signin-setup", str(task)]
     if not getattr(sys, "frozen", False):
         params.insert(0, str(Path(__file__).resolve().parents[2] / "main.py"))
-    info = Info(size=ctypes.sizeof(Info), mask=0x40, verb="runas", file=sys.executable,
+    ctypes.WinDLL("ole32").CoInitializeEx(None, 0x2 | 0x4)      # мы в своём потоке: без этого запуск с правами капризничает
+    # 0x40 — дать процесс, чтобы ждать его; 0x100 — запустить до возврата, поток после нас сразу кончается
+    info = Info(size=ctypes.sizeof(Info), mask=0x140, verb="runas", file=sys.executable,
                 params=subprocess.list2cmdline(params), show=0)
     try:
         if not ctypes.WinDLL("shell32", use_last_error=True).ShellExecuteExW(ctypes.byref(info)):
             return "Без разрешения администратора не включить"
         kernel = ctypes.WinDLL("kernel32")
-        waited = kernel.WaitForSingleObject(info.process, int(wait * 1000))
-        code = wintypes.DWORD()
-        kernel.GetExitCodeProcess(info.process, ctypes.byref(code))
-        kernel.CloseHandle(info.process)
+        kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        kernel.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.c_void_p]
+        kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+
+        def ended():
+            """Код выхода, если настройка уже закончилась; None — идёт или Windows не дала за ней следить."""
+            if not info.process or kernel.WaitForSingleObject(info.process, 0) != 0:
+                return None
+            code = wintypes.DWORD()
+            kernel.GetExitCodeProcess(info.process, ctypes.byref(code))
+            return code.value
+        try:
+            return _result(answer, ended, wait)
+        finally:
+            if info.process:
+                kernel.CloseHandle(info.process)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def _result(answer: Path, ended, wait: float, patience: float = 90.0, step: float = .25) -> str:
+    """Дождаться ответа настройки. Главное — файл ответа: «процесс кончился с кодом 0» ещё не значит, что
+    работа сделана, поэтому после этого ждём ответ ещё patience секунд."""
+    until = time.monotonic() + wait
+    code = None
+    while time.monotonic() < until:
         try:
             words = answer.read_text(encoding="utf-8")
         except OSError:
-            if waited == 0x102:            # время вышло, а настройка ещё идёт
-                return "Настройка идёт дольше пяти минут: загляни сюда чуть позже"
-            return f"Настройка прервалась (код {code.value}). Нажми ещё раз"
-        return "" if words == "OK" else words
-    finally:
-        shutil.rmtree(folder, ignore_errors=True)
+            words = ""
+        if words:
+            return "" if words == "OK" else words
+        if code is None:
+            code = ended()
+            if code is not None:
+                if code:                       # упала: ждать нечего, только дочитать ответ
+                    patience = 1.0
+                until = min(until, time.monotonic() + patience)
+        time.sleep(step)
+    if code is None:
+        return "Настройка идёт дольше пяти минут: загляни сюда чуть позже"
+    return f"Настройка прервалась (код {code}). Нажми ещё раз"
 
 
 # --- с правами администратора --------------------------------------------------------------------
@@ -123,6 +156,7 @@ def _registry(helper: str, dll: str, sid: str, strict: bool):
     put(store.KEY, "Helper", helper)
     put(store.KEY, "Sid", sid)
     put(store.KEY, "Strict", "1" if strict else "0")
+    put(store.KEY, "Version", __version__)
     put(CLASS, None, "LOVI Face")
     put(CLASS + r"\InprocServer32", None, dll)
     put(CLASS + r"\InprocServer32", "ThreadingModel", "Apartment")
@@ -162,6 +196,32 @@ def install(job: dict):
     _registry(str(home / "app" / Path(sys.executable).name), str(home / "lovisignin.dll"), sid, record["strict"])
 
 
+def refresh():
+    """Свежая копия программы и модуля для экрана входа; лицо и пароль остаются как были."""
+    import winreg
+    if not getattr(sys, "frozen", False):
+        raise ValueError("Обновляется только из установленной LOVI")
+    source, home = Path(sys.executable).parent, store.home_dir()
+    module = next(source.rglob("lovisignin.dll"), None)
+    if module is None:
+        raise ValueError("В программе нет модуля входа: переустанови LOVI")
+    app, fresh = home / "app", home / "app.new"
+    shutil.rmtree(fresh, ignore_errors=True)
+    shutil.copytree(source, fresh)
+    shutil.rmtree(app, ignore_errors=True)
+    fresh.rename(app)
+    dll, old = home / "lovisignin.dll", home / "lovisignin.old"
+    if dll.exists():                     # занятый файл переименовать можно, а перезаписать нет
+        os.replace(dll, old)
+    shutil.copy2(module, dll)
+    try:
+        old.unlink(missing_ok=True)
+    except OSError:
+        pass                             # ещё занят: уберётся в следующий раз
+    with winreg.CreateKeyEx(winreg.HKEY_LOCAL_MACHINE, store.KEY, 0, winreg.KEY_WRITE | winreg.KEY_WOW64_64KEY) as key:
+        winreg.SetValueEx(key, "Version", 0, winreg.REG_SZ, __version__)
+
+
 def set_strict(value: bool):
     """Только режим проверки: лицо и пароль остаются как были. Копию программы для экрана входа заодно
     обновляем: старая про этот выбор не знает."""
@@ -170,11 +230,7 @@ def set_strict(value: bool):
     if not record:
         raise ValueError("Вход по лицу не настроен: включи его заново")
     if getattr(sys, "frozen", False):
-        app, fresh = store.home_dir() / "app", store.home_dir() / "app.new"
-        shutil.rmtree(fresh, ignore_errors=True)
-        shutil.copytree(Path(sys.executable).parent, fresh)
-        shutil.rmtree(app)
-        fresh.rename(app)
+        refresh()
     record["strict"] = value
     (store.data_dir() / "face.dat").write_text(store.pack(record), encoding="ascii")
     with winreg.CreateKeyEx(winreg.HKEY_LOCAL_MACHINE, store.KEY, 0, winreg.KEY_WRITE | winreg.KEY_WOW64_64KEY) as key:
@@ -193,6 +249,8 @@ def main(path: str) -> int:
     try:
         if job.get("action") == "off":
             uninstall()
+        elif job.get("action") == "refresh":
+            refresh()
         elif job.get("action") == "strict":
             set_strict(bool(job.get("strict")))
         else:

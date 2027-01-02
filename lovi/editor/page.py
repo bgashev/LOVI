@@ -25,6 +25,7 @@ from ..toolbox import Work
 from ..toolparts import painter
 from ..voiceparts import cool, header, place_header
 from ..widgets import T, animate, reduced_motion
+from .exportpill import ExportPill
 from . import captions, colour, export, extra, glyphs, matte, made, media, motion, newproject, ramp, shelfstore, studio, titles, vocab
 from .bin import Bin
 from .keys import letter
@@ -532,8 +533,9 @@ class CutPage(FullPage):
         self.sight = None                                 # где пишем «Вид»; None — тесно, уступаем место названию
         self.paint_button = Bar(self, lambda: [("grade", "sun", "Цвет", "Цвет: Log, LUT, колёса и кривые", False, True)])
         self.paint_button.pressed.connect(lambda _: self.open_studio())
-        self.save = Flat("Сохранить", "cut:export", True, self.export_clicked, 38)
+        self.save = Flat("Экспорт", "cut:export", True, self.export_clicked, 38)
         self.save.setParent(self)
+        self.pill = ExportPill(self, lambda: self.work.cancel(), self.lay)   # встаёт на место «Экспорт», пока идёт экспорт
         self.cramped = False                             # тесно под кадром: без «в начало» и «в конец», они есть на клавишах
         self.play_bar = Bar(self, lambda: [b for b in [("home", "cut:home", "", "В начало", False, True), ("prev", "cut:prev", "", "Кадр назад, ←", False, True), ("play", "cut:pause" if self.engine.playing else "cut:play", "", "Играть, пробел", False, bool(self.project.clips)),
                                            ("next", "cut:nxt", "", "Кадр вперёд, →", False, True), ("end", "cut:end", "", "В конец", False, True),
@@ -621,9 +623,13 @@ class CutPage(FullPage):
         place_header(self, TOP, SIDE)
         w, h, start = self.width(), self.height(), self.starting
         self.start.setGeometry(SIDE, TOP + 52, w - 2 * SIDE, h - TOP - 52 - 16)
-        x = w - SIDE - self.save.width()
-        self.save.move(x, TOP + 1)
-        # вид стоит у отмены и «Сохранить». Тесно — сначала уходит слово «Вид», потом сокращается подсказка под названием
+        busy = self.pill.busy
+        self.save.setVisible(not busy and not start)
+        self.pill.setVisible(busy and not start)
+        anchor = self.pill if busy else self.save
+        x = w - SIDE - anchor.width()
+        anchor.move(x, TOP + 1)
+        # вид стоит у отмены и «Экспорт». Тесно — сначала уходит слово «Вид», потом сокращается подсказка под названием
         self.modes.move(x - (0 if start else 8) - self.modes.width(), TOP + 1)
         word = QRectF(self.modes.x() - 38, TOP + 1, 30, self.modes.height())
         self.sight = word if not start and word.left() >= SIDE + 330 else None
@@ -800,7 +806,7 @@ class CutPage(FullPage):
         if self.message:
             return self.message
         if self.work.running:
-            return f"{self.work.caption or 'Собираю ролик'}, {round(self.work.share * 100)}%"
+            return self.work.caption or "Собираю ролик"          # проценты — в капсуле справа
         if self.busy_:
             _, (share, words) = next(reversed(self.busy_.items()))
             return f"{words}, {round(share * 100)}%"
@@ -2260,15 +2266,14 @@ class CutPage(FullPage):
         self.update()
 
     def on_progress(self, share, caption):
-        """Ролик собирается: ход виден на кнопке, в шапке и в островке задач."""
+        """Ролик собирается: ход виден в капсуле, в шапке и в островке задач."""
         if self.work.running:
-            self.save.setText(f"{round(share * 100)}%, стоп")
-            self.lay()
+            self.pill.set(share)
+            self.update()
 
     def on_finished(self, result, error, stopped):
-        self.save.setText("Сохранить")
-        self.lay()
         made = list(result or [])
+        self.pill.finish(bool(made) and not error and not stopped)
         self.outputs = made
         if made:
             stats.track("tool.editor")
@@ -2342,7 +2347,7 @@ class CutPage(FullPage):
             return made
 
         self.work.start(run)
-        self.save.setText("0%, стоп")
+        self.pill.start()
         self.lay()
 
     def export_srt(self):

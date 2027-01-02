@@ -21,10 +21,11 @@ NAV, LEFT, TOP = 212, 264, 198
 ART = 150   # большой бейдж раздела слева от заголовка: главный элемент шапки
 HEAD = LEFT + ART + 26   # заголовок и подпись стоят правее бейджа
 OPEN_MS, CLOSE_MS = 240, 180
+GLOW_STEP = .125     # как часто перерисовывать всё окно ради плывущих пятен, секунды
 # название раздела: значок, заголовок, подзаголовок
 PAGES = {
     "LOVI ID": ("user", "LOVI ID", "Один аккаунт на все программы LOVI."),
-    "Блокировка": ("lock", "Блокировка", "PIN-код и вход по лицу, чтобы в LOVI не заходили без тебя."),
+    "Блокировка": ("lockface", "Блокировка", "PIN-код и вход по лицу, чтобы в LOVI не заходили без тебя."),
     "Оформление": ("theme", "Внешний вид", "Тема, цвет, масштаб и значки файлов."),
     "Папка": ("folder", "Папки и место", "Где лежит скачанное и нейросети и сколько места осталось."),
     "Трей": ("tray", "Всегда под рукой", "LOVI живёт у часов и замечает ссылки и скриншоты."),
@@ -341,6 +342,7 @@ class PrefsWindow(QWidget):
             effect.setOpacity(v)
             page.setGeometry(self.stage().translated(0, int(12 * (1 - v))))
             self.glow_at = was + (index - was) * v
+            self.update()                       # смена раздела — плавно, каждым кадром
 
         def done():
             page.setGraphicsEffect(None)
@@ -352,18 +354,20 @@ class PrefsWindow(QWidget):
         self.close_btn.raise_()
 
     def tick(self):
-        """Рисунок справа сверху бежит по времени, а не по счёту кадров: ровно при любой нагрузке.
-        Перерисовывается только он; пятна фона плывут медленно, им хватает каждого третьего кадра."""
+        """Всё движется по времени, а не по счёту кадров: ровно при любой нагрузке.
+        Всё окно с карточками перерисовывать дорого, а пятна фона ползут медленно: им хватает восьми раз
+        в секунду. Бейдж раздела перерисовывается, только пока всплывает."""
         now = time.monotonic()
         dt = min(.1, now - self.last) if self.last else .016
         self.last = now
         before = int(self.ticks / 20)
         self.ticks += dt * 20
+        rising = self.drawn < 1.0
         self.drawn = min(1.0, self.drawn + .9 * dt)
-        self.frame = getattr(self, "frame", 0) + 1
-        if self.frame % 3 == 0:
+        if now - getattr(self, "painted", 0.0) >= GLOW_STEP:
+            self.painted = now
             self.update()
-        else:
+        elif rising:
             self.update(self.art_rect())
         if int(self.ticks / 20) != before:
             self.refresh()

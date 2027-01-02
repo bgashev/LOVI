@@ -10,7 +10,7 @@ from PySide6.QtGui import QImage
 
 from ..visor import enroll, face, facemesh, owner
 from ..visor import engine as visor
-from . import alive, core, liveness
+from . import alive, core, eyes, liveness
 
 SILENT = 6.0
 # программные камеры: в них можно подсунуть любое видео, поэтому Face ID их не берёт (и свою тоже)
@@ -60,6 +60,7 @@ class Brains(threading.Thread):
         calm_thread()
         try:
             faces, mesh, numbers, live = face.Faces(), facemesh.Mesh(), owner.Numbers(), alive.Alive()
+            lids = eyes.Eyes()
             while not self.over:
                 self.ready.wait(.25)
                 self.ready.clear()
@@ -71,7 +72,7 @@ class Brains(threading.Thread):
                 began = time.monotonic()
                 if image.width() > visor.WIDE:
                     image = image.scaledToWidth(visor.WIDE, Qt.SmoothTransformation)
-                shot = look(image, self.eye.task, faces, mesh, numbers, live, began)
+                shot = look(image, self.eye.task, faces, mesh, numbers, live, began, lids)
                 if not self.over:
                     self.eye.seen.emit(shot)
                 # передышка между кадрами: иначе разбор занимает процессор без остановки и картинка дёргается
@@ -82,7 +83,7 @@ class Brains(threading.Thread):
                 self.eye.broke.emit(f"Face ID остановился: {error}")
 
 
-def look(image, task, faces, mesh, numbers, live, now):
+def look(image, task, faces, mesh, numbers, live, now, lids=None):
     """Один кадр: лица, сетка и то, что сейчас спрашивают (запись лица или проверка)."""
     from PIL import Image
     picture = Image.frombytes("RGB", (image.width(), image.height()), bytes(image.constBits()), "raw", "RGB",
@@ -99,6 +100,10 @@ def look(image, task, faces, mesh, numbers, live, now):
             points = mesh.follow(picture, found)
     shot = {"image": image, "skin": None if points is None else points / (picture.width, picture.height)}
 
+    # открыты ли глаза по картинке: и для проверки, и для жестов при включении входа в Windows
+    if lids is not None and points is not None and not isinstance(task, enroll.Enrollment):
+        shot["eyes"] = lids.open(picture, points)
+
     def vector(marks):
         return numbers.of(picture, marks)
     if isinstance(task, enroll.Enrollment):
@@ -110,7 +115,8 @@ def look(image, task, faces, mesh, numbers, live, now):
         if points is not None:
             import numpy as np
             gloss = liveness.eye_gloss(np.asarray(picture.convert("L"), np.float32), points)
-        shot["check"] = task.update(found, points, now, vector, lambda box: live.score(picture, box), gloss)
+        shot["check"] = task.update(found, points, now, vector, lambda box: live.score(picture, box), gloss,
+                                    shot.get("eyes"))
     return shot
 
 

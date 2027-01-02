@@ -424,3 +424,56 @@ def test_ring_fills_by_thirds():
         if state.get("progress") is not None and state["progress"] not in seen:
             seen.append(state["progress"])
     assert state["stage"] == "done" and [round(v, 2) for v in seen] == [0, .33, .67, 1.0], seen
+
+
+def test_natural_half_blink_after_wide_eyes_is_enough():
+    def person(state, t):
+        if state["stage"] != "act":
+            return head(eyes=1.35 if t < .3 else 1.0)       # сначала вытаращился
+        return head(eyes=.65 if t % 2.0 > 1.8 else 1.0)
+    state, _ = play(person)
+    assert state["stage"] == "done", state
+
+
+def test_wink_counts():
+    def person(state, t):
+        faces, points = head()
+        if state["stage"] == "act" and t % 2.0 > 1.7:
+            points[159, 1], points[145, 1] = -31, -29
+        return faces, points
+    state, _ = play(person)
+    assert state["stage"] == "done", state
+
+
+def test_shaking_mesh_on_a_photo_is_not_a_blink():
+    rng = np.random.default_rng(1)
+    for _ in range(5):
+        def person(state, t):
+            faces, points = head(flat=True)
+            return faces, points + rng.normal(0, .6, points.shape)
+        state, _ = play(person)
+        assert state["stage"] != "done", state
+
+
+def test_eye_net_helps_when_the_mesh_barely_moves():
+    def run(shut_eyes):
+        check = liveness.Check(ME, [], 0.0)
+        state, now = {"stage": "find"}, 0.0
+        while now < 20 and state["stage"] not in ("done", "failed"):
+            now += 1 / 20
+            shut = now % 3.0 > 2.5
+            faces, points = head(eyes=shut_eyes if shut else 1.0)
+            state = check.update(faces, points, now, lambda marks: ME, None, None, (0.02, 0.02) if shut else (1.0, 1.0))
+        return state["stage"]
+    assert run(.78) == "done"           # сетка недожала, но сеть видит закрытые глаза
+    assert run(1.0) == "failed"         # веки на месте: одной сети мало (подсунутая картинка)
+
+
+def test_eye_net_answers_for_both_eyes():
+    from PIL import Image, ImageDraw
+
+    from lovi.lock import eyes
+    points = np.zeros((468, 2))
+    points[33], points[133], points[362], points[263] = (40, 50), (90, 50), (130, 50), (180, 50)
+    got = eyes.Eyes().open(Image.new("RGB", (220, 100), (190, 150, 130)), points)
+    assert len(got) == 2 and all(0 <= v <= 1 for v in got)

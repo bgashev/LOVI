@@ -6,7 +6,7 @@ import time
 
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QHBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
 from .. import prefs
 from ..lock import glow
@@ -66,7 +66,7 @@ class Gestures(QWidget):
         self.aim = (min(max((left + right) / 2, side / 2), image.width() - side / 2),
                     min(max((top + bottom) / 2, side / 2), image.height() - side / 2), side)
         self.shine.see(image, (left, top, right - left, bottom - top))
-        if self.steps.update(points) == "done":
+        if self.steps.update(points, shot.get("eyes")) == "done":
             self.ok, self.over = True, time.monotonic()
 
     def broke(self, _words):
@@ -169,6 +169,7 @@ class Section(QObject):
         self.eye = self.over = None
         self.job, self.busy = None, False
         self.card = prefs.Card("face", "Вход в Windows по лицу", "Выключен", tone)
+        self.card.gap(12)                # под шапкой нужен воздух, иначе поле прилипает к значку
         self.password = Field("lock", "Пароль учётной записи Windows", secret=True)
         self.password.input.returnPressed.connect(self.enable)
         self.card.add(self.password)
@@ -179,6 +180,17 @@ class Section(QObject):
         self.off_btn = Soft("trash", "Отключить", self.disable)
         self.row = prefs.Row("shield", "Плитка на экране блокировки", "Пароль и PIN работают как раньше", top=False)
         self.card.add(self.row)
+        self.old_box = QWidget()
+        column = QVBoxLayout(self.old_box)
+        column.setContentsMargins(0, 10, 0, 0)
+        column.setSpacing(8)
+        old = label("На экране входа осталась прошлая версия LOVI", "muted")
+        old.setWordWrap(True)
+        column.addWidget(old)
+        self.fresh_btn = Soft("again", "Обновить экран входа", self.update_copy)
+        column.addWidget(self.fresh_btn, 0, Qt.AlignLeft)
+        self.card.add(self.old_box)
+        self.card.gap(14)                # кнопка не должна касаться линии следующей строки
         self.strict = store.strict()
         self.strict_row = prefs.SwitchRow("shield", "Строгая проверка", "Моргнуть и два действия наугад", self.strict)
         self.strict_row.toggled.connect(self.set_strict)
@@ -211,9 +223,11 @@ class Section(QObject):
         self.card.set_note("Включён" if on else "Выключен")
         self.row.setVisible(on and not self.retype)
         self.buttons.setVisible(on and not self.retype)
+        stale = on and not self.retype and store.stale()
+        self.old_box.setVisible(stale)
         self.password.setVisible(not on or self.retype)
         self.enable_btn.setVisible(not on or self.retype)
-        for item in (self.enable_btn, self.again_btn, self.off_btn, self.strict_row):
+        for item in (self.enable_btn, self.again_btn, self.off_btn, self.strict_row, self.fresh_btn):
             item.setEnabled(not self.busy)
 
     def set_strict(self, on):
@@ -313,6 +327,10 @@ class Section(QObject):
             eye.deleteLater()
         self.job = None
 
+    def update_copy(self):
+        if not self.busy:
+            self._send({"action": "refresh"}, "Обновляю. Windows попросит разрешение…")
+
     def disable(self):
         if not self.busy:
             self._send({"action": "off"}, "Отключаю. Windows попросит разрешение…")
@@ -339,6 +357,8 @@ class Section(QObject):
                 self._show_strict(self.strict)
             else:
                 words = "Готово."
+        elif self.last == "refresh":
+            words = words or "Готово: экран входа обновлён."
         elif not words:
             self.retype = False
             self.password.input.clear()

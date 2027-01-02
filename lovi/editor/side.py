@@ -1,6 +1,8 @@
 """Боковые панели Cut: слева материалы, титры, переходы, цвет, музыка и слова; справа свойства клипа."""
+from functools import lru_cache
+
 from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPointF, QRectF, Qt, QTimer, QVariantAnimation, Signal
-from PySide6.QtGui import QColor, QFontMetricsF, QImage, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFontMetricsF, QImage, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QPlainTextEdit, QVBoxLayout, QWidget
 
 from ..hotkey import art
@@ -162,6 +164,7 @@ class Grid(QWidget):
         super().__init__()
         self.panel, self.rows, self.high, self.least, self.hot, self.pressed, self.clock = panel, rows, high, least, None, None, 0.0
         self.setMouseTracking(True)
+        self.ready = {}                     # готовые плитки: при прокрутке только переносим картинку
         self.timer = QTimer(self)
         tune(self.timer)
         self.timer.timeout.connect(self.tick)
@@ -192,6 +195,7 @@ class Grid(QWidget):
             self.setFixedHeight(high)
 
     def resizeEvent(self, _):
+        self.ready.clear()
         self.fit()
 
     def hit(self, at):
@@ -232,7 +236,29 @@ class Grid(QWidget):
             box = self.cell(n)
             if not box.intersects(seen):
                 continue
-            tile(p, box, row, self.hot == n, row.get("on"), lambda p, pane: row["draw"](p, pane, self.clock if self.hot == n else None) if "draw" in row else self.cover(p, pane, row["shot"]))
+            if self.hot == n and self.live:                     # под мышью движется: рисуем каждый кадр
+                self.draw_tile(p, box, n, row, self.clock)
+                continue
+            p.drawPixmap(box.topLeft(), self.still(n, row, box))
+
+    def draw_tile(self, p, box, n, row, clock):
+        tile(p, box, row, self.hot == n, row.get("on"), lambda p, pane: row["draw"](p, pane, clock) if "draw" in row else self.cover(p, pane, row["shot"]))
+
+    def still(self, n, row, box):
+        """Неподвижная плитка готовой картинкой; заново — когда изменился вид, а не на каждый кадр прокрутки."""
+        ratio = self.devicePixelRatioF()
+        key = (n, round(box.width()), self.hot == n, bool(row.get("on")), ratio, T["ac"], T["fg"],
+               row["shot"].cacheKey() if "shot" in row else 0)
+        image = self.ready.get(key)
+        if image is None:
+            image = QPixmap(round(box.width() * ratio) + 1, round(box.height() * ratio) + 1)
+            image.setDevicePixelRatio(ratio)
+            image.fill(Qt.transparent)
+            p = painter(image)
+            self.draw_tile(p, QRectF(0, 0, box.width(), box.height()), n, row, None)
+            p.end()
+            self.ready[key] = image
+        return image
 
     @staticmethod
     def cover(p, pane, shot):
@@ -736,12 +762,18 @@ def passing(p, box, key, t):
         anim.draw(p, box, box, scene_image(box, True), key, v)
 
 
+@lru_cache(maxsize=64)
+def _title(name, preset):
+    """Надпись примера рисуется один раз: на каждом кадре это было самым дорогим."""
+    return titles.picture(name, titles.look(preset), (1000, 560))
+
+
 def sample(p, box, name, preset, t):
     scenery(p, box)
     p.fillRect(box, QColor(0, 0, 0, 80))                       # кадр чуть в тень, чтобы надпись читалась
     if not t:
         t = 1.0
-    image = titles.picture(name, titles.look(preset), (1000, 560))
+    image = _title(name, preset)
     k = min(box.width() * .86 / image.width(), box.height() * .72 / image.height())
     w, h = image.width() * k, image.height() * k
     came = titles.starts(preset)[1]

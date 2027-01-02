@@ -8,7 +8,7 @@ import threading
 import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QImage, QPainter
+from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath
 from PySide6.QtWidgets import QWidget
 
 from . import pace
@@ -98,6 +98,31 @@ def figure(draw, count, size=180):
     return [(x / size * 2 - 1, y / size * 2 - 1) for x, y in zip(xs[pick].tolist(), ys[pick].tolist())]
 
 
+def cut_sign(count):
+    """Знак Cut на заставке: кадр, разрезанный наискось. Точки идут по самим линиям, а не по краям картинки."""
+    import numpy as np
+    path = QPainterPath()
+    path.moveTo(13, 5)                       # левая половина кадра
+    path.lineTo(5, 5)
+    path.quadTo(3, 5, 3, 7)
+    path.lineTo(3, 17)
+    path.quadTo(3, 19, 5, 19)
+    path.lineTo(9, 19)
+    path.lineTo(13, 5)
+    path.moveTo(17, 5)                       # правая
+    path.lineTo(19, 5)
+    path.quadTo(21, 5, 21, 7)
+    path.lineTo(21, 17)
+    path.quadTo(21, 19, 19, 19)
+    path.lineTo(13, 19)
+    path.lineTo(17, 5)
+    path.moveTo(14.6, 3)                     # лезвие
+    path.lineTo(9.6, 21)
+    order = np.random.default_rng(3).permutation(count)
+    spots = [path.pointAtPercent((i + .5) / count) for i in order.tolist()]
+    return [((at.x() - 12) / 10, (at.y() - 12) / 10) for at in spots]
+
+
 class Waking(QWidget):
     """Экран ожидания: рой собирается в значок инструмента, под ним его имя."""
     COUNT = 700
@@ -109,7 +134,7 @@ class Waking(QWidget):
         self.key, self.name, self.then, self.born = key, name, then, time.monotonic()
         self.setAccessibleName(f"Открываю: {name}")
         try:
-            spots = figure(lambda p, box: self.thing(p, box, draw_thing), self.COUNT)
+            spots = cut_sign(self.COUNT) if key == "editor" else figure(lambda p, box: self.thing(p, box, draw_thing), self.COUNT)
         except KeyError:     # у инструмента нет рисунка: остаётся сфера
             spots = []
         self.form = f"tool:{key}"

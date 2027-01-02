@@ -1,10 +1,12 @@
 """Два шага после поворота головы: моргнуть (обоими глазами или одним) и открыть рот. Без Qt и камеры."""
+from collections import deque
+
 import numpy as np
 
-from ..lock.liveness import LEFT_EYE, RIGHT_EYE
+from ..lock.liveness import LEFT_EYE, RIGHT_EYE, SURE_OPEN, closed_by_net, reopened
 
 MOUTH = (13, 14, 78, 308)          # верхняя губа, нижняя губа и уголки рта в сетке лица
-SHUT, OPENED = .55, .8             # доля от обычного раскрытия глаза
+SHUT, WINK = .76, .65              # доля от обычного раскрытия: моргнул обоими / подмигнул одним
 GAPE, CALM = .38, .18              # раскрытие рта к его ширине
 
 
@@ -24,28 +26,40 @@ def mouth(points):
 class Steps:
     def __init__(self):
         self.stage = "blink"            # blink → mouth → done
-        self.usual = [0.0, 0.0]         # обычное раскрытие каждого глаза
-        self.seen = 0
-        self.shut = False
+        self.recent = deque(maxlen=45)  # последние кадры: по ним считаем обычное раскрытие
+        self.shut, self.low = None, 1.0 # какие глаза закрыты и насколько сильно
+        self.by_net = False
         self.calm = False
 
-    def update(self, points):
-        """points — сетка (468, 2) в пикселях кадра или None."""
+    def update(self, points, net=None):
+        """points — сетка (468, 2) в пикселях кадра или None; net — открыты ли глаза по картинке."""
         if points is None:
             return self.stage
         if self.stage == "blink":
             now = eyes(points)
-            if self.seen < 6:
-                self.seen += 1
-                self.usual = [max(u, n) for u, n in zip(self.usual, now)]
+            self.recent.append(now)
+            if len(self.recent) < 6:
                 return self.stage
-            ratios = [n / max(u, .1) for n, u in zip(now, self.usual)]
-            if min(ratios) <= SHUT:
-                self.shut = True
-            elif self.shut and min(ratios) >= OPENED:
-                self.stage = "mouth"
+            # не максимум: один раз вытаращенные глаза не должны задирать планку
+            usual = np.percentile(self.recent, 70, axis=0)
+            ratios = [n / max(float(u), .1) for n, u in zip(now, usual)]
+            mean = sum(ratios) / 2
+            if self.shut is None:
+                found = closed_by_net(net)
+                self.by_net = False
+                if mean <= SHUT:
+                    self.shut, self.low = (0, 1), mean
+                elif min(ratios) <= WINK:
+                    eye = ratios.index(min(ratios))
+                    self.shut, self.low = (eye,), ratios[eye]
+                elif found:
+                    self.shut, self.by_net = found, True
             else:
-                self.usual = [max(u * .98, n) for u, n in zip(self.usual, now)]
+                value = sum(ratios[i] for i in self.shut) / len(self.shut)
+                self.low = min(self.low, value)
+                seen_open = net is not None and min(net[i] for i in self.shut) > SURE_OPEN
+                if seen_open if self.by_net else reopened(value, self.low) or seen_open and value >= self.low + .04:
+                    self.stage = "mouth"
         elif self.stage == "mouth":
             gap = mouth(points)
             if gap <= CALM:

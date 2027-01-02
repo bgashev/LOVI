@@ -6,6 +6,7 @@ import base64
 import ctypes
 import json
 import os
+import sys
 import time
 from pathlib import Path
 
@@ -56,6 +57,22 @@ def load() -> dict:
     except (OSError, ValueError):
         return {}
     return value if isinstance(value, dict) and value.get("user") and value.get("owner") else {}
+
+
+def copy_version() -> str:
+    """Версия копии LOVI, что стоит на экране входа; "" — копия старая и версию ещё не записывала."""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, KEY, 0, winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as key:
+            return winreg.QueryValueEx(key, "Version")[0]
+    except (ImportError, OSError):
+        return ""
+
+
+def stale() -> bool:
+    """Обновления LOVI копию для экрана входа не трогают: у неё свои права. Отличается — пора обновить."""
+    from .. import __version__
+    return bool(getattr(sys, "frozen", False)) and enabled() and copy_version() != __version__
 
 
 def enabled() -> bool:

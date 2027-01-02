@@ -50,9 +50,12 @@ class Section(QObject):
         self.enroll_btn = Soft("face", "Запомнить меня", self.enroll)
         self.forget_btn = Soft("trash", "Забыть", self.forget)
         self.face_row = prefs.Row("face", "Твоё лицо", "Хранятся только числа, без снимков", top=False)
+        self.face_card.gap(8)                    # под шапкой нужен воздух
         self.face_card.add(self.face_row)
-        buttons = QHBoxLayout()                  # две короткие кнопки в один ряд, под подписью
-        buttons.setContentsMargins(55, 0, 0, 8)
+        buttons = QHBoxLayout()                  # две короткие кнопки в один ряд, ровно под подписью
+        # где начинается подпись строки: значок и отступ после него
+        buttons.setContentsMargins(self.face_row.layout().itemAt(0).widget().sizeHint().width()
+                                   + self.face_row.layout().spacing(), 2, 0, 14)
         buttons.setSpacing(8)
         for button in (self.enroll_btn, self.forget_btn):
             buttons.addWidget(button)

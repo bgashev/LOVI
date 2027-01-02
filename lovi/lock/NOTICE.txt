@@ -1,3 +1,6 @@
 live27.onnx, live40.onnx: anti-spoofing models 2.7_80x80_MiniFASNetV2 and 4_0_0_80x80_MiniFASNetV1SE
 from Silent-Face-Anti-Spoofing by Minivision (https://github.com/minivision-ai/Silent-Face-Anti-Spoofing),
 converted to ONNX. Apache License 2.0, https://www.apache.org/licenses/LICENSE-2.0
+
+eyes.onnx: open/closed eye classifier ocec_s.onnx from OCEC by Katsuya Hyodo
+(https://github.com/PINTO0309/OCEC). MIT License, Copyright (c) 2025 Katsuya Hyodo.
