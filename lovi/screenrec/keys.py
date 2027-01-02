@@ -5,6 +5,7 @@ from PySide6.QtWidgets import QAbstractButton, QWidget
 
 from ..parts import font
 from ..showcase import glass_lens
+from ..studio import text
 from ..toolparts import painter
 from ..widgets import T
 from .tiles import icon
@@ -22,6 +23,7 @@ class Key(QAbstractButton):
     def __init__(self, mark, tip, slot, toggle=False, wide=44, tall=44):
         super().__init__()
         self.mark, self.toggle, self.on = mark, toggle, False
+        self.soon = ""          # подпись под значком: «скоро» там, где это ещё в разработке
         self.setFixedSize(wide, tall)
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.TabFocus)
@@ -52,7 +54,12 @@ class Key(QAbstractButton):
             p.setBrush(QColor(T["soft"]))
             p.drawRoundedRect(box, radius, radius)
         ink = T["ac"] if self.on else T["mu"] if self.toggle else T["fg"]
-        icon(p, self.mark, box.center(), ink, 19 if box.width() > 30 else 16)
+        if self.soon:
+            p.setOpacity(1.0)
+            icon(p, self.mark, box.center() - QPointF(0, 7), T["mu"], 16)
+            text(p, QRectF(box.left(), box.center().y() + 3, box.width(), 12), self.soon, 8.5, T["ac"], 800)
+        else:
+            icon(p, self.mark, box.center(), ink, 19 if box.width() > 30 else 16)
         if self.hasFocus():
             ring(p, box, radius)
 

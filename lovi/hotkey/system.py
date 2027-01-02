@@ -429,6 +429,14 @@ def code_of(name):
     raise Trouble(f"не знаю клавишу «{name}»")
 
 
+def media(name):
+    """Кнопки плеера: play, next, prev."""
+    if MAC:
+        from ..touchpad import inject
+        return inject.system().media(name)
+    return press(name)
+
+
 def press(combo):
     """«ctrl+shift+s» — нажать и отпустить."""
     parts = [p for p in combo.lower().replace(" ", "").split("+") if p]
@@ -626,6 +634,16 @@ def icons_seen():
 
 def icons(show=None):
     """Значки рабочего стола: показать, спрятать или переключить. Возвращает, видны ли."""
+    if MAC:
+        code, said = quiet(["defaults", "read", "com.apple.finder", "CreateDesktop"])
+        seen = code != 0 or said.lower() not in ("0", "false")      # настройки нет — значки видны
+        if show == "look":
+            return seen
+        want = not seen if show is None else show
+        if want != seen:
+            quiet(["defaults", "write", "com.apple.finder", "CreateDesktop", "-bool", "true" if want else "false"])
+            quiet(["killall", "Finder"])
+        return want
     only_windows()
     view = user.FindWindowExW(user.FindWindowW("Progman", None), None, "SHELLDLL_DefView", None)
     behind = None

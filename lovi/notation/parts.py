@@ -530,7 +530,7 @@ class Transport(QWidget):
         self.mix = flat("mix", "Микшер: громкость инструментов", page.toggle_mixer)
         self.pace = self.dress(IconButton("", "×1", page.next_pace, "flat", self), "Медленнее, чтобы разучить")
         self.wide = True
-        self.can_rec = sys.platform == "win32"               # клавиатуру умеем слушать только на Windows
+        self.can_rec = sys.platform in ("win32", "darwin")   # где умеем слушать MIDI-клавиатуру
         self.rec.setVisible(self.can_rec)
 
     @staticmethod

@@ -404,7 +404,9 @@ def section(host, tone):
         def __init__(self):
             super().__init__("power", "После выхода из LOVI", "Что продолжит работать без основной программы", tone)
             self.rows = {}
-            for n, (part, name) in enumerate((("dock", "Dock"), ("widgets", "Виджеты"), ("pet", "Персонаж"), ("hotkey", "HotKey"))):
+            shown = [row for row in (("dock", "Dock"), ("widgets", "Виджеты"), ("pet", "Персонаж"), ("hotkey", "HotKey"))
+                     if row[0] in background.PARTS]              # на Mac Dock не предлагаем
+            for n, (part, name) in enumerate(shown):
                 row = self.rows[part] = Row(part, name, top=n > 0)
                 row.toggled.connect(lambda on, part=part: self.keep(part, on))
                 self.add(row)

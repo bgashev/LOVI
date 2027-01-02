@@ -17,6 +17,8 @@ from .system import Trouble
 
 GROUPS = (("text", "Текст"), ("look", "Оформление текста"), ("sign", "Знаки и вставки"), ("list", "Достать и посчитать"), ("ai", "Текст с LOVI AI"), ("window", "Окна"), ("sound", "Звук и экран"), ("power", "Система"), ("file", "Файлы и папки"),
           ("run", "Программы и сайты"), ("flow", "Ход сценария"), ("lovi", "Инструменты LOVI"))
+NOT_ON_MAC = ("explorer", "pin")      # на Mac такого не бывает вовсе: в списке действий их нет
+
 SPOTS = (("left", "Левая половина"), ("right", "Правая половина"), ("wide", "Две трети слева"), ("third1", "Левая треть"), ("third2", "Средняя треть"),
          ("third3", "Правая треть"), ("q1", "Верх слева"), ("q2", "Верх справа"), ("q3", "Низ слева"), ("q4", "Низ справа"), ("center", "По центру"), ("full", "Весь экран"))
 
@@ -647,12 +649,12 @@ STEPS = {s.key: s for s in (
     Step("focus", "window", "app", "Показать окно", "поверх остальных", show_app, (APP,)),
     Step("pin", "window", "pin", "Закрепить поверх", "и открепить", pin, (APP,), True),
     Step("close", "window", "x", "Закрыть", "с вопросом о сохранении", close_apps, (APP,)),
-    Step("icons", "window", "grid", "Значки стола", "спрятать, показать", turn("icons", lambda: system.icons_seen(), lambda c, a: system.icons({"on": True, "off": False}.get(a.get("mode")))), (("mode", "Значки", "choice", "switch", ONOFF),), True),
+    Step("icons", "window", "grid", "Значки стола", "спрятать, показать", turn("icons", lambda: system.icons_seen(), lambda c, a: system.icons({"on": True, "off": False}.get(a.get("mode")))), (("mode", "Значки", "choice", "switch", ONOFF),)),
     Step("volume", "sound", "vol", "Громкость", "ровно столько", turn("volume", lambda: system.get_volume(), volume), (("level", "Громкость", "percent", 40),)),
     Step("mute", "sound", "mic", "Звук или микрофон", "выключить, включить", mute,
          (("what", "Что", "choice", "mic", (("mic", "Микрофон"), ("sound", "Звук"))), ("mode", "Как", "choice", "switch", (("switch", "Переключить"), ("on", "Выключить"), ("off", "Включить"))))),
-    Step("media", "sound", "play", "Музыка", "пауза, дальше", lambda c, a: system.press(a.get("what", "play")),
-         (("what", "Кнопка", "choice", "play", (("play", "Играть и пауза"), ("next", "Следующая"), ("prev", "Прошлая"))),), True),
+    Step("media", "sound", "play", "Музыка", "пауза, дальше", lambda c, a: system.media(a.get("what", "play")),
+         (("what", "Кнопка", "choice", "play", (("play", "Играть и пауза"), ("next", "Следующая"), ("prev", "Прошлая"))),)),
     Step("theme", "sound", "moon", "Тема системы", "тёмная, светлая", turn("theme", lambda: system.theme_now(), lambda c, a: system.theme(a.get("kind", "switch"))),
          (("kind", "Тема", "choice", "switch", (("switch", "Переключить"), ("dark", "Тёмная"), ("light", "Светлая"))),)),
     Step("bright", "sound", "sun", "Яркость", "экран ноутбука", turn("bright", lambda: system.bright_now(), lambda c, a: system.brightness(a.get("level", 60))), (("level", "Яркость", "percent", 60),), True),

@@ -2,6 +2,7 @@
 import math
 import time
 
+import sys
 from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QAbstractButton, QWidget
@@ -20,6 +21,8 @@ GROUPS = (
     ("Документы", ("llm", "viewpdf", "viewcdr", "dictate", "qwerty", "locker")),
     ("Прочее", ("chat", "disk", "timer", "hotkey", "clicker", "widget", "dock")),
 )
+if sys.platform == "darwin":
+    GROUPS = tuple((name, tuple(key for key in keys if key != "dock")) for name, keys in GROUPS)
 WIDE = 660
 HIGH = 136 + 64 * max((len(keys) + 1) // 2 for _, keys in GROUPS)     # по самой длинной вкладке
 GAP = 88          # от низа окна: капсула и воздух над ней

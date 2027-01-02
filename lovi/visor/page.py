@@ -17,7 +17,7 @@ from ..toolparts import painter
 from ..voiceparts import cool
 from ..voiceparts import Marked
 from ..widgets import T, animate, button, raised, reduced_motion
-from . import art, custom, engine as eng, sound, window
+from . import art, custom, engine as eng, sound, window, pointer, youtube
 from .faceid import FaceID
 from .lesson import Lesson
 from .teach import Teach
@@ -764,7 +764,7 @@ class Cards(QWidget):
         p.setOpacity(1)
         bottom = self.box(len(entries) - 1).bottom()
         words = (f"Эти жесты работают, только когда впереди {self.app.capitalize()}, и важнее общих" if self.app else
-                 "Пульт жмёт клавиши плеера: окно YouTube должно быть активным. Лайк и дизлайк только на Windows"
+                 "Окно YouTube должно быть впереди" + ("" if youtube.AVAILABLE else ". Лайк и дизлайк пока только на Windows")
                  if self.items is art.MEDIA else
                  "Щёлкни по своей карточке, чтобы сменить действие или удалить жест")
         text(p, QRectF(0, bottom + 14, self.width(), 20), words, 12, T["mu"], 500, elide=True)
@@ -774,11 +774,11 @@ class Settings(QWidget):
     """Вкладка «Настройки»: две колонки тумблеров и выбор камеры."""
     LEFT_ROWS = (("freeze", "Замри при клике", "Пока пальцы смыкаются, курсор стоит"),
                  ("snipe", "Снайпер", "Отведи большой палец: курсор в 4 раза медленнее"),
-                 ("ring", "Курсор-капля", "Вместо стрелки, пока ведёшь рукой"),
+                 ("ring", "Курсор-капля", "Вместо стрелки, пока ведёшь рукой" if pointer.windows() else "Рядом со стрелкой, пока ведёшь рукой"),
                  ("sound", "Звук щипка", "Тихий щелчок на клик"),
                  ("calibrate", "Подстроить под руку", "Покажи 6 поз, 19 секунд"),
-                 ("magnet", "Притяжение к кнопкам", "Над кнопкой курсор медленнее (Windows)"),
-                 ("auto", "Сам включать «Пульт»", "На YouTube и в плеерах (Windows)"))
+                 ("magnet", "Притяжение к кнопкам", "Над кнопкой курсор медленнее"),
+                 ("auto", "Сам включать «Пульт»", "На YouTube и в плеерах"))
     RIGHT_ROWS = (("shush", "Жест «тсс»", "Палец к губам выключает и возвращает звук"),
                   ("yield", "Уступать настоящей мыши", "Тачпад ждёт, пока ты её ведёшь"),
                   ("nap", "Засыпать без руки", "Через 2 минуты тишины"),

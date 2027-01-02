@@ -132,7 +132,7 @@ class Page(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         items = [startup.Item(0, "Telegram", "Telegram", "C:\\t.exe", True, "hkcu"), startup.Item(1, "Звук Windows", "Audiosrv", "svchost.exe", True, "service", True)]
         for patch in (mock.patch.dict(os.environ, {"LOVI_DATA": folder.name}), mock.patch.object(startup, "scan", lambda off=(): items),
-                      mock.patch("lovi.analyzer.page.AnalyzerPage.on_windows", lambda self: True)):
+                      mock.patch("lovi.analyzer.page.AnalyzerPage.has_startup", lambda self: True)):
             patch.start()
             self.addCleanup(patch.stop)
         self.window = ui.Window()

@@ -90,6 +90,8 @@ class Drawer(QWidget):
             self.vcam.toggled.connect(self.page.set_camera)
             column.addWidget(self.vcam)
             column.addWidget(self.words("Видна в Zoom, Meet, Discord и OBS как обычная веб-камера. Открытые программы перезапусти."))
+        elif sys.platform == "darwin":
+            column.addWidget(self.words("Своя камера «LOVI Camera» для Zoom и Meet — пока только на Windows."))
         self.segment(column, "mode", "Что передавать", MODES)
         self.segment(column, "res", "Качество", SIZES)
         self.segment(column, "fps", "Кадров в секунду", RATES)

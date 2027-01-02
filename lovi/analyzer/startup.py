@@ -1,8 +1,11 @@
 """Что запускается вместе с Windows: программы, службы, задачи. Выключаем так же, как Диспетчер задач:
 запись остаётся на месте и помечается выключенной, поэтому всё можно вернуть."""
 import base64
+import glob
 import json
 import os
+import plistlib
+import re
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -186,7 +189,49 @@ def tasks():
     return read_tasks(done.stdout.decode("utf-8", "replace"))
 
 
+# --- Mac: то, что launchd поднимает при входе человека --------------------------------
+def agent_places():
+    return [os.path.expanduser("~/Library/LaunchAgents"), "/Library/LaunchAgents"]
+
+
+def launchctl(*args):
+    made = subprocess.run(["launchctl", *args], capture_output=True, timeout=30)
+    return made.returncode, made.stdout.decode("utf-8", "replace")
+
+
+def domain():
+    return f"gui/{os.getuid()}"
+
+
+def switched_off(listing):
+    """Разбор `launchctl print-disabled`: метки, выключенные человеком. Старые системы пишут true, новые disabled."""
+    return set(re.findall(r'"([^"]+)"\s*=>\s*(?:true|disabled)', listing))
+
+
+def agents(places=None, run=launchctl):
+    off = switched_off(run("print-disabled", domain())[1])
+    found, seen = [], set()
+    for place in places or agent_places():
+        for path in sorted(glob.glob(os.path.join(place, "*.plist"))):
+            try:
+                with open(path, "rb") as file:
+                    data = plistlib.load(file)
+                label = str(data["Label"])
+            except (OSError, plistlib.InvalidFileException, KeyError, TypeError, ValueError):
+                continue
+            if label in seen or label.startswith("com.apple."):
+                continue
+            seen.add(label)
+            program = str(data.get("Program") or (data.get("ProgramArguments") or [""])[0])
+            app = re.search(r"([^/]+)\.app/", program)
+            name = app[1] if app else label.split(".")[-1].replace("-", " ").title()
+            found.append(Item(APP, name, label, label, label not in off, "agent"))
+    return found
+
+
 def scan(off=()):
+    if sys.platform == "darwin":
+        return sorted(agents(), key=lambda item: item.name.lower())
     if sys.platform != "win32":
         return []
     reg = registry()
@@ -234,6 +279,11 @@ def elevated(program, args):
 def switch(item, on, reg=None, raise_=elevated):
     if item.locked:
         raise Refused("Это нужно системе")
+    if item.where == "agent":
+        if launchctl("enable" if on else "disable", f"{domain()}/{item.key}")[0]:
+            raise Refused("macOS не дала изменить эту запись")
+        item.on = on
+        return
     if item.admin:
         raise_(*command(item, on))
     else:

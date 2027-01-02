@@ -1,5 +1,6 @@
 """Виды Analyzer: колонка разделов, «Автозагрузка» и общая картинка разделов, которые ещё строятся."""
 import math
+import sys
 import threading
 import time
 
@@ -329,6 +330,8 @@ class Startup(QWidget):
         self.reading, self.asked, self.message = False, False, ""
         self.tabs = Segments([(-1, "Все"), (startup.APP, "Программы"), (startup.SERVICE, "Службы"), (startup.TASK, "Задачи")], -1, 92, 36)
         self.tabs.setParent(self)
+        self.mac = sys.platform == "darwin"         # на Mac служб и задач в этом списке нет: вкладки не нужны
+        self.tabs.setVisible(not self.mac)
         self.tabs.changed.connect(self.pick_kind)
         self.find = SmoothLine(self)
         self.find.setPlaceholderText("Найти")
@@ -433,12 +436,13 @@ class Startup(QWidget):
             return "Смотрю, что запускается…"
         if self.message:
             return self.message
-        return "Что запускается вместе с компьютером"
+        return "Изменения подействуют со следующего входа" if self.mac else "Что запускается вместе с компьютером"
 
     def resizeEvent(self, _):
         w = self.width()
         self.tabs.move(0, 98)
-        self.find.setGeometry(self.tabs.width() + 10, 98, max(80, w - self.tabs.width() - 10), 36)
+        left = 0 if self.mac else self.tabs.width() + 10
+        self.find.setGeometry(left, 98, max(80, w - left), 36)
         self.scroll.setGeometry(0, 144, w, max(0, self.height() - 144))
 
     def paintEvent(self, _):
@@ -454,7 +458,8 @@ class Startup(QWidget):
         wide = self.width() - 190 - 20
         x = 190.0
         names = ("Программы", "Службы", "Задачи")
-        for kind in range(3):
+        kinds = 1 if self.mac else 3
+        for kind in range(kinds):
             count = sum(1 for i in on if i.kind == kind)
             part = (wide - 8) * (count / len(on)) if on else 0
             if part > 1:
@@ -462,7 +467,7 @@ class Startup(QWidget):
                 p.setBrush(faded(T["ac"], 255 - kind * 75))
                 p.drawRoundedRect(QRectF(x, 30, part, 12), 6, 6)
                 x += part + 4
-        for kind in range(3):
+        for kind in range(kinds):
             left = 190 + kind * min(130, wide / 3)
             p.setPen(Qt.NoPen)
             p.setBrush(faded(T["ac"], 255 - kind * 75))

@@ -471,7 +471,7 @@ class Panel(QWidget):
         self.label(kind.title, 15, T["fg"], True)
         self.label(kind.about[0].upper() + kind.about[1:])
         if kind.windows and not system.WINDOWS:
-            self.label("На Mac такого нет: сценарий пропустит этот шаг и пойдёт дальше." if system.MAC else "Этот шаг работает только в Windows.")
+            self.label("Пока только на Windows: на Mac сценарий пропустит шаг и пойдёт дальше." if system.MAC else "Этот шаг работает только в Windows.")
         self.column.addSpacing(4)
         for name, title, sort, usual, *rest in kind.fields:
             value = step.get(name, usual)
@@ -989,7 +989,7 @@ class Store(QWidget):
 
     def fill(self):
         asked = self.search.text().strip().lower()
-        self.inner.put([s for s in nodes.STEPS.values() if (asked in f"{s.title} {s.about} {' '.join(str(o[1]) for f in s.fields if f[2] == 'choice' for o in f[4])}".lower() if asked else s.group == self.group)])
+        self.inner.put([s for s in nodes.STEPS.values() if (asked in f"{s.title} {s.about} {' '.join(str(o[1]) for f in s.fields if f[2] == 'choice' for o in f[4])}".lower() if asked else s.group == self.group) and not (system.MAC and s.key in nodes.NOT_ON_MAC)])
         self.update()
 
     def tab(self, n):
@@ -1085,4 +1085,5 @@ class Cells(QWidget):
             p.drawRoundedRect(box, 18, 18)
             art.sign(p, one.icon, QRectF(box.left() + 15, box.center().y() - 11, 22, 22), T["ac"])
             text(p, QRectF(box.left() + 48, box.center().y() - 19, box.width() - 58, 19), one.title, 13, T["fg"], 700, align=LEFT, elide=True)
-            text(p, QRectF(box.left() + 48, box.center().y(), box.width() - 58, 17), one.about, 11, T["mu"], 500, align=LEFT, elide=True)
+            about = "Пока только на Windows" if one.windows and not system.WINDOWS else one.about
+            text(p, QRectF(box.left() + 48, box.center().y(), box.width() - 58, 17), about, 11, T["mu"], 500, align=LEFT, elide=True)

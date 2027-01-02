@@ -242,7 +242,8 @@ class RecordPage(FullPage):
                 if self.area else "Выделить область"
         self.source_btn.setText(label)
         has_system = system.WINDOWS and sound.system_available()
-        self.system_btn.name("Звук компьютера" if has_system else "Звук компьютера недоступен")
+        self.system_btn.name("Звук компьютера" if has_system else "Звук Mac: в разработке" if system.MAC else "Звук компьютера недоступен")
+        self.system_btn.soon = "скоро" if system.MAC and not has_system else ""
         self.system_btn.set_on(has_system and self.system_sound)
         self.mic_btn.name("Микрофон: " + self.mic[1] if self.mic_on and self.mic else "Микрофон")
         self.mic_btn.set_on(self.mic_on)

@@ -25,6 +25,8 @@ from .widgets import T, round_menu
 
 PARTS = ("dock", "widgets", "pet", "hotkey")
 NAMES = ("Dock", "Виджеты", "Персонаж", "HotKey")
+if sys.platform == "darwin":          # у Mac свой Dock: нашего там нет нигде
+    PARTS, NAMES = PARTS[1:], NAMES[1:]
 KEY, BOOT = "alone", "alone_boot"
 TIMER = "alone_timer"
 # что лёгкий процесс мог записать, когда главная уже прочитала настройки

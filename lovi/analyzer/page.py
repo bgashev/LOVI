@@ -26,7 +26,7 @@ class AnalyzerPage(DiskPage):
         self.startup = Startup(self, box.host)
         self.startup.changed.connect(self.update)
         self.building = Building(self)
-        if not self.on_windows():          # на Mac «Автозагрузка» ещё строится: сразу то, что работает
+        if not self.has_startup():          # где «Автозагрузки» нет: сразу то, что работает
             self.section = self.nav.current = "disk"
         self.sync_sections()
 
@@ -50,13 +50,13 @@ class AnalyzerPage(DiskPage):
         self.sync_sections()
         self.arrange()
 
-    def on_windows(self):
-        return sys.platform == "win32"
+    def has_startup(self):
+        return sys.platform in ("win32", "darwin")
 
     def sync_sections(self):
         if not hasattr(self, "nav"):
             return
-        listing = self.section == "startup" and self.on_windows()
+        listing = self.section == "startup" and self.has_startup()
         self.startup.setVisible(listing)
         self.building.setVisible(self.section != "disk" and not listing)
         if self.building.isVisibleTo(self):
@@ -96,7 +96,7 @@ class AnalyzerPage(DiskPage):
 
     def refresh(self):
         super().refresh()
-        if self.section == "startup" and self.on_windows() and self.startup.asked:
+        if self.section == "startup" and self.has_startup() and self.startup.asked:
             self.startup.load()      # пока нас не было, что-то могло добавиться
 
     def retheme(self):
@@ -107,7 +107,7 @@ class AnalyzerPage(DiskPage):
     def status(self):
         if self.section == "disk":
             return super().status()
-        if self.section == "startup" and self.on_windows():
+        if self.section == "startup" and self.has_startup():
             return self.startup.status()
         return "В разработке"
 
@@ -119,6 +119,6 @@ class AnalyzerPage(DiskPage):
         if self.building.isVisibleTo(self):
             area = self.body()
             top = area.y() + min(area.height() * .42, 250) + 118
-            name = "Автозагрузка на Mac" if self.section == "startup" else self.section
+            name = "Автозагрузка" if self.section == "startup" else self.section
             text(p, QRectF(area.x(), top, area.width(), 26), name, 18, None, 800, True)
             text(p, QRectF(area.x(), top + 30, area.width(), 18), "Строим этот раздел", 12, T["mu"], 600)
