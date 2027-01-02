@@ -68,6 +68,16 @@ def enabled() -> bool:
         return False
 
 
+def strict() -> bool:
+    """Строгая проверка входа в Windows (по умолчанию выключена); видно без прав администратора."""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, KEY, 0, winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as key:
+            return winreg.QueryValueEx(key, "Strict")[0] == "1"
+    except (ImportError, OSError):
+        return False
+
+
 def paused(now=None) -> int:
     """Сколько секунд ещё не пускать по лицу."""
     try:

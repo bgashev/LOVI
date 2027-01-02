@@ -5,6 +5,8 @@ import unittest
 from PySide6.QtGui import QColor, QImage
 from PySide6.QtWidgets import QApplication
 
+import time
+
 from lovi.lock import glow
 
 app = QApplication.instance() or QApplication([])
@@ -69,4 +71,9 @@ def test_shine_lights_in_the_dark_and_goes_with_its_window():
     assert shine.light.level > .5 and shine.veil.isVisible()
     widget.hide()
     shine.tick(.1)
-    assert shine.light.level == 0 and not shine.veil.isVisible()
+    assert shine.light.level == 0
+    assert shine.veil.isVisible()                 # не щёлкает, а тает
+    end = time.monotonic() + 3
+    while shine.veil.isVisible() and time.monotonic() < end:
+        app.processEvents()
+    assert not shine.veil.isVisible() and shine.veil.windowOpacity() == 1

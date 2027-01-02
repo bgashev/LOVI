@@ -71,6 +71,7 @@ class LockScreen(QWidget):
         self.crop = None
         self.light = glow.Light()        # подсветка экраном в темноте
         self.veil = glow.Veil(self.light)    # рисуется по краям всего монитора
+        self.goal, self.painted, self.frame = None, 0.0, None
         self.seen_at = 0.0
         self.near, self.near_at = [], 0.0      # неузнанный вид: вдруг это хозяин в новых очках
         self.auto = True                # камеру включить самим, как только экран видно
@@ -87,6 +88,8 @@ class LockScreen(QWidget):
         self.again = Soft("again", "Попробовать лицом", self.look_again)
         self.again.setParent(self)
         self.again.hide()
+        self.choice = glow.Choice(self.light, self)
+        self.choice.hide()
         self.forgot = Soft("key", "Забыл PIN-код", self.show_reset)
         self.forgot.setParent(self)
         self.clock = QTimer(self)
@@ -112,13 +115,16 @@ class LockScreen(QWidget):
 
     def _alpha(self, value):
         self.alpha = value
-        for child in (self.pad, self.again, self.forgot):
+        for child in (self.pad, self.again, self.forgot, self.choice):
             child.setVisible(value > .6 and self._wanted(child))
+        self.arrange()
         self.update()
 
     def _wanted(self, child):
         if self.panel is not None:
             return False
+        if child is self.choice:
+            return self.two()
         if child is self.again:
             return self.with_face and self.stage in ("off", "failed") and core.face_allowed()
         return True
@@ -134,9 +140,10 @@ class LockScreen(QWidget):
             return
         known, views = core.face()
         self.stage, self.action, self.hint, self.reason = "find", "", "", ""
-        self.ring_done, self.seen_at, self.crop = 0.0, time.monotonic(), None
+        self.ring_done, self.seen_at, self.crop, self.goal = 0.0, time.monotonic(), None, None
         self.progress = 0.0
         self.again.hide()
+        self.arrange()
         self.eye.verify(known, views)
 
     def rest(self):
@@ -145,6 +152,7 @@ class LockScreen(QWidget):
         if self.stage not in ("failed", "done"):
             self.stage = "off"
         self.again.setVisible(self._wanted(self.again))
+        self.arrange()
         self.update()
 
     def tick(self):
@@ -157,6 +165,10 @@ class LockScreen(QWidget):
         self.light.step(dt, looking)
         if not looking:
             self.light.seen = None
+        if self.goal is not None:             # лицо в круге едет по времени, а не рывками по разборам
+            share = 1 - math.exp(-dt * 7)
+            self.crop = self.goal if self.crop is None else tuple(a + (b - a) * share
+                                                                  for a, b in zip(self.crop, self.goal))
         self.veil.follow(self.window_.screen())
         if self.with_face and not self.leaving:
             if not self.watching():
@@ -178,7 +190,16 @@ class LockScreen(QWidget):
         elif self.pad.locked:
             self.pad.lock(False)
             self.say("")
-        self.update()
+        self.repaint_due(now)
+
+    def repaint_due(self, now):
+        """Новый кадр камеры перерисовывает только круг; весь экран (фон плывёт медленно) — реже."""
+        if self.panel is not None or now - self.painted > 1 / 20 or self.stage == "done" or not self.two():
+            self.painted = now
+            self.update()
+        elif self.eye.preview is not self.frame or self.stage == "act":
+            self.update(self.circle().adjusted(-60, -60, 60, 60).toAlignedRect())
+        self.frame = self.eye.preview
 
     # --- Face ID ---
     def _seen(self, shot):
@@ -199,7 +220,7 @@ class LockScreen(QWidget):
             left, top, width, height = box
             goal = ((left + width / 2) / image.width(), (top + height * .47) / image.height(),
                     max(width, height) * 1.8 / image.height())
-            self.crop = goal if self.crop is None else tuple(a + (b - a) * .25 for a, b in zip(self.crop, goal))
+            self.goal = goal
         if self.stage == "done":
             core.face_result(True)
             self.still = self.eye.preview
@@ -222,6 +243,7 @@ class LockScreen(QWidget):
         self.stage, self.reason = "failed", ""
         self.broken = words
         self.again.setVisible(self._wanted(self.again))
+        self.arrange()
         self.update()
 
     def chime(self):
@@ -279,6 +301,8 @@ class LockScreen(QWidget):
     def _dissolve(self):
         self.pad.hide()
         self.forgot.hide()
+        self.choice.hide()
+        self.veil.dismiss()
         if reduced_motion():
             return self._gone()
         self.fade = animate(self, 1.0, 0.0, 260, self._alpha_out, QEasingCurve.InCubic, self._gone)
@@ -293,8 +317,7 @@ class LockScreen(QWidget):
 
     def shutdown(self):
         self.clock.stop()
-        self.veil.hide()
-        self.veil.deleteLater()
+        self.veil.dismiss(delete=True)
         self.eye.stop()
         self.window_.removeEventFilter(self)
         self.hide()
@@ -309,7 +332,7 @@ class LockScreen(QWidget):
         self.panel = Reset(self)
         self.panel.back.connect(self.close_reset)
         self.panel.passed.connect(self._reset_passed)
-        for child in (self.pad, self.again, self.forgot):
+        for child in (self.pad, self.again, self.forgot, self.choice):
             child.hide()
         self.panel.show()
         self.arrange()
@@ -324,6 +347,7 @@ class LockScreen(QWidget):
         self.auto = True
         self.pad.show()
         self.forgot.show()
+        self.choice.setVisible(self.two())
         self.again.setVisible(self._wanted(self.again))
         self.pad.setFocus()
         self.arrange()
@@ -354,7 +378,12 @@ class LockScreen(QWidget):
         bottom = self.pad.y() + self.pad.height()
         self.forgot.move(int(right - self.forgot.width() / 2), int(min(bottom + 14, self.height() - 46)))
         left = self.places()[0]
-        self.again.move(int(left - self.again.width() / 2), int(self.circle().bottom() + 92))
+        # подсветка и «Попробовать лицом» стоят в один ряд
+        row = [self.choice] + ([self.again] if self._wanted(self.again) else [])
+        x = max(24, left - (sum(item.width() for item in row) + 10 * (len(row) - 1)) / 2)   # к краю не липнет
+        for item in row:
+            item.move(int(x), int(self.circle().bottom() + 92 + (40 - item.height()) / 2))
+            x += item.width() + 10
         if self.panel is not None:
             high = self.panel.sizeHint().height()
             self.panel.setGeometry(int(self.width() / 2 - COLUMN / 2), int(max((self.height() - high) / 2, 56)),

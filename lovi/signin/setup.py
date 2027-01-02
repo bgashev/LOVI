@@ -82,12 +82,16 @@ def elevate(job: dict, wait: float = 300.0) -> str:
         if not ctypes.WinDLL("shell32", use_last_error=True).ShellExecuteExW(ctypes.byref(info)):
             return "Без разрешения администратора не включить"
         kernel = ctypes.WinDLL("kernel32")
-        kernel.WaitForSingleObject(info.process, int(wait * 1000))
+        waited = kernel.WaitForSingleObject(info.process, int(wait * 1000))
+        code = wintypes.DWORD()
+        kernel.GetExitCodeProcess(info.process, ctypes.byref(code))
         kernel.CloseHandle(info.process)
         try:
             words = answer.read_text(encoding="utf-8")
         except OSError:
-            return "Настройка не ответила"
+            if waited == 0x102:            # время вышло, а настройка ещё идёт
+                return "Настройка идёт дольше пяти минут: загляни сюда чуть позже"
+            return f"Настройка прервалась (код {code.value}). Нажми ещё раз"
         return "" if words == "OK" else words
     finally:
         shutil.rmtree(folder, ignore_errors=True)
@@ -109,7 +113,7 @@ def _lock_folder(folder: Path):
         subprocess.run(["icacls", str(folder), *args], check=True, capture_output=True)
 
 
-def _registry(helper: str, dll: str, sid: str):
+def _registry(helper: str, dll: str, sid: str, strict: bool):
     import winreg
 
     def put(path, name, value):
@@ -118,6 +122,7 @@ def _registry(helper: str, dll: str, sid: str):
 
     put(store.KEY, "Helper", helper)
     put(store.KEY, "Sid", sid)
+    put(store.KEY, "Strict", "1" if strict else "0")
     put(CLASS, None, "LOVI Face")
     put(CLASS + r"\InprocServer32", None, dll)
     put(CLASS + r"\InprocServer32", "ThreadingModel", "Apartment")
@@ -151,10 +156,29 @@ def install(job: dict):
     shutil.copy2(module, home / "lovisignin.dll")
     _lock_folder(store.data_dir())
     record = {"user": user, "password": store.pack({"password": password}), "owner": job["owner"],
-              "views": job.get("views") or [], "camera": job.get("camera", "")}
+              "views": job.get("views") or [], "camera": job.get("camera", ""), "strict": bool(job.get("strict"))}
     (store.data_dir() / "face.dat").write_text(store.pack(record), encoding="ascii")
     (home / OFF_FILE).write_text(off_text(), encoding="utf-16")
-    _registry(str(home / "app" / Path(sys.executable).name), str(home / "lovisignin.dll"), sid)
+    _registry(str(home / "app" / Path(sys.executable).name), str(home / "lovisignin.dll"), sid, record["strict"])
+
+
+def set_strict(value: bool):
+    """Только режим проверки: лицо и пароль остаются как были. Копию программы для экрана входа заодно
+    обновляем: старая про этот выбор не знает."""
+    import winreg
+    record = store.load()
+    if not record:
+        raise ValueError("Вход по лицу не настроен: включи его заново")
+    if getattr(sys, "frozen", False):
+        app, fresh = store.home_dir() / "app", store.home_dir() / "app.new"
+        shutil.rmtree(fresh, ignore_errors=True)
+        shutil.copytree(Path(sys.executable).parent, fresh)
+        shutil.rmtree(app)
+        fresh.rename(app)
+    record["strict"] = value
+    (store.data_dir() / "face.dat").write_text(store.pack(record), encoding="ascii")
+    with winreg.CreateKeyEx(winreg.HKEY_LOCAL_MACHINE, store.KEY, 0, winreg.KEY_WRITE | winreg.KEY_WOW64_64KEY) as key:
+        winreg.SetValueEx(key, "Strict", 0, winreg.REG_SZ, "1" if value else "0")
 
 
 def uninstall():
@@ -167,7 +191,12 @@ def main(path: str) -> int:
     job = store.unpack(Path(path).read_text(encoding="ascii"))
     answer = Path(job["answer"])
     try:
-        uninstall() if job.get("action") == "off" else install(job)
+        if job.get("action") == "off":
+            uninstall()
+        elif job.get("action") == "strict":
+            set_strict(bool(job.get("strict")))
+        else:
+            install(job)
         answer.write_text("OK", encoding="utf-8")
         return 0
     except Exception as error:          # слова уходят в окно LOVI

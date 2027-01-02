@@ -2,7 +2,7 @@
 import os
 import re
 
-from PySide6.QtCore import QEasingCurve, QPoint, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QEasingCurve, QEvent, QObject, QPoint, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetricsF, QKeySequence, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QAbstractButton, QFileDialog, QFrame, QLabel, QLineEdit, QPlainTextEdit, QScrollArea, QVBoxLayout, QWidget
 
@@ -30,7 +30,33 @@ def scroller(inner, parent):
     area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
     area.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
     area.setWidget(inner)
+    inner.installEventFilter(Fit(area))
     return area
+
+
+class Fit(QObject):
+    """Сверяет прокрутку с высотой содержимого. Qt иногда пропускает рост, случившийся прямо во время
+    раскладки (первый показ вкладки): низ обрезан, а прокрутить нельзя."""
+
+    def __init__(self, area):
+        super().__init__(area)
+        self.area = area
+
+    def eventFilter(self, watched, event):
+        if event.type() in (QEvent.Resize, QEvent.Show, QEvent.LayoutRequest):
+            QTimer.singleShot(0, self, self.check)
+        return False
+
+    def check(self):
+        inner, port, bar = self.area.widget(), self.area.viewport(), self.area.verticalScrollBar()
+        if inner is None or not inner.isVisible():
+            return
+        high = max(inner.minimumHeight(), inner.minimumSizeHint().height(), port.height())
+        if inner.height() != high:
+            inner.resize(inner.width(), high)
+        if bar.maximum() != high - port.height():
+            bar.setRange(0, high - port.height())
+            bar.setPageStep(port.height())
 
 
 class Flat(QAbstractButton):

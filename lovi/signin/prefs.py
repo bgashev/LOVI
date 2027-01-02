@@ -38,6 +38,9 @@ class Gestures(QWidget):
         self.cancel = Soft("x", "Отмена", self.quit)
         self.cancel.setParent(self)
         self.cancel.adjustSize()
+        self.choice = glow.Choice(self.shine.light, self)
+        self.wide = 640
+        self.zoom, self.aim = None, None       # что из кадра показываем в круге: x, y, сторона (точки кадра)
         eye.seen.connect(self.seen)
         eye.broke.connect(self.broke)
         self.clock = QTimer(self)
@@ -54,10 +57,14 @@ class Gestures(QWidget):
         skin, image = shot.get("skin"), shot.get("image")
         if self.over or image is None:
             return
+        self.wide = image.width()
         if skin is None:
             return self.shine.see(image, None)          # в темноте лица может и не быть видно
         points = skin * (image.width(), image.height())
         (left, top), (right, bottom) = points.min(0), points.max(0)
+        side = min(max(right - left, bottom - top) * 1.7, image.width(), image.height())
+        self.aim = (min(max((left + right) / 2, side / 2), image.width() - side / 2),
+                    min(max((top + bottom) / 2, side / 2), image.height() - side / 2), side)
         self.shine.see(image, (left, top, right - left, bottom - top))
         if self.steps.update(points) == "done":
             self.ok, self.over = True, time.monotonic()
@@ -69,6 +76,10 @@ class Gestures(QWidget):
     def tick(self):
         now = time.monotonic()
         self.shown = min(self.shown + .06, 1.0)
+        self.setAttribute(Qt.WA_OpaquePaintEvent, self.shown >= 1)
+        if self.aim is not None:
+            share = 1 - math.exp(-min(now - self.ticked, .1) * 7)
+            self.zoom = self.aim if self.zoom is None else tuple(a + (b - a) * share for a, b in zip(self.zoom, self.aim))
         self.shine.tick(min(now - self.ticked, .1), not self.over)
         self.ticked = now
         goal = {"blink": 0.0, "mouth": .5, "done": 1.0}[self.steps.stage]
@@ -99,8 +110,10 @@ class Gestures(QWidget):
 
     def resizeEvent(self, _):
         box = self.circle()
-        self.cancel.move(int((self.width() - self.cancel.width()) / 2),
-                         int(min(box.bottom() + 100, self.height() - self.cancel.height() - 8)))
+        x = (self.width() - self.choice.width() - 10 - self.cancel.width()) / 2
+        y = min(box.bottom() + 100, self.height() - 48)
+        self.choice.move(int(x), int(y + (40 - self.choice.height()) / 2))
+        self.cancel.move(int(x + self.choice.width() + 10), int(y + (40 - self.cancel.height()) / 2))
 
     def paintEvent(self, _):
         p = painter(self)
@@ -115,8 +128,15 @@ class Gestures(QWidget):
         p.fillPath(round_, QColor(T["card"]))
         frame = self.eye.preview
         if frame is not None:
-            side = min(frame.width(), frame.height())
-            p.drawImage(inner, frame, QRectF((frame.width() - side) / 2, (frame.height() - side) / 2, side, side))
+            # кадр для сетей уже окна, поэтому точки лица переводим в точки кадра на экране
+            k = frame.width() / self.wide
+            if self.zoom is None:
+                side = min(frame.width(), frame.height())
+                x, y = frame.width() / 2, frame.height() / 2
+            else:
+                x, y, side = (v * k for v in self.zoom)
+            p.setRenderHint(QPainter.SmoothPixmapTransform)
+            p.drawImage(inner, frame, QRectF(x - side / 2, y - side / 2, side, side))
         p.restore()
         stage = self.stage()
         good, idle = QColor("#5fd38d"), QColor(T["soft"])
@@ -159,6 +179,10 @@ class Section(QObject):
         self.off_btn = Soft("trash", "Отключить", self.disable)
         self.row = prefs.Row("shield", "Плитка на экране блокировки", "Пароль и PIN работают как раньше", top=False)
         self.card.add(self.row)
+        self.strict = store.strict()
+        self.strict_row = prefs.SwitchRow("shield", "Строгая проверка", "Моргнуть и два действия наугад", self.strict)
+        self.strict_row.toggled.connect(self.set_strict)
+        self.card.add(self.strict_row)
         self.buttons = QWidget()
         pair = QHBoxLayout(self.buttons)
         pair.setContentsMargins(0, 8, 0, 0)
@@ -189,8 +213,22 @@ class Section(QObject):
         self.buttons.setVisible(on and not self.retype)
         self.password.setVisible(not on or self.retype)
         self.enable_btn.setVisible(not on or self.retype)
-        for item in (self.enable_btn, self.again_btn, self.off_btn):
+        for item in (self.enable_btn, self.again_btn, self.off_btn, self.strict_row):
             item.setEnabled(not self.busy)
+
+    def set_strict(self, on):
+        """Пока вход выключен, выбор просто ждёт включения; у включённого меняем запись (нужны права)."""
+        self.strict = on
+        if store.enabled() and not self.retype and not self.busy:
+            self._send({"action": "strict", "strict": on}, "Меняю. Windows попросит разрешение…")
+
+    def _show_strict(self, on):
+        row = self.strict_row
+        row.blockSignals(True)
+        row.setChecked(on)
+        row.t = float(on)
+        row.blockSignals(False)
+        row.update()
 
     def say(self, words):
         self.message.setText(words)
@@ -218,7 +256,7 @@ class Section(QObject):
         self.say("")
         from ..visor import engine as visor
         self.job = {"action": "on", "user": user, "password": secret,
-                    "camera": visor.settings_of(self.window_)["camera"]}
+                    "camera": visor.settings_of(self.window_)["camera"], "strict": self.strict}
         self._record()
 
     # --- запись лица и два жеста ---
@@ -295,7 +333,13 @@ class Section(QObject):
 
     def _answer(self, words):
         self.busy = False
-        if not words:
+        if self.last == "strict":
+            if words:                       # не вышло: тумблер возвращается как было
+                self.strict = store.strict()
+                self._show_strict(self.strict)
+            else:
+                words = "Готово."
+        elif not words:
             self.retype = False
             self.password.input.clear()
             words = ("Готово. Заблокируй компьютер (Win+L), нажми любую клавишу и посмотри в камеру."

@@ -1,6 +1,7 @@
 """Камера для замка: свой глаз, чтобы не трогать Visor. Кадры берёт Qt в главном потоке, сети считают
 в своём. Если Visor уже держит камеру, берём кадры у него: вторую камеру Windows не даст.
 Наружу — тот же язык, что у Visor (seen, broke, changed), поэтому окно «Запомнить меня» общее."""
+import sys
 import threading
 import time
 
@@ -20,6 +21,19 @@ VIRTUAL = ("virtual", "obs", "lovi", "manycam", "xsplit", "snap camera", "droidc
 def real(name: str) -> bool:
     words = f" {name.lower()} "
     return not any((f" {mark} " in words) if len(mark) < 5 else mark in words for mark in VIRTUAL)
+
+
+STEP, REST = 1 / 15, .012     # разбираем не чаще 15 раз в секунду и всегда отдыхаем между кадрами
+
+
+def calm_thread():
+    """Разбор лица уступает процессор окну (Windows: приоритет потока чуть ниже обычного)."""
+    if sys.platform == "win32":
+        import ctypes
+        kernel = ctypes.WinDLL("kernel32")
+        kernel.GetCurrentThread.restype = ctypes.c_void_p
+        kernel.SetThreadPriority.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        kernel.SetThreadPriority(kernel.GetCurrentThread(), -1)
 
 
 class Brains(threading.Thread):
@@ -43,6 +57,7 @@ class Brains(threading.Thread):
         self.ready.set()
 
     def run(self):
+        calm_thread()
         try:
             faces, mesh, numbers, live = face.Faces(), facemesh.Mesh(), owner.Numbers(), alive.Alive()
             while not self.over:
@@ -53,9 +68,14 @@ class Brains(threading.Thread):
                 if image is None or self.over:
                     continue
                 self.busy = True
-                shot = look(image, self.eye.task, faces, mesh, numbers, live, time.monotonic())
+                began = time.monotonic()
+                if image.width() > visor.WIDE:
+                    image = image.scaledToWidth(visor.WIDE, Qt.SmoothTransformation)
+                shot = look(image, self.eye.task, faces, mesh, numbers, live, began)
                 if not self.over:
                     self.eye.seen.emit(shot)
+                # передышка между кадрами: иначе разбор занимает процессор без остановки и картинка дёргается
+                time.sleep(max(REST, STEP - (time.monotonic() - began)))
                 self.busy = False
         except Exception as error:                  # сети не открылись
             if not self.over:
@@ -125,8 +145,10 @@ class Eye(QObject):
     def cancel_enroll(self):
         self.stop()
 
-    def verify(self, known, views):
-        self.task = liveness.Check(known, views, time.monotonic(), "random" if core.option("strict") else None)
+    def verify(self, known, views, strict=None):
+        """strict — свой выбор входа в Windows; у замка LOVI берётся его настройка."""
+        strict = core.option("strict") if strict is None else strict
+        self.task = liveness.Check(known, views, time.monotonic(), "random" if strict else None)
         self.start()
 
     # --- камера ---
@@ -226,8 +248,7 @@ class Eye(QObject):
         self.last_frame = time.monotonic()
         self.preview = image
         if self.worker is not None and not self.worker.busy:
-            self.worker.give(image.scaledToWidth(visor.WIDE, Qt.SmoothTransformation)
-                             if image.width() > visor.WIDE else image)
+            self.worker.give(image)
 
     def _keep(self, shot):
         if self.on:

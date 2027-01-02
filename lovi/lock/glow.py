@@ -1,15 +1,36 @@
 """«Мягкий закат»: в темноте экран сам подсвечивает лицо тёплым светом от краёв. Чем хуже видно лицо,
 тем ярче и шире; когда света хватает, подсветки нет. Сила копится и спадает понемногу: свет экрана
 попадает на лицо, и прямая формула «темно → ярко → уже светло → гаснем» моргала бы."""
-from PySide6.QtCore import QRectF, Qt
+from PySide6.QtCore import QEasingCurve, QRectF, Qt, QVariantAnimation, Signal
 from PySide6.QtGui import QImage, QPainter
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QHBoxLayout, QWidget
 
+from .. import store, voiceparts
 from ..lazynp import np
+from ..prefs import kit
+from ..toolparts import painter
+from ..widgets import reduced_motion
 
 WARM = (255, 214, 160)
 GOOD, ENOUGH = 112.0, 150.0     # яркость лица (0–255): ниже первой добавляем, выше второй убавляем
 RATE = .9                       # насколько быстро меняется сила, долей в секунду
+FADE = 520                      # мс: за столько свет тает при выключении
+_leaving = set()                # тающий свет держим, пока не растает: хозяин мог уже закрыться
+
+
+def mode() -> str:
+    """"auto" — светить, когда темно; "off" — не светить."""
+    try:
+        return "off" if (store.data_dir() / "screen-light").read_text(encoding="utf-8") == "off" else "auto"
+    except OSError:
+        return "auto"
+
+
+def set_mode(value: str):
+    try:
+        (store.data_dir() / "screen-light").write_text("off" if value == "off" else "auto", encoding="utf-8")
+    except OSError:
+        pass                    # не записалось: выбор действует до закрытия окна
 
 
 def brightness(image, box=None) -> float:
@@ -30,13 +51,23 @@ class Light:
     def __init__(self):
         self.level, self.seen = 0.0, None        # сила 0…1 и последняя яркость лица
         self.kept = None
+        self.mode = mode()
+
+    def choose(self, value):
+        self.mode = value
+        set_mode(value)
+        if value == "off":
+            self.level = 0.0
 
     def see(self, value):
         self.seen = value if self.seen is None else self.seen + (value - self.seen) * .35
 
     def step(self, dt, on=True):
-        if not on or self.seen is None:
-            goal = -1.0                          # камера не смотрит: гаснем
+        if not on or self.mode == "off":
+            self.level = 0.0                     # гаснем: плавность делает само окно света
+            return self.level
+        if self.seen is None:
+            goal = 0.0
         elif self.seen < GOOD:
             goal = min(1.0, (GOOD - self.seen) / 45)
         elif self.seen > ENOUGH:
@@ -80,13 +111,15 @@ class Light:
 
 
 class Veil(QWidget):
-    """Сам свет: прозрачное окно на весь монитор поверх всего. Мышь и клавиши проходят сквозь него."""
+    """Сам свет: прозрачное окно на весь монитор поверх всего. Мышь и клавиши проходят сквозь него.
+    Перерисовывается, только когда картинка света изменилась: иначе тормозила бы камера."""
 
     def __init__(self, light):
         super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
                          | Qt.WindowTransparentForInput | Qt.WindowDoesNotAcceptFocus
                          | Qt.NoDropShadowWindowHint)
         self.light = light
+        self.shown, self.fading = None, None
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
@@ -95,19 +128,66 @@ class Veil(QWidget):
     def follow(self, screen):
         """Показать свет на мониторе, где окно LOVI, или убрать, когда он не нужен."""
         if self.light.level <= 0 or screen is None:
-            if self.isVisible():
-                self.hide()
+            self.dismiss()
             return
+        self._keep()
         area = screen.geometry()
         if self.geometry() != area:
             self.setGeometry(area)
+        picture = self.light.picture(area.width(), area.height())
+        if picture is not self.shown:
+            self.shown = picture
+            self.update()
         if not self.isVisible():
             self.show()
-        self.update()
+
+    def dismiss(self, delete=False):
+        """Растаять: прозрачность мягко уходит в ноль, потом окно прячется."""
+        if delete:
+            self.fading_delete = True
+        if self.fading is not None:
+            return
+        if not self.isVisible() or reduced_motion():
+            return self._gone()
+        _leaving.add(self)
+        self.fading = QVariantAnimation(self)
+        self.fading.setDuration(FADE)
+        self.fading.setStartValue(float(self.windowOpacity()))
+        self.fading.setEndValue(0.0)
+        self.fading.setEasingCurve(QEasingCurve.InOutSine)
+        self.fading.valueChanged.connect(self.setWindowOpacity)
+        self.fading.finished.connect(self._gone)
+        self.fading.start()
+
+    def _keep(self):
+        """Свет снова нужен, пока таял."""
+        if self.fading is not None:
+            self.fading.stop()
+            self.fading = None
+            _leaving.discard(self)
+        if self.windowOpacity() < 1:
+            self.setWindowOpacity(1.0)
+
+    def _gone(self):
+        self.fading, self.shown = None, None
+        self.hide()
+        self.setWindowOpacity(1.0)
+        _leaving.discard(self)
+        if getattr(self, "fading_delete", False):
+            self.deleteLater()
 
     def paintEvent(self, _):
-        p = QPainter(self)
-        self.light.paint(p, self.rect())
+        if self.shown is not None:
+            p = QPainter(self)
+            p.setRenderHint(QPainter.SmoothPixmapTransform)
+            p.drawImage(QRectF(self.rect()), self.shown)
+
+
+def _drop(veil):
+    try:
+        veil.dismiss(delete=True)
+    except RuntimeError:        # программа уже закрывается, окно света убрано раньше
+        pass
 
 
 class Shine:
@@ -116,7 +196,8 @@ class Shine:
     def __init__(self, widget):
         self.widget, self.light = widget, Light()
         self.veil = Veil(self.light)
-        widget.destroyed.connect(self.veil.deleteLater)
+        veil = self.veil
+        widget.destroyed.connect(lambda: _drop(veil))
 
     def see(self, image, box):
         self.light.see(brightness(image, box))
@@ -130,4 +211,34 @@ class Shine:
 
     def off(self):
         self.light.level, self.light.seen = 0.0, None
-        self.veil.hide()
+        self.veil.dismiss()
+
+
+class Choice(QWidget):
+    """«Подсветка: Выкл · Авто» под кругом с камерой."""
+    chosen = Signal(str)
+
+    def __init__(self, light, parent=None):
+        super().__init__(parent)
+        self.light = light
+        self.setToolTip("Подсветка экраном в темноте")
+        box = QHBoxLayout(self)
+        box.setContentsMargins(34, 0, 0, 0)
+        box.setSpacing(0)
+        self.switch = voiceparts.Segments([("off", "Выкл"), ("auto", "Авто")], light.mode, 56, 36)
+        self.switch.setAccessibleName("Подсветка экраном")
+        self.switch.changed.connect(self._choose)
+        box.addWidget(self.switch)
+        self.adjustSize()
+
+    def _choose(self, value):
+        self.light.choose(value)
+        self.update()
+        self.chosen.emit(value)
+
+    def paintEvent(self, _):
+        p = painter(self)
+        p.setPen(Qt.NoPen)
+        p.setBrush(voiceparts.cool())
+        p.drawRoundedRect(QRectF(self.rect()), self.height() / 2, self.height() / 2)
+        kit.draw_icon(p, "sun", 14, self.height() / 2 - 9, 18, "ac" if self.light.mode == "auto" else "mu")

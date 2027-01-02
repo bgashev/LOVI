@@ -10,11 +10,12 @@ from PySide6.QtWidgets import QWidget
 from ..lock import glow
 from ..studio import text
 from ..toolparts import painter
-from ..widgets import T, button
+from ..account.parts import Soft
+from ..widgets import T
 from . import art, enroll
 from .drop import Drop
 
-PILL_W, PILL_H = 148, 36
+PILL_H = 40
 WORDS = {"wait": ("Включаю камеру", ""),
          "front": ("Смотри прямо", "Лицо в круге, как в зеркале"),
          "turn": ("Медленно поверни голову по кругу", "Носом рисуй круг: кольцо покажет, где ещё не был"),
@@ -39,17 +40,15 @@ class FaceID(QWidget):
         self.shown, self.arc, self.ready = 0.0, 0.0, 0.0
         self.born = self.ticked = self.moved = time.monotonic()
         self.done_at = None
-        self.cancel = button("Отмена", "soft", self.quit)
+        self.cancel = Soft("x", "Отмена", self.quit)
         self.cancel.setParent(self)
-        self.cancel.setFixedSize(PILL_W, PILL_H)
-        self.cancel.setStyleSheet(f"QPushButton {{ background: {T['card']}; color: {T['fg']}; border-radius: {PILL_H // 2}px; "
-                                  f"min-height: {PILL_H}px; max-height: {PILL_H}px; padding: 0; font-size: 12px; font-weight: 700; }}"
-                                  f"QPushButton:hover {{ background: {T['soft']}; }}")
+        self.cancel.adjustSize()
         self.listening = True
         self.shine = glow.Shine(self)          # в темноте экран подсвечивает лицо
         engine.seen.connect(self.seen)
         engine.broke.connect(self.broke)
         engine.changed.connect(self.switched)
+        self.choice = glow.Choice(self.shine.light, self)
         self.clock = QTimer(self)
         self.clock.setTimerType(Qt.PreciseTimer)
         self.clock.setInterval(16)
@@ -86,12 +85,14 @@ class FaceID(QWidget):
             self.done_at = now
             self.cancel.setVisible(self.stage == "failed")
             if self.stage == "failed":
-                self.cancel.setText("Закрыть")
+                self.cancel.say("Закрыть")
+            self.choice.setVisible(self.stage != "done")
+            self.resizeEvent(None)
 
     def broke(self, words):
         if self.stage != "done":
             self.stage, self.hint, self.done_at = "failed", "", time.monotonic()
-            self.cancel.setText("Закрыть")
+            self.cancel.say("Закрыть")
 
     def switched(self, on):
         if not on and self.stage not in ("done", "failed"):
@@ -103,6 +104,8 @@ class FaceID(QWidget):
         dt, self.ticked = min(now - self.ticked, .1), now
         ease = lambda rate: 1 - math.exp(-dt * rate)
         self.shown = min(self.shown + dt * 3, 1.0)
+        # проявившееся окно непрозрачно: страницу под ним не перерисовываем на каждом кадре камеры
+        self.setAttribute(Qt.WA_OpaquePaintEvent, self.shown >= 1)
         self.shine.tick(dt, self.stage not in ("done", "failed"))
         for i, on in enumerate(self.lit):
             self.grow[i] += ((1.0 if on else 0.0) - self.grow[i]) * ease(14)
@@ -142,7 +145,12 @@ class FaceID(QWidget):
 
     def resizeEvent(self, _):
         box = self.circle()
-        self.cancel.move(int((self.width() - PILL_W) / 2), int(min(box.bottom() + 116, self.height() - PILL_H - 8)))
+        row = [self.choice, self.cancel] if self.cancel.isVisibleTo(self) else [self.choice]
+        x = (self.width() - sum(item.width() for item in row) - 10 * (len(row) - 1)) / 2
+        y = min(box.bottom() + 122, self.height() - PILL_H - 8)
+        for item in row:
+            item.move(int(x), int(y + (PILL_H - item.height()) / 2))
+            x += item.width() + 10
 
     def paintEvent(self, _):
         p = painter(self)

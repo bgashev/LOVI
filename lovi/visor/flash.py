@@ -5,11 +5,15 @@ from PySide6.QtCore import QEasingCurve, QRectF, Qt, QTimer, QVariantAnimation
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QWidget
 
+from ..prefs import kit
 from ..studio import face, text
 from ..widgets import T, reduced_motion
 from . import latency
 
-CARD_W, ROW = 440, 30
+CARD_W, ROW = 500, 44
+ADVICE = 58                     # высота плашки с советом
+ICONS = {"Камера и экран": "cam", "Ожидание кадра": "clock", "Распознавание": "brain", "Плавность курсора": "mouse",
+         "Всего": "spark", "Камера даёт": "stats", "Считает": "chip"}
 
 
 class Flash(QWidget):
@@ -67,7 +71,7 @@ class Flash(QWidget):
         self.update()
 
     def card(self):
-        high = 60 + ROW * len(self.rows or ()) + 48 + 64
+        high = 68 + ROW * len(self.rows or ()) + 12 + ADVICE + 70
         return QRectF((self.width() - CARD_W) / 2, (self.height() - high) / 2 + 18 * (1 - self.shown), CARD_W, high)
 
     def keyPressEvent(self, event):
@@ -96,13 +100,30 @@ class Flash(QWidget):
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["card"]))
         p.drawRoundedRect(card, 22, 22)
-        text(p, QRectF(card.left(), card.top() + 18, card.width(), 28), "Задержка Visor", 18, T["fg"], 800)
-        y = card.top() + 60
+        kit.draw_icon(p, "clock", card.left() + 24, card.top() + 22, 24, "ac")
+        text(p, QRectF(card.left() + 58, card.top() + 18, card.width() - 78, 32), "Задержка Visor", 19, T["fg"], 800, align=Qt.AlignLeft | Qt.AlignVCenter)
+        y = card.top() + 68
+        left = Qt.AlignLeft | Qt.AlignVCenter
         for name, value in self.rows:
             strong = name == "Всего"
-            text(p, QRectF(card.left() + 26, y, 190, ROW), name, 13, T["fg"] if strong else T["mu"], 800 if strong else 600, align=Qt.AlignLeft | Qt.AlignVCenter)
-            text(p, QRectF(card.left() + 180, y, card.width() - 206, ROW), value, 13, T["ac"] if strong else T["fg"], 800, align=Qt.AlignRight | Qt.AlignVCenter)
+            if strong:                                  # итог — своей полосой
+                band = QColor(T["ac"])
+                band.setAlphaF(.16)
+                p.setPen(Qt.NoPen)
+                p.setBrush(band)
+                p.drawRoundedRect(QRectF(card.left() + 14, y + 2, card.width() - 28, ROW - 4), 14, 14)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(T["soft"]))
+            p.drawRoundedRect(QRectF(card.left() + 24, y + 7, 30, 30), 10, 10)
+            kit.draw_icon(p, ICONS.get(name, "dot"), card.left() + 30, y + 13, 18, "ac" if strong else "fg")
+            text(p, QRectF(card.left() + 66, y, 190, ROW), name, 14, T["fg"], 800 if strong else 600, align=left)
+            text(p, QRectF(card.left() + 200, y, card.width() - 226, ROW), value, 15 if strong else 14, T["ac"] if strong else T["fg"], 800, align=Qt.AlignRight | Qt.AlignVCenter)
             y += ROW
-        p.setPen(QColor(T["mu"]))
-        p.setFont(face(12, 600))
-        p.drawText(QRectF(card.left() + 26, y + 6, card.width() - 52, 44), Qt.AlignHCenter | Qt.TextWordWrap, self.advice)
+        note = QRectF(card.left() + 18, y + 12, card.width() - 36, ADVICE)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["soft"]))
+        p.drawRoundedRect(note, 16, 16)
+        kit.draw_icon(p, "alert", note.left() + 14, note.center().y() - 10, 20, "ac")
+        p.setPen(QColor(T["fg"]))
+        p.setFont(face(13, 600))
+        p.drawText(note.adjusted(46, 4, -12, -4), Qt.AlignLeft | Qt.AlignVCenter | Qt.TextWordWrap, self.advice)

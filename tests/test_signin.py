@@ -47,7 +47,7 @@ class Eye(QObject):
     seen, broke = Signal(object), Signal(str)
     preview = shot = None
 
-    def verify(self, known, views):
+    def verify(self, known, views, strict=None):
         pass
 
     def stop(self):

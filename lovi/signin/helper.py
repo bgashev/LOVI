@@ -95,7 +95,7 @@ class Watch:
         if left:
             return self.refuse(f"Подожди {left // 60 + 1} мин или войди паролем", count=False)
         self.clock.start()
-        self.eye.verify(self.record["owner"], self.record.get("views") or [])
+        self.eye.verify(self.record["owner"], self.record.get("views") or [], bool(self.record.get("strict")))
 
     def say(self, words):
         if words != self.words:
