@@ -1064,7 +1064,7 @@ class VisorPage(FullPage):
         self.tab.move(middle, TOP + 3)
         self.keep.move(width - SIDE - self.keep.width(), TOP + 1)
         self.keep.setVisible(width - SIDE - self.keep.width() > middle + self.tab.width() + 8)
-        self.go.move(SIDE, top)
+        self.go.move(SIDE + (COLUMN - self.go.width()) // 2, top)       # по середине боковой колонки
         self.study.move(SIDE + COLUMN - self.study.width(), top + 52)
         self.rows.setGeometry(SIDE, top + 82, COLUMN, max(0, height - top - 82 - GAP))
         left = SIDE + COLUMN + GAP
