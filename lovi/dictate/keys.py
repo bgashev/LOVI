@@ -1,4 +1,4 @@
-"""Горячая клавиша на всю систему: нажатие и отпускание (Windows — ctypes, Mac — pynput)."""
+"""Горячая клавиша на всю систему: нажатие и отпускание (Windows — ctypes, Mac — mackeys)."""
 import ctypes
 import sys
 import threading
@@ -105,7 +105,7 @@ class Hotkey(QObject):
         super().__init__(parent)
         self.combo, self.thread, self.thread_id = "ctrl_space", None, 0
         self.working, self.held = False, False
-        self.missing = False   # на Mac не установлен pynput: клавиши не слышим вовсе
+        self.missing = False   # клавиши не слышим вовсе
         self.up = threading.Event()
         self.listener = None
 
@@ -137,7 +137,7 @@ class Hotkey(QObject):
             self.thread.start()
             self.up.wait(2)
         else:
-            self.pynput()
+            self.mac()
         return self.working
 
     def hook(self):
@@ -208,12 +208,8 @@ class Hotkey(QObject):
             user.UnhookWindowsHookEx(handle)
 
     # --- Mac ----------------------------------------------------------------------------
-    def pynput(self):
-        try:
-            from pynput import keyboard
-        except ImportError:
-            self.working, self.missing = False, True
-            return
+    def mac(self):
+        from ..mackeys import keyboard
         sets = {"ctrl": {keyboard.Key.ctrl, keyboard.Key.ctrl_l, keyboard.Key.ctrl_r},
                 "alt": {keyboard.Key.alt, keyboard.Key.alt_l, keyboard.Key.alt_r,
                         getattr(keyboard.Key, "alt_gr", keyboard.Key.alt)},

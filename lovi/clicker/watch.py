@@ -335,11 +335,7 @@ class Watcher(QObject):
                 user.UnhookWindowsHookEx(one)
 
     def mac(self):
-        try:
-            from pynput import keyboard, mouse
-        except ImportError:
-            self.working = False
-            return
+        from ..mackeys import keyboard, mouse
         from ..dictate.keys import trusted
         K, down = keyboard.Key, set()
         mods = {K.cmd: "ctrl", K.cmd_l: "ctrl", K.cmd_r: "ctrl", K.ctrl: "win", K.ctrl_l: "win", K.ctrl_r: "win", K.alt: "alt", K.alt_l: "alt", K.alt_r: "alt",

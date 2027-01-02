@@ -35,6 +35,7 @@ python -m PyInstaller --noconfirm --clean --windowed --name LOVI --icon lovi.icn
   --add-data "lovi/fonts:lovi/fonts" \
   --add-data "lovi/touchpad/page.html:lovi/touchpad" \
   --add-data "lovi/phonecam/page.html:lovi/phonecam" --add-data "lovi/phonecam/pipe.js:lovi/phonecam" \
+  --add-data "lovi/phonecam/person.onnx:lovi/phonecam" --add-data "lovi/phonecam/NOTICE.txt:lovi/phonecam" \
   --add-data "lovi/piano:lovi/piano" \
   --add-data "lovi/strings:lovi/strings" \
   --add-data "lovi/neural/redraw.zip:lovi/neural" --add-data "lovi/dock/signs.bin:lovi/dock" --add-data "lovi/dock/LICENSE-signs.txt:lovi/dock" --add-data "lovi/neural/erase.zip:lovi/neural" --add-data "lovi/omr/leaf.onnx:lovi/omr" --add-data "lovi/omr/revive.onnx:lovi/omr" --add-data "lovi/omr/leaf.bin:lovi/omr" --add-data "lovi/omr/camera.html:lovi/omr" --add-data "lovi/hotkey/spell.bin:lovi/hotkey" --add-data "lovi/hotkey/shaky.bin:lovi/hotkey" --add-data "lovi/hotkey/shaky.bin:lovi/hotkey" --add-data "lovi/omr/reader/meta.json:lovi/omr/reader" --add-data "lovi/omr/reader/links.json:lovi/omr/reader" --add-data "lovi/omr/reader/instruments.json:lovi/omr/reader" --add-data "lovi/omr/reader/LICENSE:lovi/omr/reader" --add-data "lovi/omr/reader/NOTICE:lovi/omr/reader" \
@@ -51,7 +52,7 @@ setkey CFBundleVersion "$VERSION"
 setkey LSApplicationCategoryType public.app-category.utilities
 setkey NSAppleEventsUsageDescription "LOVI спрашивает у Finder, где лежат значки (чтобы персонаж лазал по ним) и какие файлы выделены (для Drop)."
 setkey NSLocalNetworkUsageDescription "TouchPad, Drop и чат «Рядом» принимают соединения от телефона в твоей сети Wi-Fi."
-setkey NSCameraUsageDescription "Visor видит твою руку через камеру, чтобы управлять мышью. Кадры не сохраняются."
+setkey NSCameraUsageDescription "Камера нужна для Face ID (замок LOVI), управления рукой в Visor и сканера. Без твоей команды LOVI её не включает."
 setkey NSMicrophoneUsageDescription "LOVI слушает микрофон только когда ты диктуешь, записываешь голос или экран со звуком."
 # «Открыть с помощью → LOVI»: любой файл уходит в «Мост»; программой по умолчанию не становимся
 for step in "Add :CFBundleDocumentTypes array" "Add :CFBundleDocumentTypes:0 dict" \

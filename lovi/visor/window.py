@@ -1,10 +1,10 @@
-"""Что сейчас впереди: видео или плеер. По этому Visor сам включает «Пульт». Только Windows."""
+"""Что сейчас впереди: видео или плеер. По этому Visor сам включает «Пульт». Windows и macOS."""
 import ctypes
 import sys
 
-AVAILABLE = sys.platform == "win32"
+AVAILABLE = sys.platform in ("win32", "darwin")
 PLAYERS = {"vlc", "potplayer", "potplayermini", "potplayermini64", "mpc-hc", "mpc-hc64", "mpc-be64", "mpv", "wmplayer",
-           "kmplayer", "gom", "video.ui", "microsoft.media.player", "kinopoisk"}
+           "kmplayer", "gom", "video.ui", "microsoft.media.player", "kinopoisk", "iina", "quicktime player", "tv"}
 # «Название - YouTube - Браузер» — это ролик; главная («YouTube - Браузер») остаётся с курсором
 PAGES = (" - youtube", "youtube music", "netflix", "кинопоиск", " - twitch", "vk видео", "rutube")
 
@@ -19,6 +19,9 @@ def front():
     """(заголовок, программа) окна впереди; ("", "") — не вышло узнать."""
     if not AVAILABLE:
         return "", ""
+    if sys.platform == "darwin":
+        from .. import macwin
+        return macwin.front()
     try:
         from ..hotkey import system
         window = system.front()

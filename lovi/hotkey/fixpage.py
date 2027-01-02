@@ -692,6 +692,9 @@ class FixPage(QWidget):
     @staticmethod
     def kazakh():
         """Есть ли в системе казахская раскладка: без неё казахские слова не предлагаем."""
+        if system.MAC:
+            from .. import mackeys
+            return bool(mackeys.Board().of("kk"))
         return bool(system.WINDOWS and guard.Board().of("kk"))
 
     def eventFilter(self, item, event):
@@ -716,7 +719,7 @@ class FixPage(QWidget):
         main = cards["main"]
         room = main.width() - 2 * PAD
         text(p, QRectF(PAD, 24, room - 90, 32), "Чинить раскладку", 23, T["fg"], 800, True, LEFT)
-        text(p, QRectF(PAD, 58, room - 90, 20), "Чинит на пробеле или перед Enter" if system.WINDOWS or not system.MAC else "Пока работает только на Windows", 13, T["mu"], 500, align=LEFT, elide=True)
+        text(p, QRectF(PAD, 58, room - 90, 20), "Чинит на пробеле или перед Enter", 13, T["mu"], 500, align=LEFT, elide=True)
         y = main.bottom() - 42
         art.sign(p, "undo", QRectF(PAD + 6, y + 2, 16, 16), T["mu"])
         text(p, QRectF(PAD + 30, y, room - 30, 20), "Зря исправил? Backspace вернёт", 12.5, T["mu"], 500, align=LEFT, elide=True)

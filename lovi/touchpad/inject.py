@@ -254,6 +254,7 @@ class Mac(Base):
 
     def _post(self, event):
         if event:
+            self.cg.CGEventSetIntegerValueField(event, 42, 0x4C4F5649)     # метка «нажала LOVI» (mackeys.MARK)
             self.cg.CGEventPost(0, event)
             self.cf.CFRelease(event)
 

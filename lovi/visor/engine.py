@@ -792,8 +792,12 @@ class Engine(QObject):
         if not window.AVAILABLE:
             return []
         try:
-            from ..hotkey import system
-            found = [name for _, _, name in system.windows()]
+            if sys.platform == "darwin":
+                from .. import macwin
+                found = macwin.programs()
+            else:
+                from ..hotkey import system
+                found = [name for _, _, name in system.windows()]
         except Exception as error:
             journal.note(error)
             return []

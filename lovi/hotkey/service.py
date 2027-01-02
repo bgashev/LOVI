@@ -294,7 +294,7 @@ class Ears(threading.Thread):
 
 
 class MacEars:
-    """То же на Mac: один слушатель pynput на все сочетания."""
+    """То же на Mac: по слушателю на сочетание."""
 
     def __init__(self, combos, fired):
         self.taken, self.listeners = set(), []
@@ -480,7 +480,7 @@ class Service(QObject):
             from .hud import Drop
             self.layout, self.drop_ = Guard(self), Drop()
             from .morph import Veil
-            self.veil = Veil(lambda: self.host.settings)
+            self.veil = None if system.MAC else Veil(lambda: self.host.settings)     # накрывать слово умеем только на Windows
             self.layout.veil = self.veil
             self.layout.bare.connect(self.drip)
             self.layout.fixed.connect(lambda was, _: self.count(len(was.split())))

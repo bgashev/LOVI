@@ -1,10 +1,10 @@
 """Играет ли сейчас звук. Нужно паузе «отвернулся»: клавиша плеера переключает, и без этого Visor мог бы
-сам включить музыку. Только Windows: измеритель уровня Core Audio, ничего не записывается."""
+сам включить музыку. Windows — измеритель уровня Core Audio, Mac — «устройство занято»; ничего не записывается."""
 import ctypes
 import sys
 from .. import journal
 
-AVAILABLE = sys.platform == "win32"
+AVAILABLE = sys.platform in ("win32", "darwin")
 HEARD = .002            # тише этого считаем тишиной
 RECENT = 2.5            # пауза в песне короче этого ещё «играет»
 METER = "C02216F6-8C67-4B5B-9D00-D008E73E0064"
@@ -12,6 +12,9 @@ METER = "C02216F6-8C67-4B5B-9D00-D008E73E0064"
 
 def peak():
     """Громкость того, что сейчас идёт в динамики: 0..1."""
+    if sys.platform == "darwin":
+        from .. import macwin
+        return 1.0 if macwin.sounding() else 0.0
     from ..hotkey import system
     ole = ctypes.WinDLL("ole32")
     ole.CoInitializeEx(None, 0)

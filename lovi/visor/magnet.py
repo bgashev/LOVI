@@ -1,5 +1,5 @@
 """Притяжение к кнопкам: пока курсор над кнопкой, ссылкой или пунктом меню, рука ведёт его медленнее,
-поэтому попасть и не соскочить проще. Что под курсором, спрашиваем у Windows (UI Automation) в своём потоке:
+поэтому попасть и не соскочить проще. Что под курсором, спрашиваем у системы (UI Automation или «Универсальный доступ») в своём потоке:
 ответ бывает небыстрым, а камеру и курсор задерживать нельзя."""
 import sys
 import threading
@@ -8,7 +8,20 @@ import threading
 PRESSABLE = {50000, 50002, 50003, 50004, 50005, 50007, 50011, 50013, 50019, 50024, 50031}
 WIDE, HIGH = 440, 96        # крупнее этого — уже не цель, а целая область
 GRIP = .55
+# роли macOS, на которых курсор тоже придерживаем (для grip все они — «нажимаемое»)
+MAC_ROLES = {"AXButton", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXMenuButton", "AXComboBox", "AXTextField", "AXLink",
+             "AXMenuItem", "AXMenuBarItem", "AXRow", "AXDisclosureTriangle", "AXDockItem"}
 EVERY = .12
+
+
+class _Mac:
+    def under(self, x, y):
+        from .. import macwin
+        found = macwin.under(x, y)
+        return (50000 if found[0] in MAC_ROLES else 0, found[1]) if found else None
+
+    def close(self):
+        pass
 
 
 def grip(found, x, y):
@@ -27,11 +40,14 @@ class Magnet(threading.Thread):
         self.over = threading.Event()
 
     def run(self):
-        if sys.platform != "win32":
+        if sys.platform not in ("win32", "darwin"):
             return
         try:
-            from .uia import Automation
-            auto = Automation()
+            if sys.platform == "darwin":
+                auto = _Mac()
+            else:
+                from .uia import Automation
+                auto = Automation()
         except Exception:               # служба недоступна: ведём как раньше
             return
         try:

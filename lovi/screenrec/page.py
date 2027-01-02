@@ -3,7 +3,7 @@ import os
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, QUrl
+from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication, QPainter, QPen, QPixmap
 
 from .. import stats, toolwork
@@ -55,7 +55,7 @@ class RecordPage(FullPage):
         super().__init__(box)
         keep = box.host.settings
         self.mode = keep.get("record_mode", "screen")
-        if self.mode == "window" and not system.WINDOWS:
+        if self.mode == "window" and not (system.WINDOWS or system.MAC):
             self.mode = "screen"
         self.screen_index = 0
         self.window_item = None     # (номер, заголовок)
@@ -229,9 +229,9 @@ class RecordPage(FullPage):
         self.sync()
 
     def sync(self):
-        self.modes.blocked = set() if system.WINDOWS else {"window"}
+        self.modes.blocked = set() if system.WINDOWS or system.MAC else {"window"}
         self.modes.select(self.mode)
-        self.modes.setToolTip("" if system.WINDOWS else "Запись одного окна — только в Windows")
+        self.modes.setToolTip("" if system.WINDOWS or system.MAC else "Запись одного окна — только в Windows и macOS")
         if self.mode == "screen":
             label = self.screen_title(self.screen_index, self.screen_now())
         elif self.mode == "window":
@@ -282,7 +282,7 @@ class RecordPage(FullPage):
             return self.note
         if self.state == "rec":
             return "Идёт запись"
-        keys = "Ctrl+Shift+R — старт и стоп · Ctrl+Shift+P — пауза" if system.WINDOWS \
+        keys = "Ctrl+Shift+R — старт и стоп · Ctrl+Shift+P — пауза" if system.WINDOWS or system.MAC \
             else "Пока идёт запись, управление — на маленькой панели"
         return keys
 
@@ -295,7 +295,7 @@ class RecordPage(FullPage):
     def refresh(self):
         if system.MAC:
             self.denied = not system.screen_allowed()
-        if system.WINDOWS:
+        if system.WINDOWS or system.MAC:
             self.hotkeys.start()
         if self.mic_on:
             self.find_mics()
@@ -321,6 +321,14 @@ class RecordPage(FullPage):
         if self.mode == "area" and self.area:
             a = self.area
             shot = screen.grabWindow(0, a.x(), a.y(), a.width(), a.height())
+        elif self.mode == "window" and self.window_item and system.MAC:
+            found = self.mac_window(.5)             # список окон дорогой: не на каждый кадр
+            if not found:
+                return
+            where, box = found
+            screen = self.screens()[where]
+            corner = screen.geometry().topLeft()
+            shot = screen.grabWindow(0, box[0] - corner.x(), box[1] - corner.y(), box[2], box[3])
         elif self.mode == "window" and self.window_item:
             shot = screen.grabWindow(self.window_item[0])
         else:
@@ -442,12 +450,40 @@ class RecordPage(FullPage):
                  align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
 
     # --- запись ----------------------------------------------------------------------
+    def mac_window(self, keep=0.0):
+        """Mac: (номер экрана, (x, y, w, h) окна в точках) — AVFoundation снимает экран, окно вырезаем из него."""
+        now, number = time.monotonic(), self.window_item[0]
+        seen = getattr(self, "seen_window", None)
+        if keep and seen and seen[1] == number and now - seen[0] < keep:
+            return seen[2]
+        box, found = system.window_rect(number), None
+        if box:
+            middle = QPoint(box[0] + box[2] // 2, box[1] + box[3] // 2)
+            screens = self.screens()
+            found = next((i for i, s in enumerate(screens) if s.geometry().contains(middle)), 0), box
+        self.seen_window = now, number, found
+        return found
+
     def capture_options(self):
         """Что именно снимать. Бросает recorder.Failed, если выбрать нечего."""
         screen = self.screen_now()
         whole = physical(screen)
         rect = whole
-        if self.mode == "window":
+        index = self.screen_index
+        if self.mode == "window" and system.MAC:
+            if not self.window_item:
+                raise recorder.Failed("Сначала выбери окно")
+            found = self.mac_window()
+            rect = None
+            if found:
+                index, box = found
+                screen = self.screens()[index]
+                whole, ratio, corner = physical(screen), screen.devicePixelRatio(), screen.geometry().topLeft()
+                rect = inside(whole, (round((box[0] - corner.x()) * ratio), round((box[1] - corner.y()) * ratio),
+                                      round(box[2] * ratio), round(box[3] * ratio)))
+            if not rect:
+                raise recorder.Failed("Это окно сейчас не видно: открой его и выбери заново")
+        elif self.mode == "window":
             if not self.window_item:
                 raise recorder.Failed("Сначала выбери окно")
             found = system.window_rect(self.window_item[0])
@@ -471,7 +507,7 @@ class RecordPage(FullPage):
                 self.mac_screens, self.mics = recorder.mac_devices()
             if not self.mac_screens:
                 raise recorder.Failed("macOS не отдаёт ни одного экрана: проверь разрешение")
-            number = self.mac_screens[min(self.screen_index, len(self.mac_screens) - 1)]
+            number = self.mac_screens[min(index, len(self.mac_screens) - 1)]
         mic = ""
         if self.mic_on and self.find_mics():
             mic = self.mic[0]

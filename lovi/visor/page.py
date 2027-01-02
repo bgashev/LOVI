@@ -568,7 +568,7 @@ class Cards(QWidget):
             out.append(("plus",))
         return out
 
-    # --- наборы по программам (только Windows: там видно, что впереди) ---
+    # --- наборы по программам (там, где видно, что впереди) ---
     def head(self):
         return 44 if window.AVAILABLE else 0
 

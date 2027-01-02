@@ -7,7 +7,7 @@ import queue
 import threading
 import time
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QObject, QTimer, Signal
 
 from ..dictate import typer
 from . import spell, system
@@ -16,6 +16,8 @@ from .spell import correct, flip, judge, look_back, often, plain, tongue, typo, 
 
 HANGS = ("capcut", "jianyingpro")      # зависают, когда их читают и правят снаружи: не трогаем вовсе
 SKIP = (*HANGS, "windowsterminal", "cmd", "powershell", "pwsh", "conhost", "code", "pycharm", "idea", "devenv", "sublime_text", "putty", "mstsc", "keepass", "bitwarden", "1password", "notepad++")
+MAC_SKIP = ("com.apple.terminal", "iterm2", "dev.warp", "alacritty", "kitty", "com.microsoft.vscode", "jetbrains", "com.apple.dt.xcode",
+            "sublimetext", "com.microsoft.rdc", "1password", "bitwarden", "keepass", "lastpass", "keychainaccess", "com.apple.passwords", "capcut")
 VAULTS = ("keepass", "bitwarden", "1password", "lastpass")    # здесь молчат и сокращения
 def field():
     """Поле под курсором: (пароль ли это, место ли это для текста). None — узнать не вышло."""
@@ -179,8 +181,8 @@ class Guard(QObject):
         self.jobs = queue.Queue()
         self.layout, self.short, self.expand = True, [], None       # чинить ли раскладку; сокращения и кто их вставляет
         self.veil = None                # накладка с анимацией: снимает слово до и после правки
-        self.busy = False               # печатаем сами: себя не слушаем (Mac своих нажатий не помечает)
-        self.ear = None
+        self.busy = False               # печатаем сами сокращение
+        self.ear, self.retry = None, None       # перехват на Mac и повтор, пока нет доступа
         self.board = board
         self.kazakh = False             # есть ли у человека казахская раскладка
         self.known, self.asked = None, 0.0          # что знаем про поле: (можно ли править, точно ли не пароль); когда спрашивали
@@ -203,56 +205,64 @@ class Guard(QObject):
         return True
     def stop(self):
         self.on, self.word, self.last = False, "", None
+        if self.retry:
+            self.retry.stop()
+            self.retry = None
         self.jobs.put(None)
         if self.ear:
             self.ear.stop()
-            self.rat.stop()
             self.ear = None
         if self.thread_id:
             system.user.PostThreadMessageW(self.thread_id, 0x0012, 0, 0)
         self.thread, self.thread_id = None, 0
 
     def listen_mac(self):
-        """Mac: слушаем через pynput. Поля паролей macOS закрывает от слушателей сама."""
-        try:
-            from pynput import keyboard, mouse
-        except ImportError:
-            self.on = False
+        """Mac: тот же разбор, что на Windows, только клавиши приходят из mackeys."""
+        from .. import mackeys
+        self.board = self.board or mackeys.Board()
+        self.hold, self.held, self.eaten = False, [], set()
+        self.ear = mackeys.Tap((mackeys.KEY_DOWN, mackeys.KEY_UP, mackeys.FLAGS, 1, 3), self.mac_event)
+        if not self.ear.start():                    # нет «Универсального доступа»: в другой раз попробуем заново
+            self.ear, self.on = None, False
+            from ..touchpad import inject
+            inject.system().ask()                   # системная просьба дать доступ; macOS показывает её один раз
+            self.retry = QTimer(self)
+            self.retry.setSingleShot(True)
+            self.retry.timeout.connect(self.start)
+            self.retry.start(3000)                  # дали доступ — заработает само, без перезапуска
             return False
-        down = set()
-        rude = {k for k in (keyboard.Key.cmd, keyboard.Key.cmd_l, keyboard.Key.cmd_r, keyboard.Key.ctrl, keyboard.Key.ctrl_l, keyboard.Key.ctrl_r)}
-
-        def press(key):
-            if self.busy:
-                return
-            if key in rude:
-                down.add(key)
-                self.word = ""
-            elif key == keyboard.Key.space:
-                self.end(" ", 0)
-            elif key in (keyboard.Key.enter, keyboard.Key.tab):
-                self.word = ""
-            elif key == keyboard.Key.backspace:
-                self.word = self.word[:-1]
-            elif getattr(key, "char", None) and not down:
-                self.letter(key.char)
-            elif not hasattr(key, "char") and key not in (keyboard.Key.shift, keyboard.Key.shift_l, keyboard.Key.shift_r, keyboard.Key.caps_lock):
-                self.word = ""
-
-        def click(*_):
-            self.word = ""
-        self.ear = keyboard.Listener(on_press=press, on_release=down.discard)
-        self.rat = mouse.Listener(on_click=click)
-        for one in (self.ear, self.rat):
-            one.daemon = True
-            one.start()
         threading.Thread(target=self.fix, daemon=True).start()
-        from ..dictate import keys
-        return keys.trusted()
+        threading.Thread(target=lambda: (spell.data(), spell.shaky(), spell.stems()), daemon=True).start()
+        return True
+
+    def mac_event(self, kind, event):
+        """True — нажатие придержать."""
+        from .. import mackeys
+        if kind not in (mackeys.KEY_DOWN, mackeys.KEY_UP, mackeys.FLAGS):
+            self.clicked()
+            return False
+        number = mackeys.code(event)
+        vk = mackeys.vk_of(number)
+        if kind == mackeys.FLAGS:
+            if number == 57:                        # Caps Lock приходит одним событием
+                return self.heard(vk, number)
+            if not mackeys.pressed(number, mackeys.flags(event)):
+                return self.lifted(vk)
+            self.heard(vk, number)
+            return False                            # модификаторы не придерживаем никогда: застрянут
+        return self.heard(vk, number) if kind == mackeys.KEY_DOWN else self.lifted(vk)
+
+    def clicked(self):
+        """Щелчок: курсор уже в другом месте."""
+        self.forget()
+        self.known, self.clean = None, False
+
+    def name(self, window):
+        return self.board.program(window) if system.MAC else system.owner(window)
 
     def letter(self, sign):
         """Ещё одна буква. Сокращение со знаком разворачивается сразу."""
-        if not self.word and self.layout and system.WINDOWS and (self.known is None or time.monotonic() - self.asked > 3):
+        if not self.word and self.layout and (system.WINDOWS or system.MAC) and (self.known is None or time.monotonic() - self.asked > 3):
             self.ask()
         self.word = (self.word + sign)[-40:] if sign.isprintable() else ""
         if self.short and self.word:
@@ -288,7 +298,7 @@ class Guard(QObject):
             return False
         if sign == " ":
             self.trail = [*trail, word][-6:]
-        if not self.layout or not system.WINDOWS or getattr(self.parent(), "trying", False) or plain(word) in self.leave:       # в поле пробы LOVI правит сама
+        if not self.layout or not (system.WINDOWS or system.MAC) or getattr(self.parent(), "trying", False) or plain(word) in self.leave:       # в поле пробы LOVI правит сама
             return False
         if self.known is not None and not self.known[0]:
             return False
@@ -357,9 +367,8 @@ class Guard(QObject):
             return user.CallNextHookEx(None, code, w, l)
 
         def mouse(code, w, l):
-            if code >= 0 and w in (0x201, 0x204):       # щелчок: курсор уже в другом месте
-                self.forget()
-                self.known, self.clean = None, False
+            if code >= 0 and w in (0x201, 0x204):
+                self.clicked()
             return user.CallNextHookEx(None, code, w, l)
         self.kept = kind(key), kind(mouse)
         hooks = self.hook(user)
@@ -465,7 +474,7 @@ class Guard(QObject):
     # --- перевернуть самому ---
     def ask_flip(self):
         """Нажали клавишу «Перевернуть»: слово, ещё раз — вся фраза, ещё раз — как было."""
-        if not self.layout or self.hold or not system.WINDOWS or getattr(self.parent(), "trying", False):
+        if not self.layout or self.hold or not (system.WINDOWS or system.MAC) or getattr(self.parent(), "trying", False):
             return
         self.hold, self.since, self.held = True, time.monotonic(), []
         self.jobs.put(("flip", self.window))
@@ -512,7 +521,10 @@ class Guard(QObject):
 
     def allowed(self, window, short=False):
         if system.MAC:
-            return not any(v in system.front_app() for v in VAULTS)
+            if short:
+                name = self.name(window)
+                return bool(name) and not any(v in name for v in VAULTS) and not self.secure()
+            return self.look(window)[0]
         if short:
             name = system.owner(window)
             return bool(name) and not any(v in name for v in (*VAULTS, *HANGS)) and not secret()
@@ -520,6 +532,11 @@ class Guard(QObject):
 
     def look(self, window):
         """(можно ли править, точно ли это не пароль)."""
+        if system.MAC:
+            name, bundle = self.name(window), self.board.bundle(window)
+            if not name or any(s in bundle for s in MAC_SKIP) or any(v in name for v in VAULTS) or self.secure():
+                return False, False
+            return True, True
         name = system.owner(window)
         if not name or any(name == s or name.startswith(s + "64") for s in SKIP) or self.board.playing():
             return False, False
@@ -529,6 +546,10 @@ class Guard(QObject):
         if whole and not words:                         # на весь экран и без поля для текста: игра или фильм
             return False, False
         return hidden is not True, hidden is False
+
+    def secure(self):
+        from .. import mackeys
+        return mackeys.secure_input()
 
     def fix(self):
         """Отдельный поток: перехват клавиш обязан отвечать мгновенно."""
@@ -546,7 +567,7 @@ class Guard(QObject):
 
     def do_peek(self, window):
         self.kazakh = self.board.of("kk") is not None
-        self.mode = self.apps.get(system.owner(window), "") if self.apps else ""
+        self.mode = self.apps.get(self.name(window), "") if self.apps else ""
         self.known = (False, False) if self.mode == "off" else self.look(window)
         self.ready.set()
         if self.veil is not None and self.known[0]:
@@ -636,12 +657,17 @@ class Guard(QObject):
     def grow(self, one, word, end, window):
         """Стереть сокращение и поставить полный текст."""
         time.sleep(.03)                             # последняя буква ещё идёт в окно
-        if self.word or not self.allowed(window, True) or system.WINDOWS and system.user.GetForegroundWindow() != window:
+        if self.word or not self.allowed(window, True) or (system.WINDOWS and system.user.GetForegroundWindow() != window) \
+                or (system.MAC and self.board.front() != window):
             return
         self.busy = True
         try:
-            for _ in range(typed(word) + len(end)):
-                system.press("backspace") if system.MAC else (system.user.keybd_event(0x08, 0, 0, 0), system.user.keybd_event(0x08, 0, 2, 0))
+            if system.MAC:
+                self.board.erase(typed(word) + len(end))
+            else:
+                for _ in range(typed(word) + len(end)):
+                    system.user.keybd_event(0x08, 0, 0, 0)
+                    system.user.keybd_event(0x08, 0, 2, 0)
             time.sleep(.03)
             self.expand(one, end)
             self.grown.emit(one["key"])

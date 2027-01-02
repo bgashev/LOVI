@@ -29,7 +29,10 @@ def monitors():
 
 
 def windows():
-    """Открытые окна других программ: [(номер, заголовок)]. Только Windows."""
+    """Открытые окна других программ: [(номер, заголовок)]."""
+    if MAC:
+        from .. import macwin
+        return [(number, title) for number, title, _, _ in macwin.windows()]
     if not WINDOWS:
         return []
     from ctypes import wintypes
@@ -58,7 +61,11 @@ def windows():
 
 
 def window_rect(handle):
-    """Видимые границы окна в настоящих пикселях (без невидимой тени)."""
+    """Видимые границы окна (без невидимой тени): на Windows в настоящих пикселях, на Mac в точках экрана."""
+    if MAC:
+        from .. import macwin
+        found = macwin.find(handle)
+        return found[3] if found else None
     from ctypes import wintypes
     rect = wintypes.RECT()
     handle = wintypes.HWND(handle)
@@ -72,6 +79,12 @@ def window_rect(handle):
 
 
 def raise_window(handle):
+    if MAC:
+        from .. import macwin
+        found = macwin.find(handle)
+        if found:
+            macwin.activate(found[2])
+        return
     from ctypes import wintypes
     user = ctypes.windll.user32
     if user.IsIconic(wintypes.HWND(handle)):
@@ -116,7 +129,7 @@ def open_screen_settings():
 class Hotkeys(QObject):
     """Ctrl+Shift+R — начать и остановить, Ctrl+Shift+P — пауза. Работают из любой программы.
 
-    Только Windows: поток со своим циклом сообщений."""
+    Windows — поток со своим циклом сообщений, Mac — mackeys (нужен «Универсальный доступ»)."""
     record = Signal()
     pause = Signal()
 
@@ -125,7 +138,33 @@ class Hotkeys(QObject):
         self.thread, self.thread_id, self.working = None, 0, False
         self.up = threading.Event()
 
+    def start_mac(self):
+        if self.thread:
+            return self.working
+        from .. import mackeys
+        down = set()
+        ctrl, shift = {mackeys.Key.ctrl, mackeys.Key.ctrl_r}, {mackeys.Key.shift, mackeys.Key.shift_r}
+
+        def press(key):
+            what = key.vk if hasattr(key, "char") else key
+            fresh = what not in down                # повтор зажатой клавиши не считаем
+            down.add(what)
+            signal = {15: self.record, 35: self.pause}.get(getattr(key, "vk", None)) if hasattr(key, "char") else None
+            if signal is not None and fresh and down & ctrl and down & shift:
+                signal.emit()
+
+        def release(key):
+            down.discard(key if not hasattr(key, "char") else key.vk)
+        self.thread = mackeys.keyboard.Listener(on_press=press, on_release=release)
+        self.thread.start()
+        self.working = mackeys.trusted()
+        if not self.working:                        # без доступа слушать нечем: в другой раз попробуем снова
+            self.thread = None
+        return self.working
+
     def start(self):
+        if MAC:
+            return self.start_mac()
         if not WINDOWS or self.thread:
             return self.working
         self.up.clear()
@@ -152,6 +191,8 @@ class Hotkeys(QObject):
         user.UnregisterHotKey(None, 2)
 
     def stop(self):
+        if MAC and self.thread:
+            self.thread.stop()
         if self.thread and self.thread_id:
             ctypes.windll.user32.PostThreadMessageW(self.thread_id, 0x0012, 0, 0)
             self.thread.join(1)
