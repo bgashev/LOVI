@@ -154,6 +154,7 @@ class Typing(unittest.TestCase):
         board = Fake(**more)
         one = guard.Guard(None, board)
         one.look = lambda window: known
+        one.name = lambda window: system.owner(window)     # тесты подменяют owner; на Mac сторож спрашивал бы клавиатуру
         threading.Thread(target=one.fix, daemon=True).start()
         self.addCleanup(one.jobs.put, None)
         return one, board
