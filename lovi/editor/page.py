@@ -3,12 +3,15 @@ import math
 import copy
 import os
 import subprocess
+import tempfile
 import threading
 import time
 from dataclasses import replace
 
 from PySide6.QtCore import QEasingCurve, QObject, QPoint, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetricsF, QImage, QPainterPath, QPen, QGuiApplication
+from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+from PySide6.QtCore import QUrl
 from PySide6.QtWidgets import QApplication, QFileDialog, QWidget
 
 from .. import convert, haze, pdfmaker, stats, toolwork, voiceparts
@@ -22,11 +25,13 @@ from ..toolbox import Work
 from ..toolparts import painter
 from ..voiceparts import cool, header, place_header
 from ..widgets import T, animate, reduced_motion
-from . import captions, colour, export, extra, glyphs, matte, made, media, motion, newproject, shelfstore, studio, titles, vocab
+from . import captions, colour, export, extra, glyphs, matte, made, media, motion, newproject, ramp, shelfstore, studio, titles, vocab
 from .bin import Bin
 from .keys import letter
 from .capsview import Captions
 from .exportview import Export, sized
+from .export import sample_command
+from .rampview import Ramp
 from .model import transfer, core, swap, FORMATS, LAYERS, POSE, History, Project, own_key, own_size, sort
 from .playback import Engine
 from .ribbon import FAST, SLOW, Ribbon, ghost, tall_time
@@ -487,6 +492,7 @@ def ago(when):
 
 
 class CutPage(FullPage):
+    ear = None
     copied = None                           # клип, чьи настройки скопированы
     key, title, empty = "editor", "Cut", ""
     want, least = (1240, 820), (980, 680)
@@ -1507,6 +1513,8 @@ class CutPage(FullPage):
         if self.prep.running:
             return self.say("Дождись: ещё разворачиваю прошлый клип")
         self.engine.pause()
+        if clip.ramp:
+            return self.say("Сначала убери кривую скорости")
         if clip.rev:
             self.project.forward_clip(ident)
             return self.commit()
@@ -1526,20 +1534,116 @@ class CutPage(FullPage):
         self.prep.start(run)
         self.say("Разворачиваю клип…")
 
+    def ramp_studio(self, ident):
+        """Окно кривой скорости для клипа."""
+        clip = self.project.get(ident)
+        if self.sheet is None and clip is not None and not self.project.locked(clip):
+            self.engine.pause()
+            self.sheet = Ramp(self, ident)
+            self.sheet.open()
+
+    def apply_ramp(self, ident, points):
+        """Посчитать клип с кривой скорости: отдельным файлом, в стороне от окна."""
+        clip = self.project.get(ident)
+        if clip is None or self.project.locked(clip):
+            return
+        if self.prep.running:
+            return self.say("Дождись: ещё считаю прошлый клип")
+        self.engine.pause()
+        path, start, span = self.project.segment(ident)
+        video, sound, cache, fps = clip.kind == "video", clip.sound or clip.kind == "audio", shelfstore.cache(), self.project.fps
+        hdr = "" if clip.grade.get("cam") else (clip.ramp["hdr"] if clip.ramp else clip.hdr)
+
+        def run(say, stop):
+            try:
+                made, total = ramp.bake(path, start, span, points, fps, video, sound, hdr, cache,
+                                        lambda share: say(share, "Считаю кривую скорости"), stop)
+            except pdfmaker.Cancelled:
+                raise toolwork.Cancelled() from None
+            except convert.Failed as problem:
+                raise toolwork.Failed(str(problem)) from None
+            return "ramp", ident, (path, start, span), made, total, points
+
+        self.prep.start(run)
+        self.say("Считаю кривую скорости…")
+
+    def ramped_ready(self, ident, was, made, total, points):
+        clip = self.project.get(ident)
+        if clip is None or self.project.segment(ident) != was:
+            return self.say("Клип изменился, примени кривую ещё раз")
+        self.lend_art(was[0], made, total)
+        end = clip.end
+        self.project.ramped_clip(ident, made, total, points)
+        self.follow(clip, end)
+        self.commit()
+        self.say("Готово: кривая скорости на клипе")
+
+    def clear_ramp(self, ident):
+        clip = self.project.get(ident)
+        if clip is None or not clip.ramp or self.project.locked(clip):
+            return
+        self.engine.pause()
+        end = clip.end
+        self.project.plain_clip(ident)
+        self.follow(clip, end)
+        self.commit()
+
+    def lend_art(self, path, made, length):
+        """Имя, кадры и волна на ленте для посчитанного файла: те же, что у оригинала."""
+        info = self.library.get(path)
+        if info and made not in self.library:
+            self.library[made] = {**info, "path": made, "length": length, "hdr": ""}
+            self.draw_art(self.library[made])
+
+    def follow(self, clip, end):
+        """Клип главной дорожки стал длиннее или короче: наложения и звук правее едут за ним."""
+        shift = self.project.q(clip.end - end)
+        for other in self.project.clips if clip.track == "main" else ():
+            if other.track in LAYERS and not self.project.locked(other) and other.start >= end - 1e-6:
+                other.start = self.project.q(max(0.0, other.start + shift))
+
+    def set_voice(self, ident, key):
+        clip = self.project.get(ident)
+        clip.fxv = key
+        self.commit(False)
+        self.listen_clip(ident, restart=True)
+
+    def listen_clip(self, ident, restart=False):
+        """Прослушать несколько секунд клипа со всей обработкой звука: так, как они прозвучат в ролике."""
+        playing = self.ear is not None and self.ear.playbackState() == QMediaPlayer.PlayingState
+        if self.ear is not None:
+            self.ear.stop()
+        clip = self.project.get(ident)
+        if clip is None or playing and not restart:
+            return
+        self.engine.pause()
+        target = os.path.join(tempfile.mkdtemp(prefix="lovi-ear-"), "sample.wav")
+        try:
+            subprocess.run(sample_command(clip, self.engine.t, self.project.rate, target), check=True, capture_output=True,
+                           timeout=30, creationflags=convert.NO_WINDOW)
+        except (subprocess.SubprocessError, OSError):
+            journal.note()
+            return self.say("Не получилось прослушать этот клип")
+        if self.ear is None:
+            self.ear, self.ear_out = QMediaPlayer(self), QAudioOutput(self)
+            self.ear.setAudioOutput(self.ear_out)
+            self.engine.state.connect(lambda on: on and self.ear.stop())
+        self.ear.setSource(QUrl.fromLocalFile(target))
+        self.ear.play()
+
     def reversed_ready(self, result, error, stopped):
         if stopped:
             return
         if error:
-            return self.say("Не развернулось: " + error)
+            return self.say("Не посчиталось: " + error)
+        if result[0] == "ramp":
+            return self.ramped_ready(*result[1:])
         ident, path, start, span, made = result
         clip = self.project.get(ident)
         # пока считали, клип могли удалить или подрезать: чужой отрезок не подставляем
         if clip is None or clip.path != path or clip.src != start or round(clip.dur * clip.speed, 6) != span:
             return self.say("Клип изменился, разверни ещё раз")
-        info = self.library.get(path)
-        if info and made not in self.library:       # имя, кадры и волна на ленте: те же, что у оригинала
-            self.library[made] = {**info, "path": made, "length": span, "hdr": ""}
-            self.draw_art(self.library[made])
+        self.lend_art(path, made, span)
         self.project.reversed_clip(ident, made, span)
         self.commit()
         self.say("Готово: клип идёт задом наперёд")
@@ -1571,12 +1675,9 @@ class CutPage(FullPage):
 
     def set_speed(self, ident, speed):
         clip = self.project.get(ident)
-        end, main = clip.end, clip.track == "main"
+        end = clip.end
         if self.project.set_speed(ident, speed):
-            shift = self.project.q(clip.end - end)
-            for other in self.project.clips if main else ():
-                if other.track in LAYERS and not self.project.locked(other) and other.start >= end - 1e-6:
-                    other.start = self.project.q(max(0.0, other.start + shift))
+            self.follow(clip, end)
             self.commit()
 
     def set_anim(self, ident, side, key):

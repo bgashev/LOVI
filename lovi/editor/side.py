@@ -14,7 +14,7 @@ from .. import voiceparts
 from ..voiceparts import cool
 from ..widgets import T, reduced_motion
 from . import anim, captions, colour, made, matte, motion, extra, glyphs, titles, tunes  # noqa: F401
-from .model import BLENDS, EDGES, SPEEDS, sort
+from .model import BLENDS, VOICES, EDGES, SPEEDS, sort
 from .pick import field
 from .ribbon import tall_time
 from .fader import Fader
@@ -1098,6 +1098,15 @@ class Props(QWidget):
         give.setEnabled(page.copied is not None)
         return [take, give]
 
+    def voices(self, clip):
+        """Эффект голоса списком и проверка на слух: предпросмотр обработку не играет."""
+        page = self.page
+        one = Flat(next(row[1] for row in VOICES if row[0] == clip.fxv), "cut:down", bool(clip.fxv), lambda: None, 28)
+        one.clicked.connect(lambda: menu(one, [(name, lambda key=key: page.set_voice(clip.id, key)) for key, name, _ in VOICES]).popup(one.mapToGlobal(one.rect().bottomLeft())))
+        hear = Flat("Прослушать", "cut:play", False, lambda: page.listen_clip(clip.id), 28)
+        hear.setToolTip("Несколько секунд с головки так, как прозвучит в ролике. Ещё раз: остановить")
+        return [Heading("Эффект голоса"), one, hear]
+
     def mixing(self, clip):
         """Выпадающий выбор режима смешивания для наложений."""
         one = Flat(next(row[1] for row in BLENDS if row[0] == clip.blend).split(" (")[0], "cut:down", False, lambda: None, 28)
@@ -1279,8 +1288,11 @@ class Props(QWidget):
         if not clip.still:
             speeds = Speeds(clip.speed)
             speeds.picked.connect(lambda s: page.set_speed(ident, s))
-            back = Flat("Обычный ход" if clip.rev else "Задом наперёд", "cut:rewind", bool(clip.rev), lambda: page.reverse(ident), 28)
-            out.append(self.fold("speed", "clock", "Скорость", f"×{clip.speed:g}" + (" · реверс" if clip.rev else ""), speeds, back))
+            curved = Flat("Кривая", "cut:ramp", bool(clip.ramp), lambda: page.ramp_studio(ident), 28)
+            curved.setToolTip("Кривая скорости: где ролик летит, а где тянется")
+            back = Flat("Реверс", "cut:rewind", bool(clip.rev), lambda: page.reverse(ident), 28)
+            back.setToolTip("Вернуть обычный ход" if clip.rev else "Задом наперёд")
+            out.append(self.fold("speed", "clock", "Скорость", f"×{clip.speed:g}" + (" · кривая" if clip.ramp else "") + (" · реверс" if clip.rev else ""), speeds, curved, back))
         if clip.sound or clip.kind == "audio":
             keyed = clip.vkey_near(page.engine.t, page.project.fps) is not None
             items = [self.slide("Громкость", 0, 200, clip.level(page.engine.t) * 100, pc, "volume", lambda v: v / 100),
@@ -1291,7 +1303,7 @@ class Props(QWidget):
             items.append(self.slide("Шумодав", 0, 100, clip.denoise * 100, lambda v: f"{v}%" if v else "выкл", "denoise", lambda v: v / 100))
             items += [Flip("Выровнять громкость", clip.loud, lambda on: page.toggle(ident, "loud")),
                       Flip("Улучшить голос", clip.voice, lambda on: page.toggle(ident, "voice")),
-                      Heading("", "Эти два слышно в готовом ролике.")]
+                      *self.voices(clip)]
             if clip.kind == "video":
                 items.append(Flat("Отделить звук", "cut:split", False, lambda: page.detach(ident), 28))
             out.append(self.fold("sound", "vol", "Звук", f"ключей: {len(clip.vkeys)}" if clip.vkeys else pc(round(clip.volume * 100)), *items))

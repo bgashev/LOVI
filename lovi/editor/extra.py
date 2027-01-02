@@ -10,6 +10,7 @@ from PySide6.QtCore import QObject, Signal
 from .. import convert, journal
 from ..convert import NO_WINDOW, Failed
 from .media import _cache_name, tonemap
+from .ramp import DEPTHS
 
 PIECE = 4.0         # с: фильтр reverse держит кусок в памяти целиком, поэтому кусками
 HEAVY = 2000        # сторона кадра, с которой предпросмотр идёт по лёгкой копии
@@ -34,8 +35,8 @@ def reverse(path, start, span, video, sound, hdr, cache, progress=lambda share: 
             command = [convert.tool(), "-hide_banner", "-nostdin", "-y", "-v", "error",
                        "-ss", f"{start + begin:.6f}", "-t", f"{length:.6f}", "-i", path]
             if video:
-                command += ["-vf", f"{tonemap(hdr)}reverse", "-c:v", "libx264", "-preset", "veryfast",
-                            "-crf", "14", "-pix_fmt", "yuv420p"]
+                command += ["-vf", f"{tonemap(hdr)}reverse,{DEPTHS}", "-c:v", "libx264", "-preset", "veryfast",
+                            "-crf", "14"]
             else:
                 command += ["-vn"]
             command += ["-af", "areverse", "-c:a", "pcm_s16le"] if sound else ["-an"]

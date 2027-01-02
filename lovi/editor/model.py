@@ -8,6 +8,7 @@ import json
 import os
 from dataclasses import asdict, dataclass, field, fields, replace
 from . import grade, matte
+from . import ramp as curve
 
 FPS = 30                       # частота нового проекта, если не выбрана другая
 RATES = (24, 25, 30, 50, 60)   # кадров в секунду; у всех кадр — целое число долей по 1/600 с
@@ -143,6 +144,8 @@ class Clip:
     blend: str = ""         # режим смешивания наложения с тем, что под ним (BLENDS)
     loud: bool = False      # выровнять громкость до привычной для соцсетей
     voice: bool = False     # сделать речь разборчивее
+    fxv: str = ""           # эффект голоса (VOICES)
+    ramp: dict = field(default_factory=dict)  # кривая скорости: {path, src, span, length, hdr, points} оригинала
     crop_l: float = 0.0     # сколько отрезано от краёв кадра, в долях стороны (после поворота и отражения)
     crop_t: float = 0.0
     crop_r: float = 0.0
@@ -323,11 +326,25 @@ BLENDS = (("", "Обычное", "", ""), ("screen", "Экран (светлое
           ("darken", "Замена тёмным", "darken", "white"), ("overlay", "Перекрытие (контраст)", "overlay", "0x808080"),
           ("softlight", "Мягкий свет", "softlight", "0x808080"))
 BLEND_KEYS = tuple(row[0] for row in BLENDS)
+# эффекты голоса: (ключ, слово, цепочка FFmpeg; {r} — частота ролика)
+_PITCH = "asetrate={{r}}*{0},aresample={{r}},atempo={1}"
+VOICES = (("", "Как есть", ""),
+          ("low", "Низкий", _PITCH.format(.8, 1.25)),
+          ("giant", "Великан", _PITCH.format(.66, "1.51515") + ",aecho=0.8:0.6:40:0.25,volume=1.8"),
+          ("high", "Высокий", _PITCH.format(1.25, .8)),
+          ("chip", "Бурундук", _PITCH.format(1.6, .625)),
+          ("phone", "Телефон", "highpass=f=350,lowpass=f=3000,acompressor=threshold=0.1:ratio=4:makeup=2"),
+          ("radio", "Рация", "highpass=f=500,lowpass=f=2600,acrusher=bits=8:mode=log:mix=0.6,acompressor=threshold=0.08:ratio=8:makeup=3"),
+          ("echo", "Эхо", "aecho=0.8:0.75:260|520:0.4|0.2"),
+          ("hall", "Зал", "aecho=0.8:0.8:43|71|113|179:0.35|0.28|0.2|0.14,volume=2"),
+          ("robot", "Робот", "afftfilt=real='hypot(re,im)':imag='0':win_size=512:overlap=0.75,volume=3.5,alimiter=limit=0.9:level=disabled"),
+          ("water", "Под водой", "lowpass=f=600,vibrato=f=5:d=0.4,volume=1.6"))
+VOICE_KEYS = tuple(row[0] for row in VOICES)
 # что переносится при «скопировать настройки»
 PICTURE = ("bright", "contrast", "sat", "warm", "grade", "motion", "fx", "key", "mask", "mirror", "crop_l", "crop_t", "crop_r", "crop_b")
 PLACE = ("scale", "x", "y")
 COMMON = ("opacity", "blend", "anim_in", "anim_in_dur", "anim_out", "anim_out_dur")
-SOUND = ("volume", "fade_in", "fade_out", "denoise", "loud", "voice")
+SOUND = ("volume", "fade_in", "fade_out", "denoise", "loud", "voice", "fxv")
 
 
 def transfer(source, target):
@@ -836,16 +853,74 @@ class Project:
         clip = self.get(ident)
         if not clip or clip.still or self.locked(clip) or speed not in SPEEDS or speed == clip.speed:
             return False
-        span, before, end = clip.dur * clip.speed, clip.dur, clip.end
+        span = clip.dur * clip.speed
         dur = max(self.q(span / speed), self.q(LEAST))
         while clip.length and clip.src + dur * speed > clip.length + 1e-6 and dur > LEAST:
             dur = self.q(dur - 1 / self.fps)
+        clip.speed = speed
+        self._retime(clip, dur)
+        return True
+
+    def _retime(self, clip, dur):
+        """Новая длина клипа: всё правее на той же дорожке едет следом."""
+        before, end = clip.dur, clip.end
         later = [c for c in self.on(clip.track) if c.id != clip.id and not self.locked(c) and c.start >= end - 1e-6]
-        clip.speed, clip.dur = speed, dur
+        clip.dur = dur
         for other in later:
             other.start = self.q(other.start + dur - before)
         clip.fade_in, clip.fade_out = min(clip.fade_in, dur), min(clip.fade_out, dur)
-        return True
+
+    def segment(self, ident):
+        """Какой кусок какого файла показывает клип без кривой скорости: (путь, начало, длина)."""
+        clip = self.get(ident)
+        used = clip.dur * clip.speed
+        if not clip.ramp:
+            return clip.path, clip.src, round(used, 6)
+        was = clip.ramp
+        way = curve.Map(was["points"], was["span"])
+        edge = clip.src + used
+        if way.total - edge < 1.5 / self.fps:                   # округление до кадра не должно понемногу съедать хвост
+            edge = way.total
+        a, b = way.back(clip.src), way.back(edge)
+        return was["path"], round(was["src"] + a, 6), round(b - a, 6)
+
+    def ramped_clip(self, ident, path, total, points):
+        """Клип переезжает на файл, где его отрезок идёт по кривой скорости."""
+        self.plain_clip(ident)                                  # новая кривая ложится на оригинал, а не на старую
+        clip = self.get(ident)
+        span = clip.dur * clip.speed
+        way = curve.Map(points, span)
+        moved = lambda mark: way.out(mark - clip.src)
+        for table, rows in ((self.speech, lambda found: [[w, moved(a), moved(b), *rest] for w, a, b, *rest in found
+                                                         if clip.src <= (a + b) / 2 <= clip.src + span]),
+                            (self.beats, lambda found: [moved(at) for at in found if clip.src <= at <= clip.src + span])):
+            if clip.path in table:
+                table[path] = rows(table[clip.path])            # субтитры и доли остаются на своих местах
+        clip.keys = sorted([q(moved(k[0]), self.fps), *k[1:]] for k in clip.keys)
+        clip.vkeys = sorted([q(moved(k[0]), self.fps), k[1]] for k in clip.vkeys)
+        clip.ramp = {"path": clip.path, "src": clip.src, "span": span, "length": clip.length, "hdr": clip.hdr, "points": points}
+        clip.path, clip.src, clip.length, clip.hdr, clip.speed = path, 0.0, total, "", 1.0
+        dur = self.q(total)
+        self._retime(clip, dur - 1 / self.fps if dur > total + 1e-6 else dur)
+        return clip
+
+    def plain_clip(self, ident):
+        """Убрать кривую: тот же видимый кусок оригинала с обычной скоростью."""
+        clip = self.get(ident)
+        if not clip.ramp:
+            return clip
+        was = clip.ramp
+        way = curve.Map(was["points"], was["span"])
+        _, src, span = self.segment(ident)
+        back = lambda mark: was["src"] + way.back(mark)
+        clip.keys = sorted([round(back(k[0]), 6), *k[1:]] for k in clip.keys)
+        clip.vkeys = sorted([round(back(k[0]), 6), k[1]] for k in clip.vkeys)
+        clip.path, clip.src, clip.length, clip.hdr, clip.speed, clip.ramp = was["path"], self.q(src), was["length"], was["hdr"], 1.0, {}
+        dur = max(self.q(span), self.q(LEAST))
+        while clip.length and clip.src + dur > clip.length + 1e-6 and dur > LEAST:
+            dur = self.q(dur - 1 / self.fps)
+        self._retime(clip, dur)
+        return clip
 
     def duplicate(self, ident):
         """Копия сразу после оригинала (или в ближайшем свободном месте)."""
@@ -868,7 +943,7 @@ class Project:
             return None
         self.last_id += 1
         sound = Clip(self.last_id, "sound", clip.path, "audio", clip.start, clip.dur, clip.src, clip.length, sound=True, volume=clip.volume,
-                     fade_in=clip.fade_in, fade_out=clip.fade_out, speed=clip.speed, vkeys=[list(k) for k in clip.vkeys], denoise=clip.denoise, loud=clip.loud, voice=clip.voice)
+                     fade_in=clip.fade_in, fade_out=clip.fade_out, speed=clip.speed, vkeys=[list(k) for k in clip.vkeys], denoise=clip.denoise, loud=clip.loud, voice=clip.voice, fxv=clip.fxv)
         clip.sound, clip.volume, clip.fade_in, clip.fade_out, clip.vkeys = False, 0.0, 0.0, 0.0, []
         self.clips.append(sound)
         return sound
@@ -1125,7 +1200,8 @@ class Project:
                 c.grade = grade.clean(c.grade)
                 c.key, c.mask = matte.clean_key(c.key), matte.clean_mask(c.mask)
                 if not isinstance(c.rev, dict) or c.rev and not {"path", "src", "span", "length", "hdr"} <= c.rev.keys() \
-                        or not 0 <= c.denoise <= 1 or c.blend not in BLEND_KEYS:
+                        or not 0 <= c.denoise <= 1 or c.blend not in BLEND_KEYS or c.fxv not in VOICE_KEYS \
+                        or not isinstance(c.ramp, dict) or c.ramp and not {"path", "src", "span", "length", "hdr", "points"} <= c.ramp.keys():
                     raise ValueError
             if project.fps not in RATES or project.rate not in SOUNDS or project.back not in BACKS:
                 raise ValueError

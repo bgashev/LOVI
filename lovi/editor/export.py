@@ -5,6 +5,7 @@
 поверх кладутся наложения и звук. Сбой не оставляет половину файла на месте готового."""
 import functools
 import os
+from dataclasses import replace
 import re
 import shutil
 import subprocess
@@ -14,7 +15,7 @@ from .. import convert, journal
 from ..convert import Failed
 from . import captions, colour, matte, grade, frames, gpu
 from .media import tonemap
-from .model import BLENDS, BACKS, LAYERS, place, q
+from .model import BLENDS, VOICES, BACKS, LAYERS, place, q
 
 QUALITY = {"high": 18, "normal": 21, "small": 27}
 LONG = 8000  # Windows не берёт команду длиннее 32 тысяч знаков: большой граф идёт файлом
@@ -81,6 +82,8 @@ def _sound(clip, length, rate):
                   "acompressor=threshold=0.125:ratio=3:attack=8:release=150:makeup=2"]
     if clip.loud:             # ровная громкость; ползунок громкости действует уже после
         chain += ["loudnorm=I=-16:TP=-1.5:LRA=11", f"aresample={rate}"]
+    if clip.fxv:              # эффект голоса: после чистки, до громкости
+        chain.append(next(row[2] for row in VOICES if row[0] == clip.fxv).format(r=rate))
     chain.append(_volume(clip))
     speed = clip.speed
     while speed < .5 - 1e-9:  # меньше половины atempo за один раз не умеет
@@ -95,6 +98,15 @@ def _sound(clip, length, rate):
         chain.append(f"afade=t=out:st={length - fade_out:.3f}:d={fade_out:.3f}")
     chain += ["apad", f"atrim=0:{length:.6f}"]
     return ",".join(chain)
+
+
+def sample_command(clip, t, rate, target, seconds=6.0):
+    """Кусочек звука клипа со всей обработкой, с места головки: чтобы услышать эффект до сохранения."""
+    at = t - clip.start if clip.start <= t < clip.end - .5 else 0.0
+    length = min(seconds, clip.dur - at)
+    part = replace(clip, src=clip.src + at * clip.speed, fade_in=0.0, fade_out=0.0)
+    return [convert.tool(), "-hide_banner", "-nostdin", "-y", "-v", "error", "-ss", f"{part.src:.6f}",
+            "-t", f"{length * clip.speed + .5:.6f}", "-i", clip.path, "-vn", "-af", _sound(part, length, rate), target]
 
 
 def _picture(clip, fps, size=None, deep=False):
