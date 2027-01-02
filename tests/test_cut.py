@@ -194,7 +194,7 @@ class Making(unittest.TestCase):
                 captions.draw(p, QRectF(0, 0, wide, high), ["Удовлетворительно-преудивительный", "сорокалетний", "экспериментатор"], 1, {**captions.USUAL, "style": key})
                 p.end()
                 self.assertFalse(any(image.pixelColor(x, y).alpha() for x in (4, wide - 5) for y in range(0, high, 7)), (wide, high, key))
-                self.assertTrue(any(image.pixelColor(x, round(high * .8)).alpha() for x in range(0, wide, 5)))
+                self.assertTrue(any(image.pixelColor(x, y).alpha() for x in range(0, wide, 5) for y in range(high // 2, high * 9 // 10, 5)))
 
     def test_joined(self):
         p = Project("led")

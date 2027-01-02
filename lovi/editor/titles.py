@@ -213,6 +213,7 @@ def picture(text, style, size):
         row_high = highs[i]
         base = top + (row_high - metrics.height()) / 2 + metrics.ascent()
         shape = QPainterPath()
+        shape.setFillRule(Qt.WindingFill)                   # контуры букв налезают друг на друга: без дырок
         shape.addText(left, base, own, row)
         second = n > 0 and bool(s["rest_color"])
         shapes.append((shape, second))

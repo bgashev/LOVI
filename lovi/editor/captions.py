@@ -121,6 +121,7 @@ def draw(p, box, words, now, kept):
                 p.setBrush(QColor(chip))
                 p.drawRoundedRect(QRectF(x - size * .18, y - size * .68, wide + size * .36, size * 1.36), size * .3, size * .3)
             path = QPainterPath()
+            path.setFillRule(Qt.WindingFill)                    # контуры букв шрифта налезают друг на друга: без дырок
             path.addText(x, y + (metrics.ascent() - metrics.descent()) / 2, face, word)
             if line:
                 p.setPen(QPen(QColor(line), size * .16, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
