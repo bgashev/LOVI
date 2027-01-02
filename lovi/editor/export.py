@@ -219,9 +219,10 @@ def final_command(project, base, out, quality="normal", layers=None, subtitles=N
             mix.append(f"[a{number}]")
         number += 1
     if subtitles:
-        inputs += ["-f", "concat", "-safe", "0", "-i", subtitles]
+        path, left, top = subtitles                  # картинки только полосы со строками и её место в кадре
+        inputs += ["-f", "concat", "-safe", "0", "-i", path]
         graph.append(f"[{number}:v]fps={fps},format=rgba,setpts=PTS-STARTPTS[caps]")
-        graph.append(f"[{video}][caps]overlay=0:0:eof_action=pass{over}[vcaps]")
+        graph.append(f"[{video}][caps]overlay={left}:{top}:eof_action=pass{over}[vcaps]")
         video = "vcaps"
         number += 1
     for clip in [*project.on("sound"), *project.on("sound2")]:

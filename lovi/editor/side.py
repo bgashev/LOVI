@@ -621,7 +621,7 @@ class Shelf(QWidget):
             switch = Flip("Показывать субтитры", kept["on"], lambda on: page.set_captions(on=on))
             looks = Grid(self, [{"key": s[0], "name": s[1], "on": s[0] == kept["style"], "draw": lambda p, box, t, s=s: spoken(p, box, s[0], t)} for s in captions.STYLES], 70, 104, True)
             looks.picked.connect(lambda row: page.set_captions(style=row["key"], on=True))
-            parts += [switch, looks, Fader("Высота", -45, 45, round(-kept["y"] * 100), lambda v: "по центру" if not v else f"{'выше' if v > 0 else 'ниже'} на {abs(v)}%", lambda v: page.set_captions(live=True, y=-v / 100))]
+            parts += [switch, Flat("Настроить субтитры", "cut:adjust", True, page.captions_studio, 32), looks, Fader("Высота", -45, 45, round(-kept["y"] * 100), lambda v: "по центру" if not v else f"{'выше' if v > 0 else 'ниже'} на {abs(v)}%", lambda v: page.set_captions(live=True, y=-v / 100))]
         else:
             parts.append(Flat("Расслышать речь", "mic", True, page.listen, 32))
         return stack(*parts)
@@ -743,7 +743,7 @@ def sample(p, box, name, preset, t):
 def spoken(p, box, style, t):
     scenery(p, box)
     big = QRectF(box.left() - box.width() * .75, box.top() - box.height() * 1.3, box.width() * 2.5, box.height() * 3.6)
-    captions.draw(p, big, ["Кофе", "с", "собой"], int((t or 0) / .45) % 3, {**captions.USUAL, "style": style, "y": 0.0})
+    captions.draw(p, big, ["Кофе", "с", "собой"], int((t or 0) / .45) % 3, {**captions.USUAL, **captions.preset(style), "y": 0.0})
 
 
 def tinted(shot, look):

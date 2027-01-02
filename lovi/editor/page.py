@@ -21,9 +21,10 @@ from ..toolbox import Work
 from ..toolparts import painter
 from ..voiceparts import cool, header, place_header
 from ..widgets import T, animate, reduced_motion
-from . import captions, colour, export, extra, glyphs, matte, media, motion, newproject, shelfstore, studio, titles
+from . import captions, colour, export, extra, glyphs, matte, media, motion, newproject, shelfstore, studio, titles, vocab
 from .bin import Bin
 from .keys import letter
+from .capsview import Captions
 from .exportview import Export, sized
 from .model import core, swap, FORMATS, LAYERS, POSE, History, Project, own_key, own_size, sort
 from .playback import Engine
@@ -1915,7 +1916,8 @@ class CutPage(FullPage):
 
     # --- речь, субтитры и ритм ----------------------------------------------------------------------
     def set_captions(self, live=False, **changes):
-        self.project.captions = {**captions.state(self.project), **changes}
+        look = captions.preset(changes["style"]) if "style" in changes else {}     # стиль приносит весь свой вид
+        self.project.captions = {**captions.state(self.project), **look, **changes}
         if live:
             self.touched()
             return self.settle.start()
@@ -1946,6 +1948,9 @@ class CutPage(FullPage):
             return found
 
         def ready(found):
+            terms = self.box.host.settings.get("cut_vocab") or ""                   # словарь названий
+            for rows in found.values():
+                rows[:] = vocab.apply(rows, terms)[0]
             known = self.box.host.settings.get("cut_words") or {}        # что уже поправляли «везде и дальше»
             if known:
                 for rows in found.values():
@@ -1956,6 +1961,13 @@ class CutPage(FullPage):
             if then:
                 then()
         self.work_on("speech", "Слушаю речь", run, ready)
+
+    def captions_studio(self):
+        """Окно со всеми настройками субтитров."""
+        if self.sheet is None:
+            self.engine.pause()
+            self.sheet = Captions(self)
+            self.sheet.open()
 
     def tighten(self):
         if self.project.flag("main", "lock"):
