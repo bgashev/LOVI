@@ -425,6 +425,9 @@ class Ribbon(QWidget):
     # --- вид ---
     def paintEvent(self, _):
         p, project, wide = painter(self), self.project, self.width()
+        zoomer = getattr(self.page, "zoomer", None)
+        if zoomer is not None and zoomer.shown != self.scale:       # колесом или жестом — бегунок масштаба следом
+            zoomer.update()
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["card"]))
         p.drawRoundedRect(QRectF(self.rect()), radius(22), radius(22))

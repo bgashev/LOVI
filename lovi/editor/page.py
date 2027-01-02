@@ -1,4 +1,5 @@
 """Cut: монтаж внутри LOVI. Один проект и три режима на выбор: Стол, Лента и Рилс."""
+import math
 import os
 import threading
 import time
@@ -24,7 +25,7 @@ from .bin import Bin
 from .keys import letter
 from .model import FORMATS, LAYERS, POSE, History, Project, own_size, sort
 from .playback import Engine
-from .ribbon import Ribbon, ghost, tall_time
+from .ribbon import FAST, SLOW, Ribbon, ghost, tall_time
 from .side import Grid, Props, Shelf, scenery
 from .view import View
 from .. import journal
@@ -56,11 +57,17 @@ class Bar(QWidget):
         self.setFixedHeight(high)
         self.slim = False               # тесная строка: кнопки-значки чуть уже
         self.bare = False               # без подложки: только сами кнопки
+        self.flat = False               # строка у ленты: мелкие значки без капсул, «|» — тонкая черта
         self.setMouseTracking(True)
 
     def cells(self):
         out, x, size = [], 3.0, QFontMetricsF(face(12.5, 600))
         for key, icon, words, tip, on, live in self.items():
+            if self.flat:
+                wide = 11 if key == "|" else 26 if self.slim else 30
+                out.append((QRectF(x, 2, wide, self.height() - 4), key, icon, "", tip, on, live and key != "|"))
+                x += wide
+                continue
             wide = (30 if self.slim else 34) if not words else size.horizontalAdvance(words) + 46
             out.append((QRectF(x, 3, wide, self.height() - 6), key, icon, words, tip, on, live))
             x += wide + 2
@@ -96,6 +103,8 @@ class Bar(QWidget):
         p.setBrush(QColor(T["card"]))
         if not self.bare:
             p.drawRoundedRect(QRectF(self.rect()), radius(self.height() / 2), radius(self.height() / 2))
+        if self.flat:
+            return self.paint_flat(p)
         for box, key, icon, words, _, on, live in self.cells():
             main = key == "play"
             if on or main or self.hot == key:
@@ -108,6 +117,60 @@ class Bar(QWidget):
             if words:
                 text(p, box.adjusted(31, 0, -8, 0), words, 12.5, ink, 600, align=LEFT)
             p.setOpacity(1)
+
+
+    def paint_flat(self, p):
+        for box, key, icon, _, _, on, live in self.cells():
+            if key == "|":
+                p.fillRect(QRectF(box.center().x(), box.center().y() - 7, 1, 14), QColor(T["line"]))
+                continue
+            if on or self.hot == key:
+                p.setPen(Qt.NoPen)
+                p.setBrush(blend(T["card"], T["fg"], .14 if on else .08))
+                p.drawRoundedRect(box, 5, 5)
+            p.setOpacity(1.0 if live else .35)
+            art.sign(p, icon, QRectF(box.center().x() - 8, box.center().y() - 8, 16, 16), T["fg"] if on or self.hot == key else blend(T["card"], T["fg"], .72), 1.6)
+            p.setOpacity(1)
+
+
+class Zoom(QWidget):
+    """Масштаб ленты: тонкая черта с бегунком между «мельче» и «крупнее»."""
+
+    def __init__(self, page):
+        super().__init__(page)
+        self.page, self.shown = page, 0.0
+        self.setFixedSize(84, 28)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip("Масштаб ленты")
+        self.setAccessibleName("Масштаб ленты")
+
+    def share(self):
+        return math.log(self.page.ribbon.scale / SLOW) / math.log(FAST / SLOW)
+
+    def pull(self, x):
+        share = max(0.0, min(1.0, (x - 7) / max(1, self.width() - 14)))
+        self.page.ribbon.zoom(SLOW * (FAST / SLOW) ** share / self.page.ribbon.scale)
+        self.update()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.pull(event.position().x())
+
+    def mouseMoveEvent(self, event):
+        if event.buttons() & Qt.LeftButton:
+            self.pull(event.position().x())
+
+    def paintEvent(self, _):
+        p = painter(self)
+        self.shown = self.page.ribbon.scale
+        at, mid = 7 + (self.width() - 14) * max(0.0, min(1.0, self.share())), self.height() / 2
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["line"]))
+        p.drawRoundedRect(QRectF(7, mid - 1, self.width() - 14, 2), 1, 1)
+        p.setBrush(blend(T["card"], T["fg"], .55))
+        p.drawRoundedRect(QRectF(7, mid - 1, at - 7, 2), 1, 1)
+        p.setBrush(QColor(T["fg"]))
+        p.drawEllipse(QPointF(at, mid), 5, 5)
 
 
 class Views(Bar):
@@ -409,7 +472,6 @@ class CutPage(FullPage):
         self.modes = Views(self, self.mode)               # «Вид»: такая же плашка, что у стрелок; слова в подсказке
         self.modes.changed.connect(self.turn_mode)
         self.sight = None                                 # где пишем «Вид»; None — тесно, уступаем место названию
-        self.back_bar = Bar(self, lambda: [("undo", "cut:undo", "", "Отменить, Ctrl+Z", False, bool(self.history.past)), ("redo", "cut:redo", "", "Вернуть, Ctrl+Y", False, bool(self.history.future))])
         self.paint_button = Bar(self, lambda: [("grade", "sun", "Цвет", "Цвет: Log, LUT, колёса и кривые", False, True)])
         self.paint_button.pressed.connect(lambda _: self.open_studio())
         self.save = Flat("Сохранить", "cut:export", True, self.export_clicked, 38)
@@ -417,14 +479,25 @@ class CutPage(FullPage):
         self.play_bar = Bar(self, lambda: [("home", "cut:home", "", "В начало", False, True), ("prev", "cut:prev", "", "Кадр назад, ←", False, True), ("play", "cut:pause" if self.engine.playing else "cut:play", "", "Играть, пробел", False, bool(self.project.clips)),
                                            ("next", "cut:nxt", "", "Кадр вперёд, →", False, True), ("end", "cut:end", "", "В конец", False, True)], 40)
         chosen = lambda: self.project.get(self.ribbon.selected)
-        self.edit_bar = Bar(self, lambda: [("split", "cut:split", "Разрезать" if self.width() > 1150 and self.mode != "reel" else "", "Разрезать у головки, S", False, bool(self.project.clips)), ("delete", "cut:bin", "", "Удалить и сомкнуть, Delete", False, chosen() is not None),
-                                           ("copy", "cut:copy", "", "Копия рядом, Ctrl+D", False, chosen() is not None), ("freeze", "cut:snow", "", "Стоп-кадр, F", False, self.project.at("main", self.engine.t) is not None)])
-        self.smart_bar = Bar(self, lambda: [("say", "cut:word", "Слова" if self.mode == "table" else "", "Монтаж текстом", self.shelf.key == "say" and (self.mode != "film" or self.drawer), True), ("tight", "cut:tight", "", "Убрать паузы и «эм»", False, True),
-                                            ("caps", "cut:caps", "Субтитры" if self.mode == "table" else "", "Субтитры по словам", captions.state(self.project)["on"], True)])
-        self.look_bar = Bar(self, lambda: [("zones", "cut:zones", "", "Что закроет приложение, G", self.view.guides, True), ("magnet", "cut:magnet", "", "Магнит, N", self.magnet, True),
-                                           ("zout", "cut:zout", "", "Мельче", False, True), ("fit", "cut:fit", "", "Весь ролик", False, True), ("zin", "cut:plus", "", "Крупнее", False, True)])
+        here = lambda: self.project.at("main", self.engine.t) is not None
+        # строка над лентой, как у монтажных программ: слева правка, посередине речь, справа вид ленты
+        self.edit_bar = Bar(self, lambda: [("add", "cut:plus", "", "Добавить файлы", False, True), ("|", "", "", "", False, False),
+                                           ("undo", "cut:undo", "", "Отменить, Ctrl+Z", False, bool(self.history.past)), ("redo", "cut:redo", "", "Вернуть, Ctrl+Y", False, bool(self.history.future)), ("|", "", "", "", False, False),
+                                           ("split", "cut:split", "", "Разрезать у головки, S", False, bool(self.project.clips)), ("trim_a", "cut:trima", "", "Отрезать до головки, Q", False, here()),
+                                           ("trim_b", "cut:trimb", "", "Отрезать после головки, W", False, here()), ("delete", "cut:bin", "", "Удалить и сомкнуть, Delete", False, chosen() is not None),
+                                           ("marker", "cut:marker", "", "Маркер, M", False, bool(self.project.clips)), ("freeze", "cut:snow", "", "Стоп-кадр, F", False, here()),
+                                           ("copy", "cut:copy", "", "Копия рядом, Ctrl+D", False, chosen() is not None)], 32)
+        self.smart_bar = Bar(self, lambda: [("say", "cut:word", "", "Монтаж текстом", self.shelf.key == "say" and (self.mode != "film" or self.drawer), True), ("tight", "cut:tight", "", "Убрать паузы и «эм»", False, True),
+                                            ("caps", "cut:caps", "", "Субтитры по словам", captions.state(self.project)["on"], True)], 32)
+        self.look_bar = Bar(self, lambda: [("voice", "mic", "", "Озвучить с микрофона", bool(self.voicing), True), ("|", "", "", "", False, False),
+                                           ("magnet", "cut:magnet", "", "Магнит, N", self.magnet, True), ("zones", "cut:zones", "", "Что закроет приложение, G", self.view.guides, True), ("|", "", "", "", False, False),
+                                           ("fit", "cut:fit", "", "Весь ролик", False, True), ("zout", "cut:zout", "", "Мельче", False, True)], 32)
+        self.zin_bar = Bar(self, lambda: [("zin", "cut:plus", "", "Крупнее", False, True)], 32)
+        self.zoomer = Zoom(self)
+        for bar in (self.edit_bar, self.smart_bar, self.look_bar, self.zin_bar):
+            bar.flat = bar.bare = True
         self.play_bar.bare = True
-        for bar in (self.back_bar, self.play_bar, self.edit_bar, self.smart_bar, self.look_bar):
+        for bar in (self.play_bar, self.edit_bar, self.smart_bar, self.look_bar, self.zin_bar):
             bar.pressed.connect(self.act)
         self.grips = {k: Grip(self, k) for k in "lrh"}
         self.start = Start(self)
@@ -485,12 +558,10 @@ class CutPage(FullPage):
         place_header(self, TOP, SIDE)
         w, h, start = self.width(), self.height(), self.starting
         self.start.setGeometry(SIDE, TOP + 52, w - 2 * SIDE, h - TOP - 52 - 16)
-        self.back_bar.fit()
         x = w - SIDE - self.save.width()
         self.save.move(x, TOP + 1)
-        self.back_bar.move(x - 8 - self.back_bar.width(), TOP + 1)
         # вид стоит у отмены и «Сохранить». Тесно — сначала уходит слово «Вид», потом сокращается подсказка под названием
-        self.modes.move(self.back_bar.x() - (0 if start else 8) - self.modes.width(), TOP + 1)
+        self.modes.move(x - (0 if start else 8) - self.modes.width(), TOP + 1)
         word = QRectF(self.modes.x() - 38, TOP + 1, 30, self.modes.height())
         self.sight = word if not start and word.left() >= SIDE + 330 else None
         self.paint_button.fit()
@@ -500,11 +571,12 @@ class CutPage(FullPage):
         if start:
             return
         size, top, low = self.sizes[self.mode], TOP + 54, h - 18
-        tools_bars = (self.edit_bar, self.smart_bar, self.look_bar)
+        tools_bars = (self.edit_bar, self.smart_bar, self.look_bar, self.zin_bar)
         for bar in (self.play_bar, *tools_bars):
             bar.slim = False
             bar.fit()
-        need = sum(bar.width() for bar in tools_bars) + 18
+        self.zoomer.show()
+        need = sum(bar.width() for bar in tools_bars) + self.zoomer.width() + 16
         most = max(LIMITS["h"][0], h - top - 330)
         ribbon = min(size["h"], most)
         self.ribbon.side = 16 if self.mode == "film" else 44
@@ -515,20 +587,27 @@ class CutPage(FullPage):
         if mode == "reel":                                  # кадр справа во всю высоту
             tall = low - top
             wide = min(round(tall * self.project.size[0] / self.project.size[1]), round(w * .42))
-            if need > w - 2 * SIDE - GAP - wide:            # ряд кнопок не влезает рядом с кадром — сжимаем, а не наезжаем
+            if need > w - 2 * SIDE - GAP - wide:            # ряд значков не влезает рядом с кадром — сжимаем, а не наезжаем
                 for bar in tools_bars:
                     bar.slim = True
                     bar.fit()
-                wide = min(wide, w - 2 * SIDE - GAP - sum(bar.width() for bar in tools_bars) - 8)
+                self.zoomer.hide()
+                wide = min(wide, w - 2 * SIDE - GAP - sum(bar.width() for bar in tools_bars) - 16)
             self.view.setGeometry(w - SIDE - wide, top, wide, tall)
             right = w - SIDE - wide - GAP
         else:
             right = w - SIDE
         tape = low - ribbon
-        tools = tape - 46
+        tools = tape - 36
+        self.strip = QRectF(SIDE, tools, right - SIDE, 34)
         self.ribbon.setGeometry(SIDE, tape, right - SIDE, ribbon)
-        self.edit_bar.move(SIDE, tools)
-        self.look_bar.move(right - self.look_bar.width(), tools)
+        self.edit_bar.move(SIDE + 4, tools + 1)
+        self.zin_bar.move(int(right - 4 - self.zin_bar.width()), tools + 1)
+        self.zoomer.move(self.zin_bar.x() - self.zoomer.width(), tools + 3)
+        self.look_bar.move((self.zin_bar.x() - self.zoomer.width() if not self.zoomer.isHidden() else self.zin_bar.x()) - self.look_bar.width(), tools + 1)
+        left_end, right_start = self.edit_bar.geometry().right() + 9, self.look_bar.x() - 8
+        middle = (SIDE + right - self.smart_bar.width()) // 2
+        self.smart_bar.move(int(max(left_end, min(middle, right_start - self.smart_bar.width()))), tools + 1)
         if mode == "table":
             l, r, floor = size["l"], min(size["r"], w // 3), tools - 8
             self.shelf.setGeometry(SIDE, top, l, floor - top)
@@ -537,27 +616,24 @@ class CutPage(FullPage):
             self.view.setGeometry(left, top, wide, floor - top - 46)
             self.play_bar.move(self.clear_of_clock(left + (wide - self.play_bar.width()) // 2, left + 4, left + wide), floor - 40)
             self.clock_at = QRectF(left + 4, floor - 40, 150, 40)
-            self.smart_bar.move(SIDE + (right - SIDE - self.smart_bar.width()) // 2, tools)
             self.grips["l"].setGeometry(SIDE + l - 1, top + 30, GAP + 2, floor - top - 60)
             self.grips["r"].setGeometry(w - SIDE - r - GAP - 1, top + 30, GAP + 2, floor - top - 60)
         elif mode == "film":
-            self.view.setGeometry(SIDE + 60, top, w - 2 * SIDE - 60, tools - 8 - top)
+            self.view.setGeometry(SIDE + 60, top, w - 2 * SIDE - 60, tools - 52 - top)
             high = min(6 * 46 + 6, tools - 16 - top)
             self.shelf.setGeometry(SIDE, top, 50 if self.shelf.folded else size["l"], high if self.shelf.folded else tools - 8 - top)
             r = min(size["r"], w // 3)
             self.props.setGeometry(w - SIDE - r - 12, top + 12, r, min(430, tools - 32 - top))
-            self.play_bar.move((w - self.play_bar.width()) // 2 - 40, tools - 1)
-            self.clock_at = QRectF(self.play_bar.geometry().right() + 12, tools, 150, 38)
-            self.smart_bar.move(self.look_bar.x() - 8 - self.smart_bar.width(), tools)
+            self.play_bar.move((w - self.play_bar.width()) // 2 - 40, tools - 46)
+            self.clock_at = QRectF(self.play_bar.geometry().right() + 12, tools - 46, 150, 40)
         else:
             floor, l = tools - 48, min(size["l"], (right - SIDE) // 2)
             self.shelf.setGeometry(SIDE, top, l, floor - top)
             self.props.setGeometry(SIDE + l + GAP, top, right - SIDE - l - GAP, floor - top)
             self.play_bar.move(self.clear_of_clock(SIDE + (right - SIDE - self.play_bar.width()) // 2, SIDE + 4, right), floor + 5)
             self.clock_at = QRectF(SIDE + 4, floor + 5, 150, 40)
-            self.smart_bar.move(self.edit_bar.geometry().right() + 9, tools)
             self.grips["l"].setGeometry(SIDE + l - 1, top + 30, GAP + 2, floor - top - 60)
-        self.grips["h"].setGeometry(SIDE + 80, tape - 8, right - SIDE - 160, 8)
+        self.grips["h"].setGeometry(SIDE + 80, tools - 7, right - SIDE - 160, 7)
         for key, grip in self.grips.items():
             grip.setVisible(key == "h" or mode == "table" or key == "l" and mode == "reel")
             grip.raise_()
@@ -578,6 +654,10 @@ class CutPage(FullPage):
     def paintEvent(self, _):
         p = painter(self)
         p.fillRect(self.rect(), QColor(T["bg"]))
+        if not self.starting and getattr(self, "strip", None):
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(T["card"]))
+            p.drawRoundedRect(self.strip, 8, 8)
         header(p, self.title, self.status(), TOP, SIDE, (self.paint_button.x() if not self.starting else self.modes.x()) - SIDE - 66)
         if self.sight and not self.starting:
             text(p, self.sight, "Вид", 12.5, T["mu"], 600)
@@ -629,7 +709,7 @@ class CutPage(FullPage):
 
     def show_start(self, on):
         self.starting = on
-        for item in (self.view, self.ribbon, self.shelf, self.props, self.play_bar, self.edit_bar, self.smart_bar, self.look_bar, *self.grips.values(), self.back_bar, self.save, self.paint_button):
+        for item in (self.view, self.ribbon, self.shelf, self.props, self.play_bar, self.edit_bar, self.smart_bar, self.look_bar, self.zin_bar, self.zoomer, *self.grips.values(), self.save, self.paint_button):
             item.setVisible(not on)
         if on:
             self.studio.hide()
@@ -946,7 +1026,7 @@ class CutPage(FullPage):
             if self.shelf.key != "film":
                 self.shelf.build()
             self.props.setVisible(not self.starting and (self.mode != "film" or self.props.clip is not None))
-        for bar in (self.back_bar, self.edit_bar, self.smart_bar, self.play_bar):
+        for bar in (self.edit_bar, self.smart_bar, self.look_bar, self.play_bar):
             bar.fit()
         if self.ribbon.fitted:
             self.ribbon.fit()
@@ -1028,6 +1108,22 @@ class CutPage(FullPage):
             self.refresh_titles()
             self.saver.start()
             self.after()
+
+    def do_add(self):
+        self.choose_files()
+
+    def do_trim_a(self):
+        self.trim_here("a")
+
+    def do_trim_b(self):
+        self.trim_here("b")
+
+    def do_marker(self):
+        self.marker()
+
+    def do_voice(self):
+        self.voice_toggle()
+        self.look_bar.update()
 
     def do_split(self):
         clip, t = self.project.get(self.ribbon.selected), self.engine.t
@@ -2206,5 +2302,5 @@ class CutPage(FullPage):
         self.engine.close()
 
 
-strict(Bar, Views, Grip, Start)
+strict(Bar, Views, Grip, Start, Zoom, also=("paint_flat",))
 strict(CutPage, also=("lay",))

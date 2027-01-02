@@ -56,6 +56,8 @@ class Base(unittest.TestCase):
         folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(folder.cleanup)
         tunes._seen.clear()
+        tunes._shelf.clear()
+        tunes._failed[0] = 0.0
         for patch in (mock.patch.dict(os.environ, {"LOVI_DATA": folder.name}),):
             patch.start()
             self.addCleanup(patch.stop)
@@ -86,7 +88,24 @@ class Catalogue(Base):
         net = self.net(song(1))
         tunes.search("рок")
         tunes.search("рок")
-        self.assertEqual(len(net.asked), 1)
+        self.assertEqual(sum("openverse" in link for link in net.asked), 1)
+
+    def test_library_joins_in(self):
+        """Фонотека Маклауда ищется по настроению и инструментам и идёт вперемешку с каталогом."""
+        tunes._shelf.extend([{"title": "Gentle Keys", "filename": "Gentle Keys.mp3", "length": "00:02:05", "feel": "Calming, Relaxed", "instruments": "Piano"},
+                             {"title": "War Drums", "filename": "War Drums.mp3", "length": "00:01:00", "feel": "Aggressive", "instruments": "Drums"}])
+        self.net(song(1), song(2))
+        found, _ = tunes.search("спокойное фортепиано")
+        self.assertEqual([one["name"] for one in found], ["Morning Light 1", "Gentle Keys", "Morning Light 2"])
+        own = found[1]
+        self.assertEqual((own["length"], own["kind"]), (125.0, "by"))
+        self.assertEqual(own["link"], "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Gentle%20Keys.mp3")
+        self.assertIn("Kevin MacLeod", own["credit"])
+
+    def test_library_alone_when_catalogue_is_silent(self):
+        tunes._shelf.append({"title": "Gentle Keys", "filename": "Gentle Keys.mp3", "feel": "Calming", "instruments": "Piano"})
+        self.net(code=429)
+        self.assertEqual([one["name"] for one in tunes.search("piano")[0]], ["Gentle Keys"])
 
     def test_trouble_in_plain_words(self):
         self.net(code=429)
@@ -143,6 +162,11 @@ class Screen(Base):
         self.spin(.2)
         self.assertEqual((len(finder.found), finder.isVisible()), (8, True))
         rows = finder.rows
+        with mock.patch.object(finder, "open") as heard, mock.patch.object(finder, "load") as loaded:
+            finder.listen(finder.found[0])                      # слушать можно сразу: из сети, без скачивания
+        self.assertEqual(heard.call_args[0][0].toString(), finder.found[0]["link"])
+        loaded.assert_not_called()
+        finder.stop()
         QTest.mouseClick(rows, Qt.LeftButton, pos=QPoint(rows.width() - 20, rows.TALL // 2))
         self.spin(20, lambda: page.project.clips)
         self.assertEqual([c.kind for c in page.project.clips], ["audio"])

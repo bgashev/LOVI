@@ -136,7 +136,7 @@ class Rows(QWidget):
 
     def wake(self):
         """Кадры нужны, пока что-то играет или качается."""
-        busy = self.isVisible() and (self.finder.playing() or bool(self.finder.loading))
+        busy = self.isVisible() and (self.finder.playing() or self.finder.buffering() or bool(self.finder.loading))
         self.clock.start() if busy and not self.clock.isActive() else self.clock.stop() if not busy else None
 
     def showEvent(self, _):
@@ -173,6 +173,9 @@ class Rows(QWidget):
         if n >= len(self.finder.found):
             return self.finder.next()
         track = self.finder.found[n]
+        at = event.position()
+        if self.finder.now == track["id"] and at.y() > self.box(n).bottom() - 11 and 44 <= at.x() <= self.width() - 42:
+            return self.finder.seek((at.x() - 50) / max(1, self.width() - 94))         # щелчок по полоске перематывает
         self.finder.add(track) if event.position().x() > self.width() - 42 else self.finder.listen(track)
 
     def paintEvent(self, event):
@@ -192,6 +195,8 @@ class Rows(QWidget):
             p.setBrush(QColor(T["ac"]) if on else blend(cool(), T["fg"], .10))
             p.drawEllipse(spot)
             share = finder.loading.get(one["id"])
+            if share is None and on and finder.buffering():
+                share = 0.0
             if share is not None:
                 p.setBrush(Qt.NoBrush)
                 p.setPen(QPen(QColor(T["ac"]), 2.4, Qt.SolidLine, Qt.RoundCap))
@@ -228,11 +233,13 @@ class Rows(QWidget):
                 p.drawEllipse(add)
             art.sign(p, "plus", add.adjusted(6, 6, -6, -6), T["on"] if hot and self.plus else T["fg" if hot else "mu"], 2.2)
         if finder.more:
-            box = QRectF(0, len(finder.found) * self.TALL + 4, self.width(), 36)
+            words = "Ищу" if finder.busy else "Показать ещё"
+            wide = min(self.width(), QFontMetricsF(face(12.5, 700)).horizontalAdvance(words) + 36)
+            box = QRectF((self.width() - wide) / 2, len(finder.found) * self.TALL + 4, wide, 36)
             p.setPen(Qt.NoPen)
             p.setBrush(blend(cool(), T["fg"], .08 if self.hot == len(finder.found) else 0))
             p.drawRoundedRect(box, radius(18), radius(18))
-            text(p, box, "Ищу" if finder.busy else "Показать ещё", 12.5, T["fg"], 700)
+            text(p, box, words, 12.5, T["fg"], 700)
 
 
 class Note(QWidget):
@@ -263,13 +270,14 @@ class Finder(QWidget):
     came = Signal(int, object, object)          # номер поиска, (находки, есть ли ещё) или None, беда
     loaded = Signal(str, object, object)        # какая песня, путь или None, беда
     told = Signal(str, float)
-    FROM = "Музыка: Openverse, открытый каталог Jamendo, Freesound и Викисклада. LOVI им пользуется, но не принадлежит ему. Лицензии указали авторы."
+    FROM = "Музыка: Openverse (Jamendo, Freesound, Викисклад) и Kevin MacLeod, incompetech.com. Это не музыка LOVI, лицензии указали авторы."
 
     def __init__(self, page):
         super().__init__()
         self.page, self.query, self.mood = page, "", ""
         self.found, self.more, self.sheet, self.turn, self.busy = [], False, 0, 0, False
         self.now, self.loading, self.want = "", {}, None          # что играет; что качается; какую поставить на ленту
+        self.track = None                                         # песня, что звучит прямо из сети
         self.player = self.audio = None
         self.gone = threading.Event()
         body = QVBoxLayout(self)
@@ -358,12 +366,48 @@ class Finder(QWidget):
         return self.player.duration() / 1000 if self.player is not None else 0.0
 
     def listen(self, track):
+        """Играет сразу: из файла, если уже скачана, иначе прямо из сети. Скачиваем только по «плюсу»."""
         if self.now == track["id"] and self.player is not None and self.player.source().isValid():
             self.player.pause() if self.playing() else self.sound()
             return self.rows.wake() or self.rows.update()
         self.stop()
         self.now = track["id"]
-        self.load(track)
+        path = tunes.place(track)
+        if path.exists():
+            self.open(QUrl.fromLocalFile(str(path)))
+        else:
+            self.track = track
+            self.open(QUrl(track["link"]))
+
+    def open(self, source):
+        if self.player is None:
+            from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+            self.player, self.audio = QMediaPlayer(self), QAudioOutput(self)
+            self.player.setAudioOutput(self.audio)
+            self.player.playbackStateChanged.connect(lambda _: (self.rows.wake(), self.rows.update()))
+            self.player.mediaStatusChanged.connect(lambda _: (self.rows.wake(), self.rows.update()))
+            self.player.errorOccurred.connect(self.broke)
+        self.player.setSource(source)
+        self.sound()
+
+    def buffering(self):
+        """Песня из сети ещё набирает запас: крутим колечко."""
+        if self.player is None or self.track is None:
+            return False
+        status = self.player.mediaStatus()
+        return status in (status.LoadingMedia, status.StalledMedia) or status == status.BufferingMedia and not self.player.position()
+
+    def broke(self, *_):
+        """Из сети не пошла (сайт не отдаёт потоком): качаем целиком и играем из файла."""
+        track, self.track = self.track, None
+        if track and self.now == track["id"]:
+            self.player.stop()
+            self.load(track)
+
+    def seek(self, share):
+        if self.length():
+            self.player.setPosition(int(self.player.duration() * max(0.0, min(1.0, share))))
+            self.rows.update()
 
     def sound(self):
         self.page.engine.pause()
@@ -404,18 +448,12 @@ class Finder(QWidget):
                 self.page.take([path], ("sound", 0.0))
                 QTimer.singleShot(900, self, lambda: self.page.say("Песня под роликом. Подпись автора — кнопкой «Скопировать подписи»") if tunes.credits([path]) else None)
             elif self.now == name and self.isVisible():
-                if self.player is None:
-                    from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
-                    self.player, self.audio = QMediaPlayer(self), QAudioOutput(self)
-                    self.player.setAudioOutput(self.audio)
-                    self.player.playbackStateChanged.connect(lambda _: (self.rows.wake(), self.rows.update()))
-                self.player.setSource(QUrl.fromLocalFile(path))
-                self.sound()
+                self.open(QUrl.fromLocalFile(path))
         self.rows.wake()
         self.rows.update()
 
     def stop(self):
-        self.now = ""
+        self.now, self.track = "", None
         if self.player is not None:
             self.player.stop()
             self.player.setSource(QUrl())
