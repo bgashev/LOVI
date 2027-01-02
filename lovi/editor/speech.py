@@ -37,6 +37,53 @@ def join(tokens, times, end):
     return glued
 
 
+STEP = .01
+
+
+def tighten(audio, rate, words):
+    """Подогнать начало и конец слов к самому звуку: модель даёт время лишь кусочками по 40–80 мс,
+    а конец слова не знает вовсе. words — [[слово, начало, конец]] в секундах этого audio."""
+    hop = int(rate * STEP)
+    count = len(audio) // hop
+    if not words or count < 4:
+        return words
+    level = np.sqrt(np.mean(np.asarray(audio[:count * hop], np.float32).reshape(count, hop) ** 2, axis=1))
+    loud = float(np.percentile(level, 95))
+    if loud <= 0:
+        return words
+    quiet = max(loud * .08, min(float(np.percentile(level, 10)) * 2.5, loud * .3))
+    voiced = level > quiet
+    out = []
+    for n, (word, a, b) in enumerate(words):
+        i = min(count - 1, max(0, int(a / STEP)))
+        low, high = max(0, i - 10), min(count, i + 16)
+        after_pause = n == 0 or a - words[n - 1][2] > .12
+        onsets = [k for k in range(low, high) if voiced[k] and (k == 0 or not voiced[k - 1])]
+        if onsets and (after_pause or not voiced[i]):           # начало — там, где голос появился
+            a = min(onsets, key=lambda k: abs(k - i)) * STEP
+        elif voiced[i]:                                          # внутри фразы — ближайший провал между словами
+            near = range(max(0, i - 6), min(count, i + 5))
+            dip = min(near, key=lambda k: level[k])
+            if level[dip] < level[i] * .6:
+                a = dip * STEP
+        if out:
+            a = max(a, out[-1][1] + .04)
+        out.append([word, a, b])
+    for n, row in enumerate(out):
+        limit = out[n + 1][1] if n + 1 < len(out) else count * STEP
+        k, last, silent = max(0, int(row[1] / STEP)), None, 0
+        while k < min(count, int(limit / STEP + .5)):            # конец — где голос стих на 120 мс
+            if voiced[k]:
+                last, silent = k, 0
+            else:
+                silent += 1
+                if last is not None and silent >= 12:
+                    break
+            k += 1
+        row[2] = max(row[1] + .06, min(limit, (last + 1) * STEP if last is not None else row[2]))
+    return out
+
+
 def spread(text, voiced):
     """Времени слов модель не дала: раскладываем по отрезкам, где слышен голос, по доле букв."""
     words = text.split()
@@ -94,6 +141,7 @@ def words(path, store, language="auto", progress=lambda *_: None, cancelled=lamb
             inside = [(max(a, x) / rate, min(b, y) / rate) for x, y in voiced if min(b, y) > max(a, x)]
             out += spread(model(audio[a:b]), inside)
         done += b - a
+    out = tighten(audio, rate, out)
     out = [[w, round(float(x), 3), round(float(y), 3)] for w, x, y in out]
     if not out:
         raise Failed("речь есть, но разобрать слова не получилось")

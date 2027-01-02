@@ -7,6 +7,9 @@ from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter, QPaint
 from ..typeface import DISPLAY, TEXT
 
 GROUP, HANG = 3, .6          # слов в строке; сколько секунд висит последнее
+ROOM = .82                   # ширина под текст: по 9% запаса с каждой стороны
+LEAD, LEAST = .05, .7        # на сколько слово выходит раньше звука; меньше этого строка не мелькает
+SHORT_WORDS = {"в", "во", "и", "а", "но", "на", "с", "со", "к", "ко", "по", "у", "о", "об", "за", "из", "от", "до", "не", "ни", "для", "без", "что", "как", "же", "бы"}
 # ключ, название, шрифт, размер от высоты, цвета: обычное слово, текущее, обводка, плашка под текущим
 STYLES = (("pop", "Контур", DISPLAY, .052, "#FFFFFF", "#FF6B4A", "#000000", ""), ("chip", "Плашка", DISPLAY, .048, "#FFFFFF", "#FFFFFF", "", "#FF5C39"),
           ("gold", "Золото", DISPLAY, .054, "#FFFFFF", "#FFD43B", "#000000", ""), ("calm", "Спокойный", TEXT, .040, "#FFFFFFB0", "#FFFFFF", "", ""), ("box", "Подложка", TEXT, .040, "#FFFFFF", "#FFD43B", "", ""))
@@ -25,14 +28,19 @@ def state(project):
 
 
 def groups(words):
-    """Строки субтитров: до трёх слов, конец фразы и долгая пауза рвут строку."""
+    """Строки субтитров: до трёх слов. Конец фразы, пауза и запятая рвут строку, а предлог или союз
+    в конце не остаётся: он уходит к своему слову в следующую."""
     out = []
     for word in words:
         last = out[-1] if out else None
-        if last and len(last) < GROUP and word[1] - last[-1][2] < .7 and last[-1][0][-1:] not in ".!?…" and sum(len(w[0]) for w in last) + len(word[0]) < 24:
+        if last and len(last) < GROUP and word[1] - last[-1][2] < .7 and last[-1][0][-1:] not in ".!?…" \
+                and not (len(last) > 1 and last[-1][0][-1:] in ",;:") and sum(len(w[0]) for w in last) + len(word[0]) < 24:
             last.append(word)
         else:
-            out.append([word])
+            carry = []
+            while last and len(last) > 1 and last[-1][0].lower() in SHORT_WORDS and word[1] - last[-1][2] < .7:
+                carry.insert(0, last.pop())
+            out.append([*carry, word])
     return out
 
 
@@ -40,54 +48,89 @@ def moments(project):
     """Что на экране и когда: [(начало, конец, слова строки, номер текущего)]."""
     out, rows = [], groups(project.words())
     for n, row in enumerate(rows):
-        limit = rows[n + 1][0][1] if n + 1 < len(rows) else row[-1][2] + HANG
+        limit = rows[n + 1][0][1] - LEAD if n + 1 < len(rows) else row[-1][2] + HANG
         for k, (_, a, b) in enumerate(row):
-            end = row[k + 1][1] if k + 1 < len(row) else min(limit, b + HANG)
+            a = max(0.0, a - LEAD)                                  # глаз чуть опаздывает за ухом: слово выходит на миг раньше
+            end = row[k + 1][1] - LEAD if k + 1 < len(row) else min(limit, max(b + HANG, row[0][1] + LEAST))
             if end - a > .01:
                 out.append((a, end, [w[0] for w in row], k))
     return out
 
 
-def draw(p, box, words, now, kept):
-    """Нарисовать строку на кадре box."""
-    _, _, family, share, plain, hot, line, chip = next(s for s in STYLES if s[0] == kept["style"])
-    size = share * min(box.height(), box.width() * 1.6)
+def layout(box, words, kept):
+    """Кегль и строки: [(слова по номерам, ширины)], кегль, шрифт, метрики.
+
+    Кегль один на весь ролик: длинную фразу переносим на вторую строку, а мельче делаем только
+    слово, которое не влезает и одно."""
+    _, _, family, share = next(s for s in STYLES if s[0] == kept["style"])[:4]
+    size = share * min(box.height(), box.width() * 1.35)
     face = QFont(family)
     face.setWeight(QFont.ExtraBold if family == DISPLAY else QFont.Bold)
-    for _ in range(6):                                             # длинные слова ужимаем, а не режем
+    room = box.width() * ROOM
+    for _ in range(6):
         face.setPixelSize(max(6, round(size)))
         metrics = QFontMetricsF(face)
         wides = [metrics.horizontalAdvance(w) for w in words]
-        space = size * .3
-        whole = sum(wides) + space * (len(words) - 1)
-        if whole <= box.width() * .88:
+        widest = max(wides, default=0)
+        if widest <= room:
             break
-        size *= box.width() * .86 / whole
-    y = box.center().y() + kept["y"] * box.height()
-    x = box.center().x() - whole / 2
+        size *= room * .98 / widest
+    space = size * .3
+
+    def span(a, b):
+        return sum(wides[a:b]) + space * (b - a - 1)
+    count = len(words)
+    if span(0, count) <= room:
+        cuts = [0, count]
+    else:                                                           # две ровные строки, а если не выходит — по слову
+        fits = [k for k in range(1, count) if span(0, k) <= room and span(k, count) <= room]
+        cuts = [0, min(fits, key=lambda k: max(span(0, k), span(k, count))), count] if fits else list(range(count + 1))
+    rows = [(range(a, b), span(a, b)) for a, b in zip(cuts, cuts[1:])]
+    return rows, wides, size, space, face, metrics
+
+
+def block(box, words, kept):
+    """Прямоугольник, который займёт строка, и всё для рисования. Он всегда внутри безопасных полей."""
+    rows, wides, size, space, face, metrics = layout(box, words, kept)
+    tall = box.height() > box.width() * 1.2                          # вертикальный ролик: снизу кнопки соцсетей
+    top, bottom = box.top() + box.height() * (.10 if tall else .07), box.bottom() - box.height() * (.18 if tall else .08)
+    step = size * 1.42
+    high = step * len(rows)
+    middle = box.center().y() + kept["y"] * box.height()
+    middle = min(max(middle, top + high / 2), max(top + high / 2, bottom - high / 2))
+    wide = max(w for _, w in rows)
+    return QRectF(box.center().x() - wide / 2, middle - high / 2, wide, high), (rows, wides, size, space, face, metrics, step)
+
+
+def draw(p, box, words, now, kept):
+    """Нарисовать строку на кадре box."""
+    _, _, family, share, plain, hot, line, chip = next(s for s in STYLES if s[0] == kept["style"])
+    area, (rows, wides, size, space, face, metrics, step) = block(box, words, kept)
     p.save()
     p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
     p.setPen(Qt.NoPen)
     if kept["style"] == "box":
         p.setBrush(QColor(0, 0, 0, 170))
-        p.drawRoundedRect(QRectF(x - size * .5, y - size * .85, whole + size, size * 1.7), size * .35, size * .35)
-    for n, (word, wide) in enumerate(zip(words, wides)):
-        on = n == now
-        if on and chip:
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor(chip))
-            p.drawRoundedRect(QRectF(x - size * .18, y - size * .72, wide + size * .36, size * 1.44), size * .3, size * .3)
-        path = QPainterPath()
-        path.addText(x, y + (metrics.ascent() - metrics.descent()) / 2, face, word)
-        if line:
-            p.setPen(QPen(QColor(line), size * .16, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-            p.setBrush(Qt.NoBrush)
-            p.drawPath(path)
-        elif not chip and kept["style"] != "box":
-            p.fillPath(path.translated(0, size * .05), QColor(0, 0, 0, 120))
-        colour = hot if on else plain
-        p.fillPath(path, QColor("#" + colour[7:] + colour[1:7]) if len(colour) == 9 else QColor(colour))
-        x += wide + space
+        p.drawRoundedRect(area.adjusted(-size * .5, -size * .14, size * .5, size * .14), size * .35, size * .35)
+    for number, (indexes, whole) in enumerate(rows):
+        x, y = box.center().x() - whole / 2, area.top() + step * (number + .5)
+        for n in indexes:
+            word, wide, on = words[n], wides[n], n == now
+            if on and chip:
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(chip))
+                p.drawRoundedRect(QRectF(x - size * .18, y - size * .68, wide + size * .36, size * 1.36), size * .3, size * .3)
+            path = QPainterPath()
+            path.addText(x, y + (metrics.ascent() - metrics.descent()) / 2, face, word)
+            if line:
+                p.setPen(QPen(QColor(line), size * .16, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+                p.setBrush(Qt.NoBrush)
+                p.drawPath(path)
+            elif not chip and kept["style"] != "box":
+                p.fillPath(path.translated(0, size * .05), QColor(0, 0, 0, 120))
+            colour = hot if on else plain
+            p.fillPath(path, QColor("#" + colour[7:] + colour[1:7]) if len(colour) == 9 else QColor(colour))
+            x += wide + space
     p.restore()
 
 
