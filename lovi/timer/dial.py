@@ -1,32 +1,28 @@
-"""«Цифры»: окно Timer. Слева — крупные ЧЧ:ММ:СС со стрелками, справа — три плашки.
+"""Окно Timer, вариант «Компакт» (2 янв 2027): одна узкая колонка по центру.
 
-Всё рисуется в макете 996×540. На большом окне (вариант B «Крупные цифры», 14 дек 2026)
-карточки справа растут не больше чем в 1,25 раза, а плашка с цифрами дальше, до 2 раз;
-всё вместе стоит по центру окна."""
+Строки «Что» и «Когда» с переключателями, под ними барабаны ЧЧ:ММ:СС (колесо мыши или клик по
+соседнему числу), готовые значения, «Не спать» и «Запустить». Рисуется в макете шириной 460."""
 import math
 import sys
 import time
 
 from PySide6.QtCore import QByteArray, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter, QPen, QTransform
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter, QTransform
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QWidget
 
-from .. import stats, voiceparts
+from .. import stats
 from ..metro.kit import Kit
 from ..metro.orbit import Orbital, plain, text
-from ..toolparts import heading
-from ..voiceparts import badge, cool, fill, flat, pick
+from ..voiceparts import fill
 from ..widgets import T
 from . import engine as eng
 
-W, H = 996, 540
-CENTRE = QPointF(270, 270)
-CARD_X, CARD_W = 556, 440
 RED = "#E5484D"
-GAP = 16          # между плашкой цифр и карточками
-CARDS_MAX = 1.25  # карточки не крупнее этого: как в обычном окне
-DIAL_MAX = 2.0    # плашка с цифрами растёт дальше, до этого
+W = 460           # ширина колонки в макете
+LABEL = 92        # подписи «Что» и «Когда» слева
+SCALE_MAX = 1.5   # на большом окне колонка растёт не больше этого
+R = 10            # скругление плашек
 
 # значки из макета: сетка 24×24, линия 1,9
 PATHS = {
@@ -95,14 +91,6 @@ def icon(p, name, rect, colour, width=1.9):
     p.restore()
 
 
-def _sign(p, name, rect, colour):
-    icon(p, name.partition(":")[2], rect.adjusted(-.75, -.75, .75, .75), colour)
-
-
-for _name in PATHS:
-    voiceparts.EXTRA["timer:" + _name] = _sign
-
-
 ROLL = .5            # секунд на смену цифры
 _glyphs = {}
 
@@ -157,14 +145,16 @@ class TimerView(Orbital, Kit, QWidget):
         self.timer = eng.shared(window)
         self.hits, self.over, self.drag = [], None, None
         self.rolls = {}             # смена цифр: что было, что стало и когда
-        self.columns = []           # где на макете часы, минуты и секунды: для колеса мыши
-        self.lit = 0.0              # когда включили «Не спать»: лучи вырастают по одному
-        self.was_awake = self.timer.awake
+        self.columns = []           # где на макете барабаны: для колеса мыши
+        self.slides = {}            # куда доехала подсветка в каждом переключателе
+        self.open = 1.0 if self.timer.awake else 0.0    # насколько раскрыта строка «Не спать»
+        self.high = 440.0           # высота колонки, меряется при рисовании
+        self.xf = QTransform()
         self.setMouseTracking(True)
-        self.setMinimumSize(720, 400)
+        self.setMinimumSize(W, 400)
         self.tick = QTimer(self)
         self.tick.setInterval(16)
-        self.tick.timeout.connect(self.update)
+        self.tick.timeout.connect(self.animate)
         self.timer.changed.connect(self.update)
 
     def showEvent(self, event):
@@ -175,24 +165,16 @@ class TimerView(Orbital, Kit, QWidget):
         self.tick.stop()
         super().hideEvent(event)
 
+    def animate(self):
+        self.open += ((1.0 if self.timer.awake else 0.0) - self.open) * .22
+        if abs(self.open - (1.0 if self.timer.awake else 0.0)) < .005:
+            self.open = 1.0 if self.timer.awake else 0.0
+        self.update()
+
     def fit(self):
-        """Обычный масштаб макета: карточки не крупнее, чем в окне по умолчанию."""
-        scale = min(self.width() / W, self.height() / H, CARDS_MAX)
-        return scale, QPointF((self.width() - W * scale) / 2, 0)
-
-    cards_h = 400.0   # высота стопки карточек справа (в точках макета), меряется при рисовании
-    xf = QTransform()
-
-    def parts(self):
-        """Где плашка с цифрами и где карточки: (масштаб, угол) для каждой."""
-        k = min(self.width() / W, self.height() / H, CARDS_MAX)
-        dial = min(DIAL_MAX, self.height() / H, (self.width() - (GAP + CARD_W) * k) / 540)
-        dial = max(k, dial)
-        wide = 540 * dial + (GAP + CARD_W) * k
-        left = (self.width() - wide) / 2
-        top = max(0.0, (self.height() - H * dial) / 2) if dial > k else 0.0
-        cards_top = top + max(0.0, (H * dial - self.cards_h * k) / 2) if dial > k else top
-        return (dial, QPointF(left, top)), (k, QPointF(left + 540 * dial + GAP * k, cards_top))
+        """Масштаб и угол колонки: по центру окна, не крупнее SCALE_MAX."""
+        scale = max(.5, min(SCALE_MAX, self.width() / W, self.height() / max(self.high, 440.0)))
+        return scale, QPointF((self.width() - W * scale) / 2, max(0.0, (self.height() - self.high * scale) / 2))
 
     def where(self, event):
         return event.position()   # кнопки хранятся уже в точках окна (см. hit)
@@ -202,30 +184,17 @@ class TimerView(Orbital, Kit, QWidget):
 
     def paintEvent(self, _):
         p = QPainter(self)
-        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing
-                         | QPainter.SmoothPixmapTransform)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing | QPainter.SmoothPixmapTransform)
         self.hits = []
-        (dial, at), (k, cards) = self.parts()
-        if self.timer.awake and not self.was_awake:
-            self.lit = time.monotonic()
-        self.was_awake = self.timer.awake
-        p.save()
+        scale, at = self.fit()
         p.translate(at)
-        p.scale(dial, dial)
-        self.xf = self.dial_xf = p.worldTransform()
-        self.dial(p)
-        p.restore()
-        p.save()
-        p.translate(cards)
-        p.scale(k, k)
-        p.translate(-CARD_X, 0)
+        p.scale(scale, scale)
         self.xf = p.worldTransform()
-        y = self.what(p, 0)
-        y = self.when_card(p, y + 12)
-        self.awake_card(p, y + 12)
-        self.cards_h = y + 12 + (186 if self.timer.awake else 76)
-        p.restore()
+        high = self.draw(p)
         p.end()
+        if abs(high - self.high) > .5:      # высота поменялась: перерисовать по центру
+            self.high = high
+            self.update()
 
     def changed(self):
         self.edited.emit()
@@ -254,6 +223,18 @@ class TimerView(Orbital, Kit, QWidget):
             return f"{verb} через минуту после «{self.job_name()}»"
         return f"{verb} в {clock(time.time() + self.value())}"
 
+    def note(self):
+        t = self.timer
+        if t.problem:
+            return t.problem
+        if t.running:
+            return "Жду, пока закончится работа" if t.waiting else ""
+        if sys.platform == "darwin" and t.act in ("off", "restart"):
+            return "macOS один раз спросит разрешение для System Events: разреши"
+        if t.when == "after":
+            return ""
+        return "Колесо мыши или клик по соседнему числу"
+
     # --- действия ---------------------------------------------------------------
     def act(self, key):
         self.timer.set_act(key)
@@ -271,7 +252,7 @@ class TimerView(Orbital, Kit, QWidget):
         self.nudge(15 * sign if self.timer.when == "at" else 5 * sign)
 
     def nudge(self, minutes):
-        """Сдвинуть время на столько минут: стрелки у цифр, колесо мыши и клавиши."""
+        """Сдвинуть время на столько минут: барабаны, колесо мыши и клавиши."""
         t = self.timer
         if t.running or t.when == "after":
             return
@@ -313,10 +294,9 @@ class TimerView(Orbital, Kit, QWidget):
         if self.timer.running:
             return
         sign = 1 if event.angleDelta().y() > 0 else -1
-        spot, back = event.position(), getattr(self, "dial_xf", None)
-        if back is not None and back.isInvertible():
-            spot = back.inverted()[0].map(spot)   # колонки цифр записаны в точках макета
-        for rect, minutes in self.columns:       # колесо над цифрами крутит именно их
+        scale, at = self.fit()
+        spot = (event.position() - at) / scale
+        for rect, minutes in self.columns:       # колесо над барабаном крутит именно его
             if rect.contains(spot):
                 return self.nudge(sign * minutes)
         self.step(sign)
@@ -333,74 +313,247 @@ class TimerView(Orbital, Kit, QWidget):
 
     # --- рисование ----------------------------------------------------------------
     def draw(self, p):
-        if self.timer.awake and not self.was_awake:
-            self.lit = time.monotonic()
-        self.was_awake = self.timer.awake
-        self.dial(p)
-        y = self.what(p, 0)
-        y = self.when_card(p, y + 12)
-        self.awake_card(p, y + 12)
+        """Колонка сверху вниз. Возвращает свою высоту."""
+        t = self.timer
+        acts = [(k, v[0], ACT_ICONS[k]) for k, v in eng.ACTS.items()]
+        whens = [(k, words, WHEN_ICONS[k]) for k, words in eng.WHENS]
+        self.label(p, 0, "power", "Что")
+        self.segment(p, "act", LABEL, 0, W - LABEL, acts, t.act, self.act)
+        self.label(p, 48, "clock", "Когда")
+        self.segment(p, "when", LABEL, 48, W - LABEL, whens, t.when, self.when)
+        y = 100
+        if t.when == "after" and not t.running:
+            y = self.jobs_panel(p, y)
+        else:
+            y = self.drums(p, y)
+        if t.when == "in" and not t.running:
+            y = self.presets(p, y + 10)
+        elif t.when == "at" and not t.running:
+            left = max(1, round((t.at - time.time()) / 60))
+            text(p, QRectF(0, y + 10, W, 30), "через " + span(left), plain(13), T["mu"])
+            y += 40
+        y = self.bottom(p, y + 14)
+        if self.open > 0:
+            y = self.awake_row(p, y)
+        warn = self.warn()
+        if t.when != "after" or t.running or t.jobs():
+            text(p, QRectF(0, y + 12, W, 20), self.subline(), plain(13), RED if warn else T["mu"])
+            y += 32
+        note = self.note()
+        if note:
+            text(p, QRectF(0, y + 2, W, 18), note, plain(11), T["ac"] if t.problem else alpha(T["mu"], 180))
+        return y + 22
 
-    def dial(self, p):
-        """Слева «Цифры»: крупные ЧЧ:ММ:СС со стрелками, под ними строка и капсула действий."""
+    def label(self, p, y, glyph, words):
+        icon(p, glyph, QRectF(2, y + 11, 16, 16), T["mu"])
+        text(p, QRectF(26, y, LABEL - 26, 38), words, plain(13), T["mu"], Qt.AlignLeft | Qt.AlignVCenter)
+
+    def segment(self, p, name, x, y, wide, items, current, setter, accent=None):
+        """Переключатель: общая подложка, подсветка плавно переезжает к выбранному."""
+        face = plain(13, QFont.DemiBold)
+        metrics = QFontMetricsF(face)
+        needs = [(metrics.horizontalAdvance(words) if words else 0) + (21 if glyph else 0) for _, words, glyph in items]
+        spare = (wide - 6 - sum(needs)) / len(items)
+        p.setPen(Qt.NoPen)
+        p.setBrush(fill())
+        p.drawRoundedRect(QRectF(x, y, wide, 38), R, R)
+        cells, left = [], x + 3
+        for need in needs:
+            cells.append(QRectF(left, y + 3, need + spare, 32))
+            left += need + spare
+        keys = [key for key, _, _ in items]
+        if current in keys:
+            goal = cells[keys.index(current)]
+            was = self.slides.get(name, (goal.x(), goal.width()))
+            now = tuple(a + (b - a) * .3 for a, b in zip(was, (goal.x(), goal.width())))
+            self.slides[name] = now
+            p.setBrush(QColor(T["card"]))
+            p.drawRoundedRect(QRectF(now[0], y + 3, now[1], 32), R - 2, R - 2)
+        for (key, words, glyph), need, cell in zip(items, needs, cells):
+            hover = self.over_next()
+            self.hit(cell, lambda k=key: setter(k))
+            ink = T["fg"] if key == current or hover else T["mu"]
+            at = cell.center().x() - need / 2
+            if glyph:
+                icon(p, glyph, QRectF(at if words else cell.center().x() - 8, cell.center().y() - 8, 16, 16), ink)
+                at += 21
+            if words:
+                text(p, QRectF(at, cell.y(), need, cell.height()), words, face, ink, Qt.AlignLeft | Qt.AlignVCenter)
+
+    def drums(self, p, y):
+        """Барабаны: крупное число, над и под ним соседние (по клику крутят)."""
         t = self.timer
         p.setPen(Qt.NoPen)
-        p.setBrush(cool())
-        p.drawRoundedRect(QRectF(0, 0, 540, H), 24, 24)
+        p.setBrush(fill())
+        p.drawRoundedRect(QRectF(0, y, W, 128), R + 2, R + 2)
         warn = self.warn()
-        pulse = .5 + .5 * math.sin(time.monotonic() * 6)
         ink = QColor(RED if warn else T["fg"])
         if warn:
-            ink.setAlphaF(.6 + .4 * pulse)
-        left = max(0, int(self.value() + .999))
-        parts = (left // 3600, left // 60 % 60, left % 60)
-        centres = (CENTRE.x() - 160, CENTRE.x(), CENTRE.x() + 160)
-        steps = (60, 1, 1 / 60)     # в минутах: час, минута, секунда
-        editable = not t.running and t.when != "after"
-        self.columns = []
-        top, digits_y, down = 112, 150, 282
-        for centre, value, label, step in zip(centres, parts, ("часы", "минуты", "секунды"), steps):
-            if editable and (t.when != "at" or step >= 1):
-                self.columns.append((QRectF(centre - 75, top, 150, down + 44 - top), step))
-                self.arrow(p, centre, top, "up", lambda d=step: self.nudge(d))
-                self.arrow(p, centre, down, "down", lambda d=step: self.nudge(-d))
-            self.number(p, centre, digits_y, label, value, ink)
-            text(p, QRectF(centre - 75, 322, 150, 18), label, plain(11), T["mu"])
-        for x in (CENTRE.x() - 80, CENTRE.x() + 80):
-            colour = QColor(ink)
-            colour.setAlphaF(.35)
-            text(p, QRectF(x - 20, digits_y - 4, 40, 120), ":", plain(86, QFont.Light), colour)
-        text(p, QRectF(16, 352, 508, 22), self.subline(), plain(14), RED if warn else T["mu"])
-        if t.awake:
-            words = "не сплю ещё " + fmt(t.awake_left()) if t.awake_minutes else "не сплю, пока не выключишь"
-            self.chip(p, 386, "sun", words, gold(), alpha(gold(), 38))
-
-        # капсула действий
-        line = 448
-        if t.running:
-            wide = 96 + 140 + 12
-            left = CENTRE.x() - wide / 2
-            self.round_pill(p, QRectF(left, line, 96, 44), "+10 мин", self.more, "plus",
-                            enabled=not t.waiting)
-            self.dark_pill(p, QRectF(left + 108, line, 140, 44), "Отменить", self.go)
+            ink.setAlphaF(.6 + .4 * (.5 + .5 * math.sin(time.monotonic() * 6)))
+        if t.when == "at" and not t.running:
+            when = time.localtime(t.at)
+            drums = [("часы", when.tm_hour, 24, 60), ("минуты", when.tm_min, 60, 1)]
         else:
-            left = CENTRE.x() - (52 * 2 + 170 + 16) / 2
-            back = QRectF(left - 4, line - 4, 52 * 2 + 8, 52)
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor(T["card"]))
-            p.drawRoundedRect(back, 26, 26)
-            off = t.when == "after"
-            self.round_sign_icon(p, QRectF(left, line, 44, 44), "minus", lambda: self.step(-1), off)
-            self.round_sign_icon(p, QRectF(left + 52, line, 44, 44), "plus", lambda: self.step(1), off)
-            self.accent_pill(p, QRectF(left + 120, line, 170, 44), "Запустить", self.go, tone(t.act))
-        note = t.problem
-        if not note and sys.platform == "darwin" and t.act in ("off", "restart") and not t.running:
-            note = "macOS один раз спросит разрешение для System Events: разреши"
-        if not note and t.running:
-            note = "Жду, пока закончится работа" if t.waiting else "Таймер идёт и когда окно закрыто"
-        if not note:
-            note = "Стрелки или колесо мыши над часами, минутами и секундами"
-        text(p, QRectF(16, 506, 508, 18), note, plain(11), T["ac"] if t.problem else T["mu"])
+            left = max(0, int(self.value() + .999))
+            drums = [("часы", left // 3600, 24, 60), ("минуты", left // 60 % 60, 60, 1),
+                     ("секунды", left % 60, 60, 1 / 60)]
+        self.columns = []
+        gap = W / len(drums)
+        editable = not t.running
+        for n, (name, value, turn, step) in enumerate(drums):
+            centre = gap * n + gap / 2
+            if editable:
+                self.columns.append((QRectF(centre - 60, y + 6, 120, 116), step))
+                for dy, sign in ((8, 1), (78, -1)):
+                    cell = QRectF(centre - 30, y + dy, 60, 24)
+                    hover = self.over_next()
+                    self.hit(cell, lambda d=sign * step: self.nudge(d))
+                    text(p, cell, f"{(value + sign) % turn:02d}", plain(17, QFont.Light),
+                         T["fg"] if hover else alpha(T["mu"], 130))
+            p.save()
+            p.translate(centre, y + 55)
+            p.scale(.5, .5)
+            self.number(p, 0, -60, name, value, ink)
+            p.restore()
+            text(p, QRectF(centre - 60, y + 104, 120, 16), name, plain(11), T["mu"])
+            if n:
+                colour = QColor(ink)
+                colour.setAlphaF(.3)
+                text(p, QRectF(gap * n - 15, y + 34, 30, 40), ":", plain(34, QFont.Light), colour)
+        return y + 128
+
+    def presets(self, p, y):
+        t = self.timer
+        face = plain(12, QFont.DemiBold)
+        values = (15, 30, 60, 90)
+        widths = [QFontMetricsF(face).horizontalAdvance(span(m)) + 24 for m in values]
+        x = (W - sum(widths) - 6 * 3) / 2
+        for minutes, wide in zip(values, widths):
+            cell = QRectF(x, y, wide, 30)
+            hover = self.over_next()
+            self.hit(cell, lambda m=minutes: self.minutes(m))
+            on = t.minutes == minutes
+            p.setPen(QColor(T["ac"]) if on or hover else alpha(T["mu"], 80))
+            p.setBrush(alpha(T["ac"], 36) if on else Qt.NoBrush)
+            p.drawRoundedRect(cell.adjusted(.5, .5, -.5, -.5), R - 2, R - 2)
+            text(p, cell, span(minutes), face, T["fg"] if on or hover else T["mu"])
+            x += wide + 6
+        return y + 30
+
+    def jobs_panel(self, p, y):
+        jobs = self.timer.jobs()[:3]
+        high = len(jobs) * 46 + 12 if jobs else 128
+        p.setPen(Qt.NoPen)
+        p.setBrush(fill())
+        p.drawRoundedRect(QRectF(0, y, W, high), R + 2, R + 2)
+        self.columns = []
+        if not jobs:
+            icon(p, "task", QRectF(W / 2 - 13, y + 24, 26, 26), T["mu"])
+            text(p, QRectF(16, y + 60, W - 32, 20), "Сейчас в LOVI ничего не работает", plain(13, QFont.DemiBold), T["fg"])
+            text(p, QRectF(16, y + 82, W - 32, 20), "Запусти загрузку или конвертер, и я дождусь конца", plain(12), T["mu"])
+        for i, (job, name, share) in enumerate(jobs):
+            self.job_row(p, QRectF(6, y + 6 + i * 46, W - 12, 42), job, name, share)
+        return y + high
+
+    def job_row(self, p, rect, job, name, share):
+        on = job is self.timer.job
+        hover = self.over_next()
+        self.hit(rect, lambda j=job: (self.timer.pick_job(j), self.changed()))
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["card"]) if on else QColor(T["soft"]) if hover else Qt.NoBrush)
+        p.drawRoundedRect(rect, R, R)
+        icon(p, "task", QRectF(rect.x() + 12, rect.center().y() - 8, 16, 16), T["ac" if on else "mu"])
+        words = QFontMetricsF(plain(13)).elidedText(name, Qt.ElideRight, 230)
+        text(p, QRectF(rect.x() + 38, rect.y(), 232, rect.height()), words, plain(13), T["fg"], Qt.AlignLeft | Qt.AlignVCenter)
+        if share is None:
+            return
+        share = max(0.0, min(1.0, share))
+        bar = QRectF(rect.right() - 152, rect.center().y() - 3, 96, 6)
+        p.setBrush(QColor(T["soft"]))
+        p.drawRoundedRect(bar, 3, 3)
+        p.setBrush(QColor(T["ac"]))
+        p.drawRoundedRect(QRectF(bar.x(), bar.y(), max(6, bar.width() * share), 6), 3, 3)
+        text(p, QRectF(rect.right() - 50, rect.y(), 40, rect.height()), f"{share * 100:.0f}%",
+             plain(12, QFont.DemiBold), T["fg"], Qt.AlignRight | Qt.AlignVCenter)
+
+    def bottom(self, p, y):
+        """Слева «Не спать», справа «Запустить» (или «+10 мин» и «Отменить»)."""
+        t = self.timer
+        face = plain(13, QFont.DemiBold)
+        metrics = QFontMetricsF(face)
+        chip = QRectF(0, y, metrics.horizontalAdvance("Не спать") + 92, 38)
+        hover = self.over_next()
+        self.hit(chip, lambda: self.awake())
+        p.setPen(alpha(gold(), 200) if t.awake else alpha(T["mu"], 150 if hover else 80))
+        p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(chip.adjusted(.5, .5, -.5, -.5), R, R)
+        icon(p, "sun", QRectF(chip.x() + 12, y + 11, 16, 16), gold())
+        text(p, QRectF(chip.x() + 36, y, 100, 38), "Не спать", face, T["fg"] if t.awake or hover else T["mu"],
+             Qt.AlignLeft | Qt.AlignVCenter)
+        self.switch(p, QRectF(chip.right() - 42, y + 10, 32, 18), self.open)
+        if t.running:
+            stop = metrics.horizontalAdvance("Отменить") + 58
+            self.button(p, QRectF(W - stop, y, stop, 38), "Отменить", "power", self.go, None)
+            add = metrics.horizontalAdvance("+10 мин") + 40
+            if not t.waiting:
+                self.button(p, QRectF(W - stop - 8 - add, y, add, 38), "+10 мин", "hour", self.more, None)
+        else:
+            wide = metrics.horizontalAdvance("Запустить") + 60
+            self.button(p, QRectF(W - wide, y, wide, 38), "Запустить", ACT_ICONS[t.act], self.go, tone(t.act))
+        return y + 38
+
+    def button(self, p, rect, words, glyph, action, colour):
+        hover = self.over_next()
+        self.hit(rect, action)
+        back = QColor(colour) if colour else QColor(T["soft"]) if hover else fill()
+        if colour and hover:
+            back = back.lighter(110)
+        p.setPen(Qt.NoPen)
+        p.setBrush(back)
+        p.drawRoundedRect(rect, R, R)
+        ink = "#ffffff" if colour else T["fg"]
+        wide = QFontMetricsF(plain(13, QFont.DemiBold)).horizontalAdvance(words) + 23
+        x = rect.center().x() - wide / 2
+        icon(p, glyph, QRectF(x, rect.center().y() - 8, 16, 16), ink)
+        text(p, QRectF(x + 23, rect.y(), wide, rect.height()), words, plain(13, QFont.DemiBold), ink,
+             Qt.AlignLeft | Qt.AlignVCenter)
+
+    def switch(self, p, rect, share):
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["soft"]))
+        p.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
+        if share > 0:
+            p.setBrush(alpha(gold(), int(255 * share)))
+            p.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
+        r = rect.height() / 2 - 3
+        p.setBrush(QColor("#ffffff"))
+        p.drawEllipse(QPointF(rect.left() + r + 3 + (rect.width() - 2 * r - 6) * share, rect.center().y()), r, r)
+
+    def awake_row(self, p, y):
+        """Под «Не спать»: на сколько и гасить ли экран. Раскрывается плавно."""
+        t = self.timer
+        p.save()
+        p.setClipRect(QRectF(0, y, W, 48 * self.open))
+        p.setOpacity(self.open)
+        top = y + 10 - 48 * (1 - self.open) * .3
+        items = [(m, span(m) if m else "", None if m else "inf") for m in eng.DURATIONS]
+        self.segment(p, "awake", 0, top, 292, items, t.awake_minutes, self.duration)
+        chip = QRectF(300, top, W - 300, 38)
+        hover = self.over_next()
+        self.hit(chip, self.screen)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["soft"]) if hover else fill())
+        p.drawRoundedRect(chip, R, R)
+        icon(p, "mon", QRectF(chip.x() + 12, top + 11, 16, 16), T["fg" if t.screen else "mu"])
+        text(p, QRectF(chip.x() + 36, top, 70, 38), "Экран", plain(13, QFont.DemiBold), T["fg" if t.screen else "mu"],
+             Qt.AlignLeft | Qt.AlignVCenter)
+        self.switch(p, QRectF(chip.right() - 42, top + 10, 32, 18), 1.0 if t.screen else 0.0)
+        p.restore()
+        if t.awake:
+            words = "Не сплю ещё " + fmt(t.awake_left()) if t.awake_minutes else "Не сплю, пока не выключишь"
+            text(p, QRectF(0, y + 48 * self.open + 4, W, 18), words, plain(11), gold())
+            return y + 48 * self.open + 18 * self.open
+        return y + 48 * self.open
 
     def number(self, p, centre, y, key, value, ink):
         """Две цифры; сменившаяся плавно уезжает и растворяется, новая встаёт на её место."""
@@ -438,196 +591,3 @@ class TimerView(Orbital, Kit, QWidget):
                 p.setOpacity(base * share)
                 p.drawImage(rect, glyph_image(char, ink, soft))
         p.restore()
-
-    def arrow(self, p, centre, y, glyph, action):
-        """Малая стрелка над или под цифрами: круг с тонкой обводкой."""
-        rect = QRectF(centre - 17, y - 3, 34, 34)
-        hover = self.over_next()
-        self.hit(rect.adjusted(-4, -4, 4, 4), action)
-        p.setPen(QPen(QColor(T["fg"]) if hover else alpha(T["mu"], 120), 1))
-        p.setBrush(Qt.NoBrush)
-        p.drawEllipse(rect)
-        icon(p, glyph, QRectF(rect.center().x() - 8, rect.center().y() - 8, 16, 16), T["fg" if hover else "mu"])
-
-    def chip(self, p, y, glyph, words, colour, back):
-        face = plain(12, QFont.DemiBold)
-        wide = QFontMetricsF(face).horizontalAdvance(words) + 46
-        rect = QRectF(CENTRE.x() - wide / 2, y, wide, 26)
-        p.setPen(Qt.NoPen)
-        p.setBrush(back)
-        p.drawRoundedRect(rect, 13, 13)
-        icon(p, glyph, QRectF(rect.x() + 12, rect.y() + 6.5, 13, 13), colour)
-        text(p, QRectF(rect.x() + 30, rect.y(), wide - 40, 26), words, face, colour,
-             Qt.AlignLeft | Qt.AlignVCenter)
-
-    def round_sign_icon(self, p, rect, glyph, action, off=False):
-        hover = not off and self.over_next()
-        if not off:
-            self.hit(rect, action)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["card"]) if hover else Qt.NoBrush)
-        p.drawEllipse(rect)
-        icon(p, glyph, QRectF(rect.center().x() - 9, rect.center().y() - 9, 18, 18),
-             alpha(T["fg"], 80) if off else T["fg"])
-
-    def accent_pill(self, p, rect, words, action, colour):
-        hover = self.over_next()
-        self.hit(rect, action)
-        c = QColor(colour)
-        if hover:
-            c = c.lighter(108)
-        p.setPen(Qt.NoPen)
-        p.setBrush(c)
-        p.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
-        icon(p, ACT_ICONS[self.timer.act],
-             QRectF(rect.x() + 20, rect.center().y() - 8, 16, 16), "#ffffff")
-        text(p, rect.adjusted(26, 0, 0, 0), words, plain(14, QFont.DemiBold), "#ffffff")
-
-    def dark_pill(self, p, rect, words, action):
-        hover = self.over_next()
-        self.hit(rect, action)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["fg"]).lighter(130) if hover else QColor(T["fg"]))
-        p.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
-        text(p, rect, words, plain(14, QFont.DemiBold), T["bg"])
-
-    def round_pill(self, p, rect, words, action, glyph, enabled=True):
-        hover = enabled and self.over_next()
-        if enabled:
-            self.hit(rect, action)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["soft"]) if hover else fill())
-        p.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
-        ink = T["fg"] if enabled else alpha(T["fg"], 90)
-        icon(p, glyph, QRectF(rect.x() + 14, rect.center().y() - 7, 14, 14), ink)
-        text(p, rect.adjusted(22, 0, -4, 0), words, plain(13, QFont.DemiBold), ink)
-
-    # --- плашки справа ----------------------------------------------------------
-    def head(self, p, y, high, glyph, colour, title, hint):
-        flat(p, QRectF(CARD_X + .5, y + .5, CARD_W - 1, high - 1), 24)
-        p.drawImage(QRectF(CARD_X + 14, y + 12, 43, 43), badge("timer:" + glyph, colour))
-        text(p, QRectF(CARD_X + 68, y + 15, 260, 20), title, heading(14), T["fg"],
-             Qt.AlignLeft | Qt.AlignVCenter)
-        text(p, QRectF(CARD_X + 68, y + 35, 300, 16), hint, plain(11), T["mu"],
-             Qt.AlignLeft | Qt.AlignVCenter)
-
-    def choice(self, p, y, items, current, setter):
-        """Капсула выбора со значками: items = (ключ, подпись, значок или None)."""
-        face = plain(13)
-        metrics = QFontMetricsF(face)
-        widths = [(metrics.horizontalAdvance(words) if words else 0) + (22 if glyph else 0)
-                  + (24 if words else 26) for _, words, glyph in items]
-        keys = [key for key, _, _ in items]
-
-        def draw(p, i, cell, colour):
-            _, words, glyph = items[i]
-            if not words:
-                icon(p, glyph, QRectF(cell.center().x() - 8, cell.center().y() - 8, 16, 16), colour)
-                return
-            wide = metrics.horizontalAdvance(words) + (22 if glyph else 0)
-            x = cell.center().x() - wide / 2
-            if glyph:
-                icon(p, glyph, QRectF(x, cell.center().y() - 8, 16, 16), colour)
-                x += 22
-            text(p, QRectF(x, cell.y(), wide, cell.height()), words, face, colour,
-                 Qt.AlignLeft | Qt.AlignVCenter)
-
-        self.lens(p, CARD_X + 16, y, widths, keys.index(current) if current in keys else -1,
-                  [lambda k=k: setter(k) for k in keys], draw)
-
-    def what(self, p, y):
-        t = self.timer
-        self.head(p, y, 118, ACT_ICONS[t.act], tone(t.act), "Что сделать", eng.ACTS[t.act][3])
-        self.choice(p, y + 63, [(k, v[0], ACT_ICONS[k]) for k, v in eng.ACTS.items()], t.act, self.act)
-        return y + 118
-
-    def when_card(self, p, y):
-        t = self.timer
-        jobs = t.jobs() if t.when == "after" else []
-        rows = min(len(jobs), 3 if not t.awake else 2) if jobs else 1
-        high = 118 + (50 * rows + 6 if t.when == "after" else 56)
-        hints = {"in": "Стрелки над цифрами или готовое", "at": "Выбери время на часах",
-                 "after": "Дождусь, пока закончится"}
-        self.head(p, y, high, "clock", T["ac"], "Когда", hints[t.when])
-        self.choice(p, y + 63, [(k, words, WHEN_ICONS[k]) for k, words in eng.WHENS], t.when, self.when)
-        line = y + 116
-        if t.when == "in":
-            presets = (15, 30, 60, 90)
-            current = presets.index(t.minutes) if t.minutes in presets and not t.running else -1
-            self.lens(p, CARD_X + 16, line, [72] * 4, current,
-                      [lambda m=m: self.minutes(m) for m in presets],
-                      lambda p, i, cell, colour: text(p, cell, span(presets[i]), plain(13), colour))
-        elif t.when == "at":
-            run = t.running
-            self.capsule(p, QRectF(CARD_X + 16, line, 150, 40),
-                         (("−", 36, None if run else lambda: self.step(-1)), (clock(t.at), 70, None),
-                          ("+", 36, None if run else lambda: self.step(1))))
-            left = max(1, round((t.at - time.time()) / 60))
-            words = "через " + span(left)
-            icon(p, "hour", QRectF(CARD_X + 182, line + 13, 14, 14), T["mu"])
-            text(p, QRectF(CARD_X + 202, line, 220, 40), words, plain(12), T["mu"],
-                 Qt.AlignLeft | Qt.AlignVCenter)
-        elif not jobs:
-            text(p, QRectF(CARD_X + 16, line, CARD_W - 32, 40),
-                 "Сейчас в LOVI ничего не работает. Запусти загрузку или конвертер.", plain(12), T["mu"],
-                 Qt.AlignLeft | Qt.AlignVCenter)
-        else:
-            for i, (job, name, share) in enumerate(jobs[:rows]):
-                self.job_row(p, QRectF(CARD_X + 16, line + i * 50, CARD_W - 32, 44), job, name, share)
-        return y + high
-
-    def job_row(self, p, rect, job, name, share):
-        t = self.timer
-        on = job is t.job
-        hover = not t.running and self.over_next()
-        if not t.running:
-            self.hit(rect, lambda j=job: (t.pick_job(j), self.changed()))
-        p.setPen(pick() if on else Qt.NoPen)
-        p.setBrush(QColor(T["soft"]) if hover else fill())
-        p.drawRoundedRect(rect.adjusted(.5, .5, -.5, -.5), 14, 14)
-        icon(p, "task", QRectF(rect.x() + 14, rect.center().y() - 8, 16, 16), T["fg" if on else "mu"])
-        text(p, QRectF(rect.x() + 40, rect.y(), 220, rect.height()), name, plain(13), T["fg"],
-             Qt.AlignLeft | Qt.AlignVCenter)
-        if share is None:
-            return
-        share = max(0.0, min(1.0, share))
-        bar = QRectF(rect.right() - 150, rect.center().y() - 3, 96, 6)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["soft"]))
-        p.drawRoundedRect(bar, 3, 3)
-        p.setBrush(QColor(T["ac"]))
-        p.drawRoundedRect(QRectF(bar.x(), bar.y(), max(6, bar.width() * share), 6), 3, 3)
-        text(p, QRectF(rect.right() - 50, rect.y(), 38, rect.height()), f"{share * 100:.0f}%",
-             plain(12, QFont.DemiBold), T["fg"], Qt.AlignRight | Qt.AlignVCenter)
-
-    def awake_card(self, p, y):
-        t = self.timer
-        high = 186 if t.awake else 76
-        hint = "Компьютер не уснёт сам" if t.awake else "Чтобы компьютер не уснул сам"
-        self.head(p, y, high, "sun", gold(), "Не спать", hint)
-        self.toggle(p, QRectF(CARD_X + CARD_W - 66, y + 25, 46, 26), t.awake, lambda: self.awake(), gold())
-        if not t.awake:
-            return
-        items = [(m, span(m) if m else "", None if m else "inf") for m in eng.DURATIONS]
-        self.choice(p, y + 63, items, t.awake_minutes, self.duration)
-        row = QRectF(CARD_X + 16, y + 118, CARD_W - 32, 52)
-        hover = self.over_next()
-        self.hit(row, self.screen)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["soft"]) if hover else fill())
-        p.drawRoundedRect(row, 16, 16)
-        icon(p, "mon", QRectF(row.x() + 14, row.center().y() - 9, 18, 18), T["fg"])
-        text(p, QRectF(row.x() + 44, row.y(), 260, row.height()), "Экран тоже не гаснет", plain(13), T["fg"],
-             Qt.AlignLeft | Qt.AlignVCenter)
-        self.toggle(p, QRectF(row.right() - 54, row.center().y() - 12, 42, 24), t.screen, None, gold())
-
-    def toggle(self, p, rect, on, action, colour):
-        if action:
-            self.hit(rect.adjusted(-6, -6, 6, 6), action)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(colour) if on else cool())
-        p.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
-        r = rect.height() / 2 - 3
-        x = rect.right() - r - 3 if on else rect.left() + r + 3
-        p.setBrush(QColor("#ffffff"))
-        p.drawEllipse(QPointF(x, rect.center().y()), r, r)

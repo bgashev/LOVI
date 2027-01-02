@@ -66,15 +66,15 @@ if __name__ == "__main__":
     unittest.main()
 
 
-def test_big_screen_dial_grows_cards_stay():
-    """Вариант B: на весь экран растёт плашка с цифрами, карточки не крупнее 1,25; кнопки ловятся там, где нарисованы."""
+def test_big_screen_column_grows_and_stays_clickable():
+    """«Компакт»: колонка растёт не больше чем в SCALE_MAX, стоит по центру, кнопки там же, где нарисованы."""
     from PySide6.QtWidgets import QApplication
-    from lovi.timer.dial import TimerView, CARDS_MAX
+    from lovi.timer.dial import TimerView, SCALE_MAX
     app = QApplication.instance() or QApplication([])
     view = TimerView()
     view.resize(2512, 1324)
     view.grab()
-    (dial, _), (k, cards) = view.parts()
-    assert k <= CARDS_MAX and dial > k
+    view.grab()
+    scale, at = view.fit()
+    assert scale == SCALE_MAX and at.x() > 0
     assert view.hits and all(view.rect().contains(r.center().toPoint()) for r, _, _ in view.hits)
-    assert any(r.left() >= cards.x() - 1 for r, _, _ in view.hits)
