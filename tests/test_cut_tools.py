@@ -296,7 +296,7 @@ class Page(unittest.TestCase):
         QTest.keyClick(page, Qt.Key_O)
         self.assertEqual(project.span(), (3, 9))
         page.export_clicked()
-        page.sheet.flips["part"].click()
+        page.sheet.put("part", True)
         self.assertEqual(page.sheet.settings()["part"], (3, 9))
         page.sheet.leave()
         page.lift(first.id)

@@ -238,7 +238,8 @@ def final_command(project, base, out, quality="normal", layers=None, subtitles=N
     return [convert.tool(), "-hide_banner", "-nostdin", "-y", "-v", "error", *inputs,
             "-filter_complex", ";".join(graph), "-map", "[vout]", "-map", "[aout]",
             "-frames:v", str(round(total * fps)),
-            *_encoding(quality, encoder, crf, bits, kbps), "-movflags", "+faststart", "-t", f"{total:.6f}",
+            *_encoding(quality, encoder, crf, bits, kbps, os.path.splitext(out)[1][1:]),
+            *(["-movflags", "+faststart"] if out.endswith((".mp4", ".mov")) else []), "-t", f"{total:.6f}",
             "-progress", "pipe:1", "-nostats", out]
 
 
@@ -265,14 +266,22 @@ def _limits(encoder, rate):
             *(["-minrate", value, "-x264-params", "nal-hrd=cbr"] if constant else [])]
 
 
-def _encoding(quality, encoder, crf=None, rate=None, audio=192):
+def _encoding(quality, encoder, crf=None, rate=None, audio=192, box="mp4"):
+    if box == "avi":          # старые плееры и экраны читают MPEG-4 со звуком MP3
+        video = (["-b:v", f"{round(rate[0] * 1000)}k", "-maxrate", f"{round(rate[0] * (1000 if rate[1] else 1500))}k", "-bufsize", f"{round(rate[0] * 2000)}k"]
+                 if rate else ["-q:v", str({18: 2, 21: 4, 27: 7}.get(crf or QUALITY.get(quality, 21), 4))])
+        return ["-c:v", "mpeg4", "-vtag", "xvid", *video, "-c:a", "libmp3lame", "-b:a", f"{audio}k"]
     sound = ["-c:a", "aac", "-b:a", f"{audio}k"]
+    tag = [] if box == "mkv" else ["-tag:v", "hvc1"]         # тег hvc1: без него айфон и Mac не открывают MP4
     if quality == "prores":
         return ["-c:v", "prores_ks", "-profile:v", "3", "-vendor", "apl0", "-c:a", "pcm_s16le"]
     if rate and quality != "gif":
-        return [*_limits("libx265" if quality == "hevc" else encoder or "libx264", rate), *sound]
-    if quality == "hevc":     # тег hvc1: без него айфон и Mac не открывают
-        return ["-c:v", "libx265", "-preset", "medium", "-crf", str(crf or CRF["hevc"]["normal"]), "-tag:v", "hvc1", *sound]
+        out = _limits("libx265" if quality == "hevc" else encoder or "libx264", rate)
+        if box == "mkv" and "-tag:v" in out:
+            del out[out.index("-tag:v"):out.index("-tag:v") + 2]
+        return [*out, *sound]
+    if quality == "hevc":
+        return ["-c:v", "libx265", "-preset", "medium", "-crf", str(crf or CRF["hevc"]["normal"]), *tag, *sound]
     return [*gpu.video(encoder, crf or QUALITY["normal" if quality == "gif" else quality]), *sound]
 
 
@@ -353,10 +362,11 @@ def render(project, target, quality="normal", progress=lambda *_: None,
                 source, writer = frames_commands(project, clip, clip.dur, layers[clip.id], False)
                 frames.render(project, clip, clip.dur, source, writer, cancelled=cancelled,
                               background=False)
-        out = os.path.join(work, "out.mov" if quality == "prores" else "out.mp4")
+        box = os.path.splitext(target)[1][1:].lower()
+        out = os.path.join(work, "out." + ("mov" if quality == "prores" else box if box in ("mkv", "avi") else "mp4"))
         sheet = captions.sheet(project, work)
         coding = {"crf": crf, "bits": rate, "kbps": audio, "deep": deep}
-        encoder = None if quality in ("hevc", "prores") else gpu.pick()
+        encoder = None if quality in ("hevc", "prores") or box == "avi" else gpu.pick()
         try:
             convert.run_ffmpeg(shorten(final_command(project, base, out, quality, layers, sheet, encoder, **coding), work), total,
                                report(total), cancelled)

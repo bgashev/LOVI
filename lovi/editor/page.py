@@ -711,7 +711,6 @@ class CutPage(FullPage):
             self.shelf.raise_()
             self.props.raise_()
         if getattr(self, "sheet", None) is not None:        # окно экспорта всегда поверх, и ручек панелей тоже
-            self.sheet.setGeometry(self.rect())
             self.sheet.raise_()
         self.update()
 
@@ -874,11 +873,13 @@ class CutPage(FullPage):
         """Щелчок по формату на старте: то же окно проекта, формат уже выбран."""
         if not own_size(fmt) and fmt not in FORMATS:
             fmt = "16:9"
-        with modal():
-            made = newproject.ask(self, newproject.remembered(self.box.host.settings, fmt))
-        if made:
+        def done(made):
             self.keep_setup(made)
             self.new(made["fmt"], made)
+
+        if self.sheet is None:
+            self.sheet = newproject.Setup(self, newproject.remembered(self.box.host.settings, fmt), True, done)
+            self.sheet.open()
 
     def keep_setup(self, made):
         host = self.box.host
@@ -2079,7 +2080,7 @@ class CutPage(FullPage):
         name = "".join(c for c in (self.one["name"] or shelfstore.title(self.one)) if c.isalnum() or c in " ._-").strip()
         return name or "Ролик"
 
-    def make(self, target, quality="normal", every=False, part=None, name=None, size=None, fps=None, extras=(), **coding):
+    def make(self, target, quality="normal", every=False, part=None, name=None, size=None, fps=None, extras=(), box=None, **coding):
         """Собрать ролик. Пока он собирается, монтировать можно дальше."""
         self.engine.pause()
         self.settle.stop()
@@ -2093,7 +2094,7 @@ class CutPage(FullPage):
             made, formats = [], [f for f, _, _ in FRAMES] if every else [None]
             for n, fmt in enumerate(formats):
                 project = Project.from_json(snapshot)
-                ext = {"prores": ".mov", "gif": ".gif"}.get(quality, ".mp4")
+                ext = "." + box if box else {"prores": ".mov", "gif": ".gif"}.get(quality, ".mp4")
                 out = target if target.lower().endswith(ext) else target + ext
                 if fps:
                     project.fps = fps
@@ -2271,10 +2272,11 @@ class CutPage(FullPage):
     def settings_window(self):
         """Параметры открытого ролика: то же окно, что и при создании."""
         now = self.project
-        with modal():
-            made = newproject.ask(self, {"name": self.one["name"], "fmt": now.fmt, "fps": now.fps, "rate": now.rate, "back": now.back}, False)
-        if made:
-            self.apply_setup(made)
+        if self.sheet is None:
+            self.engine.pause()
+            start = {"name": self.one["name"], "fmt": now.fmt, "fps": now.fps, "rate": now.rate, "back": now.back}
+            self.sheet = newproject.Setup(self, start, False, self.apply_setup)
+            self.sheet.open()
 
     def apply_setup(self, made):
         self.keep_setup(made)

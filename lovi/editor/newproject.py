@@ -1,14 +1,14 @@
 """Окно проекта Cut: название, формат, разрешение, частота кадров, звук и фон.
 
 Всё, что здесь выбирается, действительно доходит до предпросмотра и готового файла."""
-from PySide6.QtCore import QRectF, Qt, QTimer
+from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QIntValidator, QPen
-from PySide6.QtWidgets import QGraphicsOpacityEffect, QHBoxLayout, QLabel, QLineEdit, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QStackedWidget, QVBoxLayout, QWidget
 
 from ..toolparts import painter
-from ..viewers import sheet
-from ..voiceparts import Segments
 from ..widgets import T
+from .pick import Dialog, Label, Pick, Table, Tabs, field, row
+from .theme import Flat, radius, strict
 from .model import BACKS, FORMATS, FPS, RATES, SIDE_MAX, SIDE_MIN, SOUNDS, own_key, own_size
 
 SHAPES = (("9:16", "9:16"), ("16:9", "16:9"), ("1:1", "1:1"), ("4:5", "4:5"), ("led", "LED"), ("own", "Свой"))
@@ -52,97 +52,115 @@ def remembered(settings, fmt):
             "back": kept.get("back") if kept.get("back") in BACKS else "black"}
 
 
-class Squared(Segments):
-    """Переключатель с почти прямыми углами, как весь Cut."""
+FRAME_LIST = [("9:16", "Вертикальный · 9:16", "Reels, TikTok"), ("16:9", "Широкий · 16:9", "YouTube, кино"), ("1:1", "Квадрат · 1:1", "лента"),
+              ("4:5", "Портрет · 4:5", "посты"), ("led", "LED-экран", "1280×720"), ("own", "Свой размер", "любые стороны")]
+FILL = {"black": "#000000", "graphite": "#2a2a2e", "white": "#f2f2f4"}
+
+
+class Shape(QWidget):
+    """Кадр будущего ролика в настоящих пропорциях и цветом его фона."""
+
+    def __init__(self):
+        super().__init__()
+        self.size_now, self.back = (1920, 1080), "black"
+        self.setFixedHeight(150)
+
+    def put(self, size, back):
+        self.size_now, self.back = size, back
+        self.update()
 
     def paintEvent(self, _):
         p = painter(self)
-        p.setPen(QPen(QColor(T["line"]), 1))
-        p.setBrush(QColor(T["bg"]))
-        p.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 8, 8)
+        box = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["soft"]))
-        p.drawRoundedRect(self.lens(), 6, 6)
+        p.setBrush(QColor(T["bg"]))
+        p.drawRoundedRect(box, radius(8), radius(8))
+        wide, high = self.size_now
+        k = min((box.width() - 28) / wide, (box.height() - 24) / high)
+        frame = QRectF(0, 0, wide * k, high * k)
+        frame.moveCenter(box.center())
+        p.setPen(QPen(QColor(T["mu"]), 1.4))
+        p.setBrush(QColor(FILL.get(self.back, "#000000")))
+        p.drawRoundedRect(frame, 5, 5)
 
 
-class Form(QWidget):
-    def __init__(self, start):
-        super().__init__()
+class Setup(Dialog):
+    """Окно нового ролика или его параметров: то же устройство, что у экспорта."""
+    ICON, SIZE = "cut:plus", (740, 470)
+
+    def __init__(self, page, start, fresh, done):
+        self.TITLE = "Новый ролик" if fresh else "Параметры ролика"
+        super().__init__(page)
+        self.done = done
         self.shape, self.short = guess(start["fmt"])
         wide, high = FORMATS[start["fmt"]]
-        root = QVBoxLayout(self)
-        root.setContentsMargins(0, 8, 0, 0)
-        root.setSpacing(6)
-
-        self.name = self.field(start["name"], "Название")
-        self.name.setPlaceholderText("Без названия — возьму из первого файла")
+        self.frame, self.table = Shape(), Table(3)
+        self.name = field(start["name"])
+        self.name.setAccessibleName("Название")
+        self.name.setPlaceholderText("Из первого файла")
         self.name.setMaxLength(80)
-        self.add(root, "Название", self.name)
+        self.left.addWidget(self.frame)
+        self.left.addWidget(self.table)
+        self.left.addSpacing(2)
+        self.left.addWidget(Label("Название", "cut:text", True))
+        self.left.addWidget(self.name)
+        self.left.addStretch()
 
-        self.shapes = self.pick(SHAPES, self.shape, 80, self.turn_shape, "Формат кадра")
-        self.add(root, "Формат", self.shapes)
+        self.tabs, pages = Tabs([("Кадр", "cut:film"), ("Звук", "cut:music")]), QStackedWidget()
+        self.tabs.picked.connect(lambda n: (self.close_drop(), pages.setCurrentIndex(n)))
+        self.right.addWidget(self.tabs)
+        self.right.addSpacing(4)
+        self.right.addWidget(pages, 1)
+        frame_page, sound_page = QWidget(), QWidget()
+        lines, sounds = QVBoxLayout(frame_page), QVBoxLayout(sound_page)
+        for one in (lines, sounds):
+            one.setContentsMargins(0, 0, 0, 0)
+            one.setSpacing(6)
+        pages.addWidget(frame_page)
+        pages.addWidget(sound_page)
 
-        row = QHBoxLayout()
-        row.setSpacing(10)
-        self.quality = self.pick(QUALITIES, self.short, 62, self.turn_quality, "Разрешение")
-        row.addWidget(self.quality)
-        row.addStretch()
-        self.wide, self.high = self.field(str(wide), "Ширина"), self.field(str(high), "Высота")
-        times = QLabel("×")
-        times.setStyleSheet(f"color: {T['mu']}; font-size: 16px;")
-        for one in (self.wide, self.high):
+        def pick(into, words, icon, options, now, turn):
+            one = Pick(options, now)
+            one.picked.connect(turn)
+            one.setAccessibleName(words)
+            line = row(words, icon, one)
+            into.addWidget(line)
+            return one, line
+
+        self.shapes, _ = pick(lines, "Формат", "cut:crop", FRAME_LIST, self.shape, self.turn_shape)
+        self.quality, self.quality_row = pick(lines, "Разрешение", "cut:zones", [(k, v) for k, v in QUALITIES], self.short, self.turn_quality)
+        sizes = QWidget()
+        pair = QHBoxLayout(sizes)
+        pair.setContentsMargins(0, 0, 0, 0)
+        pair.setSpacing(8)
+        self.wide, self.high = field(str(wide), 78), field(str(high), 78)
+        times = Label("×", "", True)
+        times.setFixedWidth(10)
+        for one, words in ((self.wide, "Ширина"), (self.high, "Высота")):
+            one.setAccessibleName(words)
             one.setValidator(QIntValidator(1, 99999, one))
             one.setAlignment(Qt.AlignCenter)
-            one.setFixedWidth(92)
             one.textEdited.connect(self.typed)
-        row.addWidget(self.wide)
-        row.addWidget(times)
-        row.addWidget(self.high)
-        self.add(root, "Разрешение, пикселей", row)
+        pair.addWidget(self.wide)
+        pair.addWidget(times)
+        pair.addWidget(self.high)
+        pair.addStretch()
+        lines.addWidget(row("Стороны, точек", "cut:fit", sizes))
+        self.fps, _ = pick(lines, "Кадров в секунду", "clock", [(v, str(v)) for v in RATES], start["fps"], self.sum_up)
+        self.back, _ = pick(lines, "Фон кадра", "cut:image", list(BACK_NAMES), start["back"], self.sum_up)
+        self.sound, _ = pick(sounds, "Частота звука", "cut:music", [(48000, "48 кГц", "для видео"), (44100, "44,1 кГц", "как на диске")], start["rate"], self.sum_up)
+        sounds.addWidget(Label("Дорожки и громкость настраиваются уже на ленте", "", True))
+        lines.addStretch()
+        sounds.addStretch()
 
-        self.fps = self.pick([(str(v), str(v)) for v in RATES], str(start["fps"]), 96, self.sum_up, "Кадров в секунду")
-        self.add(root, "Кадров в секунду", self.fps)
-
-        row = QHBoxLayout()
-        row.setSpacing(24)
-        self.sound = self.pick([("44100", "44,1 кГц"), ("48000", "48 кГц")], str(start["rate"]), 90, self.sum_up, "Звук в готовом файле")
-        self.back = self.pick(BACK_NAMES, start["back"], 82, self.sum_up, "Фон кадра")
-        for words, control in (("Звук в файле", self.sound), ("Фон кадра", self.back)):
-            column = QVBoxLayout()
-            column.setSpacing(6)
-            self.add(column, words, control)
-            row.addLayout(column)
-        row.addStretch()
-        root.addLayout(row)
-
-        self.note = QLabel()
-        self.note.setStyleSheet(f"color: {T['mu']}; font-size: 12px; padding-top: 10px;")
-        self.note.setAccessibleName("Итог")
-        root.addWidget(self.note)
-        self.dim()
-        self.sum_up()
-
-    def add(self, root, words, control):
-        name = QLabel(words)
-        name.setStyleSheet(f"color: {T['mu']}; font-size: 12px; font-weight: 600; padding-top: 8px;")
-        root.addWidget(name)
-        if isinstance(control, QHBoxLayout):
-            root.addLayout(control)
+        self.go = Flat("Создать" if fresh else "Применить", "cut:plus" if fresh else "cut:save", True, self.accept, 32)
+        if not fresh:
+            self.foot.addWidget(Label("Клипы останутся на местах", "", True), 1)
         else:
-            root.addWidget(control, 0, Qt.Alignment() if isinstance(control, QLineEdit) else Qt.AlignLeft)
-
-    def field(self, value, words):
-        one = QLineEdit(value)
-        one.setAccessibleName(words)
-        one.setStyleSheet(f"QLineEdit {{ font-size: 14px; font-weight: 600; min-height: 24px; padding: 6px 12px; background: {T['bg']}; color: {T['fg']}; "
-                          f"border: 1px solid {T['line']}; border-radius: 8px; }} QLineEdit:focus {{ border-color: {T['mu']}; }}")
-        return one
-
-    def pick(self, options, current, cell, turn, words):
-        one = Squared(list(options), current, cell, 36, True)
-        one.setAccessibleName(words)
-        one.changed.connect(lambda key: turn(key))
-        return one
+            self.foot.addStretch()
+        self.foot.addWidget(Flat("Отмена", "x", False, self.leave, 32))
+        self.foot.addWidget(self.go)
+        self.sum_up()
 
     def turn_shape(self, shape):
         self.shape = shape
@@ -156,33 +174,18 @@ class Form(QWidget):
         self.resize_to()
 
     def resize_to(self):
-        if self.shape in RATIO:
-            wide, high = sides(self.shape, int(self.short))
-        elif self.shape == "led":
-            wide, high = FORMATS["led"]
-        else:
-            wide = None
-        if wide:
-            self.wide.setText(str(wide))
-            self.high.setText(str(high))
-        self.dim()
+        size = sides(self.shape, int(self.short)) if self.shape in RATIO else FORMATS["led"] if self.shape == "led" else None
+        if size:
+            self.wide.setText(str(size[0]))
+            self.high.setText(str(size[1]))
         self.sum_up()
 
     def typed(self, _):
         """Человек сам набрал стороны: это уже свой размер."""
         if self.shape != "own":
             self.shape = "own"
-            self.shapes.select("own")
-        self.dim()
+            self.shapes.offer(self.shapes.options, "own")
         self.sum_up()
-
-    def dim(self):
-        """720p…4K есть только у готовых пропорций."""
-        live = self.shape in RATIO
-        self.quality.setEnabled(live)
-        veil = QGraphicsOpacityEffect(self.quality)
-        veil.setOpacity(1.0 if live else .35)
-        self.quality.setGraphicsEffect(veil)
 
     def size_(self):
         """Стороны так, как они уйдут в проект: в пределах и чётные. None, если поле пустое."""
@@ -193,27 +196,25 @@ class Form(QWidget):
 
     def sum_up(self, *_):
         size = self.size_()
-        rate = "44,1" if self.sound.key() == "44100" else "48"
-        self.note.setText(f"{size[0]}×{size[1]} · {self.fps.key()} кадров в секунду · звук {rate} кГц · MP4" if size
-                          else f"Стороны от {SIDE_MIN} до {SIDE_MAX} пикселей")
+        self.quality_row.setVisible(self.shape in RATIO)          # 720p…4K есть только у готовых пропорций
+        if size:
+            self.frame.put(size, self.back.now)
+        rate = "44,1" if self.sound.now == 44100 else "48"
+        self.table.put([("Кадр", f"{size[0]}×{size[1]}" if size else f"от {SIDE_MIN} до {SIDE_MAX}"),
+                        ("Кадры", f"{self.fps.now} в секунду"), ("Звук", f"{rate} кГц")])
 
     def result(self):
         size = self.size_()
         if not size:
             return None
-        return {"name": self.name.text().strip(), "fmt": key_of(self.shape, *size), "fps": int(self.fps.key()),
-                "rate": int(self.sound.key()), "back": self.back.key()}
+        return {"name": self.name.text().strip(), "fmt": key_of(self.shape, *size), "fps": int(self.fps.now),
+                "rate": int(self.sound.now), "back": self.back.now}
+
+    def accept(self):
+        made = self.result()
+        if made:
+            self.leave()
+            self.done(made)
 
 
-def ask(parent, start, fresh=True):
-    """Окно нового ролика или его параметров. → {"name", "fmt", "fps", "rate", "back"} или None."""
-    box = sheet.Sheet(parent.window(), "Новый ролик" if fresh else "Параметры ролика", 528, note="" if fresh else "Клипы останутся на местах", art="new")
-    form = Form(start)
-    box.body.addWidget(form)
-    go = sheet.pill("Создать" if fresh else "Применить", box.accept, "go")
-    go.setDefault(True)
-    box.foot(sheet.pill("Отмена", box.reject), go)
-    QTimer.singleShot(0, go.setFocus)
-    if not box.exec():
-        return None
-    return form.result()
+strict(Shape, Setup)
