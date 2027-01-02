@@ -538,3 +538,15 @@ class Sheet(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_fix_word_keeps_punctuation_and_can_replace_everywhere():
+    from lovi.editor.model import Clip, Project, swap
+    assert swap("Serou!", "zero") == "Zero!"
+    p = Project()
+    p.clips = [Clip(id=1, track="main", path="a.mp4", kind="video", length=10, start=0, dur=10)]
+    p.speech = {"a.mp4": [["Serou", 1, 1.4], ["сахара.", 2, 2.4], ["serou!", 3, 3.4]]}
+    assert p.rename(1, "Zero") == 1 and p.speech["a.mp4"][2][0] == "serou!"
+    p.speech["a.mp4"][0][0] = "Serou"
+    assert p.rename(1, "zero", everywhere=True) == 2
+    assert [w for w, _, _ in p.speech["a.mp4"]] == ["Zero", "сахара.", "zero!"]

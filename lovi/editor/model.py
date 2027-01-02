@@ -75,6 +75,27 @@ def accepts(track, kind):
     return kind == "audio" if track == "sound" else kind in ("video", "image") or kind == "adjust" and track == "over"
 
 
+EDGES = ".,!?…:;–—-«»\"'()"
+
+
+def core(word):
+    """Слово без знаков вокруг и без разницы в регистре: по нему ищем такие же."""
+    return word.strip(EDGES).lower()
+
+
+def swap(token, new):
+    """Поставить новое слово вместо старого, сохранив знаки вокруг и большую букву."""
+    new = new.strip().strip(EDGES)
+    old = token.strip(EDGES)
+    if not old or not new:
+        return token
+    head = token[:token.index(old)]
+    tail = token[len(head) + len(old):]
+    if old[:1].isupper() and new[:1].islower():
+        new = new[:1].upper() + new[1:]
+    return head + new + tail
+
+
 @dataclass
 class Clip:
     id: int
@@ -610,6 +631,24 @@ class Project:
                 if clip.start <= middle < clip.end:
                     out.append((word, max(x, clip.start), min(y, clip.end)))
         return sorted(out, key=lambda w: w[1])
+
+    def rename(self, at, new, everywhere=False):
+        """Исправить расслышанное слово, стоящее на ленте в момент at. everywhere — и все такие же.
+        Знаки вокруг слова остаются. Возвращает, сколько слов поменялось."""
+        target = None
+        for clip in self.clips:
+            for n, (word, a, b) in enumerate(self.speech.get(clip.path, ())):
+                x = max(clip.start + (a - clip.src) / clip.speed, clip.start)
+                if clip.kind not in ("text", "image") and abs(x - at) < 1e-6:
+                    target = clip.path, n, core(word)
+        if target is None or not core(new):
+            return 0
+        path, index, old = target
+        places = [(p, n) for p, rows in self.speech.items() for n, row in enumerate(rows)
+                  if (p, n) == (path, index) or everywhere and core(row[0]) == old]
+        for p, n in places:
+            self.speech[p][n] = [swap(self.speech[p][n][0], new), *self.speech[p][n][1:]]
+        return len(places)
 
     def pauses(self, least=.45, leave=.12):
         """Тишина между словами и слова-паразиты: [(начало, конец)], с конца к началу."""

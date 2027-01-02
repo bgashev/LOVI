@@ -36,6 +36,8 @@ art.PATHS.update({
     "cut:word": "M5 7h14M5 12h14M5 17h8",
     "cut:tight": "M4 10v4M8 6v12M16 6v12M20 10v4",
     "cut:caps": "M4 6h16v12H4zM8 14h8",
+    "cut:pen": "M5 19l1-4L16 5l3 3L9 18zM14 7l3 3",
+    "cut:ok": "M5 12l5 5 9-10",
     # таймлайн
     "cut:zones": "M8 4h8v16H8zM11 17h2",
     "cut:phone": "M9 4h6a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2M11 16.500h2",

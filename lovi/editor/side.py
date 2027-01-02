@@ -14,7 +14,8 @@ from .. import voiceparts
 from ..voiceparts import cool
 from ..widgets import T, reduced_motion
 from . import anim, captions, colour, matte, motion, extra, glyphs, titles, tunes  # noqa: F401
-from .model import SPEEDS, sort
+from .model import EDGES, SPEEDS, sort
+from .pick import field
 from .ribbon import tall_time
 from .fader import Fader
 from .stills import still
@@ -240,15 +241,67 @@ class Grid(QWidget):
         p.drawImage(pane, shot, QRectF((shot.width() - w) / 2, (shot.height() - h) / 2, w, h))
 
 
+class Fix(QWidget):
+    """Правка расслышанного слова."""
+    HIGH = 82
+
+    def __init__(self, script, word, done):
+        super().__init__(script)
+        self.script, self.done, self.always = script, done, False
+        self.setCursor(Qt.ArrowCursor)
+        self.field = field(word.strip(EDGES))
+        self.field.setParent(self)
+        self.field.returnPressed.connect(self.save)
+        self.ok = Flat("", "cut:ok", True, self.save, 30)
+        self.ok.setParent(self)
+        self.ok.setToolTip("Сохранить")
+        self.flip = Flip("Везде", False, self.keep)
+        self.flip.setParent(self)
+        self.flip.setToolTip("Заменить все такие слова и запомнить для следующих расшифровок")
+
+    def keep(self, on):
+        self.always = on
+
+    def resizeEvent(self, _):
+        self.field.setGeometry(8, 8, self.width() - 52, 30)
+        self.ok.setGeometry(self.width() - 38, 8, 30, 30)
+        self.flip.setGeometry(8, 44, self.width() - 16, 34)
+
+    def save(self):
+        new, done, always = self.field.text().strip(), self.done, self.always
+        self.script.close_fix()
+        if new:
+            done(new, always)
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Escape:
+            self.script.close_fix()
+            self.script.setFocus()
+
+    def mousePressEvent(self, event):
+        event.accept()
+
+    def paintEvent(self, _):
+        p = painter(self)
+        p.setPen(QPen(QColor(T["line"]), 1))
+        p.setBrush(QColor(T["card"]))
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), radius(14), radius(14))
+
+
+strict(Fix)
+
+
 class Script(QWidget):
     """Речь текстом. Протянул по словам, нажал Delete — их нет в ролике, лента сомкнулась."""
     seeked = Signal(float)
     cut = Signal(float, float)
     marked = Signal(bool)
+    fixed = Signal(float, str, str, bool)
 
     def __init__(self, page):
         super().__init__()
         self.page, self.words, self.boxes, self.range, self.start, self.now = page, [], [], None, None, -1
+        self.popup = None
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.ClickFocus)
         self.setCursor(Qt.IBeamCursor)
@@ -280,7 +333,8 @@ class Script(QWidget):
             self.boxes.append((QRectF(x, y, wide, 25), word, a, b, n))
             x += wide + 2
             last = b
-        self.setFixedHeight(round(y + 40))
+        low = y + 40 if self.popup is None else max(y + 40, self.popup.geometry().bottom() + 6)   # окошко правки не режется
+        self.setFixedHeight(round(low))
         self.update()
 
     def resizeEvent(self, _):
@@ -300,6 +354,7 @@ class Script(QWidget):
         return min(range(len(self.boxes)), key=lambda i: abs(self.boxes[i][0].center().y() - at.y()) * 6 + max(0.0, abs(self.boxes[i][0].center().x() - at.x()) - self.boxes[i][0].width() / 2))
 
     def mousePressEvent(self, event):
+        self.close_fix()
         n = self.hit(event.position())
         if n is not None and event.button() == Qt.LeftButton:
             if event.modifiers() & Qt.ShiftModifier and self.range:
@@ -318,6 +373,37 @@ class Script(QWidget):
 
     def mouseReleaseEvent(self, _):
         self.start = None
+
+    def mouseDoubleClickEvent(self, event):
+        n = self.hit(event.position())
+        if n is not None and self.boxes[n][4] >= 0:
+            self.range = n, n
+            self.marked.emit(True)
+            self.fix()
+
+    def fix(self):
+        """Окошко правки прямо под словом: поле, «везде и дальше» и галочка."""
+        if not self.range or self.boxes[self.range[0]][4] < 0:
+            return
+        box, word, at = self.boxes[self.range[0]][:3]
+        self.close_fix()
+        self.popup = Fix(self, word, lambda new, always: self.fixed.emit(at, word, new, always))
+        wide = min(self.width() - 4, 214)
+        x = max(2.0, min(box.left() - 8, self.width() - wide - 2))
+        y = box.bottom() + 4
+        self.popup.setGeometry(round(x), round(y), wide, self.popup.HIGH)
+        self.setFixedHeight(max(self.height(), round(y + self.popup.HIGH + 6)))
+        self.popup.show()
+        self.popup.raise_()
+        self.popup.field.setFocus()
+        self.popup.field.selectAll()
+
+    def close_fix(self):
+        if self.popup is not None:
+            self.popup.hide()
+            self.popup.deleteLater()
+            self.popup = None
+            self.lay()
 
     def keyPressEvent(self, event):
         if event.key() in (Qt.Key_Delete, Qt.Key_Backspace) and self.range:
@@ -588,10 +674,15 @@ class Shelf(QWidget):
         self.script.seeked.connect(page.seek)
         self.script.cut.connect(page.cut_words)
         quick = Flat("Убрать паузы и «эм»", "cut:split", False, page.tighten, 32)
-        gone = Flat("Вырезать выбранное", "cut:bin", False, self.script.remove, 32)
+        gone = Flat("Вырезать", "cut:bin", False, self.script.remove, 32)
         gone.setEnabled(False)
+        mend = Flat("Правка", "cut:pen", False, self.script.fix, 32)
+        mend.setEnabled(False)
+        mend.setToolTip("Или двойной щелчок по слову")
         self.script.marked.connect(gone.setEnabled)
-        body = stack(quick, gone, self.script)
+        self.script.marked.connect(mend.setEnabled)
+        self.script.fixed.connect(page.fix_word)
+        body = stack(quick, gone, mend, self.script)
         QTimer.singleShot(0, self.script, self.script.fill)
         return body
 

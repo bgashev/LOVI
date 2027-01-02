@@ -25,7 +25,7 @@ from . import captions, colour, export, extra, glyphs, matte, media, motion, new
 from .bin import Bin
 from .keys import letter
 from .exportview import Export, sized
-from .model import FORMATS, LAYERS, POSE, History, Project, own_key, own_size, sort
+from .model import core, swap, FORMATS, LAYERS, POSE, History, Project, own_key, own_size, sort
 from .playback import Engine
 from .ribbon import FAST, SLOW, Ribbon, ghost, tall_time
 from .side import Grid, Props, Shelf, scenery
@@ -1946,6 +1946,10 @@ class CutPage(FullPage):
             return found
 
         def ready(found):
+            known = self.box.host.settings.get("cut_words") or {}        # что уже поправляли «везде и дальше»
+            if known:
+                for rows in found.values():
+                    rows[:] = [[swap(w, known[core(w)]) if core(w) in known else w, a, b] for w, a, b in rows]
             self.project.speech.update(found)
             self.commit(False)
             self.say(f"Расслышал слов: {sum(map(len, found.values()))}")
@@ -1961,6 +1965,20 @@ class CutPage(FullPage):
             return self.say("Пауз и «эм» больше нет")
         self.commit()
         self.say(f"Убрал мест: {places}, ролик короче на {seconds:.1f} с".replace(".", ",", 1))
+
+    def fix_word(self, at, old, new, always):
+        """Исправить слово в расшифровке; always — везде в проекте и в следующих расшифровках."""
+        count = self.project.rename(at, new, always)
+        if not count:
+            return
+        if always and core(old) != core(new):
+            known = dict(self.box.host.settings.get("cut_words") or {})
+            known[core(old)] = new.strip()
+            self.box.host.settings["cut_words"] = known
+            from ..store import save_settings
+            save_settings(self.box.host.settings)
+        self.commit()
+        self.say("Исправил" if count == 1 else f"Исправил слов: {count}")
 
     def cut_words(self, a, b):
         if self.project.flag("main", "lock"):
