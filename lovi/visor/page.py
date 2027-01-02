@@ -11,6 +11,7 @@ from ..cutoutparts import Switch
 from ..prefs.kit import tile
 from ..showcase import GlassSegmented, glass_lens
 from ..smart import halt
+from ..account.parts import Soft
 from ..studio import SIDE, TOP, FullPage, drop_menu, face, menu, text
 from ..toolparts import painter
 from ..voiceparts import cool
@@ -1032,12 +1033,10 @@ class VisorPage(FullPage):
         self.speed = Speed(self)
         self.flash = None
         self.lesson = self.teaching = self.faceid = None
-        self.study = button("Обучение", "soft", self.teach)
+        self.study = Soft("study", "Обучение", self.teach)
         self.study.setParent(self)
         self.study.setAccessibleName("Пройти обучение")
-        self.study.setFixedSize(92, 26)
-        self.study.setStyleSheet(f"QPushButton {{ background: {T['soft']}; color: {T['fg']}; border-radius: 13px; "
-                                 "min-height: 26px; max-height: 26px; padding: 0; font-size: 11px; font-weight: 800; }")
+        self.study.adjustSize()
         self.clock = QTimer(self)
         self.clock.setTimerType(Qt.PreciseTimer)
         self.clock.setInterval(16)
@@ -1065,8 +1064,9 @@ class VisorPage(FullPage):
         self.keep.move(width - SIDE - self.keep.width(), TOP + 1)
         self.keep.setVisible(width - SIDE - self.keep.width() > middle + self.tab.width() + 8)
         self.go.move(SIDE + (COLUMN - self.go.width()) // 2, top)       # по середине боковой колонки
-        self.study.move(SIDE + COLUMN - self.study.width(), top + 52)
-        self.rows.setGeometry(SIDE, top + 82, COLUMN, max(0, height - top - 82 - GAP))
+        # «Обучение» — в самом низу боковой колонки
+        self.study.move(SIDE + (COLUMN - self.study.width()) // 2, height - GAP - self.study.height())
+        self.rows.setGeometry(SIDE, top + 82, COLUMN, max(0, self.study.y() - 8 - top - 82))
         left = SIDE + COLUMN + GAP
         self.view.setGeometry(QRect(left, top, width - left - SIDE, height - top - BAR - 2 * GAP))
         self.bar.setGeometry(left, height - BAR - GAP, width - left - SIDE, BAR)

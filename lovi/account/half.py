@@ -13,6 +13,7 @@ from ..widgets import T, window_shape
 from . import face
 
 SIGNS = {
+    "study": '<path d="M12 4l10 5-10 5L2 9z"/><path d="M6 11.5V16c1.5 1.7 3.7 2.6 6 2.6s4.5-.9 6-2.6v-4.5"/><path d="M22 9v6"/>',
     "x": '<path d="M6.500 6.500l11 11M17.500 6.500l-11 11"/>',
     "user": '<path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M4.5 20c.8-3.6 3.8-5.5 7.5-5.5s6.7 1.900 7.5 5.5"/>',
     "mail": '<rect x="3.5" y="5.5" width="17" height="13" rx="2.5"/><path d="M4.500 8l7.500 5.500L19.500 8"/>',
