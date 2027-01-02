@@ -12,6 +12,12 @@ from .theme import dark
 class Fader(stage.Fader):
     """Ползунок Cut: тонкая линия и узкая ручка, как в цветовой студии."""
 
+    def wide(self):
+        """В строку — только если слово и значение помещаются рядом с ползунком, а не налезают друг на друга."""
+        spare = self.width() - stage.LONG - 14 - (23 if self.mark else 0)
+        words = QFontMetricsF(face(12, 500)).horizontalAdvance(self.title) + QFontMetricsF(face(12, 600)).horizontalAdvance("−100%")
+        return super().wide() and spare >= words + 14
+
     def paintEvent(self, _):
         with dark():
             p = QPainter(self)

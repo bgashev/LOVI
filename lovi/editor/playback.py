@@ -308,7 +308,7 @@ class Engine(QObject):
         if image.isNull():
             return image
         key = image.cacheKey(), clip.rotate, clip.mirror, clip.bright, clip.contrast, clip.sat, clip.warm, grade.key(clip.grade), side, *(getattr(clip, n) for n in CROP), str(clip.key), str(clip.mask)
-        kept = self.tinted.get(clip.id)
+        kept = self.tinted.get((clip.id, side))
         if kept and kept[0] == key:
             return kept[1]
         if (clip.tinted or matte.active(clip)) and max(image.width(), image.height()) > side:
@@ -318,7 +318,7 @@ class Engine(QObject):
         if clip.mirror:
             image = image.mirrored(True, False)
         image = matte.apply(colour.apply(cropped(image, clip), clip), clip)
-        if len(self.tinted) > 24:
+        if len(self.tinted) > 48:
             self.tinted.clear()
-        self.tinted[clip.id] = key, image
+        self.tinted[clip.id, side] = key, image
         return image

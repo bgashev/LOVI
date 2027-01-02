@@ -28,6 +28,7 @@ class View(QWidget):
     def __init__(self, page):
         super().__init__(page)
         self.page, self.guides, self.hold, self.radius, self.lines = page, False, None, 22.0, ()
+        self.clean = False                  # чистый кадр: без ручек выделения и контуров (во весь экран)
         self.setMouseTracking(True)
         self.setAcceptDrops(False)
         self.setAccessibleName("Просмотр. Щелчок: играть или пауза")
@@ -192,7 +193,7 @@ class View(QWidget):
             self.paint_guides(p, canvas)
         own = project.get(self.page.ribbon.selected)
         p.setClipping(False)
-        if own and own.track in LAYERS and own.kind != "adjust" and own.covers(t) and self.free(own) and not engine.playing:
+        if own and own.track in LAYERS and own.kind != "adjust" and own.covers(t) and self.free(own) and not engine.playing and not self.clean:
             box = self.box(own)
             p.setBrush(Qt.NoBrush)
             p.setPen(QPen(QColor(T["ac"]), 2))
@@ -200,7 +201,7 @@ class View(QWidget):
             p.setPen(QPen(QColor("#FFFFFF"), 2))
             p.setBrush(QColor(T["ac"]))
             p.drawEllipse(self.corner(own).center(), 7, 7)
-        if self.masked(own) and not engine.playing:
+        if self.masked(own) and not engine.playing and not self.clean:
             self.outline(p, own)
         p.setPen(QPen(QColor("#FFC531"), 1.4))
         if "v" in self.lines:

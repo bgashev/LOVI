@@ -6,7 +6,7 @@ import time
 from dataclasses import replace
 
 from PySide6.QtCore import QEasingCurve, QObject, QPoint, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFontMetricsF, QImage, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFontMetricsF, QImage, QPainterPath, QPen, QGuiApplication
 from PySide6.QtWidgets import QApplication, QFileDialog, QWidget
 
 from .. import convert, haze, pdfmaker, stats, toolwork, voiceparts
@@ -476,8 +476,11 @@ class CutPage(FullPage):
         self.paint_button.pressed.connect(lambda _: self.open_studio())
         self.save = Flat("Сохранить", "cut:export", True, self.export_clicked, 38)
         self.save.setParent(self)
-        self.play_bar = Bar(self, lambda: [("home", "cut:home", "", "В начало", False, True), ("prev", "cut:prev", "", "Кадр назад, ←", False, True), ("play", "cut:pause" if self.engine.playing else "cut:play", "", "Играть, пробел", False, bool(self.project.clips)),
-                                           ("next", "cut:nxt", "", "Кадр вперёд, →", False, True), ("end", "cut:end", "", "В конец", False, True)], 40)
+        self.cramped = False                             # тесно под кадром: без «в начало» и «в конец», они есть на клавишах
+        self.play_bar = Bar(self, lambda: [b for b in [("home", "cut:home", "", "В начало", False, True), ("prev", "cut:prev", "", "Кадр назад, ←", False, True), ("play", "cut:pause" if self.engine.playing else "cut:play", "", "Играть, пробел", False, bool(self.project.clips)),
+                                           ("next", "cut:nxt", "", "Кадр вперёд, →", False, True), ("end", "cut:end", "", "В конец", False, True),
+                                           ("full", "cut:full", "", "На весь экран, F11", getattr(self, "stage", None) is not None, bool(self.project.clips))]
+                                           if not (self.cramped and b[0] in ("home", "end"))], 40)
         chosen = lambda: self.project.get(self.ribbon.selected)
         here = lambda: self.project.at("main", self.engine.t) is not None
         # строка над лентой, как у монтажных программ: слева правка, посередине речь, справа вид ленты
@@ -492,6 +495,7 @@ class CutPage(FullPage):
         self.look_bar = Bar(self, lambda: [("voice", "mic", "", "Озвучить с микрофона", bool(self.voicing), True), ("|", "", "", "", False, False),
                                            ("magnet", "cut:magnet", "", "Магнит, N", self.magnet, True), ("zones", "cut:zones", "", "Что закроет приложение, G", self.view.guides, True), ("|", "", "", "", False, False),
                                            ("fit", "cut:fit", "", "Весь ролик", False, True), ("zout", "cut:zout", "", "Мельче", False, True)], 32)
+        self.stage, self.away = None, False              # окно во весь экран; просмотр уехал на другой монитор
         self.zin_bar = Bar(self, lambda: [("zin", "cut:plus", "", "Крупнее", False, True)], 32)
         self.zoomer = Zoom(self)
         for bar in (self.edit_bar, self.smart_bar, self.look_bar, self.zin_bar):
@@ -572,6 +576,7 @@ class CutPage(FullPage):
             return
         size, top, low = self.sizes[self.mode], TOP + 54, h - 18
         tools_bars = (self.edit_bar, self.smart_bar, self.look_bar, self.zin_bar)
+        self.cramped = self.play_bar.slim = False
         for bar in (self.play_bar, *tools_bars):
             bar.slim = False
             bar.fit()
@@ -584,7 +589,9 @@ class CutPage(FullPage):
         self.view.radius = 24.0
         mode, floating = self.mode, self.mode == "film"
         self.shelf.folded, self.props.floating = floating and not self.drawer, floating
-        if mode == "reel":                                  # кадр справа во всю высоту
+        if self.away:                                       # просмотр на другом мониторе: панели берут всю ширину
+            right = w - SIDE
+        elif mode == "reel":                                # кадр справа во всю высоту
             tall = low - top
             wide = min(round(tall * self.project.size[0] / self.project.size[1]), round(w * .42))
             if need > w - 2 * SIDE - GAP - wide:            # ряд значков не влезает рядом с кадром — сжимаем, а не наезжаем
@@ -608,7 +615,15 @@ class CutPage(FullPage):
         left_end, right_start = self.edit_bar.geometry().right() + 9, self.look_bar.x() - 8
         middle = (SIDE + right - self.smart_bar.width()) // 2
         self.smart_bar.move(int(max(left_end, min(middle, right_start - self.smart_bar.width()))), tools + 1)
-        if mode == "table":
+        if self.away:
+            floor = tools - 48
+            l = int((w - 2 * SIDE - GAP) * .52)
+            self.shelf.folded, self.props.floating = False, False
+            self.shelf.setGeometry(SIDE, top, l, floor - top)
+            self.props.setGeometry(SIDE + l + GAP, top, w - 2 * SIDE - l - GAP, floor - top)
+            self.play_bar.move(self.clear_of_clock((w - self.play_bar.width()) // 2, SIDE + 4, w - SIDE), floor + 5)
+            self.clock_at = QRectF(SIDE + 4, floor + 5, 150, 40)
+        elif mode == "table":
             l, r, floor = size["l"], min(size["r"], w // 3), tools - 8
             self.shelf.setGeometry(SIDE, top, l, floor - top)
             self.props.setGeometry(w - SIDE - r, top, r, floor - top)
@@ -635,20 +650,73 @@ class CutPage(FullPage):
             self.grips["l"].setGeometry(SIDE + l - 1, top + 30, GAP + 2, floor - top - 60)
         self.grips["h"].setGeometry(SIDE + 80, tools - 7, right - SIDE - 160, 7)
         for key, grip in self.grips.items():
-            grip.setVisible(key == "h" or mode == "table" or key == "l" and mode == "reel")
+            grip.setVisible(key == "h" or not self.away and (mode == "table" or key == "l" and mode == "reel"))
             grip.raise_()
         if getattr(self, "studio", None) and self.studio.isVisible():
             self.studio.raise_()
+        self.view.setVisible(not self.away)
+        floating = floating and not self.away
         self.props.setVisible(not floating or self.project.get(self.ribbon.selected) is not None)
         if floating:
             self.shelf.raise_()
             self.props.raise_()
         self.update()
 
+    # --- во весь экран и на второй монитор ------------------------------
+    def full_asked(self):
+        if self.stage is not None:
+            return self.stage.leave()
+        here = self.screen()
+        others = [s for s in QGuiApplication.screens() if s is not here]
+        if not others:
+            return self.full(here, "here")
+        sign = lambda name: (lambda p, rect, colour: art.sign(p, name, rect, colour))
+        rows = [("На весь этот экран", lambda: self.full(here, "here"), sign("cut:full"))]
+        for n, screen in enumerate(others, 2):
+            name = "второй монитор" if len(others) == 1 else f"монитор {n}"
+            rows += [(f"Дублировать на {name}", lambda screen=screen: self.full(screen, "copy"), sign("cut:copy")),
+                     (f"Перенести на {name}", lambda screen=screen: self.full(screen, "move"), sign("cut:screen"))]
+        self.menu = menu(self, rows)
+        self.menu.popup(self.play_bar.mapToGlobal(self.play_bar.rect().topRight()))
+
+    def full(self, screen, mode):
+        from .stage import Stage
+        if self.stage is not None:
+            self.stage.leave(True)
+        self.stage = Stage(self, screen, mode, Bar, self.stage_clock)
+        if mode == "move":
+            self.away = True
+            self.lay()
+        self.stage.open()
+        self.play_bar.update()
+
+    def stage_left(self, stage):
+        if stage is not self.stage:
+            return
+        self.stage = None
+        if self.away:
+            self.away = False
+            if not self.starting:
+                self.lay()
+        self.play_bar.update()
+        self.view.update()
+
+    def stage_clock(self, p, box, t, total):
+        words = tall_time(t, True)
+        text(p, box, words, 14, T["fg"], 800, True, LEFT)
+        wide = QFontMetricsF(face(14, 800, True)).horizontalAdvance(words)
+        text(p, box.adjusted(wide + 8, 1, 0, 0), "из " + tall_time(total, True), 11.5, T["mu"], 500, align=LEFT)
+
     def clear_of_clock(self, middle, clock, right):
         """Кнопки плеера стоят по центру, но не наезжают на «0:00 из 0:00» слева."""
         wide = QFontMetricsF(face(16, 800, True)).horizontalAdvance("00:00,0") + 9 \
             + QFontMetricsF(face(12, 500)).horizontalAdvance("из 00:00,0")
+        if right - clock - wide - 8 < self.play_bar.width():
+            self.cramped = True
+            self.play_bar.fit()
+            if right - clock - wide - 8 < self.play_bar.width():
+                self.play_bar.slim = True
+                self.play_bar.fit()
         return int(min(max(middle, clock + wide + 8), right - self.play_bar.width()))
 
     def paintEvent(self, _):
@@ -1074,6 +1142,8 @@ class CutPage(FullPage):
         return self.project.get(self.ribbon.selected) or self.project.at("main", self.engine.t)
 
     def act(self, key):
+        if key == "full":
+            return self.full_asked()
         getattr(self, "do_" + key)()
 
     def do_play(self):
@@ -2185,6 +2255,8 @@ class CutPage(FullPage):
     def keyPressEvent(self, event):
         if self.starting:
             return super().keyPressEvent(event)
+        if event.key() == Qt.Key_F11 and self.project.clips:
+            return self.full_asked()
         key, code, mods = letter(event), event.key(), event.modifiers()
         shift, ctrl = bool(mods & Qt.ShiftModifier), bool(mods & Qt.ControlModifier)
         if ctrl:
@@ -2265,6 +2337,8 @@ class CutPage(FullPage):
         """«Назад» из монтажа — к проектам, оттуда — на витрину."""
         if self.starting:
             return False
+        if self.stage is not None:
+            self.stage.leave(True)
         self.engine.pause()
         self.saver.stop()
         self.store()
@@ -2283,12 +2357,16 @@ class CutPage(FullPage):
             self.after()
 
     def hideEvent(self, event):
+        if not event.spontaneous() and getattr(self, "stage", None) is not None:
+            self.stage.leave(True)                          # ушли из монтажа: второе окно не висит само по себе
         if hasattr(self, "engine"):
             self.voice_stop()
             self.engine.pause()
         super().hideEvent(event)
 
     def shutdown(self):
+        if self.stage is not None:
+            self.stage.leave(True)
         self.work.cancel()
         self.voice_stop(False)
         if getattr(self, "finder", None) is not None:

@@ -8,7 +8,7 @@ import os
 import time
 
 from PySide6.QtCore import QPointF, QRect, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QFontMetricsF, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
 from . import pace
@@ -308,6 +308,103 @@ def merge(old, entries, calm=False):
     return out
 
 
+class Glance(QWidget):
+    """Окошко под капсулой: экран инструмента, на чей значок навели. Мышь не ловит, имя подписано снизу."""
+
+    def __init__(self, dock):
+        super().__init__(dock.host)
+        self.dock = dock
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.key, self.name, self.shot, self.anchor = None, "", None, 0.0
+        self.show_at, self.goal, self.stamp = 0.0, 0.0, 0.0
+        self.clock = QTimer(self)
+        pace.tune(self.clock)
+        self.clock.timeout.connect(self.step)
+        self.hide()
+
+    def ask(self, entry, anchor):
+        """Навели на значок (entry) или увели мышь (None)."""
+        key = entry.key[1] if entry is not None and entry.sort == "tool" else None
+        if key is None:
+            return self.drop()
+        self.anchor, self.goal = anchor, 1.0
+        if key == self.key:
+            return self.clock.start()
+        shot = self.dock.kept.shot(key)
+        if shot is None or shot.isNull():
+            return self.drop()
+        ratio = self.devicePixelRatioF()
+        self.shot = shot.scaledToWidth(round(LOOK * ratio), Qt.SmoothTransformation)
+        self.shot.setDevicePixelRatio(ratio)
+        self.key, self.name = key, entry.name
+        if not self.isVisible():                       # чуть ждём: мимо проехавшая мышь ничего не открывает
+            self.show_at, self.stamp = 0.0, time.monotonic() + SHOW
+        self.place()
+        self.clock.start()
+        self.update()
+
+    def drop(self):
+        self.goal = 0.0
+        if self.isVisible():
+            self.stamp = time.monotonic()
+            self.clock.start()
+        else:
+            self.key = None
+            self.clock.stop()
+
+    def place(self):
+        high = min(LOOK * .72, self.shot.height() / self.shot.devicePixelRatio()) + 30
+        x = max(12.0, min(self.anchor - LOOK / 2, self.dock.host.width() - LOOK - 12))
+        self.setGeometry(round(x) - 14, TALL + 11 + 2, LOOK + 28, round(high) + 34)
+
+    def step(self):
+        now = time.monotonic()
+        if now < self.stamp:
+            return
+        passed, self.stamp = min(.05, now - self.stamp), now
+        if not self.isVisible() and self.goal:
+            self.show()
+            self.raise_()
+        speed = passed / (.18 if self.goal else .14)
+        self.show_at = min(1.0, self.show_at + speed) if self.goal else max(0.0, self.show_at - speed)
+        if not self.goal and not self.show_at:
+            self.key = None
+            self.hide()
+        if self.show_at == self.goal:
+            self.clock.stop()
+        self.update()
+
+    def paintEvent(self, _):
+        if self.shot is None:
+            return
+        p = painter(self)
+        k = ease(self.show_at)
+        p.setOpacity(k)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        box = QRectF(14, 8 - 8 * (1 - k), LOOK, self.height() - 34)
+        p.setPen(Qt.NoPen)
+        for spread, alpha in ((12, 8), (7, 12), (3, 16)):
+            p.setBrush(QColor(0, 0, 0, alpha))
+            p.drawRoundedRect(box.adjusted(-spread, -spread + 6, spread, spread + 6), 18 + spread, 18 + spread)
+        shape = QPainterPath()
+        shape.addRoundedRect(box, 18, 18)
+        p.fillPath(shape, QColor(T["card"]))
+        p.save()
+        p.setClipPath(shape)
+        screen = box.adjusted(0, 0, 0, -30)
+        p.fillRect(screen, QColor(T["bg"]))
+        tall = self.shot.height() / self.shot.devicePixelRatio()
+        p.drawPixmap(QRectF(box.x(), box.y(), LOOK, tall).intersected(screen), self.shot,
+                     QRectF(0, 0, self.shot.width(), min(1.0, screen.height() / tall) * self.shot.height()))
+        p.restore()
+        p.setPen(QColor(T["fg"]))
+        p.setFont(font(12))
+        p.drawText(QRectF(box.x(), box.bottom() - 30, LOOK, 30), Qt.AlignCenter, self.name)
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor(T["line"]), 1))
+        p.drawPath(shape)
+
+
 class Strip(QWidget):
     """Капсула у логотипа. Шире, чем дала шапка, не бывает: лишнее уходит в число у стрелки."""
 
@@ -411,14 +508,21 @@ class Strip(QWidget):
         hot = self.hit(event.position())
         if hot is not self.hot:
             self.hot = hot
-            self.setToolTip(hot.entry.name if hot else "Открытые инструменты")
+            box = next((box for box, bead in self.boxes if bead is hot), None)
+            peek = self.dock.glimpse
+            if not self.dock.opened:
+                peek.ask(hot.entry if hot else None, self.x() + box.center().x() if box is not None else 0)
+            # у инструмента имя написано прямо в окошке, второе всплывающее не нужно
+            self.setToolTip("" if peek.key else hot.entry.name if hot else "Открытые инструменты")
             self.update()
 
     def leaveEvent(self, _):
         self.hot = None
+        self.dock.glimpse.drop()
         self.update()
 
     def mouseReleaseEvent(self, event):
+        self.dock.glimpse.drop()
         bead = self.hit(event.position())
         if not self.rect().contains(event.position().toPoint()):
             return
@@ -534,6 +638,7 @@ class TaskDock(QWidget):
         self.setAccessibleName("Открытые инструменты")
         self.hide()
         self.strip = self.button = Strip(self)
+        self.glimpse = Glance(self)          # окошко с экраном под значком капсулы
         self.poll_timer = QTimer(self)
         self.poll_timer.timeout.connect(self.poll)
         self.poll_timer.start(200)
@@ -677,6 +782,8 @@ class TaskDock(QWidget):
                 bead.at = bead.goal
         if self.opened and not ok:
             self.close_panel()
+        if (not ok or self.opened) and self.glimpse.key:
+            self.glimpse.drop()
         if self.ask and now - self.ask_at > 3:
             self.ask = None
         if self.opened and now - self.weighed > 2:
