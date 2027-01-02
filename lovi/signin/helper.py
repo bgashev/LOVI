@@ -3,6 +3,7 @@
 Держит камеру, проверяет лицо тем же кодом, что Lovi Face ID, и пишет модулю строки:
 F картинка плитки · S слова · NO слова (не узнал) · OK логин домен пароль. Всё в base64."""
 import base64
+import math
 import sys
 import time
 
@@ -12,7 +13,9 @@ from PySide6.QtGui import QColor, QGuiApplication, QImage, QPainter, QPainterPat
 from . import store
 
 SIDE = 192
-BACK, ACCENT, GOOD, BAD = QColor(22, 20, 18), QColor("#9194ff"), QColor("#5fd38d"), QColor("#ff8a70")
+FACE, TICK_AT, TICKS = 66, 75, 60        # радиус лица, где начинаются штрихи и сколько их
+BACK, IDLE, GOOD, BAD = QColor(19, 28, 51), QColor("#ffffff"), QColor("#5fd497"), QColor("#ff7a70")
+ENDING = 8                                # кадров финала по 50 мс: кольцо смыкается, рисуется знак
 REASONS = {"nobody": "Не вижу лица", "lost": "Лицо пропало", "stranger": "Не узнаю тебя",
            "dark": "Слишком темно", "screen": "Похоже на снимок или экран", "flat": "Похоже на снимок",
            "jump": "Лицо сменилось", "slow": "Не дождался моргания", "wrong": "Не то движение"}
@@ -22,35 +25,65 @@ HINTS = {"lost": "Не вижу лица", "far": "Придвинься ближ
          "open": "Теперь открой глаза"}
 
 
-def tile(frame, state, turn):
-    """Круглая плитка: кадр и кольцо из делений, как у Lovi Face ID."""
-    image = QImage(SIDE, SIDE, QImage.Format_ARGB32)
-    image.fill(BACK)
+def tile(frame, state, turn, t=1.0):
+    """Плитка «Кольцо»: лицо в круге, вокруг штрихи. Пока смотрит — бегут, узнал — смыкаются зелёным.
+
+    turn — где сейчас голова бегущей волны (0…TICKS), t — секунд с тех пор, как стало done или failed."""
+    image = QImage(SIDE, SIDE, QImage.Format_ARGB32_Premultiplied)
+    image.fill(Qt.transparent)
+    over = state in ("done", "failed")
     p = QPainter(image)
     p.setRenderHint(QPainter.Antialiasing)
     p.setRenderHint(QPainter.SmoothPixmapTransform)
+    if state == "failed" and t < .5:
+        p.translate(math.sin(t * 60) * 5 * (1 - t * 2), 0)
     middle = QPointF(SIDE / 2, SIDE / 2)
     circle = QPainterPath()
-    circle.addEllipse(middle, 74, 74)
+    circle.addEllipse(middle, FACE, FACE)
     p.save()
     p.setClipPath(circle)
-    p.fillPath(circle, QColor(45, 43, 41))
+    p.fillPath(circle, BACK)
     if frame is not None and not frame.isNull():
         side = min(frame.width(), frame.height())
-        p.drawImage(QRectF(SIDE / 2 - 74, SIDE / 2 - 74, 148, 148), frame,
+        p.drawImage(QRectF(SIDE / 2 - FACE, SIDE / 2 - FACE, FACE * 2, FACE * 2), frame,
                     QRectF((frame.width() - side) / 2, (frame.height() - side) / 2, side, side))
+    if over:
+        p.setOpacity(.72 * min(1.0, t / .25))
+        p.fillPath(circle, BACK)
     p.restore()
-    colour = GOOD if state == "done" else BAD if state == "failed" else ACCENT
-    for i in range(48):
+    colour = GOOD if state == "done" else BAD if state == "failed" else IDLE
+    closed = min(1.0, t / .35)
+    for i in range(TICKS):
+        share = i / TICKS
+        length, strength = 8.0, .28
+        if state in ("find", "act"):
+            wave = (1 - ((turn / TICKS - share) % 1)) ** 3
+            length, strength = 7 + 7 * wave, .25 + .75 * wave
+        elif over:
+            length = 8 - 3 * max(0.0, min(1.0, (t - .35) * 4))
+            strength = 1.0 if share <= closed else .25
+        shade = QColor(colour)
+        shade.setAlphaF(strength)
         p.save()
         p.translate(middle)
-        p.rotate(i * 7.5)
-        shade = QColor(colour)
-        if state in ("find", "act"):
-            shade.setAlphaF(.25 + .75 * max(0.0, 1 - ((i - turn) % 48) / 18))
-        p.setPen(QPen(shade, 3, Qt.SolidLine, Qt.RoundCap))
-        p.drawLine(QPointF(0, -82), QPointF(0, -92))
+        p.rotate(share * 360)
+        p.setPen(QPen(shade, 2.6, Qt.SolidLine, Qt.RoundCap))
+        p.drawLine(QPointF(0, -TICK_AT), QPointF(0, -TICK_AT - length))
         p.restore()
+    if over:
+        k = min(1.0, t / .3)
+        p.setPen(QPen(colour, 7.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        if state == "done":
+            a, b_, c = QPointF(73, 98), QPointF(88, 113), QPointF(120, 81)
+            first, second = min(1.0, k * 2), max(0.0, k * 2 - 1)
+            mark = QPainterPath(a)
+            mark.lineTo(a + (b_ - a) * first)
+            if second:
+                mark.lineTo(b_ + (c - b_) * second)
+            p.strokePath(mark, p.pen())
+        else:
+            p.drawLine(QPointF(78, 78), QPointF(78 + 36 * k, 78 + 36 * k))
+            p.drawLine(QPointF(114, 78), QPointF(114 - 36 * k, 78 + 36 * k))
     p.end()
     return image
 
@@ -102,12 +135,19 @@ class Watch:
             self.words = words
             self.send("S " + b64(words))
 
-    def picture(self, state=None):
-        self.turn = (self.turn + 2) % 48
+    def picture(self, state=None, t=1.0):
+        self.turn = (self.turn + 2) % TICKS
         shot = self.eye.shot or {}
         state = state or (shot.get("check") or {}).get("stage", "find")
-        image = tile(self.eye.preview, state, self.turn)
+        image = tile(self.eye.preview, state, self.turn, t)
         self.send("F " + b64(bytes(image.constBits())[:SIDE * SIDE * 4]))
+
+    def finale(self, state, then, n=1):
+        """Доиграть «узнал» или «не узнал» и только потом отдать ответ модулю."""
+        self.picture(state, n * .05)
+        if n >= ENDING:
+            return then()
+        QTimer.singleShot(50, lambda: self.finale(state, then, n + 1))
 
     def seen(self, shot):
         check = shot.get("check")
@@ -116,11 +156,8 @@ class Watch:
         if check["stage"] == "done":
             self.over = True
             self.clock.stop()
-            self.picture("done")
             store.count(False)
-            domain, _, user = self.record["user"].rpartition("\\")
-            self.send(f"OK {b64(user)} {b64(domain or '.')} {b64(self.record['password'])}")
-            self.leave()
+            self.finale("done", self.enter)
         elif check["stage"] == "failed":
             self.refuse(REASONS.get(check["reason"], "Не узнаю") + ". Пароль или PIN",
                         count=check["reason"] in ("stranger", "screen", "flat", "jump", "wrong"))
@@ -129,16 +166,19 @@ class Watch:
         else:
             self.say(ASK.get(check.get("action"), "Моргни разок") if check["stage"] == "act" else "LOVI смотрит…")
 
+    def enter(self):
+        domain, _, user = self.record["user"].rpartition("\\")
+        self.send(f"OK {b64(user)} {b64(domain or '.')} {b64(self.record['password'])}")
+        self.leave()
+
     def refuse(self, words, count=True):
         if self.over:
             return
         self.over = True
         self.clock.stop()
-        self.picture("failed")
         if count:
             store.count(True)
-        self.send("NO " + b64(words))
-        self.leave()
+        self.finale("failed", lambda: (self.send("NO " + b64(words)), self.leave()))
 
     def leave(self):
         self.eye.stop()

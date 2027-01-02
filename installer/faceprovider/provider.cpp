@@ -12,6 +12,7 @@
 #include <credentialprovider.h>
 #include <ntsecapi.h>
 #include <sddl.h>
+#include <math.h>
 #include <shlwapi.h>
 #include <process.h>
 #include <new>
@@ -79,6 +80,35 @@ static HBITMAP bitmap(const std::string &bgra) {
     HBITMAP made = CreateDIBSection(NULL, &info, DIB_RGB_COLORS, &bits, NULL, 0);
     if (made) memcpy(bits, bgra.data(), bgra.size());
     return made;
+}
+
+// Плитка «Кольцо» в покое (то же, что рисует lovi/signin/helper.py): силуэт в круге и 60 неярких штрихов.
+// Цвета с предумноженной прозрачностью, края сглажены девятью пробами на точку.
+static std::string waiting() {
+    const double PI = 3.14159265358979, MID = SIDE / 2.0;
+    std::string out((size_t)SIDE * SIDE * 4, 0);
+    for (int y = 0; y < SIDE; y++)
+        for (int x = 0; x < SIDE; x++) {
+            double b = 0, g = 0, r = 0, a = 0;
+            for (int s = 0; s < 9; s++) {
+                double dx = x + (s % 3 + .5) / 3 - MID, dy = y + (s / 3 + .5) / 3 - MID;
+                double dist = sqrt(dx * dx + dy * dy);
+                if (dist <= 66) {
+                    bool head = dx * dx / (26 * 26) + (dy + 10) * (dy + 10) / (32.0 * 32) <= 1;
+                    bool body = dy < 58 && dx * dx / (49 * 49) + (dy - 58) * (dy - 58) / (28.0 * 28) <= 1;
+                    if (head || body) { b += 108; g += 94; r += 88; }
+                    else { b += 51; g += 28; r += 19; }
+                    a += 255;
+                } else {
+                    double turn = atan2(dx, -dy) / (2 * PI) * 60, off = fabs(turn - floor(turn + .5)) * 2 * PI / 60 * dist;
+                    double along = dist < 75 ? 75 - dist : dist > 83 ? dist - 83 : 0;
+                    if (off * off + along * along <= 1.3 * 1.3) { b += 72; g += 72; r += 72; a += 72; }
+                }
+            }
+            unsigned char *px = (unsigned char *)&out[(y * SIDE + x) * 4];
+            px[0] = (unsigned char)(b / 9); px[1] = (unsigned char)(g / 9); px[2] = (unsigned char)(r / 9); px[3] = (unsigned char)(a / 9);
+        }
+    return out;
 }
 
 static void wipe(std::wstring &s) {
@@ -332,17 +362,7 @@ public:
     }
     IFACEMETHODIMP GetBitmapValue(DWORD id, HBITMAP *picture) {
         if (id != TILE) return E_INVALIDARG;
-        std::string start((size_t)SIDE * SIDE * 4, 0);
-        for (int y = 0; y < SIDE; y++)
-            for (int x = 0; x < SIDE; x++) {
-                int dx = x - SIDE / 2, dy = y - SIDE / 2, r = dx * dx + dy * dy;
-                unsigned char *px = (unsigned char *)&start[(y * SIDE + x) * 4];
-                bool ring = r < 92 * 92 && r > 84 * 84;
-                bool head = dx * dx + (dy + 18) * (dy + 18) < 27 * 27 || (dy > 18 && dx * dx + (dy - 60) * (dy - 60) < 46 * 46 && r < 78 * 78);
-                if (ring || head) { px[0] = 57; px[1] = 92; px[2] = 255; px[3] = 255; }
-                if (head) { px[0] = px[1] = px[2] = 235; }
-            }
-        *picture = bitmap(start);
+        *picture = bitmap(waiting());
         return *picture ? S_OK : E_OUTOFMEMORY;
     }
     IFACEMETHODIMP GetCheckboxValue(DWORD, BOOL *, LPWSTR *) { return E_NOTIMPL; }

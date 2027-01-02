@@ -1,5 +1,6 @@
 """Вход в Windows по лицу: жесты при записи, картинка плитки и строки помощника (без камеры и Windows)."""
 import base64
+import time
 import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import unittest
@@ -60,6 +61,15 @@ class Helper(unittest.TestCase):
         record = {"user": "PC\\Влад", "password": "пар оль", "owner": [0.0], "views": []}
         return helper.Watch(record, Eye(), rows.append, lambda: None), rows
 
+    def wait(self, rows, start):
+        """Ответ уходит после короткой анимации финала: ждём его."""
+        from PySide6.QtCore import QCoreApplication
+        app = QCoreApplication.instance() or QCoreApplication([])
+        stop = time.monotonic() + 5
+        while not any(r.startswith(start) for r in rows) and time.monotonic() < stop:
+            app.processEvents()
+            time.sleep(.01)
+
     def test_tile_size(self):
         image = helper.tile(None, "find", 0)
         self.assertEqual(len(bytes(image.constBits())), helper.SIDE * helper.SIDE * 4)
@@ -70,6 +80,7 @@ class Helper(unittest.TestCase):
             watch.seen({"check": {"stage": "act", "hint": "", "reason": ""}})
             self.assertFalse([r for r in rows if r.startswith("OK")])
             watch.seen({"check": {"stage": "done", "hint": "", "reason": ""}})
+            self.wait(rows, "OK ")
             ok = [r for r in rows if r.startswith("OK ")][0].split()
             self.assertEqual([base64.b64decode(v).decode() for v in ok[1:]], ["Влад", "PC", "пар оль"])
             count.assert_called_with(False)
@@ -78,6 +89,7 @@ class Helper(unittest.TestCase):
         with mock.patch.object(helper.store, "count") as count:
             watch, rows = self.watch()
             watch.seen({"check": {"stage": "failed", "hint": "", "reason": "stranger"}})
+            self.wait(rows, "NO ")
             self.assertTrue(rows[-1].startswith("NO "))
             self.assertFalse([r for r in rows if r.startswith("OK")])
             count.assert_called_with(True)
